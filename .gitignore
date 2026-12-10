@@ -1,0 +1,47 @@
+.env
+.env.*
+!.env.example
+!.env.update.example
+.venv/
+node_modules/
+runtime/
+__pycache__/
+.pytest_cache/
+.coverage
+*.pyc
+
+.env.*.tmp
+.env.totp.tmp
+# Private configuration
+.env
+.env.*
+!.env.example
+!.env.update.example
+Note account.txt
+
+# Database exports
+/database.sql
+*.sql.gz
+*.dump
+
+# Local Windows scripts
+*.ps1
+
+# Source collection files
+contents*.txt
+content*.txt
+
+# Runtime data
+runtime/
+backups/
+*.log
+*.lock
+*.pt
+*.pth
+
+# Development environments
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+.coverage

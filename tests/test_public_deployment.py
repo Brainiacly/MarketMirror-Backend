@@ -9,8 +9,8 @@ def test_export_excludes_admin_backend_and_secrets(exported):
         if path.is_file():
             assert path.suffix in {'.html','.mjs','.css','.png','.svg',''} and ('admin' not in path.name or path.suffix=='.css') and not path.name.startswith('.env'),path
     assert not (exported/'admin-live.mjs').exists() and not (exported/'templates').exists()
-    assert 'API_ORIGIN = "https://api.example.test"' in (exported/'config.mjs').read_text()
-    assert all('href="/admin' not in p.read_text() for p in exported.glob('*.html'))
+    assert 'API_ORIGIN = "https://api.example.test"' in (exported/'config.mjs').read_text(encoding="utf-8")
+    assert all('href="/admin' not in p.read_text(encoding="utf-8") for p in exported.glob('*.html'))
     assert not (ROOT/'frontend').exists()
     assert not (ROOT/'scripts'/'export_frontend.py').exists()
 

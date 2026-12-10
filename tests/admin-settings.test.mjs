@@ -1,7 +1,7 @@
 // /tests/admin-settings.test.mjs
 import test from './select-test.mjs';
 import assert from 'node:assert/strict';
-import {setupTrainingSettings,mountTrainingSettings} from '../frontend/admin-settings.mjs';
+import {setupTrainingSettings,mountTrainingSettings} from '../admin_ui/assets/admin-settings.mjs';
 const wait=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(previous,failStorage=false){
   const values=new Map();if(previous!==undefined)values.set('marketmirror.admin.training-draft.v2',previous);

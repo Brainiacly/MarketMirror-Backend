@@ -1,46 +1,55 @@
 # /tests/test_public_data.py
-from marketmirror.public_data import inventory, SERIES, training_use
-from marketmirror.sql import read
+from sqlalchemy import create_engine
+from marketmirror.repository import Repository, now
+from marketmirror.public_api import overview
+from marketmirror.public_data import SERIES
 
 
-class Repo:
-    def rows(self, stmt, params):
-        if 'version' in params:
-            return [{'month':'2024-01'}, {'month':'2024-02'}]
-        if params['key']=='rate15':
-            return []
-        if params['key']=='cpi':
-            return [dict(month=m,value=100) for m in ['2020-01','2020-03','2022-01']]
-        return [dict(month=f'2020-{i:02}',value=1) for i in range(1,13)]
+def make_repo():
+    repo = Repository(create_engine('sqlite://'))
+    repo.initialize()
+    for key, _, region, *_ in SERIES:
+        if key == 'rate15':
+            continue
+        months = ['2020-01', '2020-03', '2022-01'] if key == 'cpi' else [f'2020-{month:02}' for month in range(1, 13)]
+        repo.replace(dict(key=key,url='https://example.com',retrieved_at=now(),sha256='a'*64),[dict(source=key,region=region,month=month,value=1.0) for month in months])
+    return repo
 
 
 def test_inventory_empty_model_and_years():
-    page=inventory(Repo(), [])
-    assert all(name in page for _,name,*_ in SERIES)
-    assert 'No stored observations' in page and 'No approved forecast months' in page
-    assert '12/12 · Complete' in page and '0/12 · No stored data' in page
-    assert 'February 2020' in page and 'December 2021' in page
-    assert 'LSTM or statistical reconstruction methods' in page and 'Unsupported gaps restrict comparisons' in page and 'no estimated observations are used' in page
-    assert 'No model available' in page
+    repo=make_repo()
+    try:
+        result=overview(repo); sources={row['key']:row for row in result['sources']}
+        assert set(sources)=={key for key,*_ in SERIES}
+        assert result['model'] is None
+        assert sources['rate15']['counts']=={} and sources['rate15']['first_actual'] is None
+        assert sources['home']['years'][0]['verified']==12
+        assert sources['cpi']['years'][1]['verified']==0
+        assert '2020-02' in sources['cpi']['years'][0]['missing']
+        assert '2021-12' in sources['cpi']['years'][1]['missing']
+        assert sources['home']['forecast_through'] is None
+    finally:repo.engine.dispose()
 
 
 def test_inventory_model_coverage_and_escaping():
-    models=[dict(id='<active>',state='approved',metadata_json=dict(features=['home','rent'],first_month='2020-01',last_month='2023-12',train_through='2022-01',validation_through='2023-01',trained_at='2023')),
-            dict(id='candidate',state='candidate',metadata_json=dict(features=['rate15'],trained_at='2024'))]
-    page=inventory(Repo(),models)
-    assert '&lt;active&gt;' in page and 'candidate' in page
-    assert 'Active model: Used · Latest dated training: Not used' in page
-    assert 'Active model: Not used · Latest dated training: Used' in page
-    assert 'No approved forecast months published' in page
-    assert 'January 2022' in page and 'Not recorded' in page
-    assert training_use(dict(metadata_json={}), 'home')=='Inputs not recorded'
+    repo=make_repo()
+    try:
+        repo.candidate(dict(id='approved',state='approved',metadata_json=dict(features=['home','rent'],first_month='2020-01',last_month='2023-12',train_through='2022-01',validation_through='2023-01',trained_at='2023'),artifact='private-model-path'))
+        repo.candidate(dict(id='private-candidate',state='candidate',metadata_json=dict(features=['rate15'],trained_at='2024'),artifact='private-candidate-path'))
+        result=overview(repo);model=result['model'];sources={row['key']:row for row in result['sources']}
+        assert model['id']=='approved' and model['train_through']=='2022-01'
+        assert sources['home']['used_by_approved'] is True and sources['rate15']['used_by_approved'] is False
+        assert 'private-model-path' not in str(result) and 'private-candidate' not in str(result)
+    finally:repo.engine.dispose()
 
 
 def test_legacy_models_do_not_claim_dates():
-    page=inventory(Repo(),[dict(id='old',state='candidate',metadata_json={})])
-    assert 'All saved training runs (1)' in page
-    assert 'Latest dated training run</h3><p>No model available' in page
-    assert 'Inputs not recorded' not in page  # No active or dated model to label
+    repo=make_repo()
+    try:
+        repo.candidate(dict(id='old',state='candidate',metadata_json={},artifact='private'))
+        result=overview(repo)
+        assert result['model'] is None and not any(row['used_by_approved'] for row in result['sources'])
+    finally:repo.engine.dispose()
 
 
 def test_readable_display_dates():

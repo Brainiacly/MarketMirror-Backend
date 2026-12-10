@@ -15,6 +15,7 @@ import torch
 from torch import nn
 from sqlalchemy import insert, select, update
 from .config import ROOT
+from .artifact_paths import model_path
 from .sql.schema import models, series_forecasts
 from .training_settings import TrainingSettings
 from .initialization import new_seed, resolve_seed, random_initial_parameters, parameter_checksum
@@ -342,7 +343,7 @@ def resume_candidate(repo,version,epochs,progress=print,stop_requested=None):
     if record is None:raise ValueError('Select a saved candidate, not the active or archived model')
     meta=record['metadata_json'];root=(ROOT/'runtime'/'models').resolve()
     if meta.get('baseline_policy')!=BASELINE_POLICY or meta.get('protocol')!='five-v1':raise ValueError('Old model format: train a new candidate')
-    f=(ROOT/meta['training_data_path']).resolve();w=(ROOT/record['artifact']).resolve()
+    f=model_path(ROOT,meta['training_data_path']);w=model_path(ROOT,record['artifact'])
     if not f.is_relative_to(root) or not w.is_relative_to(root) or sha(f)!=meta['training_data_sha256'] or sha(w)!=meta['artifact_sha256']:raise ValueError('Frozen model checksum mismatch')
     cp=(w.parent/'checkpoints'/f"epoch-{int(meta['best_epoch']):06}.pt").resolve()
     if not cp.is_relative_to(w.parent) or not cp.is_file():raise ValueError('Best checkpoint not available; train a new candidate')
@@ -374,7 +375,7 @@ def _test_candidate(repo,record,progress=print):
     if meta.get('baseline_policy')!=BASELINE_POLICY and meta.get('admin_tested'):
         raise ValueError('Previously tested legacy baseline candidate: train a new candidate for the revised baseline; existing artifacts preserved')
     meta['baseline_policy']=BASELINE_POLICY
-    folder=(ROOT/'runtime'/'models').resolve();weights=(ROOT/record['artifact']).resolve();frozen=(ROOT/meta['training_data_path']).resolve() if meta.get('training_data_path') else folder/(version+'-five.json')
+    folder=(ROOT/'runtime'/'models').resolve();weights=model_path(ROOT,record['artifact']);frozen=model_path(ROOT,meta['training_data_path']) if meta.get('training_data_path') else folder/(version+'-five.json')
     if not weights.is_relative_to(folder) or not frozen.is_relative_to(folder) or sha(weights)!=meta['artifact_sha256'] or sha(frozen)!=meta['training_data_sha256']:raise ValueError('Frozen candidate files do not match recorded checksums')
     data=json.loads(frozen.read_text());rows=[{'source':k,'region':CITY if k in ('home','home_lower','home_upper','rent') else 'US','month':m,'value':v} for k,s in data['series'].items() for m,v in s.items()];months,a,series,features=prepare(rows,data['features'][5:]);settings=TrainingSettings(**data['settings']);tr,va=data.get('split',[int(len(a)*.6),int(len(a)*.8)]);mean=np.asarray(meta['mean'],np.float64);sd=np.asarray(meta['sd'],np.float64)
     torch.set_num_threads(1);net=restore_net(len(features),settings,torch.load(weights,map_location='cpu',weights_only=True));
@@ -415,7 +416,7 @@ def _test_candidate(repo,record,progress=print):
 def test_candidate(repo,record,progress=print):
     try:return _test_candidate(repo,record,progress)
     except Exception as exc:
-        path=(ROOT/record['artifact']).resolve().parent
+        path=model_path(ROOT,record['artifact']).parent
         if path.is_relative_to((ROOT/'runtime'/'models').resolve()) and path.is_dir() and record['id'] in path.name:
             write_report(path,'TestingSummary.txt',{'model':record['id'],'eligible':False,'error':f'{type(exc).__name__}: {exc}','tested_at':datetime.now(timezone.utc).isoformat()})
         raise

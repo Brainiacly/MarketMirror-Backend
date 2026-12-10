@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import torch
 from .config import ROOT
+from .artifact_paths import model_path
 from .forecast import train,predict,window_indices,ForecastNet,evaluate_holdout,split_indices,horizon_diagnostics
 from .maintenance import refresh
 from .sql import read
@@ -253,7 +254,7 @@ def train_candidate(repo,epochs=40,force=False,progress=print,optional=(),settin
     approved=next((m for m in models if m['state']=='approved'),None)
     initial=None
     if approved and resume is None and not managed:
-        artifact=(ROOT/approved['artifact']).resolve()
+        artifact=model_path(ROOT,approved['artifact'])
         if not artifact.is_relative_to((ROOT/'runtime'/'models').resolve()):raise ValueError('Approved artifact path is invalid')
         prior=approved['metadata_json']; cutoff=months[int(indices[int(len(indices)*.6)-1])+1]
         if tuple(prior.get('features',REQUIRED_FEATURES))==features and (prior.get('hidden',16),prior.get('layers',1),prior.get('bias',True),prior.get('lookback',12))==(settings.hidden,settings.layers,settings.bias,settings.lookback) and prior.get('train_through') and prior.get('validation_through','9999-12')<=cutoff:
@@ -356,9 +357,11 @@ def cycle(repo,action='all',epochs=40,force=False,progress=print,optional=(),set
         try:
             if action in ('all','refresh'):
                 progress('Downloading and validating real market data')
-                refresh(repo,progress=progress)
+                refresh(repo,progress=progress,**({"stop_requested":stop_requested} if stop_requested else {}))
+                if stop_requested and stop_requested():
+                    progress("Pipeline finished: download stopped safely");return None
                 from .prepared_market import prepare as prepare_market
-                prepare_market(repo,progress=progress,automatic_gaps=True)
+                prepare_market(repo,progress=progress,automatic_gaps=True,**({"stop_requested":stop_requested} if stop_requested else {}))
             result=None
             if action in ('all','train'):
                 result=train_candidate(repo,epochs,force,progress,optional=optional,settings=settings,**({"resume":resume} if resume else {}),**({"managed":True,"new":new} if managed else {}),**({"stop_requested":stop_requested} if stop_requested is not None else {}),**({"auto_search":True} if auto_search else {}))
@@ -383,7 +386,7 @@ def test_candidate(repo,version,progress=print):
         from .five_series import test_candidate as test_five
         return test_five(repo,row,progress)
     folder=(ROOT/'runtime'/'models').resolve()
-    artifact=(ROOT/row['artifact']).resolve();data_path=folder/(version+'-training.json')
+    artifact=model_path(ROOT,row['artifact']);data_path=folder/(version+'-training.json')
     if not artifact.is_relative_to(folder) or not artifact.is_file() or not data_path.is_file():
         raise ValueError('Model weights or training data are missing. Select another model or train again.')
     for path,key in ((artifact,'artifact_sha256'),(data_path,'training_data_sha256')):

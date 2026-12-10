@@ -1,0 +1,559 @@
+/* /admin_ui/assets/css/detail-layouts.css */
+/* Saved training models: keep checkpoint detail collapsed by default. */
+.training-family {
+  border:1px solid var(--line,var(--color-border-fallback));
+  padding:.65rem;
+  margin:.65rem 0;
+  border-radius:3px
+}
+.training-family>summary,.training-run>summary {
+  cursor:pointer;
+  font-weight:600;
+  overflow-wrap:anywhere
+}
+.training-run {
+  margin:.65rem 0 .3rem;
+  padding:.5rem .75rem;
+  border-left:3px solid var(--color-training-accent)
+}
+#training-save-status {
+  font-size:.9rem;
+  font-weight:600
+}
+#cleanup-models {
+  border-top:1px solid var(--line,var(--color-border-fallback));
+  padding-top:.7rem
+}
+
+/* Independent data and training monitors; no raw tracebacks inline. */
+.monitor-page {
+  margin:0;
+  background:var(--color-admin-surface);
+  min-width:0
+}
+.monitor-content {
+  padding:14px;
+  min-width:0
+}
+.monitor-content h2 {
+  font-size:1.1rem;
+  margin:0 0 .6rem
+}
+.monitor-state {
+  font-weight:750;
+  color:var(--color-heading-secondary);
+  border-left:4px solid var(--green);
+  padding:.5rem .65rem;
+  background:var(--color-table-admin-header);
+  margin:.4rem 0
+}
+.monitor-metrics {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:.35rem .8rem;
+  margin:.6rem 0
+}
+.monitor-metrics dt {
+  font-weight:600
+}
+.monitor-metrics dd {
+  margin:0;
+  font-variant-numeric:tabular-nums
+}
+.monitor-error {
+  color:var(--color-error-monitor);
+  font-weight:700
+}
+.data-monitor {
+  height:34rem
+}
+.monitor-content table {
+  font-size:.85rem
+}
+.monitor-content .table-scroll {
+  overflow-x:auto
+}
+.monitor-content td {
+  white-space:normal
+}
+.monitor-content p {
+  overflow-wrap:anywhere
+}
+
+/* Help and touch-friendly spacing. */
+.help-page {
+  max-width:960px;
+  margin-inline:auto
+}
+.help-page p,.help-page li,.page-help p {
+  line-height:1.65;
+  overflow-wrap:anywhere
+}
+.help-steps {
+  padding-left:1.5rem
+}
+.help-steps li {
+  margin-bottom:.65rem
+}
+.page-help {
+  margin:.4rem 0 1rem;
+  background:var(--color-help-surface);
+  border:1px solid var(--color-help-border);
+  border-radius:4px;
+  padding:0 .65rem;
+  color:var(--color-header-start)
+}
+.page-help>summary {
+  min-height:44px;
+  display:flex;
+  align-items:center;
+  gap:.55rem;
+  cursor:pointer;
+  font-weight:650;
+  list-style:none
+}
+.page-help>summary::-webkit-details-marker {
+  display:none
+}
+.help-question {
+  width:1.7rem;
+  height:1.7rem;
+  border:1px solid var(--color-heading-secondary);
+  border-radius:50%;
+  display:inline-grid;
+  place-items:center;
+  font-weight:800;
+  flex-shrink:0
+}
+.page-help>summary:focus-visible {
+  outline:3px solid var(--color-help-accent);
+  outline-offset:2px
+}
+.page-help p {
+  margin:.15rem 0 .8rem;
+  font-size:1rem
+}
+.coverage-item summary,.coverage-models summary,.training-family summary,.training-run summary {
+  min-height:44px;
+  padding-block:.55rem;
+  overflow-wrap:anywhere
+}
+.coverage-item,.coverage-models article,.admin-grid>section {
+  min-width:0;
+  overflow-wrap:anywhere
+}
+.coverage-table-wrap,.table-scroll {
+  max-width:100%;
+  overflow-x:auto
+}
+.coverage-item ul,.coverage-models ul,.monitor-content ul {
+  padding-left:1.25rem
+}
+.coverage-item li,.coverage-models li,.monitor-content li {
+  margin-bottom:.35rem;
+  line-height:1.55
+}
+@media(max-width:760px) {
+  .admin-grid,.coverage-grid,.coverage-models {
+    grid-template-columns:minmax(0,1fr)
+  }
+  .admin-shell,.content-shell,.learning-shell {
+    padding-inline:12px;
+    max-width:100%;
+    box-sizing:border-box
+  }
+  .help-page .panel,.admin-grid>.panel {
+    padding:14px
+  }
+  .admin-section-nav {
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px
+  }
+  .admin-section-nav a,header nav a {
+    min-height:44px;
+    display:inline-flex;
+    align-items:center
+  }
+  .admin-grid button,.admin-grid select,.admin-grid input:not([type=checkbox]):not([type=hidden]) {
+    min-height:44px
+  }
+  .admin-grid input,.admin-grid select {
+    max-width:100%;
+    box-sizing:border-box
+  }
+  .monitor-content {
+    padding:10px
+  }
+  .monitor-content table {
+    font-size:.95rem
+  }
+  .data-monitor {
+    height:32rem
+  }
+  .help-page p,.help-page li {
+    font-size:1rem
+  }
+  .help-page h1 {
+    font-size:1.7rem
+  }
+  .help-page h2 {
+    font-size:1.2rem
+  }
+}
+
+/* Admin layout correction: one logical workflow step per row, with no stranded half-column. */
+.admin-grid {
+  grid-template-columns:minmax(0,1fr);
+  align-items:start;
+  gap:16px
+}
+.admin-grid>.panel:nth-child(n) {
+  grid-column:1/-1;
+  width:100%;
+  min-width:0
+}
+.admin-grid .gap-settings {
+  margin-block:12px 0;
+  padding:10px 14px;
+  border:1px solid var(--line);
+  border-radius:3px
+}
+.admin-grid .gap-settings form {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));
+  gap:8px 16px;
+  align-items:end
+}
+.admin-grid .gap-settings form>button {
+  grid-column:1/-1;
+  justify-self:start
+}
+.admin-grid .gap-settings label {
+  margin:0;
+  min-width:0
+}
+.admin-grid .training-monitor {
+  width:100%;
+  max-width:100%;
+  margin:10px 0 14px
+}
+.admin-grid .data-monitor {
+  height:clamp(26rem,65vh,40rem)
+}
+.admin-grid .run-monitor {
+  height:20rem
+}
+.admin-grid .page-help {
+  max-width:100%;
+  margin:6px 0 12px
+}
+.admin-grid .page-help>summary {
+  min-height:44px
+}
+.admin-grid .training-features {
+  min-inline-size:0
+}
+.admin-grid .training-features label {
+  min-width:0
+}
+.admin-grid .admin-log-links p {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px 10px;
+  align-items:center
+}
+.admin-grid .admin-log-links a {
+  display:inline-flex;
+  align-items:center;
+  min-height:44px;
+  padding:0 8px
+}
+.monitor-page .monitor-content {
+  max-width:100%;
+  overflow-wrap:anywhere
+}
+.monitor-page .table-scroll {
+  overflow:auto
+}
+.monitor-page .monitor-content table {
+  min-width:0
+}
+.monitor-page .monitor-content th,.monitor-page .monitor-content td {
+  text-align:left;
+  vertical-align:top;
+  white-space:normal
+}
+.monitor-page .monitor-content progress {
+  width:100%;
+  max-width:100%;
+  height:14px
+}
+.monitor-page .monitor-content details {
+  padding:5px 0
+}
+.monitor-page .monitor-content summary {
+  min-height:44px;
+  display:list-item;
+  padding-block:8px
+}
+.admin-shell .training-log {
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  max-width:100%
+}
+@media(max-width:760px) {
+  .admin-grid .gap-settings {
+    padding:10px
+  }
+  .admin-grid .gap-settings form>button {
+    width:100%
+  }
+  .admin-grid .data-monitor {
+    height:32rem
+  }
+  .admin-grid .run-monitor {
+    height:21rem
+  }
+  .monitor-page .monitor-content table {
+    min-width:34rem
+  }
+  .admin-grid .table-scroll table {
+    min-width:30rem
+  }
+  .admin-grid .admin-log-links a {
+    padding-inline:4px
+  }
+}
+
+/* Administration tabs: native fragment links; no page reload or lost form edits. */
+@supports selector(.admin-grid:has(> section:target)) {
+  .admin-grid>section:not(:first-child) {
+    display:none
+  }
+  .admin-grid:has(>section:target)>section {
+    display:none
+  }
+  .admin-grid:has(>section:target)>section:target {
+    display:block
+  }
+  .admin-shell:not(:has(.admin-grid>section:target)) .admin-section-nav a[href="#admin-data"],
+ .admin-shell:has(#admin-data:target) a[href="#admin-data"],
+ .admin-shell:has(#admin-training:target) a[href="#admin-training"],
+ .admin-shell:has(#admin-deployment:target) a[href="#admin-deployment"],
+ .admin-shell:has(#admin-deploy:target) a[href="#admin-deploy"],
+ .admin-shell:has(#admin-checkpoints:target) a[href="#admin-checkpoints"],
+ .admin-shell:has(#admin-automation:target) a[href="#admin-automation"],
+ .admin-shell:has(#admin-testing:target) a[href="#admin-testing"],
+ .admin-shell:has(#admin-security:target) a[href="#admin-security"] {
+    background:var(--color-admin-selected);
+    color:var(--color-header-start);
+    border-bottom-color:var(--color-admin-selected-line);
+    font-weight:700
+  }
+}
+.admin-section-nav {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));
+  gap:5px;
+  margin-bottom:16px
+}
+.admin-section-nav a {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  min-height:44px;
+  text-align:center;
+  border:1px solid var(--color-admin-nav-border);
+  border-radius:5px
+}
+.admin-grid>section {
+  box-sizing:border-box
+}
+.admin-grid .page-help {
+  border:0;
+  background:transparent;
+  padding:0;
+  margin:.2rem 0 .6rem
+}
+.admin-grid .page-help>summary {
+  width:fit-content;
+  min-height:44px;
+  color:var(--color-heading-secondary);
+  font-size:.9rem
+}
+.admin-grid .page-help p {
+  padding:12px;
+  background:var(--color-help-surface);
+  border-left:3px solid var(--color-heading-secondary)
+}
+.model-test-card {
+  border:1px solid var(--color-model-card-border);
+  border-radius:8px;
+  margin:12px 0;
+  padding:16px;
+  min-width:0;
+  overflow-wrap:anywhere;
+  background:var(--surface-white)
+}
+.model-test-card h3 {
+  margin:0 0 8px;
+  color:var(--color-heading-secondary);
+  font-size:1.15rem
+}
+.model-test-card h4 {
+  margin:0 0 8px;
+  font-size:1rem
+}
+.test-result-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));
+  gap:10px;
+  margin:12px 0
+}
+.test-result-grid>div {
+  padding:12px;
+  background:var(--color-help-surface);
+  border-radius:6px;
+  min-width:0
+}
+.test-metrics {
+  padding-inline-start:1.2rem;
+  line-height:1.8
+}
+.model-test-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  align-items:center
+}
+.model-test-actions form {
+  margin:0
+}
+.model-test-card dl {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:4px 10px
+}
+.model-test-card dd {
+  margin:0
+}
+.admin-grid .test-monitor {
+  height:15rem
+}
+.monitor-tail {
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  font-size:.85rem
+}
+.automatic-control {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-height:44px;
+  font-weight:700
+}
+@media(max-width:760px) {
+  .admin-section-nav {
+    grid-template-columns:repeat(2,minmax(0,1fr))
+  }
+  .model-test-card {
+    padding:12px
+  }
+  .model-test-actions {
+    display:grid;
+    grid-template-columns:minmax(0,1fr)
+  }
+  .model-test-actions button {
+    width:100%
+  }
+  .admin-grid .test-monitor {
+    height:17rem
+  }
+}
+.test-pass {
+  color:var(--color-test-success)
+}
+.test-fail {
+  color:var(--color-test-error)
+}
+
+/* Comparison form and modular administration navigation */
+.scenario-fields label small {
+  display:block;
+  font-weight:400;
+  line-height:1.45;
+  margin-top:.3rem;
+  color:inherit
+}
+.modular-nav {
+  display:grid;
+  grid-template-columns:2fr 1fr 1fr;
+  gap:12px;
+  align-items:start
+}
+.admin-nav-group {
+  min-width:0;
+  padding:10px;
+  border:1px solid var(--color-fieldset-border);
+  border-radius:8px
+}
+.admin-nav-group strong {
+  display:block;
+  margin:0 0 8px;
+  font-size:.95rem
+}
+.admin-nav-group>div {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:6px
+}
+.admin-nav-group a {
+  padding:7px;
+  line-height:1.25
+}
+.menu-group-label {
+  display:block;
+  font-size:.8rem;
+  font-weight:700;
+  padding:.5rem .75rem .2rem
+}
+.account-options {
+  max-height:75vh;
+  overflow:auto
+}
+@media(max-width:850px) {
+  .modular-nav {
+    grid-template-columns:1fr
+  }
+  .admin-nav-group>div {
+    grid-template-columns:repeat(2,minmax(0,1fr))
+  }
+}
+#assumptions.custom-details {
+  display:grid;
+  grid-template-columns:minmax(0,2fr) minmax(0,1fr);
+  gap:12px
+}
+.custom-details fieldset {
+  min-width:0;
+  padding:12px;
+  border:1px solid var(--color-fieldset-border);
+  border-radius:8px;
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));
+  gap:8px;
+  align-content:start
+}
+.custom-details legend {
+  font-weight:700;
+  padding:0 5px
+}
+.admin-grid>section.panel:nth-child(n) {
+  grid-column:1/-1
+}
+@media(max-width:760px) {
+  #assumptions.custom-details {
+    grid-template-columns:1fr
+  }
+}

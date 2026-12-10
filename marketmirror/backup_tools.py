@@ -14,7 +14,7 @@ def backup():
     env=dict(os.environ,MYSQL_PWD=os.environ['MM_DB_PASSWORD'])
     try:
         with tmp.open('wb') as f:
-            subprocess.run(['mysqldump','--single-transaction','--no-tablespaces','--set-gtid-purged=OFF','-h',os.getenv('MM_DB_HOST','127.0.0.1'),'-P',os.getenv('MM_DB_PORT','3306'),'-u',os.environ['MM_DB_USER'],os.getenv('MM_DB_NAME','marketmirror')],env=env,stdout=f,check=True)
+            subprocess.run(['mysqldump','--single-transaction','--no-tablespaces','--set-gtid-purged=OFF','-h',os.getenv('MM_DB_HOST','127.0.0.1'),'-P',os.getenv('MM_DB_PORT','3306'),'-u',os.environ['MM_DB_USER'],os.getenv('MM_DB_NAME','marketmirror')],env=env,stdout=f,check=True,timeout=120)
         if tmp.stat().st_size==0:raise RuntimeError('Empty backup')
         tmp.replace(dest)
     finally:tmp.unlink(missing_ok=True)

@@ -4,16 +4,20 @@ Educational buy-versus-rent-and-invest simulator — CSC686 capstone.
 
 This is a development release, not a certified production deployment. It uses Python/FastAPI, MySQL 8.4 with SQLAlchemy Core, PyTorch, and plain HTML/CSS/JavaScript. No synthetic market data is included in the production database. On first start the scheduler attempts to download and validate public market data; comparisons become available only when the required observations are present. Public comparisons use prepared historical values, approved reconstructions and published projections; unsupported future results are refused rather than fabricated. Forecast publication remains subject to model qualification and independent tests.
 
+## Separated deployment
+
+For the existing Ubuntu installation and the public GitHub Pages frontend, follow [SeparatedDeployment.md](docs/SeparatedDeployment.md). This integrated source release retains the existing database, models and calculation semantics; new code must be verified against live providers and the installed browser engines. Never put server source, runtime artifacts, private configuration or administration files into the public repository.
+
 ## Start here
 
 1. Read [installation and build](docs/INSTALL.md) for Windows, macOS, and Linux, from ZIP or GitHub.
 2. Install Python 3.13 (64-bit), Node.js 22, MySQL 8.4 and its command-line tools; Git is optional for ZIP installs.
 3. From the extracted/cloned project directory, run `python scripts/setup.py` (on Windows use `py -3.13 scripts/setup.py`).
 4. Follow [database installation](docs/DATABASE.md), fill `.env`, install npm dependencies and Playwright browsers as described in INSTALL.md.
-5. Launch `.venv\Scripts\python.exe start.py` on Windows or `.venv/bin/python start.py` on macOS/Linux.
-6. Only after all mandatory checks and acceptance requirements pass, open `http://127.0.0.1:8000`. The first data refresh runs separately. Check Model & Data for coverage.
+5. On Windows, launch the parent `start-all.ps1`; on Ubuntu run `.venv/bin/python start.py` using the systemd service.
+6. After the mandatory checks pass, use the local frontend at `http://127.0.0.1:5173/` or the deployed GitHub Pages site. Administrator access stays on the private loopback service. Check Model & Data for coverage.
 
-MySQL 8.4, Node.js 22, npm test dependencies and Playwright browser engines are required. No frontend bundler, GPU or manually downloaded CSV is required. The ZIP includes an unconfigured `.env`; a GitHub checkout uses `.env.example`. Startup is currently blocked by outstanding acceptance requirements and unavailable live integration evidence.
+MySQL 8.4, Node.js 22, npm test dependencies and Playwright browser engines are required. No frontend bundler, GPU or manually downloaded CSV is required. The integrated source archive intentionally does not include `.env`, database contents, model artifacts or other runtime secrets. Retain the existing private configuration and data. Live integration evidence is required for deployment acceptance.
 
 ## Forecast publication policy
 
@@ -25,12 +29,10 @@ For an existing installation, stop the application, back up the project and data
 
 - [Installation, build, supported host computers](docs/INSTALL.md)
 - [MySQL database setup and environment settings](docs/DATABASE.md)
-- [Frontend implementation](docs/FRONTEND.md)
-- [Backend implementation, API, database, ML and calculations](docs/BACKEND.md)
-- [Operations, maintenance and recovery](docs/OPERATIONS.md)
-- [Requirements traceability and verification](docs/VERIFICATION.md)
-- [References and code attribution](docs/REFERENCES.md)
-- [Design diagrams](docs/diagrams/index.html) — PNG, SVG and editable Graphviz/sequence sources.
+- [Separated workspace, server deployment and API-only cutover](docs/SeparatedDeployment.md)
+- [Release validation evidence](docs/ReleaseChecks.md)
+- [Historical preparation and forecast publication](docs/PreparedMarket.txt)
+- [Authenticator enrollment](docs/Authenticator.txt)
 
 ## Data and privacy
 
@@ -47,3 +49,11 @@ Download and prepare data automatically runs short-gap training (up to 300 epoch
 
 ### Model operations in the administrator app
 Use Admin → Prepare data → Historical Gap Engine to train/resume, start a fresh gap attempt, or rebuild prepared data without short-gap retraining. Use Admin → Train to train a new candidate or resume a saved candidate’s best checkpoint. Resume creates a separate candidate using the original verified snapshot and optimizer state; test it before deployment. No PowerShell model commands are required.
+
+## Local workspace
+
+The public site has one source tree: the separate `../frontend` checkout. The backend serves only its private administrator interface and API. Administrator files are in `admin_ui/`. The parent launcher runs the actual sibling frontend and integrated tests; Ubuntu runs `start.py` without the public checkout. See `docs/SeparatedDeployment.md`.
+
+## Administrator theme
+
+Private administrator theme variables are in `admin_ui/assets/style.css`; page and component rules are in its imported CSS modules. Public theme changes belong only to the public repository. No export or source synchronization is required.

@@ -9,6 +9,7 @@ import torch
 from sqlalchemy import select,insert,update
 from . import automation,gap_policy,gap_engine,five_series as five
 from .config import ROOT
+from .artifact_paths import model_path
 from .gaps import inflation_basis
 from .sql import read
 from .sql.schema import automation_settings
@@ -28,7 +29,7 @@ def market_rows(data):
     return [{'source':k,'region':gap_engine.CITY if k in gap_engine.LOCAL else 'US','month':m,'value':v} for k,s in data.items() for m,v in s.items()]
 
 def read_projection_model(record):
-    meta=record['metadata_json'];root=(ROOT/'runtime'/'models').resolve();w=(ROOT/record['artifact']).resolve();f=(ROOT/meta['training_data_path']).resolve()
+    meta=record['metadata_json'];root=(ROOT/'runtime'/'models').resolve();w=model_path(ROOT,record['artifact']);f=model_path(ROOT,meta['training_data_path'])
     if not all(p.is_relative_to(root) and p.is_file() for p in (w,f)) or five.sha(w)!=meta.get('artifact_sha256') or five.sha(f)!=meta.get('training_data_sha256'):raise ValueError('Approved forecast model artifacts do not match frozen checksums')
     frozen=json.loads(f.read_text(encoding='utf8'));settings=TrainingSettings(**frozen['settings']);net=five.restore_net(len(frozen['features']),settings,torch.load(w,map_location='cpu',weights_only=True))
     _,a,_,_=five.prepare(market_rows(frozen['series']),frozen['features'][5:]);tr,va=frozen['split'];mean=np.array(meta['mean']);sd=np.array(meta['sd']);base=five.baseline(a,tr,meta.get('baseline_policy','legacy-zero-growth'))
@@ -184,6 +185,7 @@ def preflight_candidate(repo,record,progress=print):
 def prepare(repo,train_gaps=False,approve_gaps=False,epochs=1000,progress=print,reset_gaps=False,automatic_gaps=False,stop_requested=None):
     sources,rows=repo.snapshot();data=gap_engine.observed_maps(rows);policy=gap_policy.load(repo);folder=ROOT/'runtime'/'gap-models';results=[]
     if train_gaps or automatic_gaps:results=gap_engine.train_needed(data,folder,policy,300 if automatic_gaps else epochs,True if automatic_gaps else approve_gaps,progress,reset=reset_gaps,automatic=automatic_gaps,stop_requested=stop_requested,settings=automation.load(repo,"gap_training_settings"))
+    if stop_requested and stop_requested():raise RuntimeError("Preparation cancelled; published dataset retained")
     estimates,gaps=gap_engine.reconstruct(data,folder,policy,progress);projections={k:{} for k in data};report={'gaps':gaps,'training':results,'forecast_policy':publication_policy(data)};model=next((m for m in repo.rows(read.model_rows()) if m['state']=='approved' and m['metadata_json'].get('protocol')=='five-v1' and m['metadata_json'].get('baseline_policy')==five.BASELINE_POLICY and m['metadata_json'].get('eligible') and m['metadata_json'].get('admin_tested')),None)
     if model:
         try:projections,report['forecast']=forecast(data,estimates,model,progress)
@@ -195,6 +197,7 @@ def prepare(repo,train_gaps=False,approve_gaps=False,epochs=1000,progress=print,
         repo.event('failed','Prepared market refresh blocked: '+report['forecast']['blocked'])
         if previous.get('model_id'):
             progress('Previous forecasts archived; publishing current verified and qualified reconstructed history only.')
+    if stop_requested and stop_requested():raise RuntimeError("Preparation cancelled; published dataset retained")
     version=uuid.uuid4().hex;stamp=datetime.now(timezone.utc).isoformat();payload={'version':version,'created_at':stamp,'data_sha256':snapshot_hash(data),'verified':data,'estimates':estimates,'forecasts':projections,'model_id':model['id'] if model and any(projections.values()) else None,'report':report}
     # Single SQL transaction publishes the immutable version and active pointer together.
     # Store shared market values only; no personal inputs, financial results or network states.

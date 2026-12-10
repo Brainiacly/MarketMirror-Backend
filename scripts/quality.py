@@ -37,7 +37,7 @@ def verify_js(output, lcov, root):
     count = next(line for line in output.splitlines() if line.startswith('# tests '))
     if int(count.split()[-1]) < 1:
         raise RuntimeError('No JavaScript tests executed')
-    expected = {p.relative_to(root) for p in (root / 'frontend').rglob('*')
+    expected = {p.relative_to(root) for p in (root / 'admin_ui' / 'assets').rglob('*')
                 if p.suffix in ('.js', '.mjs', '.cjs')}
     measured = {}
     for record in lcov.read_text(encoding='utf-8').split('end_of_record'):
@@ -67,7 +67,7 @@ def verify_acceptance(matrix):
 def verify_statements(report, root):
     """Require exact statement, branch, function and line counts in c8's JSON summary."""
     data = json.loads(report.read_text(encoding='utf-8'))
-    expected = {p.relative_to(root) for p in (root / 'frontend').rglob('*')
+    expected = {p.relative_to(root) for p in (root / 'admin_ui' / 'assets').rglob('*')
                 if p.suffix in ('.js', '.mjs', '.cjs')}
     measured = {}
     for name, metrics in data.items():

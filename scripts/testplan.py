@@ -3,6 +3,7 @@
 import os
 from datetime import datetime, timezone
 from hashlib import sha256
+from .page_test_ids import canonical_id
 
 
 def flag(name, default=True):
@@ -41,15 +42,18 @@ def advance(reports,group):
 
 
 def critical_test(nodeid):
+    if nodeid.startswith(("tests/test_page_", "tests/test_shared_assets.py::", "tests/test_provider_recovery.py::", "tests/test_public_deployment.py::", "tests/test_public_theme.py::", "tests/test_local_deployment.py::")) and "::test_browser_" not in nodeid:
+        return True
+    nodeid=canonical_id(nodeid)
     return nodeid.startswith(('tests/test_mysql_live.py::','tests/test_admin.py::test_database_admin','tests/test_finance.py::','tests/test_bounded_market.py::','tests/test_prepared_market.py::','tests/test_forecast_policy.py::','tests/test_forecast_recovery.py::','tests/test_initialization.py::','tests/test_api.py::','tests/test_consolidated_view.py::','tests/test_sql.py::test_literal_password_and_test_isolation','tests/test_startup.py::test_preflight','tests/test_worker.py::test_no_training_on_startup_or_unchanged_data','tests/test_worker.py::test_persistent_policy_and_due','tests/test_update_contract.py::','tests/test_report_alignment.py::test_authenticator','tests/test_report_alignment.py::test_alerts'))
 
 
 def selected(nodeid,group,disabled):
-    if nodeid in disabled:return False
+    if nodeid in disabled or canonical_id(nodeid) in disabled:return False
     if not group:return True
     if group==-1:return critical_test(nodeid)
     if os.getenv('MM_NONCRITICAL_ONLY')=='1' and critical_test(nodeid):return False
-    return critical_test(nodeid) or int(sha256(nodeid.encode()).hexdigest(),16)%10+1==group
+    return critical_test(nodeid) or int(sha256(canonical_id(nodeid).encode()).hexdigest(),16)%10+1==group
 
 
 def append_history(path, content):

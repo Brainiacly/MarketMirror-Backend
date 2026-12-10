@@ -1,0 +1,461 @@
+/* /admin_ui/assets/css/controls.css */
+/* Shared spacing and control dimensions. */
+@media screen {
+  button,.admin-grid form button,.report-navigation button {
+    min-height:var(--control-height);
+    height:auto;
+    padding:var(--control-pad);
+    border-radius:var(--control-radius);
+    font-size:.92rem;
+    line-height:1.25;
+    max-width:100%;
+    white-space:normal;
+    margin:0
+  }
+  button:disabled {
+    cursor:wait;
+    opacity:.65
+  }
+  input:not([type=checkbox]):not([type=radio]),select {
+    min-height:var(--control-height);
+    padding:7px 9px;
+    border-radius:var(--control-radius);
+    max-width:100%
+  }
+  input[type=number] {
+    width:min(100%,var(--numeric-width))
+  }
+  #scenario input[name=year],#scenario input[name=years],#scenario input[name=years_in_home] {
+    width:var(--year-width)
+  }
+  .scenario-fields,.custom-details,.admin-grid {
+    gap:var(--field-gap)
+  }
+  .optional-assumptions {
+    margin:12px 0;
+    padding:12px 0;
+    border-top:1px solid var(--line)
+  }
+  .optional-assumptions h3 {
+    margin:0 0 8px
+  }
+  .optional-assumptions .custom-details {
+    margin:8px 0
+  }
+  .optional-assumptions label {
+    font-size:.88rem
+  }
+  .panel {
+    padding:clamp(12px,2vw,20px)
+  }
+  .readiness-table {
+    min-width:680px;
+    font-size:.86rem;
+    table-layout:fixed
+  }
+  .readiness-table th,.readiness-table td {
+    white-space:normal;
+    overflow-wrap:anywhere;
+    text-align:left;
+    vertical-align:top;
+    padding:8px
+  }
+  .readiness-table small,.market-viewer small {
+    display:block;
+    font-size:.77rem;
+    font-weight:normal;
+    line-height:1.35;
+    margin-top:4px
+  }
+  .download-error {
+    color:var(--color-error-input)
+  }
+  .data-dialog {
+    width:min(96vw,1180px);
+    max-height:94vh;
+    padding:12px;
+    border:1px solid var(--line);
+    border-radius:var(--control-radius)
+  }
+  .data-dialog::backdrop {
+    background:var(--color-dialog-overlay)
+  }
+  .data-dialog iframe {
+    display:block;
+    width:100%;
+    height:min(76vh,780px);
+    border:0;
+    margin-top:8px
+  }
+  .viewer-filters {
+    display:flex;
+    align-items:end;
+    gap:var(--field-gap);
+    flex-wrap:wrap;
+    margin-bottom:12px
+  }
+  .viewer-filters label {
+    min-width:8rem
+  }
+  .market-viewer th,.market-viewer td {
+    min-width:104px;
+    vertical-align:top;
+    white-space:normal
+  }
+  .market-viewer th:first-child {
+    position:sticky;
+    left:0;
+    background:var(--color-table-sticky);
+    z-index:1
+  }
+  .market-viewer .data-kind {
+    color:var(--color-data-label)
+  }
+  .missing-value {
+    color:var(--color-data-missing)
+  }
+  .data-viewer {
+    max-width:1400px
+  }
+  .data-viewer h1 {
+    margin-top:0
+  }
+  .formula-table td {
+    vertical-align:top
+  }
+  .formula-table code {
+    white-space:normal;
+    overflow-wrap:anywhere
+  }
+  .operation-nav {
+    display:flex;
+    gap:8px;
+    flex-wrap:wrap;
+    margin:8px 0 16px
+  }
+  .operation-nav a {
+    padding:7px 10px;
+    border:1px solid var(--line);
+    border-radius:var(--control-radius)
+  }
+  .live-region {
+    min-height:3rem
+  }
+  .monitor-tail {
+    max-height:18rem;
+    overflow:auto;
+    white-space:pre-wrap;
+    overflow-wrap:anywhere
+  }
+}
+
+/* Compact comparison grid and uniform action controls (shared tokens). */
+@media screen {
+  button,.admin-grid form button,.report-navigation button {
+    min-height:var(--control-height);
+    width:var(--button-width);
+    max-width:100%;
+    padding:8px 12px;
+    border-radius:var(--control-radius);
+    font-size:var(--control-font);
+    line-height:1.25;
+    white-space:normal;
+    vertical-align:top
+  }
+  .control-row,.actions,.model-test-actions {
+    display:flex;
+    flex-wrap:wrap;
+    gap:var(--button-gap);
+    align-items:stretch;
+    margin:8px 0
+  }
+  .control-row button,#scenario .control-row .primary,.actions button {
+    flex:0 1 var(--button-width);
+    width:var(--button-width);
+    max-width:100%;
+    margin:0;
+    min-height:var(--control-height)
+  }
+  .account-options button,.report-navigation button,.admin-grid .gap-settings form>button {
+    width:100%
+  }
+  #scenario .scenario-fields {
+    display:grid;
+    grid-template-columns:minmax(9rem,1.55fr) minmax(5.4rem,.75fr) minmax(6rem,.85fr) minmax(8rem,1.15fr) minmax(7rem,1fr) minmax(8rem,1.15fr) minmax(6rem,.85fr);
+    gap:var(--field-gap);
+    align-items:end
+  }
+  #scenario label {
+    display:flex;
+    flex-direction:column;
+    justify-content:end;
+    gap:5px;
+    margin:0;
+    min-width:0;
+    font-size:var(--field-label-size);
+    line-height:1.25
+  }
+  #scenario input:not([type=checkbox]),#scenario select {
+    width:100%;
+    max-width:100%;
+    height:var(--control-height);
+    min-height:var(--control-height);
+    margin:0;
+    font-size:var(--control-font);
+    padding:7px 9px
+  }
+  #scenario .optional-assumptions {
+    margin:14px 0 8px;
+    padding:12px 0 0
+  }
+  #scenario .optional-assumptions p {
+    margin:3px 0 8px
+  }
+  #assumptions.custom-details {
+    grid-template-columns:minmax(0,4fr) minmax(0,1fr);
+    gap:var(--field-gap);
+    align-items:stretch
+  }
+  #assumptions fieldset {
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    gap:var(--field-gap);
+    padding:10px;
+    align-content:start;
+    margin:0;
+    min-width:0
+  }
+  #assumptions #rentingDetails {
+    grid-template-columns:minmax(0,1fr)
+  }
+  #assumptions label {
+    min-height:calc(var(--control-height) + 2.6em);
+    justify-content:space-between
+  }
+  .report-page {
+    max-width:1200px;
+    width:100%;
+    margin-inline:auto;
+    background:var(--surface-white)
+  }
+  .report-page .report-block {
+    margin-top:12px
+  }
+  .report-page .report-context {
+    font-size:.92rem
+  }
+  .report-page #reportStatus:empty {
+    display:none
+  }
+  @media(max-width:1120px) {
+    #scenario .scenario-fields {
+      grid-template-columns:repeat(4,minmax(0,1fr))
+    }
+    .scenario-fields .field-city {
+      grid-column:span 2
+    }
+    .scenario-fields .field-term {
+      grid-column:span 1
+    }
+  }
+  @media(max-width:760px) {
+    #scenario .scenario-fields {
+      grid-template-columns:repeat(2,minmax(0,1fr))
+    }
+    .scenario-fields .field-city {
+      grid-column:span 2
+    }
+    .scenario-fields .field-term {
+      grid-column:span 1
+    }
+    #assumptions.custom-details {
+      grid-template-columns:1fr
+    }
+    #assumptions fieldset,#assumptions #rentingDetails {
+      grid-template-columns:repeat(2,minmax(0,1fr))
+    }
+    .control-row button,#scenario .control-row .primary,.actions button {
+      flex:1 1 min(100%,var(--button-width))
+    }
+  }
+  @media(max-width:380px) {
+    #scenario .scenario-fields,#assumptions fieldset,#assumptions #rentingDetails {
+      grid-template-columns:1fr
+    }
+    .scenario-fields .field-city {
+      grid-column:auto
+    }
+  }
+}
+@media print {
+  .report-toolbar {
+    display:none!important
+  }
+  .report-page .control-row {
+    display:none!important
+  }
+}
+
+/* Four primary inputs; optional financing follows in a separate compact row. */
+@media screen {
+  #scenario .scenario-fields {
+    grid-template-columns:minmax(10rem,1.5fr) minmax(6rem,.75fr) minmax(7rem,.85fr) minmax(9rem,1fr)
+  }
+  .scenario-fields .field-city {
+    grid-column:auto
+  }
+  #scenario .optional-financing {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:var(--field-gap);
+    margin:8px 0 12px;
+    align-items:start
+  }
+  #scenario .optional-financing label {
+    justify-content:start
+  }
+  #scenario .optional-financing select {
+    max-width:20rem
+  }
+  #scenario .optional-financing small {
+    font-weight:400;
+    line-height:1.35;
+    display:block
+  }
+  @media(max-width:760px) {
+    #scenario .scenario-fields {
+      grid-template-columns:repeat(2,minmax(0,1fr))
+    }
+  }
+  @media(max-width:420px) {
+    #scenario .scenario-fields,#scenario .optional-financing {
+      grid-template-columns:1fr
+    }
+  }
+}
+
+.site-header .header-identity {
+  display:flex;
+  align-items:center;
+  gap:var(--header-gap);
+  flex-wrap:wrap
+}
+.site-header .brand-symbol {
+  width:var(--header-logo-size);
+  height:var(--header-logo-size)
+}
+.site-header h1 {
+  font-size:clamp(1rem,2vw,1.5rem);
+  margin:0
+}
+.site-header nav a[aria-current=page] {
+  text-decoration:underline;
+  text-underline-offset:.3em
+}
+.period-selects {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:var(--field-gap)
+}
+.period-selects[hidden] {
+  display:none
+}
+.period-selects label {
+  display:flex;
+  flex-direction:column
+}
+.field-years>legend {
+  font-weight:650;
+  font-size:var(--field-label-size)
+}
+fieldset.field-years {
+  border:0;
+  padding:0;
+  margin:0;
+  min-width:0
+}
+.back-to-library+ .back-to-library {
+  margin-left:14px
+}
+.wrap-log {
+  white-space:var(--preformatted-wrap);
+  overflow-wrap:anywhere
+}
+.money-field {
+  font-variant-numeric:tabular-nums
+}
+.money-field:invalid {
+  border-color:var(--color-error-input)
+}
+.site-header a:focus-visible {
+  outline:var(--focus-ring)
+}
+.public-status {
+  overflow-wrap:anywhere
+}
+.public-status table {
+  width:100%
+}
+.public-status .source-card {
+  margin-bottom:var(--panel-gap)
+}
+.site-header [hidden] {
+  display:none!important
+}
+@media screen {
+  #scenario .scenario-fields {
+    grid-template-columns:minmax(9rem,1.15fr) minmax(9rem,1fr) minmax(13rem,1.5fr) minmax(9rem,1fr)
+  }
+  @media(max-width:760px) {
+    #scenario .scenario-fields {
+      grid-template-columns:repeat(2,minmax(0,1fr))
+    }
+  }
+  @media(max-width:420px) {
+    #scenario .scenario-fields {
+      grid-template-columns:1fr
+    }
+  }
+}
+.field-years select[hidden] {
+  display:none!important
+}
+.period-selects select {
+  width:100%;
+  max-width:none
+}
+.period-selects label {
+  min-width:0
+}
+.operation-progress {
+  width:100%
+}
+.site-header .brand {
+  flex-shrink:0
+}
+.public-status details {
+  margin:var(--field-gap) 0
+}
+.public-status details summary {
+  cursor:pointer;
+  font-weight:650
+}
+.public-status .table-scroll {
+  max-width:100%;
+  overflow:auto
+}
+.public-status table th,.public-status table td {
+  overflow-wrap:anywhere
+}
+.viewer-filters {
+  display:flex;
+  gap:var(--field-gap);
+  flex-wrap:wrap;
+  align-items:end
+}
+.site-header nav {
+  flex-wrap:wrap
+}
+.site-header nav a[aria-current=page] {
+  font-weight:700
+}

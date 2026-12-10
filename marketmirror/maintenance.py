@@ -7,11 +7,19 @@ from .providers import adapters,validate
 
 from .backup_tools import backup
 
-def refresh(repo,providers=None,backup_fn=backup,progress=None):
-    for adapter in providers if providers is not None else adapters():
+class DownloadCancelled(RuntimeError):
+    pass
+
+
+def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=None):
+    selected=list(providers if providers is not None else adapters())
+    for index,adapter in enumerate(selected,1):
+        if stop_requested and stop_requested():raise DownloadCancelled('Download stopped safely; previously verified data retained')
+        if progress is not None:progress(f'Source {index}/{len(selected)}')
         try:
             if progress is not None: progress(f"Checking {adapter.key}")
             raw=adapter.download(); rows=adapter.parse(raw); validate(rows,adapter.key,allow_gaps=True); record=adapter.record(raw)
+            if stop_requested and stop_requested():raise DownloadCancelled("Download stopped safely before saving source")
             if progress is not None:
                 import pandas as pd
                 for region in sorted({r["region"] for r in rows}):
@@ -39,6 +47,8 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None):
                     continue
             backup_fn(); repo.replace(record,rows); repo.event('loaded',adapter.key)
             if progress is not None: progress(f'LOADED {adapter.key}: {len(rows)} observations')
+        except DownloadCancelled:
+            raise
         except Exception as exc:
             detail=str(exc).replace('\r',' ').replace('\n',' ')[:300] or 'No additional details'
             repo.event('failed',f'{adapter.key}: {type(exc).__name__}: {detail}; retained verified data')

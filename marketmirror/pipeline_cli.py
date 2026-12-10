@@ -24,8 +24,11 @@ def main():
             if len(selected)!=1:raise ValueError('Unknown market source')
             with FileLock(str(ROOT/'runtime'/'model-pipeline.lock'),timeout=0):
                 print('Pipeline started: refresh; '+datetime.now(timezone.utc).isoformat(),flush=True)
-                refresh(repo,selected,progress=lambda s:print(s,flush=True))
-                prepare(repo,automatic_gaps=True,progress=lambda s:print(s,flush=True))
+                marker=os.getenv("MM_TRAIN_STOP_FILE", "")
+                stop=Path(marker).exists if marker else None
+                refresh(repo,selected,progress=lambda s:print(s,flush=True),stop_requested=stop)
+                if stop and stop():return
+                prepare(repo,automatic_gaps=True,progress=lambda s:print(s,flush=True),stop_requested=stop)
                 print('Pipeline finished: source retry',flush=True)
             return
         if sys.argv[1] in ('gap-train','gap-reset','gap-rebuild','predict-resume'):
@@ -57,7 +60,8 @@ def main():
             optional=sys.argv[3].split(',') if len(sys.argv)>3 and sys.argv[3] else []
             settings=TrainingSettings(**json.loads(sys.argv[4])) if len(sys.argv)>4 else TrainingSettings()
             marker=os.getenv('MM_TRAIN_STOP_FILE','')
-            if sys.argv[1] in ('all','all-new'):cycle(repo,action='refresh',progress=lambda s:print(s,flush=True))
+            if sys.argv[1] in ('all','all-new'):cycle(repo,action='refresh',progress=lambda s:print(s,flush=True),**({"stop_requested":Path(marker).exists} if marker else {}))
+            if marker and Path(marker).exists():return
             with FileLock(str(root/'model-pipeline.lock'),timeout=0):
                 from datetime import datetime,timezone
                 print('Pipeline started: train; '+datetime.now(timezone.utc).isoformat(),flush=True)
@@ -85,7 +89,7 @@ def main():
         action=sys.argv[1]
         # Unique marker belongs to this manual run only. No subprocess is forcibly killed.
         stop_file=os.getenv('MM_TRAIN_STOP_FILE','')
-        if stop_file and action in ('train','all','new','all-new','auto-new'):
+        if stop_file and action in ('train','all','new','all-new','auto-new','refresh','resume'):
             marker=Path(stop_file)
             options['stop_requested']=marker.exists
         if action in ('train','all','new','all-new','auto-new') and len(sys.argv)>4:

@@ -60,7 +60,7 @@ def test_admin_tabs_and_model_test_status():
         assert 'Train new model' in page and 'Train legacy model' not in page and '3. Model tests' in page and '4. Deploy the model' in page
         for view in ('test','software'):
             result=client.get(f'/admin/progress/{view}?embedded=true');assert result.status_code==200 and 'SAMEORIGIN'==result.headers['x-frame-options']
-        assert 'How accurate are the forecasts?' in client.get('/model').text
+        assert client.get('/api/public/overview').status_code==200
     assert 'Not tested yet' in training_monitor.test_body(None)
     assert 'Testing complete' in training_monitor.test_body({'text':'Model tests complete: Passed'})
     assert 'Testing stopped' in training_monitor.test_body({'text':'Model testing failed: example'})

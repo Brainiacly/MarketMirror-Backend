@@ -1,0 +1,349 @@
+/* /admin_ui/assets/css/workflows.css */
+/* Training controls and live status */
+.training-features {
+  border:1px solid currentColor;
+  border-radius:8px;
+  padding:1rem;
+  margin:1rem 0;
+}
+.training-features label {
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  gap:.65rem;
+  margin:.5rem 0;
+}
+.training-features input[type=checkbox] {
+  width:1.1rem;
+  min-height:0;
+  height:1.1rem;
+  flex:none;
+}
+.training-monitor {
+  width:100%;
+  height:26rem;
+  border:1px solid var(--color-monitor-border);
+  border-radius:8px;
+  margin-top:.75rem;
+}
+.training-log {
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  max-height:34rem;
+  overflow:auto;
+  font-size:.85rem;
+}
+progress {
+  width:100%;
+  height:1.2rem;
+  accent-color:var(--color-progress-green);
+}
+.training-settings {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
+  gap:8px 16px;
+  min-width:0
+}
+.training-settings label {
+  display:grid;
+  gap:4px
+}
+.training-settings p {
+  grid-column:1/-1
+}
+.training-settings input,.training-settings select {
+  min-width:0
+}
+.training-settings legend {
+  font-weight:700;
+  color:var(--green)
+}
+@media(max-width:480px) {
+  .training-settings {
+    grid-template-columns:minmax(0,1fr)
+  }
+}
+
+/* Administrator model status, recovery and readable reports. */
+.admin-active {
+  padding:12px;
+  border-left:4px solid var(--blue);
+  background:var(--color-selection-surface);
+  border-radius:5px;
+  font-weight:600
+}
+.admin-grid details {
+  margin:12px 0
+}
+.admin-grid summary {
+  cursor:pointer;
+  font-weight:600
+}
+.admin-grid td {
+  vertical-align:top;
+  overflow-wrap:anywhere
+}
+.admin-grid td ul {
+  margin:0;
+  padding-left:1.2rem
+}
+.admin-grid td form {
+  min-width:140px
+}
+.admin-grid td button {
+  white-space:normal
+}
+.admin-grid td code {
+  font-size:.9rem
+}
+.admin-grid .training-log {
+  white-space:pre-wrap;
+  overflow-wrap:anywhere
+}
+.admin-grid .table-scroll {
+  max-width:100%
+}
+
+/* Comparison report: separate outcomes, costs, monthly details and sources. */
+.report-context {
+  font-weight:600;
+  padding:10px 12px;
+  background:var(--color-blue-surface);
+  border-radius:6px
+}
+.report-block {
+  padding:16px 0;
+  border-top:1px solid var(--line);
+  margin-top:14px
+}
+.report-block h3 {
+  font-size:1.12rem;
+  margin-bottom:8px
+}
+.outcome {
+  font-size:1.18rem;
+  font-weight:700;
+  color:var(--text)
+}
+.report-table {
+  overflow:auto;
+  max-width:100%
+}
+.report-table table {
+  min-width:880px
+}
+.report-table th {
+  background:var(--color-report-table-header);
+  color:var(--gold);
+  white-space:normal
+}
+.report-table tbody tr:nth-child(even) {
+  background:var(--color-report-row-alternate)
+}
+.report-table td {
+  white-space:nowrap
+}
+.monthly-scroll {
+  max-height:32rem
+}
+.monthly-scroll th {
+  position:sticky;
+  top:0;
+  z-index:1
+}
+#sources {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:10px
+}
+#sources article {
+  border:1px solid var(--line);
+  border-radius:6px;
+  padding:12px;
+  background:var(--color-card-surface);
+  overflow-wrap:anywhere
+}
+#sources h3 {
+  font-size:.95rem
+}
+#sources p {
+  font-size:.85rem
+}
+@media print {
+  .monthly-scroll {
+    max-height:none
+  }
+  .report-table {
+    overflow:visible
+  }
+  .report-table table {
+    min-width:0;
+    font-size:8px
+  }
+  .report-table td {
+    white-space:normal
+  }
+  .monthly-scroll th {
+    position:static
+  }
+  .report-block {
+    break-inside:auto
+  }
+  .report-table tr {
+    break-inside:avoid
+  }
+  .report-table th,.report-table td {
+    padding:3px
+  }
+  .report-context {
+    background:var(--surface-white)
+  }
+}
+
+/* Report layout and section navigation. */
+.report-heading-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:var(--field-gap);
+  flex-wrap:wrap
+}
+.report-heading-row h2 {
+  margin:0;
+  min-width:0
+}
+.report-toolbar {
+  display:flex;
+  align-items:center;
+  gap:var(--button-gap);
+  flex-wrap:wrap
+}
+.report-toolbar button {
+  width:auto;
+  min-height:var(--control-height);
+  padding:var(--control-pad)
+}
+.report-navigation {
+  display:grid;
+  grid-template-columns:repeat(6,minmax(0,1fr));
+  gap:var(--button-gap);
+  margin:10px 0
+}
+.report-navigation button {
+  width:100%;
+  text-align:center;
+  border:1px solid var(--line);
+  border-radius:var(--control-radius);
+  color:var(--gold);
+  background:var(--report-nav-bg);
+  min-height:var(--control-height)
+}
+.report-navigation button[aria-pressed=true] {
+  background:var(--report-active);
+  color:var(--surface-white);
+  border-color:var(--report-active)
+}
+.report-view {
+  min-width:0
+}
+.report-view svg {
+  display:block;
+  max-height:360px
+}
+.report-detail-grid {
+  display:grid;
+  grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);
+  gap:var(--panel-gap);
+  align-items:start;
+  margin-top:14px
+}
+.report-detail-grid>section {
+  min-width:0
+}
+.report-detail-grid p {
+  margin:6px 0 10px
+}
+#tierPrices table {
+  min-width:0
+}
+#tierPrices td {
+  white-space:normal;
+  overflow-wrap:anywhere
+}
+#expenseChart {
+  margin-bottom:12px
+}
+#monthlySummary {
+  line-height:1.6;
+  color:var(--text)
+}
+@media(max-width:980px) {
+  .report-navigation {
+    grid-template-columns:repeat(3,minmax(0,1fr))
+  }
+  .report-detail-grid {
+    grid-template-columns:minmax(0,1fr)
+  }
+}
+@media(max-width:600px) {
+  .report-navigation {
+    grid-template-columns:repeat(2,minmax(0,1fr))
+  }
+  .report-toolbar {
+    width:100%
+  }
+  .report-toolbar button {
+    flex:1 1 auto
+  }
+}
+@media(max-width:340px) {
+  .report-navigation {
+    grid-template-columns:minmax(0,1fr)
+  }
+}
+@media print {
+  .report-navigation,.report-toolbar {
+    display:none!important
+  }
+  #results:not([hidden]) .report-view[hidden] {
+    display:block!important
+  }
+  #results:not([hidden]) .report-view {
+    break-inside:auto
+  }
+  #results .actions {
+    display:none!important
+  }
+  .report-detail-grid {
+    display:block
+  }
+}
+/* Compact, human-readable pinned comparison. */
+#sideComparison {
+  max-width:66rem;
+  margin:12px 0 16px;
+  overflow-x:auto
+}
+#sideComparison h3 {
+  margin:0 0 8px
+}
+.scenario-compare-table {
+  width:100%;
+  table-layout:fixed;
+  font-size:.92rem
+}
+.scenario-compare-table th,.scenario-compare-table td {
+  padding:7px 10px;
+  overflow-wrap:anywhere
+}
+.scenario-compare-table th:first-child {
+  width:42%;
+  text-align:left
+}
+.scenario-compare-table tr:first-child th {
+  background:var(--report-nav-bg)
+}
+.scenario-compare-table .scenario-changed {
+  font-weight:700;
+  background:var(--report-nav-bg)
+}

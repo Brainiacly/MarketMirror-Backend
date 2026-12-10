@@ -78,6 +78,7 @@ def execute_gate():
                  *(reports / (name + suffix) for name in ('python','javascript','statements') for suffix in ('.txt','-summary.txt'))):
         path.unlink(missing_ok=True)
     started = time.monotonic()
+    print('Test scope: backend and private admin; public checkout ' + ('included for Python integration tests' if env.get('MM_FRONTEND_ROOT') else 'not supplied (tested in the frontend repository)'), flush=True)
     group = plan(reports) if "--test-only" in sys.argv else -1
     disabled = os.getenv('MM_DISABLED_TESTS', '')
     disabled_js = os.getenv('MM_DISABLED_JS_TESTS', '')
@@ -109,12 +110,12 @@ def execute_gate():
     def javascript_tests():
         native = run_stage('JavaScript', ['node', '--experimental-test-coverage', '--test-reporter=tap',
             '--test-reporter-destination=stdout', '--test-reporter=lcov', f'--test-reporter-destination={lcov}',
-            '--test-coverage-include=frontend/**/*.mjs', '--test-coverage-include=frontend/**/*.js',
-            '--test-coverage-include=frontend/**/*.cjs', f'--test-coverage-lines={100 if js_coverage else 0}',
+            '--test-coverage-include=admin_ui/assets/**/*.mjs', '--test-coverage-include=admin_ui/assets/**/*.js',
+            '--test-coverage-include=admin_ui/assets/**/*.cjs', f'--test-coverage-lines={100 if js_coverage else 0}',
             f'--test-coverage-branches={100 if js_coverage else 0}', f'--test-coverage-functions={100 if js_coverage else 0}', '--test', 'tests/*.test.mjs'],
             env, reports, lambda output: verify_js(output, lcov, ROOT) if js_coverage else verify_selected_js(output, disabled_js), javascript_summary)
         statements = run_stage('Statements', ['node', str(ROOT/'node_modules'/'c8'/'bin'/'c8.js'),
-            '--all', '--include=frontend/**', '--extension=.mjs', '--extension=.js', '--extension=.cjs',
+            '--all', '--include=admin_ui/assets/**', '--extension=.mjs', '--extension=.js', '--extension=.cjs',
             '--check-coverage', '--per-file', f'--lines={100 if js_coverage else 0}', f'--branches={100 if js_coverage else 0}', f'--functions={100 if js_coverage else 0}', f'--statements={100 if js_coverage else 0}',
             '--reporter=json-summary', f'--reports-dir={statement_report.parent}', 'node', '--test',
             '--test-reporter=tap', 'tests/*.test.mjs'], env, reports,
@@ -136,7 +137,7 @@ def execute_gate():
             js_smoke=run_stage('Critical-UI',['node','--test','tests/*.test.mjs'],dict(env,MM_DISABLED_JS_TESTS=''),reports,lambda output:verify_selected_js(output,''),javascript_summary)
             if js_smoke:
                 (reports/'startup-summary.txt').write_text('FINAL: BLOCKED\n'+js_smoke,encoding='utf8');append_history(reports/'test-history.log',js_smoke);raise RuntimeError(js_smoke)
-            (reports/'startup-summary.txt').write_text('FINAL: PASS (critical only; UI checks passed)',encoding='utf8');return
+            (reports/'startup-summary.txt').write_text('FINAL: PASS (critical backend and private admin checks passed)',encoding='utf8');return
         env['MM_NONCRITICAL_ONLY']='1'
     # Python (including serial destructive test-schema checks) and JS are independent.
     # Do not run multiple Python workers against the same disposable schema.

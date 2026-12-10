@@ -93,4 +93,3 @@ def create_session(c,username):
     token=secrets.token_urlsafe(32)
     c.execute(insert(admin_sessions).values(token_hash=token_hash(token),username=username,expires_at=now()+timedelta(hours=8),csrf=secrets.token_hex(32)))
     return token
-

@@ -8,10 +8,10 @@ from scripts.pytest_policy import pytest_sessionfinish
 
 @pytest.fixture
 def sources(tmp_path):
-    (tmp_path/'marketmirror').mkdir();(tmp_path/'scripts').mkdir();(tmp_path/'frontend').mkdir()
+    (tmp_path/'marketmirror').mkdir();(tmp_path/'scripts').mkdir();(tmp_path/'admin_ui'/'assets').mkdir(parents=True)
     paths=['start.py','marketmirror/a.py','scripts/setup.py']
     for path in paths:(tmp_path/path).write_text('# test-only source')
-    (tmp_path/'frontend/a.mjs').write_text('// test-only source')
+    (tmp_path/'admin_ui/assets/a.mjs').write_text('// test-only source')
     return tmp_path,paths
 
 @pytest.mark.parametrize('case',['pass','no_branch','missing_source','missed_line','missed_branch','excluded'])
@@ -27,17 +27,17 @@ def test_exact_python_counts(sources,case):
         with pytest.raises(RuntimeError):verify_python(p,root)
 
 VALID='# tests 7\n# skipped 0\n# todo 0\n# cancelled 0\n'
-LCOV='SF:frontend/a.mjs\nLF:2\nLH:2\nBRF:1\nBRH:1\nFNF:1\nFNH:1\nend_of_record\n'
+LCOV='SF:admin_ui/assets/a.mjs\nLF:2\nLH:2\nBRF:1\nBRH:1\nFNF:1\nFNH:1\nend_of_record\n'
 @pytest.mark.parametrize('case',['pass','absolute','skipped','todo','missing_summary','zero_tests','missing_source','empty_inventory','missed_line','missed_branch','missed_function','missing_count'])
 def test_exact_js_counts(sources,case):
     root,_=sources;report=root/'lcov.info';lcov=LCOV;out=VALID
-    if case=='absolute':lcov=lcov.replace('frontend/a.mjs',str(root/'frontend/a.mjs'))
+    if case=='absolute':lcov=lcov.replace('admin_ui/assets/a.mjs',str(root/'admin_ui/assets/a.mjs'))
     if case=='skipped':out+='# SKIP disabled test\n'
     if case=='todo':out+='# TODO unfinished test\n'
     if case=='missing_summary':out='# tests 1\n'
     if case=='zero_tests':out=out.replace('# tests 7','# tests 0')
-    if case=='missing_source':(root/'frontend/extra.js').write_text('let x=1;')
-    if case=='empty_inventory':(root/'frontend/a.mjs').unlink()
+    if case=='missing_source':(root/'admin_ui/assets/extra.js').write_text('let x=1;')
+    if case=='empty_inventory':(root/'admin_ui/assets/a.mjs').unlink()
     if case=='missed_line':lcov=lcov.replace('LH:2','LH:1')
     if case=='missed_branch':lcov=lcov.replace('BRH:1','BRH:0')
     if case=='missed_function':lcov=lcov.replace('FNH:1','FNH:0')
@@ -67,11 +67,11 @@ def test_strict_pytest_policy(monkeypatch,case):
 def test_statement_coverage(sources,case):
     from scripts.quality import verify_statements
     root,_=sources
-    name=str(root/'frontend/a.mjs') if case=='absolute' else 'frontend/a.mjs'
+    name=str(root/'admin_ui/assets/a.mjs') if case=='absolute' else 'admin_ui/assets/a.mjs'
     counts={k:dict(total=2,covered=2,skipped=0) for k in ('statements','branches','functions','lines')}
     data={'total':counts.copy(),name:counts}
-    if case=='missing':(root/'frontend/extra.js').write_text('let x=1;')
-    if case=='empty':(root/'frontend/a.mjs').unlink()
+    if case=='missing':(root/'admin_ui/assets/extra.js').write_text('let x=1;')
+    if case=='empty':(root/'admin_ui/assets/a.mjs').unlink()
     if case in counts:counts[case]['covered']=1
     if case=='skipped':counts['statements']['skipped']=1
     report=root/'coverage-summary.json';report.write_text(json.dumps(data))
@@ -85,8 +85,8 @@ def test_live_test_order_and_status(monkeypatch):
     from scripts.pytest_policy import pytest_collection_modifyitems, pytest_report_teststatus
     from types import SimpleNamespace as S
     from unittest.mock import Mock
-    ordinary=Mock();ordinary.get_closest_marker.return_value=None
-    database=Mock();database.get_closest_marker.return_value=True
+    ordinary=Mock();ordinary.fixturenames=[];ordinary.get_closest_marker.return_value=None
+    database=Mock();database.fixturenames=[];database.get_closest_marker.return_value=True
     items=[ordinary,database];pytest_collection_modifyitems(items,Mock());assert items==[database,ordinary]
     for passed,failed in [(True,False),(False,True),(False,False)]:
         result=pytest_report_teststatus(S(when='call',passed=passed,failed=failed,duration=.123),None)

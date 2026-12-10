@@ -6,12 +6,14 @@ from dataclasses import asdict
 import subprocess
 import sys
 import re
+import time
 from html import escape
 from threading import Lock
 from urllib.parse import parse_qs
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, JSONResponse
 from .config import ROOT
+from .artifact_paths import model_path
 from .display_dates import display_dates
 from . import auth, automation, training_monitor, gap_policy
 from .sql import read
@@ -39,13 +41,39 @@ def help_tip(title, message):
 
 
 def admin_router(root=ROOT):
-    router=APIRouter();lock=Lock();jobs={};stop_markers={};reports=root/'runtime'/'quality'
+    router=APIRouter();lock=Lock();jobs={};stop_markers={};job_info={};reports=root/'runtime'/'quality'
     names={'tests':'test-history.log','requirements':'requirements-history.log','latest':'startup-summary.txt','run':'admin-run.txt','pipeline':'pipeline.log','manual':'manual-pipeline.log','errors':'pipeline-errors.log','gaps':'gap-training.log'}
+    def launch(key,action,command,env,output):
+        jobs[key]=subprocess.Popen(command,cwd=root,env=env,stdout=output,stderr=subprocess.STDOUT)
+        job_info[key]=(action,time.monotonic())
+    def running_label(keys=('pipeline','tuning')):
+        for key in keys:
+            job=jobs.get(key)
+            if job is not None and job.poll() is None:
+                action,started=job_info.get(key,(key,time.monotonic()))
+                return f'{action.replace("-"," ").capitalize()} is running ({int(time.monotonic()-started)} seconds)'
+        return ''
+    def pipeline_active():
+        (root/'runtime').mkdir(parents=True,exist_ok=True)
+        try:
+            with FileLock(str(root/'runtime'/'model-pipeline.lock'),timeout=0):return False
+        except Timeout:return True
+    def block_if_busy():
+        label=running_label()
+        if label:raise HTTPException(409,label+'; see live operations status.')
+        if pipeline_active():raise HTTPException(409,'Scheduled model maintenance holds the pipeline lock; see operations status.')
+    def mark_stop(env):
+        from uuid import uuid4
+        marker=reports/('stop-'+uuid4().hex+'.flag')
+        stop_markers['pipeline']=marker;env['MM_TRAIN_STOP_FILE']=str(marker.resolve())
     def page(title,body,status=200,refresh=False,row=None):
         shell='signin-shell' if title=='Administrator sign-in' else 'admin-shell'
         refresh_tag=''
         navigation='' if not row or title=='Model management' else '<nav class="operation-nav" aria-label="Administration sections"><a href="/admin#admin-data">Prepare</a><a href="/admin#admin-training">Train</a><a href="/admin#admin-deployment">Test</a><a href="/admin#admin-deploy">Deploy</a><a href="/admin#admin-checkpoints">Saved models</a><a href="/admin/automatic-settings">Automatic settings</a><a href="/admin/operations">Operations logs</a></nav>' 
-        return HTMLResponse(f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)} | Market Mirror</title>{refresh_tag}<link rel="stylesheet" href="/static/style.css?v=ultimate1"><script type="module" src="/static/admin-settings.mjs?v=2"></script><script type="module" src="/static/admin-live.mjs"></script></head><body><header><a class="brand" href="/"><img class="brand-symbol" src="/static/hero.png" alt="" width="48" height="48"> MARKET MIRROR</a><nav aria-label="Main"><a href="/">Compare</a><a href="/learn">Learn</a><a href="/model">Model &amp; data</a><a href="/help">Help</a>{admin_menu(row)}</nav></header><main class="{shell}"><h1>{escape(title)}</h1>{navigation}{body}</main></body></html>',status_code=status,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'})
+        from string import Template
+        template=Template((ROOT/'admin_ui'/'templates'/'admin-shell.html').read_text(encoding='utf-8'))
+        public_site = ('https://brainiacly.github.io/MarketMirror/' if os.getenv('MM_DEPLOYMENT', 'development').strip().lower() == 'production' else 'http://127.0.0.1:5173/')
+        return HTMLResponse(template.substitute(public_site=public_site, title=escape(title),refresh_tag=refresh_tag,account=admin_menu(row),shell=shell,navigation=navigation,body=body),status_code=status,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'})
     def session(request):
         return auth.session(request.app.state.repo,request.cookies.get(COOKIE))
     def require(request):
@@ -83,11 +111,12 @@ def admin_router(root=ROOT):
             raise HTTPException(404,'Instructions not found')
         path=root/'docs'/name
         if not path.is_file():raise HTTPException(404,'Instructions not found')
-        return page(name,'<p><a href="/admin#admin-security">Back to admin</a></p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+escape(path.read_text(encoding='utf-8'))+'</pre>',row=row)
+        return page(name,'<p><a href="/admin#admin-security">Back to admin</a></p><pre class="wrap-log">'+escape(path.read_text(encoding='utf-8'))+'</pre>',row=row)
     def diagnostic_path(model,name):
         if name not in ('TrainingSummary.txt','TestingSummary.txt','TrainingEpochs.csv'):
             return None
-        artifact=(root/model.get('artifact','')).resolve()
+        try:artifact=model_path(root,model.get('artifact',''))
+        except ValueError:return None
         folder=(root/'runtime'/'models').resolve()
         path=(artifact.parent/name).resolve()
         if not artifact.is_relative_to(folder) or artifact.parent==folder or model['id'] not in artifact.parent.name or path.parent!=artifact.parent or not path.is_file():return None
@@ -100,7 +129,7 @@ def admin_router(root=ROOT):
         model=next((m for m in repo.rows(read.model_rows()) if m['id']==version),None)
         path=diagnostic_path(model,name) if model else None
         if path is None:raise HTTPException(404,'Report not available; train or test this model first')
-        return page(name,'<p><a href="/admin#admin-checkpoints">Return to saved models</a></p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+escape(path.read_text(encoding='utf-8'))+'</pre>',row=row)
+        return page(name,'<p><a href="/admin#admin-checkpoints">Return to saved models</a></p><pre class="wrap-log">'+escape(path.read_text(encoding='utf-8'))+'</pre>',row=row)
 
     @router.get('/admin/automatic-settings')
     def automatic_settings_page(request:Request):
@@ -119,7 +148,7 @@ def admin_router(root=ROOT):
         if not active and state.get('state') in ('applied','not qualified','not applied'):pct=100;phase='Final evaluation completed'
         report=f'<p><a href="/admin/automatic-settings/report/{run}">Search summary</a></p>' if valid and (folder/run/'SearchSummary.txt').is_file() else ''
         controls='' if active else form('automatic-settings',row['csrf'],'Automatic Set Settings')
-        body=f'<section class="panel"><p>Searches both engines: short-gap settings first, then predictive settings. Screens at 100 epochs; finalists up to 300. Validation selects settings; independent checks determine whether settings can be saved. Does not deploy a model.</p><p><a href="/admin#admin-training">Return to training</a> · <a href="/admin/instructions/SettingsSearch.txt">Instructions</a></p><progress max="100" value="{pct}" style="width:100%" aria-label="Settings search progress"></progress><p>{pct}% · {escape(phase)}</p><p>{escape(state.get("state","Not started"))}: {escape(state.get("message","Start a search when ready."))}</p>{controls}{report}<details><summary>Search log</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{escape(log[-18000:])}</pre></details></section>'
+        body=f'<section class="panel"><p>Searches both engines: short-gap settings first, then predictive settings. Screens at 100 epochs; finalists up to 300. Validation selects settings; independent checks determine whether settings can be saved. Does not deploy a model.</p><p><a href="/admin#admin-training">Return to training</a> · <a href="/admin/instructions/SettingsSearch.txt">Instructions</a></p><progress max="100" value="{pct}" class="operation-progress" aria-label="Settings search progress"></progress><p>{pct}% · {escape(phase)}</p><p>{escape(state.get("state","Not started"))}: {escape(state.get("message","Start a search when ready."))}</p>{controls}{report}<details><summary>Search log</summary><pre class="wrap-log">{escape(log[-18000:])}</pre></details></section>'
         return page('Automatic Set Settings','<div class="live-region" data-live="'+('/admin/automatic-settings' if active else '')+'">'+body+'</div>',row=row)
 
     @router.get('/admin/automatic-settings/report/{run}')
@@ -128,7 +157,7 @@ def admin_router(root=ROOT):
         if not re.fullmatch(r'admin_[0-9a-f]{32}',run):raise HTTPException(404,'Report not found')
         path=root/'runtime'/'tuning'/run/'SearchSummary.txt'
         if not path.is_file():raise HTTPException(404,'Report not found')
-        return page('Settings search summary','<p><a href="/admin/automatic-settings">Back to search</a></p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+escape(path.read_text(encoding='utf8'))+'</pre>',row=row)
+        return page('Settings search summary','<p><a href="/admin/automatic-settings">Back to search</a></p><pre class="wrap-log">'+escape(path.read_text(encoding='utf8'))+'</pre>',row=row)
 
     @router.get('/admin/notifications')
     def notification_log(request:Request):
@@ -181,7 +210,7 @@ def admin_router(root=ROOT):
         from .totp import required
         security_info='<p>Authenticator: '+('Enabled / required' if required() else 'Disabled for local development')+'</p><p><a href="/admin/instructions/Authenticator.txt">Authenticator.txt</a> · <a href="/admin/instructions/Email.txt">Email.txt</a> · <a href="/admin/instructions/ServerSetup.txt">ServerSetup.txt</a> · <a href="/admin/instructions/Installation.txt">Installation.txt</a></p>'
         with lock:
-            state=' | '.join(f'{"Website checks" if key=="tests" else "Model operation"}: '+('Started — see live status in its tab' if job.poll() is None else 'Finished (exit 0)' if job.returncode==0 else 'Stopped — open error log') for key,job in jobs.items()) or 'Not started in this server session'
+            state=running_label(('pipeline','tuning','tests')) or (' | '.join(f'{job_info.get(key,(key,0))[0]}: '+('Finished (exit 0)' if job.returncode==0 else 'Stopped — open error log') for key,job in jobs.items()) if jobs else 'Not started in this server session')
             job=jobs.get('pipeline')
             stop_control=form('stop-training',t,'Stop training safely') if 'pipeline' in stop_markers and job is not None and job.poll() is None else ''
         from .prepared_market import published
@@ -357,7 +386,12 @@ def admin_router(root=ROOT):
         if name=='data':
             title='Data readiness'
             saved=automation.load(request.app.state.repo,MANUAL_SETTINGS_KEY)
-            body=training_monitor.readiness_body(request.app.state.repo,logs,saved.get('optional',[]),saved.get('lookback',24),policy_version=1,five=True)
+            with lock:
+                active=running_label();locked=pipeline_active();job=jobs.get('pipeline');cancel=''
+                if job is not None and job.poll() is None and 'pipeline' in stop_markers:
+                    cancel=form('stop-operation',row['csrf'],'Stop current operation safely').replace('<form ', '<form target="_parent" ')
+                state=active or ('Scheduled maintenance running' if locked else 'No model operation running')
+            body=f'<p role="status" class="monitor-state">{escape(state)}</p>{cancel}'+training_monitor.readiness_body(request.app.state.repo,logs,saved.get('optional',[]),saved.get('lookback',24),policy_version=1,five=True,active=bool(active or locked))
         elif name=='gaps':
             title='Gap Engine progress';content=read_log('gaps')
             body='<p>Latest manual gap operation (automatic download preparation also appears in the pipeline log).</p><pre class="monitor-tail">'+escape(display_dates('\n'.join(content.splitlines()[-35:])))+'</pre><p><a href="/admin/logs/gaps" target="_blank" rel="noopener">Full gap log</a></p>'
@@ -377,7 +411,7 @@ def admin_router(root=ROOT):
             elif name=='activity':body=training_monitor.training_body(run,active=active)
             else:body=training_monitor.test_body(None)
             if run:body+='<h3>Latest details</h3><pre class="monitor-tail">'+escape(display_dates('\n'.join(run['text'].splitlines()[-18:])))+'</pre>'
-            if active:body='<p role="status">Operation running. Live updates appear here.</p>'+body
+            if active:body='<p role="status">'+escape(running_label() or 'Operation running')+'</p>'+body
         else:
             title='Training status'
             selected=logs if name=='current' else {name:logs[name]}
@@ -422,7 +456,7 @@ def admin_router(root=ROOT):
         if action=='automatic-settings':
             from uuid import uuid4
             with lock:
-                if any(jobs[k].poll() is None for k in ('pipeline','tuning') if k in jobs):raise HTTPException(409,'Another model operation is running')
+                block_if_busy()
                 folder=root/'runtime'/'tuning';folder.mkdir(parents=True,exist_ok=True)
                 try:
                     with FileLock(str(root/'runtime'/'model-pipeline.lock'),timeout=0):
@@ -430,7 +464,7 @@ def admin_router(root=ROOT):
                         save_status(folder/'admin-status.json',run=run,state='starting',message='Starting parallel search')
                         workers=min(4,max(1,(os.cpu_count() or 2)//2));threads=min(2,max(1,(os.cpu_count() or 2)//workers))
                         with (folder/(run+'.log')).open('w',encoding='utf8') as output:
-                            jobs['tuning']=subprocess.Popen([sys.executable,'-u','-m','marketmirror.auto_settings',run,str(workers),str(threads)],cwd=root,env=dict(os.environ,PYTHONUNBUFFERED='1',PYTHONIOENCODING='utf-8'),stdout=output,stderr=subprocess.STDOUT)
+                            launch('tuning','automatic settings',[sys.executable,'-u','-m','marketmirror.auto_settings',run,str(workers),str(threads)],dict(os.environ,PYTHONUNBUFFERED='1',PYTHONIOENCODING='utf-8'),output)
                 except Timeout as exc:raise HTTPException(409,'Model maintenance or settings search is running') from exc
             return RedirectResponse('/admin/automatic-settings',303)
         if action in ('train','new','auto-new','train-five','all','save-training','reset-training','test-model','refresh','gap-train','gap-reset','gap-rebuild','predict-resume','transition','select-training','clear-selection','cleanup-models') and 'tuning' in jobs and jobs['tuning'].poll() is None:
@@ -440,10 +474,11 @@ def admin_router(root=ROOT):
             key=data.get('source','')
             if key not in {a.key for a in adapters()}:raise HTTPException(422,'Unknown market data source')
             with lock:
-                if any(jobs[k].poll() is None for k in ('pipeline','tuning') if k in jobs):raise HTTPException(409,'Another model operation is running')
+                block_if_busy()
                 reports.mkdir(parents=True,exist_ok=True)
+                env=dict(os.environ,PYTHONUNBUFFERED='1',PYTHONIOENCODING='utf-8');mark_stop(env)
                 with (reports/'manual-pipeline.log').open('a',encoding='utf8') as output:
-                    jobs['pipeline']=subprocess.Popen([sys.executable,'-u','-m','marketmirror.pipeline_cli','retry-source',key],cwd=root,env=dict(os.environ,PYTHONUNBUFFERED='1',PYTHONIOENCODING='utf-8'),stdout=output,stderr=subprocess.STDOUT)
+                    launch('pipeline','retry '+key,[sys.executable,'-u','-m','marketmirror.pipeline_cli','retry-source',key],env,output)
             return RedirectResponse('/admin#admin-data',303)
         if action in ('gap-train','gap-reset','gap-rebuild','predict-resume'):
             try:
@@ -453,7 +488,7 @@ def admin_router(root=ROOT):
                 if action=='predict-resume' and not re.fullmatch(r'[0-9a-f]{32}',data.get('version','')):raise ValueError('Choose a current predictive candidate')
             except ValueError as exc:raise HTTPException(422,str(exc)) from exc
             with lock:
-                if any(jobs[k].poll() is None for k in ('pipeline','tuning') if k in jobs):raise HTTPException(409,'Another model operation is running')
+                block_if_busy()
                 reports.mkdir(parents=True,exist_ok=True)
                 env=dict(os.environ,PYTHONUNBUFFERED='1',PYTHONIOENCODING='utf-8')
                 stop_markers.pop('pipeline',None)
@@ -463,7 +498,7 @@ def admin_router(root=ROOT):
                     marker=reports/('stop-'+uuid4().hex+'.flag');stop_markers['pipeline']=marker;env['MM_TRAIN_STOP_FILE']=str(marker.resolve())
                     if action=='predict-resume':command.append(data['version'])
                 with (reports/('gap-training.log' if action.startswith('gap-') else 'manual-pipeline.log')).open('a',encoding='utf8') as output:
-                    jobs['pipeline']=subprocess.Popen(command,cwd=root,env=env,stdout=output,stderr=subprocess.STDOUT)
+                    launch('pipeline',action,command,env,output)
             return RedirectResponse('/admin#admin-data' if action.startswith('gap-') else '/admin#admin-training',303)
         if action=='gap-limits':
             try:gap_policy.save(repo,data)
@@ -477,23 +512,23 @@ def admin_router(root=ROOT):
             try:auth.change_password(repo,row['username'],data.get('old',''),data.get('new',''))
             except ValueError as exc:return page('Password not changed',f'<p>{escape(str(exc))}</p><a href="/admin">Back</a>',400,row=row)
             response=RedirectResponse('/admin/login',303);response.delete_cookie(COOKIE);return response
-        if action=='stop-training':
+        if action in ('stop-training','stop-operation'):
             with lock:
                 marker=stop_markers.get('pipeline');job=jobs.get('pipeline')
-                if marker is None or job is None or job.poll() is not None:raise HTTPException(409,'No manual training job is running')
+                if marker is None or job is None or job.poll() is not None:raise HTTPException(409,'No cancellable manual operation is running')
                 marker.touch()
-            return RedirectResponse('/admin#admin-training',303)
+            return RedirectResponse('/admin#admin-data' if action=='stop-operation' else '/admin#admin-training',303)
         if action=='test-model':
             version=data.get('version','')
             if not re.fullmatch(r'[0-9a-f]{32}',version) or not any(m['id']==version and m['state']=='candidate' and m['metadata_json'].get('protocol')=='five-v1' for m in repo.rows(read.model_rows())):
                 raise HTTPException(422,'Choose a saved model that has not been deployed')
             with lock:
-                if 'pipeline' in jobs and jobs['pipeline'].poll() is None:raise HTTPException(409,'Another operation is running')
+                block_if_busy()
                 reports.mkdir(parents=True,exist_ok=True)
                 env=dict(os.environ,PYTHONUNBUFFERED='1',PYTHONIOENCODING='utf-8')
                 stop_markers.pop('pipeline',None)
                 with (reports/'manual-pipeline.log').open('a',encoding='utf-8') as output:
-                    jobs['pipeline']=subprocess.Popen([sys.executable,'-u','-m','marketmirror.pipeline_cli','test',version],cwd=root,env=env,stdout=output,stderr=subprocess.STDOUT)
+                    launch('pipeline','model test',[sys.executable,'-u','-m','marketmirror.pipeline_cli','test',version],env,output)
             return RedirectResponse('/admin#admin-deployment',303)
         if action=='transition':
             try:
@@ -572,6 +607,7 @@ def admin_router(root=ROOT):
         key='tests' if action=='run-all' else 'pipeline' 
         with lock:
             busy=key in jobs and jobs[key].poll() is None
+            if key=='pipeline':block_if_busy()
             if not busy:
                 reports.mkdir(parents=True,exist_ok=True)
                 env=dict(os.environ,PYTHONUNBUFFERED='1',PYTHONIOENCODING='utf-8')
@@ -582,12 +618,8 @@ def admin_router(root=ROOT):
                     command=[sys.executable,'-u','-m','marketmirror.pipeline_cli','train-five' if action in ('train','new','auto-new','train-five') else action,str(epochs),','.join(optional),json.dumps(asdict(settings))];filename='manual-pipeline.log'
                     if resume:command.append(json.dumps(resume))
                     stop_markers.pop('pipeline',None)
-                    if action in ('train','all','new','resume','auto-new','train-five'):
-                        from uuid import uuid4
-                        marker=reports/('stop-'+uuid4().hex+'.flag')
-                        stop_markers['pipeline']=marker
-                        env['MM_TRAIN_STOP_FILE']=str(marker.resolve())
-                with (reports/filename).open('a',encoding='utf-8') as output:jobs[key]=subprocess.Popen(command,cwd=root,env=env,stdout=output,stderr=subprocess.STDOUT)
-        if busy:raise HTTPException(409,'Operation already running')
+                    if action in ('train','all','new','resume','auto-new','train-five','refresh'):mark_stop(env)
+                with (reports/filename).open('a',encoding='utf-8') as output:launch(key,action,command,env,output)
+        if busy:raise HTTPException(409,running_label((key,)) or 'Operation already running')
         return RedirectResponse('/admin#admin-training' if action in ('train','all','new','resume','auto-new','train-five') else '/admin#admin-testing' if action=='run-all' else '/admin#admin-data',303)
     return router

@@ -64,7 +64,7 @@ def training_body(run,active=False):
     if failed:body+='<p><a class="monitor-error" href="/admin/logs/errors" target="_blank" rel="noopener">Open error log ↗</a></p>'
     return body+f'<p><a href="/admin/logs/{run["channel"]}" target="_blank" rel="noopener">Full training log ↗</a></p>'
 
-def readiness_body(repo,logs,optional,lookback=24,policy_version=None,five=False):
+def readiness_body(repo,logs,optional,lookback=24,policy_version=None,five=False,active=False):
     sources,rows=repo.snapshot();source_map={r['key']:r for r in sources};observed={key:set() for key in SOURCES}
     for row in rows:
         key=row['source'];region=CITY if key in ('home','home_lower','home_upper','rent','fhfa') else 'US'
@@ -84,6 +84,7 @@ def readiness_body(repo,logs,optional,lookback=24,policy_version=None,five=False
         dates=sorted(observed[key]);record=source_map.get(key);interval=f'{readable(dates[0])} to {readable(dates[-1])}' if dates else 'No verified observations'
         gaps=len(pd.period_range(dates[0],dates[-1],freq='M'))-len(dates) if dates else 0
         code,reason=states.get(key,('', ''));state=labels.get(code,'Stored' if dates else 'Unavailable')
+        if code=='Checking' and not active:state='Previous check interrupted; verified data retained'
         estimates={m:e for m,e in prepared.get('estimates',{}).get(key,{}).items() if m not in observed[key]}
         forecasts={m:e for m,e in prepared.get('forecasts',{}).get(key,{}).items() if m not in observed[key] and allowed_projection(cap,key,m)}
         def span(v):

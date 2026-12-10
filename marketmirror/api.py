@@ -1,19 +1,20 @@
 # /marketmirror/api.py
 import mimetypes
 import os
-from .auth import bootstrap, session
+from .auth import bootstrap
 from contextlib import asynccontextmanager
 from typing import Literal
 from fastapi import FastAPI,HTTPException,Request
-from fastapi.responses import FileResponse,HTMLResponse,Response
-from html import escape
+from fastapi.responses import FileResponse,Response
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from urllib.parse import urlsplit
 from pydantic import BaseModel,Field,ConfigDict
 from .config import ROOT,database_url
 from .repository import Repository
-from . import service, public_data
+from . import service
 from .sql import read
-from .admin import admin_router, admin_menu, COOKIE
+from .admin import admin_router
 
 class Scenario(BaseModel):
     model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
@@ -46,6 +47,21 @@ def create_app(repo=None):
         yield
         if repo is None: app.state.repo.engine.dispose()
     app=FastAPI(title='Market Mirror',lifespan=lifespan)
+    # Public Pages origin; loopback preview is opt-in and development-only.
+    origins=[]
+    origin=os.getenv('MM_PUBLIC_FRONTEND_ORIGIN','').strip()
+    if origin:
+        parsed=urlsplit(origin)
+        if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+            raise ValueError('MM_PUBLIC_FRONTEND_ORIGIN must be an HTTPS origin without a repository path')
+        origins.append(origin)
+    local_origin=os.getenv('MM_LOCAL_FRONTEND_ORIGIN','').strip()
+    if local_origin and os.getenv('MM_DEPLOYMENT','development').strip().lower()=='development':
+        if local_origin!='http://127.0.0.1:5173':
+            raise ValueError('MM_LOCAL_FRONTEND_ORIGIN must be http://127.0.0.1:5173')
+        origins.append(local_origin)
+    if origins:
+        app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=['GET','POST'],allow_headers=['Content-Type'],max_age=600)
     from .rate_limit import RateLimiter
     limiter=RateLimiter(limit=60)
     @app.middleware('http')
@@ -61,36 +77,29 @@ def create_app(repo=None):
     mimetypes.add_type('text/javascript', '.mjs', strict=True)
     mimetypes.add_type('text/javascript', '.js', strict=True)
     app.include_router(admin_router(ROOT))
-    app.mount('/static',StaticFiles(directory=ROOT/'frontend'),name='static')
-    def public_page(request, filename):
-        row=session(app.state.repo,request.cookies.get(COOKIE))
-        if not row:
-            return FileResponse(ROOT/'frontend'/filename)
-        content=(ROOT/'frontend'/filename).read_text(encoding='utf-8')
-        return HTMLResponse(content.replace('<a href="/admin">Admin</a>',admin_menu(row)),headers={'Cache-Control':'no-store'})
-    @app.get('/')
-    def home(request:Request): return public_page(request,'index.html')
-    @app.get('/learn')
-    def learn(request:Request): return public_page(request,'learn.html')
-    @app.get('/help')
-    def help_page(request:Request): return public_page(request,'help.html')
-    @app.get('/model')
-    def model(request:Request):
-        row=session(app.state.repo,request.cookies.get(COOKIE))
-        models=app.state.repo.rows(read.model_rows())
-        approved=next((m for m in models if m['state']=='approved'),None)
-        content='No approved forecasting model. Historical comparisons remain available when verified data is present.'
-        if approved:
-            content=f"Approved version: {escape(approved['id'])}. See the training and forecast coverage below."
-        return HTMLResponse(f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model and data | Market Mirror</title><link rel="stylesheet" href="/static/style.css"></head><body><header><a class="brand" href="/"><img class="brand-symbol" src="/static/hero.png" alt="" width="48" height="48"> MARKET MIRROR</a><nav aria-label="Main"><a href="/">Compare</a><a href="/learn">Learn</a><a href="/model">Model &amp; data</a><a href="/help">Help</a>{admin_menu(row)}</nav></header><main class="content-shell"><h1>Behind the numbers</h1><section class="panel"><img class="section-emblem" src="/static/brand.png" width="60" height="60" alt=""><h2>Current model</h2><p>{content}</p><h2>How the model is evaluated</h2><p>Forecasts are estimates, tested against historical holdout data and simple baselines. Unapproved candidates cannot supply comparison results.</p><a href="#data-coverage">View historical coverage by source</a> · <a href="/data/view">View collected monthly data</a></section>{public_data.inventory(app.state.repo, models)}</main></body></html>')
-    @app.get('/calculations')
-    def calculation_guide():
-        from .calculations import html
-        return HTMLResponse('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calculation guide</title><link rel="stylesheet" href="/static/style.css"><main class="content-shell data-viewer"><h1>How Market Mirror calculates values</h1><p>Read the formulas and the assumptions used by the current prototype.</p>'+html()+'</main></html>',headers={'X-Frame-Options':'SAMEORIGIN'})
-    @app.get('/data/view')
-    def collected_data(year:int|None=None,source:str|None=None):
-        from .data_viewer import render
-        return HTMLResponse('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Collected market data</title><link rel="stylesheet" href="/static/style.css"></head><body><main class="content-shell data-viewer">'+render(app.state.repo,year,source)+'</main></body></html>',headers={'Cache-Control':'no-store','X-Frame-Options':'SAMEORIGIN'})
+    # Only private administrator assets are served by the backend; the public site is separate.
+    admin_assets = ROOT / 'admin_ui' / 'assets'
+    @app.get('/static/hero.png', include_in_schema=False)
+    @app.get('/static/brand.png', include_in_schema=False)
+    def private_brand(request: Request):
+        artwork = admin_assets / request.url.path.rsplit('/', 1)[-1]
+        return FileResponse(artwork if artwork.is_file() else admin_assets / 'brand.svg')
+
+    app.mount('/static', StaticFiles(directory=admin_assets), name='admin_static')
+    @app.get('/api/public/overview')
+    def overview():
+        from .public_api import overview
+        return overview(app.state.repo)
+    @app.get('/api/public/monthly')
+    def monthly(year:int|None=None,source:str|None=None):
+        from .data_viewer import SHORT
+        from .public_api import monthly_data
+        if source is not None and source not in SHORT:raise HTTPException(422,'Unknown market source')
+        return monthly_data(app.state.repo,year,source)
+    @app.get('/api/public/formulas')
+    def formulas():
+        from .calculations import FORMULAS
+        return {'formulas':[{'name':name,'formula':formula,'meaning':meaning} for name,formula,meaning in FORMULAS]}
     @app.get('/api/health')
     def health():
         app.state.repo.rows(read.source_rows()); return {'status':'ok'}
@@ -113,17 +122,11 @@ def create_app(repo=None):
         try: result=service.compare(app.state.repo,s)
         except ValueError as e: raise HTTPException(422,str(e)) from e
         return Response(render(result),media_type='application/pdf',headers={'Content-Disposition':'attachment; filename=MarketMirror.pdf','Cache-Control':'no-store'})
-    @app.get('/problem')
-    def problem_page():
-        return FileResponse(ROOT/'frontend'/'problem.html')
     @app.post('/api/problem',status_code=201)
     def problem(s:Problem):
         from .notify import notify
         notify(app.state.repo,'problem',s.category+': '+s.message,email_body='A new problem report is available in the admin Alerts section.')
         return {'saved':True}
-    @app.get('/status')
-    def status():
-        return HTMLResponse('<!doctype html><html lang="en"><title>System status</title><link rel="stylesheet" href="/static/style.css"><main class="content-shell"><a href="/">Compare</a><h1>System status</h1><p>This page shows data coverage and approved model information. It is not independent outage monitoring.</p>'+public_data.inventory(app.state.repo,app.state.repo.rows(read.model_rows()))+'</main></html>')
     @app.post('/api/feedback',status_code=201)
     def feedback(s:Feedback): app.state.repo.survey(s.answer); return {'saved':True}
     return app

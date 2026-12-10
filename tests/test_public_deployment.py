@@ -1,0 +1,85 @@
+# /tests/test_public_deployment.py
+from fastapi.testclient import TestClient
+from marketmirror.api import create_app
+from page_fixture import exported,page_repo,ROOT
+import pytest
+
+def test_export_excludes_admin_backend_and_secrets(exported):
+    for path in exported.rglob('*'):
+        if path.is_file():
+            assert path.suffix in {'.html','.mjs','.css','.png','.svg',''} and ('admin' not in path.name or path.suffix=='.css') and not path.name.startswith('.env'),path
+    assert not (exported/'admin-live.mjs').exists() and not (exported/'templates').exists()
+    assert 'API_ORIGIN = "https://api.example.test"' in (exported/'config.mjs').read_text()
+    assert all('href="/admin' not in p.read_text() for p in exported.glob('*.html'))
+    assert not (ROOT/'frontend').exists()
+    assert not (ROOT/'scripts'/'export_frontend.py').exists()
+
+def test_pages_cors_exact_origin(page_repo,monkeypatch):
+    monkeypatch.setenv('MM_PUBLIC_FRONTEND_ORIGIN','https://brainiacly.github.io')
+    with TestClient(create_app(page_repo)) as c:
+        headers={'Origin':'https://brainiacly.github.io','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}
+        r=c.options('/api/compare',headers=headers);assert r.status_code==200 and r.headers['access-control-allow-origin']=='https://brainiacly.github.io';assert 'access-control-allow-credentials' not in r.headers
+        r=c.options('/api/compare',headers=headers|{'Origin':'https://untrusted.example'});assert r.status_code==400 and 'access-control-allow-origin' not in r.headers
+        assert c.get('/api/health',headers={'Origin':'https://brainiacly.github.io'}).headers['access-control-allow-origin']=='https://brainiacly.github.io'
+    monkeypatch.setenv('MM_PUBLIC_FRONTEND_ORIGIN','https://brainiacly.github.io/MarketMirror/')
+    with pytest.raises(ValueError):create_app(page_repo)
+
+@pytest.mark.parametrize('deployment,expected',[('development',200),('production',400)])
+def test_local_preview_cors_not_enabled_in_production(page_repo,monkeypatch,deployment,expected):
+    monkeypatch.setenv('MM_DEPLOYMENT',deployment)
+    monkeypatch.setenv('MM_PUBLIC_FRONTEND_ORIGIN','https://brainiacly.github.io')
+    monkeypatch.setenv('MM_LOCAL_FRONTEND_ORIGIN','http://127.0.0.1:5173')
+    with TestClient(create_app(page_repo)) as c:
+        h={'Origin':'http://127.0.0.1:5173','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}
+        response=c.options('/api/compare',headers=h)
+        assert response.status_code==expected
+        assert ('access-control-allow-origin' in response.headers)==(deployment=='development')
+        assert 'access-control-allow-credentials' not in response.headers
+        assert c.options('/api/compare',headers=h|{'Origin':'http://127.0.0.1:9999'}).status_code==400
+        assert c.options('/api/compare',headers=h|{'Origin':'https://brainiacly.github.io'}).status_code==200
+
+def test_reject_invalid_local_preview_origin(page_repo,monkeypatch):
+    monkeypatch.setenv('MM_LOCAL_FRONTEND_ORIGIN','http://0.0.0.0:5173')
+    with pytest.raises(ValueError,match='MM_LOCAL_FRONTEND_ORIGIN'):create_app(page_repo)
+
+
+def test_public_source_headers(exported):
+    for path in exported.rglob('*'):
+        if path.suffix in ('.html', '.mjs', '.css', '.js'):
+            assert '/' + path.relative_to(exported).as_posix() in path.read_text(encoding='utf8').splitlines()[0]
+
+
+def test_backend_does_not_serve_public_pages(page_repo):
+    with TestClient(create_app(page_repo)) as client:
+        for route in ('/', '/learn', '/model', '/status', '/help', '/problem', '/calculations', '/data/view', '/static/app.mjs', '/static/index.html', '/static/templates/admin-shell.html'):
+            assert client.get(route).status_code == 404, route
+        assert client.get('/admin/login').status_code == 200
+        assert client.get('/static/admin-settings.mjs').status_code == 200
+        assert client.get('/static/style.css').status_code == 200
+        assert client.get('/api/health').status_code == 200
+        assert 'http://127.0.0.1:5173/index.html' in client.get('/admin/login').text
+
+# Exercise the public checkout and the comparison API across two real HTTP origins.
+from page_fixture import browser_sites
+
+def test_connected_frontend_and_backend_http(browser_sites):
+    import json
+    from urllib.request import Request, build_opener, ProxyHandler
+    site, api, _ = browser_sites
+    origin = site.removesuffix('/pages/')
+    opener = build_opener(ProxyHandler({}))
+    with opener.open(site + 'index.html', timeout=10) as response:
+        assert response.status == 200 and b'runComparison' in response.read()
+    with opener.open(site + 'config.mjs', timeout=10) as response:
+        assert api in response.read().decode()
+    request = Request(api + '/api/compare', method='OPTIONS', headers={
+        'Origin': origin, 'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type'})
+    with opener.open(request, timeout=10) as response:
+        assert response.headers['Access-Control-Allow-Origin'] == origin
+    scenario = dict(city='San Diego, CA', year=2020, years=2, cash=80000)
+    request = Request(api + '/api/compare', data=json.dumps(scenario).encode(),
+                      headers={'Origin': origin, 'Content-Type': 'application/json'})
+    with opener.open(request, timeout=10) as response:
+        assert response.headers['Access-Control-Allow-Origin'] == origin
+        assert len(json.load(response)['monthly']) == 24

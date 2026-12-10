@@ -38,10 +38,11 @@ def test_gap_limits_are_independent_and_conservative():
 def test_help_and_gap_settings_persist():
     repo=Repository(create_engine('sqlite://',connect_args={'check_same_thread':False},poolclass=StaticPool));repo.initialize();auth.bootstrap(repo,'FixtureOnlyPassword2026!')
     with TestClient(create_app(repo)) as c:
-        for route in ['/','/learn','/model','/help','/admin/login']:
-            r=c.get(route);assert r.status_code==200 and 'href="/help"' in r.text
-        assert 'Why we built Market Mirror' in c.get('/help').text
-        assert 'href="/#compare"' in c.get('/help').text
+        for route in ('/', '/learn', '/model', '/help'):
+            assert c.get(route).status_code == 404
+        response = c.get('/admin/login'); assert response.status_code == 200 and 'http://127.0.0.1:5173/help.html' in response.text
+        assert c.get('/help').status_code==404
+        assert c.get('/').status_code==404
         assert c.get('/admin/progress/data').status_code==401
         assert c.post('/admin/login',data={'username':'admin','password':'FixtureOnlyPassword2026!','code':fresh_code()},follow_redirects=False).status_code==303
         page=c.get('/admin').text
@@ -52,7 +53,7 @@ def test_help_and_gap_settings_persist():
         assert c.post('/admin/gap-limits',data={'token':'wrong',**limits}).status_code==403
         assert c.post('/admin/gap-limits',data={'token':token,**limits},follow_redirects=False).status_code==303
         assert gap_policy.load(repo).consecutive==1
-        assert '1 consecutive missing months' in c.get('/model').text
+        assert '1 consecutive missing months' in c.get('/api/public/overview').json()['gap_limits']
         assert c.post('/admin/gap-limits',data={'token':token,**limits,'rolling':13}).status_code==422
         assert 'Data readiness' in c.get('/admin/progress/data').text
         assert 'Training status' in c.get('/admin/progress/current').text

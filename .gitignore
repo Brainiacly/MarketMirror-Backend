@@ -1,47 +1,65 @@
+# Secrets and private runtime state
 .env
 .env.*
 !.env.example
 !.env.update.example
-.venv/
-node_modules/
-runtime/
-__pycache__/
-.pytest_cache/
-.coverage
-*.pyc
-
-.env.*.tmp
-.env.totp.tmp
-# Private configuration
-.env
-.env.*
-!.env.example
-!.env.update.example
-Note account.txt
-
-# Database exports
-/database.sql
+*.pem
+*.key
+*.p12
+*.pfx
 *.sql.gz
 *.dump
-
-# Local Windows scripts
-*.ps1
-
-# Source collection files
-contents*.txt
-content*.txt
-
-# Runtime data
-runtime/
-backups/
-*.log
-*.lock
+*.sqlite*
 *.pt
 *.pth
-
-# Development environments
+*.ckpt
+*.safetensors
+/runtime/
+/backups/
+/database.sql
+/market-transfer/
+# Installed dependencies and generated test artifacts
 .venv/
+venv/
 node_modules/
 __pycache__/
+*.py[cod]
 .pytest_cache/
 .coverage
+.coverage.*
+htmlcov/
+coverage/
+playwright-report/
+test-results/
+*.log
+*.zip
+*.tar.gz
+.DS_Store
+Thumbs.db
+
+# Local-only launchers and exported source/log dumps
+*.[pP][sS]1
+[Cc]ontent*.txt
+[Pp]asted text*.txt
+.local/
+*.bak
+*.old
+*.tar
+*.tar.gz
+
+# Case-insensitive source dumps
+[Cc][Oo][Nn][Tt][Ee][Nn][Tt]*.[Tt][Xx][Tt]
+
+# Never commit arbitrary SQL dumps; only the tracked schema scripts.
+*.sql
+!db/schema.sql
+!db/bootstrap.sql
+!db/recreate.sql
+
+# SQL compatibility copies checked against the canonical schema.
+!marketmirror/sql/schema.sql
+!marketmirror/sql/bootstrap.sql
+
+# Local account notes and lock files
+Note account.txt
+*.lock

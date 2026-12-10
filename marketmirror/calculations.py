@@ -23,7 +23,3 @@ FORMULAS=(
 ('Ending wealth','buy = net sale equity + buyer portfolio; rent = renter portfolio; difference = buy - rent','The report compares wealth under the same assumptions. It does not determine mortgage eligibility or advise an investment.'),
 ('Forecast coverage ceiling','months = min(180, floor(verified continuous months × 15/12))','The operational period is further limited by independent qualification and the required common data. A mathematical ceiling is not evidence of accuracy.'),
 )
-
-def html():
-    from html import escape
-    return '<div class="table-scroll"><table class="formula-table"><thead><tr><th>Calculation</th><th>Formula</th><th>Meaning</th></tr></thead><tbody>'+''.join(f'<tr><th scope="row">{escape(name)}</th><td><code>{escape(eq)}</code></td><td>{escape(detail)}</td></tr>' for name,eq,detail in FORMULAS)+'</tbody></table></div>'

@@ -6,17 +6,49 @@ import hashlib, re, math
 from urllib.parse import urljoin, urlparse
 import pandas as pd
 import requests
+import shutil
+import subprocess
+from urllib.parse import parse_qs
 from .indicators import INDICATORS
 
 ZILLOW='https://files.zillowstatic.com/research/public_csvs/'
 CITIES=('San Diego, CA',)
+def fetch_provider(url):
+    # Use normal Requests headers and a bounded IPv4 curl fallback for FRED.
+    fred=urlparse(url).hostname == 'fred.stlouisfed.org'
+    try:
+        response=requests.get(url,timeout=(5,15) if fred else (10,45))
+        response.raise_for_status()
+        return response
+    except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as exc:
+        if not fred or isinstance(exc,requests.HTTPError) and exc.response is not None and exc.response.status_code not in (408,429,500,502,503,504):
+            raise
+        curl=shutil.which('curl')
+        if not curl:raise
+        # A fixed, public HTTPS provider URL; no shell, secrets or unbounded retries.
+        try:
+            result=subprocess.run([curl,'-q','-4','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https','--connect-timeout','5','--max-time','20','--max-filesize','16777216',url],capture_output=True,check=True,timeout=25)
+        except (subprocess.SubprocessError,OSError) as fallback:
+            raise requests.ConnectionError(f'FRED request failed ({type(exc).__name__}); IPv4 curl fallback failed ({type(fallback).__name__})') from fallback
+        response=requests.Response();response.status_code=200;response._content=result.stdout;response.url=url
+        return response
+
+
+def fred_columns(adapter, raw):
+    df=pd.read_csv(BytesIO(raw))
+    if len(df.columns)!=2:raise ValueError('FRED CSV must have one date and one data column')
+    expected=parse_qs(urlparse(adapter.url).query).get('id',[])
+    if urlparse(adapter.url).hostname=='fred.stlouisfed.org' and expected and str(df.columns[1]).strip().upper()!=expected[0].upper():
+        raise ValueError('FRED returned a different series than requested')
+    if str(df.columns[0]).strip().lower() not in ('date','observation_date'):raise ValueError('FRED CSV has no recognized date column')
+    return pd.to_datetime(df.iloc[:,0],errors='raise'),pd.to_numeric(df.iloc[:,1],errors='coerce')
+
 @dataclass(frozen=True)
 class Adapter:
     key:str
     url:str
     def download(self):
-        response=requests.get(self.url,timeout=(10,90),headers={'User-Agent':'MarketMirror educational capstone/1.0'})
-        response.raise_for_status(); return response.content
+        return fetch_provider(self.url).content
     def record(self,raw):
         return dict(key=self.key,url=self.url,retrieved_at=datetime.now(timezone.utc).replace(tzinfo=None),sha256=hashlib.sha256(raw).hexdigest())
     def row(self,region,month,value): return dict(source=self.key,region=region,month=month,value=float(value))
@@ -33,7 +65,7 @@ class ZillowAdapter(Adapter):
         return out
 class FredAdapter(Adapter):
     def parse(self,raw):
-        df=pd.read_csv(BytesIO(raw)); dates=pd.to_datetime(df.iloc[:,0],errors='raise'); values=pd.to_numeric(df.iloc[:,1],errors='coerce')
+        dates,values=fred_columns(self,raw)
         series=values.groupby(dates.dt.strftime('%Y-%m')).mean().dropna()
         return [self.row('US',m,v) for m,v in series.items()]
 class GasAdapter(FredAdapter):
@@ -48,7 +80,7 @@ class GasAdapter(FredAdapter):
         return super().parse(raw)
 class FhfaAdapter(FredAdapter):
     def parse(self,raw):
-        df=pd.read_csv(BytesIO(raw)); dates=pd.to_datetime(df.iloc[:,0],errors='raise'); values=pd.to_numeric(df.iloc[:,1],errors='coerce')
+        dates,values=fred_columns(self,raw)
         out=[]
         for date,value in zip(dates,values):
             if pd.notna(value):
@@ -59,13 +91,13 @@ class ShillerAdapter(Adapter):
     def download(self):
         # The supplied LSTM discovers the current workbook at the author's official site.
         if self.url != 'https://shillerdata.com/': return super().download()
-        page=requests.get(self.url,timeout=(10,90));page.raise_for_status()
+        page=fetch_provider(self.url)
         links=[urljoin(page.url,x.replace('&amp;','&')) for x in re.findall(r'href=[\'"]([^\'"]+)[\'"]',page.text,re.I)]
-        url=next((x for x in links if 'ie_data' in x.lower() and ('.xls' in x.lower() or 'download' in x.lower()) and urlparse(x).scheme=='https'),None)
+        url=next((x for x in links if 'ie_data' in x.lower() and ('.xls' in x.lower() or 'download' in x.lower()) and urlparse(x).scheme=='https' and urlparse(x).hostname in ('shillerdata.com','www.shillerdata.com','img1.wsimg.com')),None)
         if url is None:
             url=next((x for x in links if urlparse(x).scheme=='https' and urlparse(x).hostname=='img1.wsimg.com' and '.xls' in x.lower()),None)
         if url is None: raise ValueError('Official Shiller workbook link not found')
-        response=requests.get(url,timeout=(10,90));response.raise_for_status()
+        response=fetch_provider(url)
         object.__setattr__(self,'url',url)
         return response.content
     def parse(self,raw):

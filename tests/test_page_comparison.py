@@ -11,7 +11,7 @@ def test_api():
         assert c.get('/api/data').json()['coverage']['San Diego, CA'][0]=='2020-01'
         assert c.post('/api/defaults',json=s).json()['home']==300000
         r=c.post('/api/compare',json=s); assert r.status_code==200, r.text;assert len(r.json()['yearly'])==2;assert len(r.json()['monthly'])==24
-        for patch in [dict(cash=-1),dict(city='invalid'),dict(year=1800),dict(years=0),dict(loan='foo'),dict(term=20),dict(unknown=True),dict(year=2022),dict(years=3)]:assert c.post('/api/compare',json=s|patch).status_code==422
+        for patch in [dict(cash=-1),dict(cash=0),dict(city='invalid'),dict(year=1800),dict(years=0),dict(loan='foo'),dict(term=20),dict(unknown=True),dict(year=2022),dict(years=3)]:assert c.post('/api/compare',json=s|patch).status_code==422
         assert c.post('/api/defaults',json=s|dict(year=2000)).status_code==422
         assert c.post('/api/feedback',json={'answer':'yes'}).status_code==201
         assert c.post('/api/feedback',json={'answer':'yes','email':'x'}).status_code==422
@@ -124,8 +124,8 @@ def test_html_routes_and_script_inventory(exported):
             assert (exported/attrs['src']).is_file()
         if tag=='link' and attrs.get('rel')=='stylesheet':
             assert not attrs['href'].startswith('/')
-            assert (exported/attrs['href']).is_file()
-    assert set(a['name'] for tag,a in parser.tags if tag in ('input','select') and 'name' in a)=={'city','year','cash','years','loan','term','answer'}
+            assert (exported/attrs['href'].split('?',1)[0]).is_file()
+    assert set(a['name'] for tag,a in parser.tags if tag in ('input','select') and 'name' in a)=={'city','year','cash','years','loan','term','price_tier','answer'}
     assert {a['id'] for tag,a in parser.tags if tag=='form'}=={'scenario','feedback'}
     assert {a['id'] for tag,a in parser.tags if a.get('role')=='status'}=={'status','feedbackStatus','dateAvailability'}
 

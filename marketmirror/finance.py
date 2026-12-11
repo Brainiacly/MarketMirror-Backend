@@ -31,6 +31,9 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
         raise ValueError('Invalid down payment')
     down = max(requested, minimum_down)
     initial_shortfall = max(0, down + closing_cost - cash)
+    if initial_shortfall > 1e-7:
+        raise ValueError(f"Starting cash is insufficient by ${initial_shortfall:,.2f} for closing costs and down payment.")
+    initial_shortfall = 0.0
     if years_in_home is not None:
         if not 1 <= years_in_home <= (len(rows) - 1) // 12:
             raise ValueError('Years in home must be within comparison period')

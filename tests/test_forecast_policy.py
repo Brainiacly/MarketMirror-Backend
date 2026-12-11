@@ -8,9 +8,9 @@ def observed(count, start=2000*12):
 
 def test_three_years_and_rounding_and_cap():
     assert series_limit(observed(36))['limit_months'] == 45
-    assert series_limit(observed(142))['limit_months'] == 177
-    assert series_limit(observed(144))['limit_months'] == 180
-    assert series_limit(observed(600))['limit_months'] == 180
+    assert series_limit(observed(142))['limit_months'] == 120
+    assert series_limit(observed(144))['limit_months'] == 120
+    assert series_limit(observed(600))['limit_months'] == 120
 
 
 def test_gaps_and_invalid_values_are_not_credited():

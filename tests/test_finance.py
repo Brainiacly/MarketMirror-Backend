@@ -28,7 +28,7 @@ def test_simulation(kind,term):
     assert r['down_payment']==61000
 @pytest.mark.parametrize('cash',[0,5000])
 def test_insufficient_cash(cash):
-    assert simulate(rows(),cash)["initial_shortfall"]>0
+    with pytest.raises(ValueError,match="Starting cash is insufficient"):simulate(rows(),cash)
 def test_invalid():
     with pytest.raises(ValueError):simulate(rows()[:1],20000)
     with pytest.raises(ValueError):simulate(rows(),50000,closing=1)
@@ -61,7 +61,7 @@ def test_custom_down_payment_and_equal_spending():
     assert r['monthly'][0]['owner_contribution']>0
     assert r['monthly'][0]['renter_contribution']==0
     assert r['monthly'][0]['owner_cost']+r['monthly'][0]['owner_contribution']==pytest.approx(r['monthly'][0]['rent_cost'])
-    assert simulate(rows(1),80000,down_payment_override=90000)['initial_shortfall']>0
+    with pytest.raises(ValueError,match='Starting cash is insufficient'):simulate(rows(1),80000,down_payment_override=90000)
 
 def test_shorter_stay_ends_both_paths():
     r=simulate(rows(2),80000,years_in_home=1)

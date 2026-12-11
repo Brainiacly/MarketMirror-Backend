@@ -11,7 +11,7 @@ from filelock import FileLock
 from scripts.quality import verify_python, verify_js, verify_acceptance, verify_statements
 from scripts.testplan import flag, plan, advance, append_history, audit_requirements, verify_selected_js
 from scripts.reporting import run_logged, python_summary, javascript_summary, coverage_summary
-from marketmirror.config import database_url
+from marketmirror.config import database_url, live_preview
 from marketmirror.repository import Repository
 from marketmirror.sql import read
 
@@ -32,8 +32,11 @@ def preflight():
             if repo.rows(read.foreign_key_checks()) != [{'enabled': 1}]:
                 raise RuntimeError(f'{label}: foreign-key enforcement disabled')
             if not test:
-                repo.initialize()
-                repo.verify_integrity()
+                if not live_preview():
+                    repo.initialize()
+                    repo.verify_integrity()
+                else:
+                    repo.rows(read.source_rows())
         finally:
             repo.engine.dispose()
         print(f'PASS   {label} | {time.monotonic()-started:.2f}s', flush=True)
@@ -66,7 +69,7 @@ def gate():
 
 
 def execute_gate():
-    env = dict(os.environ, MM_RUN_MYSQL_TESTS='1', MM_STRICT_TESTS='1', PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
+    env = dict(os.environ, MM_RUN_MYSQL_TESTS='1', MM_STRICT_TESTS='1', PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8', MM_DATABASE_TARGET='local', MM_DEV_AUTH_ENABLED='false', MM_DEV_AUTH_CODE='')
     reports = ROOT / 'runtime' / 'quality'
     reports.mkdir(parents=True, exist_ok=True)
     # Remove stale evidence before attempting any new check.
@@ -152,6 +155,7 @@ def execute_gate():
     if warnings:failures=[failure for failure in results[1:] if failure]
     if warnings:
         try:
+            if live_preview(): raise RuntimeError('Read-only preview')
             repo=Repository.connect(database_url());repo.event('failed','Noncritical test group '+str(group)+' reported errors; see startup summary');repo.engine.dispose()
         except Exception:pass
     # Requirements are recorded separately. Never print a list of unmet IDs in test output.
@@ -198,16 +202,22 @@ def main():
     try:
         if '--test-only' not in sys.argv:
             from marketmirror.totp import configured, required
+            if os.getenv('MM_DEPLOYMENT','development').strip().lower()!='development' and os.getenv('MM_DEV_AUTH_ENABLED','false').strip().lower() in ('true','1'):
+                raise RuntimeError('Development authentication is prohibited in production')
             if required() and not configured():raise RuntimeError('Authenticator setup is required. With the server stopped, run python -m scripts.setup_authenticator.')
         gate()
     except Exception as exc:
         print(f'STARTUP BLOCKED: {type(exc).__name__}: {exc}', file=sys.stderr, flush=True)
         try:
+            if live_preview(): raise RuntimeError('Read-only preview')
             repo=Repository.connect(database_url());repo.event('failed','Automatic test gate failed; see runtime quality logs');repo.engine.dispose()
         except Exception:pass
         return 1
     if '--test-only' in sys.argv:
         return 0
+    if live_preview():
+        print('LIVE DATABASE — READ-ONLY PREVIEW; administrator and background jobs disabled.',flush=True)
+        return subprocess.call([sys.executable,'-m','uvicorn','marketmirror.api:app','--host','127.0.0.1','--port','8000','--no-access-log'],cwd=ROOT)
     print('PASS   Mandatory startup checks passed. Starting API and data worker.', flush=True)
     worker = subprocess.Popen([sys.executable, '-m', 'marketmirror.worker'], cwd=ROOT)
     scheduler = subprocess.Popen([sys.executable, '-m', 'marketmirror.scheduled_tests'], cwd=ROOT)

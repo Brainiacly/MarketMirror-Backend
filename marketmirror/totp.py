@@ -25,12 +25,26 @@ def match(secret,code,last=-1):
     except (ValueError,TypeError): pass
     return None
 
+def development_code_enabled():
+    from .config import live_preview
+    return (os.getenv('MM_DEPLOYMENT','development').strip().lower() == 'development'
+            and os.getenv('MM_DEV_AUTH_ENABLED','false').strip().lower() in ('true','1')
+            and not live_preview()
+            and os.getenv('MM_DB_HOST','127.0.0.1') in ('127.0.0.1','localhost','::1')
+            and bool(re.fullmatch(r'[0-9]{4}',os.getenv('MM_DEV_AUTH_CODE',''))))
+
+
+def development_code_matches(code):
+    return development_code_enabled() and isinstance(code,str) and hmac.compare_digest(code,os.getenv('MM_DEV_AUTH_CODE',''))
+
+
 def configured():
+    if development_code_enabled():return True
     try:secret_bytes(os.getenv('MM_ADMIN_TOTP_SECRET',''));return True
     except ValueError:return False
 
 
 def required():
     """Local development can start without enrollment; production fails closed."""
-    return (os.getenv('MM_ADMIN_TOTP_ENABLED','false').strip().lower() in ('true','1')
+    return (development_code_enabled() or os.getenv('MM_ADMIN_TOTP_ENABLED','false').strip().lower() in ('true','1')
             or os.getenv('MM_DEPLOYMENT','development').strip().lower() != 'development')

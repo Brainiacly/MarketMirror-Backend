@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from urllib.parse import urlsplit
 from pydantic import BaseModel,Field,ConfigDict
-from .config import ROOT,database_url
+from .config import ROOT,database_url,live_preview
 from .repository import Repository
 from . import service
 from .sql import read
@@ -40,9 +40,13 @@ class Feedback(BaseModel):
 def create_app(repo=None):
     @asynccontextmanager
     async def lifespan(app):
+        if repo is None and os.getenv('MM_DEPLOYMENT','development').strip().lower()!='development' and os.getenv('MM_DEV_AUTH_ENABLED','false').strip().lower() in ('true','1'):
+            raise RuntimeError('Development authentication is prohibited in production')
         if repo is None:
-            app.state.repo=Repository.connect(database_url()); app.state.repo.initialize()
-            bootstrap(app.state.repo,os.getenv("MM_ADMIN_PASSWORD",""))
+            app.state.repo=Repository.connect(database_url())
+            if not live_preview():
+                app.state.repo.initialize()
+                bootstrap(app.state.repo,os.getenv("MM_ADMIN_PASSWORD",""))
         else: app.state.repo=repo
         yield
         if repo is None: app.state.repo.engine.dispose()
@@ -66,6 +70,9 @@ def create_app(repo=None):
     limiter=RateLimiter(limit=60)
     @app.middleware('http')
     async def protect_public_requests(request,call_next):
+        if repo is None and live_preview() and (request.url.path.startswith('/admin') or request.url.path in ('/api/problem','/api/feedback')):
+            from fastapi.responses import JSONResponse
+            return JSONResponse({'detail':'Live database preview is read-only. Switch to local for administrator access or feedback.'},status_code=403,headers={'Cache-Control':'no-store'})
         if request.method=='POST' and request.url.path in {'/api/compare','/api/defaults','/api/report.pdf','/api/problem','/api/feedback'}:
             from fastapi.responses import JSONResponse
             if not limiter.allow((request.client.host if request.client else 'unknown',request.url.path)):

@@ -9,6 +9,9 @@ def test_authenticator(monkeypatch):
     monkeypatch.setenv('MM_ADMIN_TOTP_SECRET',SECRET)
     monkeypatch.setenv('MM_ADMIN_TOTP_ENABLED','true')
     monkeypatch.setenv('MM_DEPLOYMENT','development')
+    monkeypatch.setenv('MM_DATABASE_TARGET','local')
+    monkeypatch.setenv('MM_DEV_AUTH_ENABLED','false')
+    monkeypatch.setenv('MM_DEV_AUTH_CODE','')
     # Simulate a 30-second step between independent test requests while keeping
     # generation and verification within the accepted adjacent time window.
     counter=[60000000]

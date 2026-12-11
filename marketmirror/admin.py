@@ -93,12 +93,15 @@ def admin_router(root=ROOT):
         return f'<form method="post" action="/admin/{action}"><input type="hidden" name="token" value="{escape(token)}">{extra}<button>{escape(button)}</button></form>'
     @router.get('/admin/login')
     def signin():
-        from .totp import required
+        from .totp import required, development_code_enabled
         field='<label>Authenticator code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>' if required() else ''
+        if development_code_enabled():field=field.replace('[0-9]{6}','[0-9]{4}|[0-9]{6}')
         return page('Administrator sign-in',help_tip('Sign in','Enter your administrator credentials. An authenticator code is required after enrollment.')+'<section class="panel"><p>Sign in to manage verified data, training and system maintenance.</p><form method="post" action="/admin/login"><label>Username<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label>'+field+'<button class="primary">Sign in</button></form></section>')
     @router.post('/admin/login')
     async def login(request:Request):
-        from .totp import configured,required
+        from .totp import configured,required,development_code_enabled
+        if development_code_enabled() and (not request.client or request.client.host not in ('127.0.0.1','::1') or request.headers.get('x-forwarded-for') or request.headers.get('forwarded')):
+            raise HTTPException(403,'Development authentication requires direct loopback access')
         data=await fields(request)
         if required() and not configured():return page('Administrator sign-in','<p>Authenticator setup required. Run the local provisioning command in the installation guide.</p>',503)
         token=auth.login(request.app.state.repo,data.get('username',''),data.get('password',''),data.get('code',''))

@@ -24,8 +24,8 @@ def password_matches(password, encoded):
 
 def token_hash(token):
     # Domain separation invalidates every password-only session from older builds.
-    from .totp import required
-    mode='totp' if required() else 'local'
+    from .totp import required, development_code_enabled
+    mode='dev-code' if development_code_enabled() else ('totp' if required() else 'local')
     return hashlib.sha256(('marketmirror:session:v3:'+mode+':'+token).encode()).hexdigest()
 
 
@@ -53,12 +53,13 @@ def login(repo,username,password,code=None):
             password_ok=password_matches(password,record['password_hash'])
             required=totp.required()
             counter=totp.match(secret,code,(prior or {}).get('counter',-1)) if password_ok and required else None
-            if not password_ok or (required and counter is None):
+            dev_ok=password_ok and totp.development_code_matches(code)
+            if not password_ok or (required and counter is None and not dev_ok):
                 failures=(0 if record['locked_until'] and record['locked_until']<=now() else record['failures'])+1
                 c.execute(update(admins).where(admins.c.username==username).values(failures=failures,locked_until=now()+timedelta(minutes=15) if failures>=5 else None))
             else:
                 c.execute(update(admins).where(admins.c.username==username).values(failures=0,locked_until=None))
-                if required:
+                if required and counter is not None:
                     value={'counter':counter}
                     if prior is None:c.execute(insert(automation_settings).values(key=key,payload=value))
                     else:c.execute(update(automation_settings).where(automation_settings.c.key==key).values(payload=value))

@@ -5,7 +5,7 @@ from datetime import date
 
 HISTORY_RATIO = 12
 FORECAST_RATIO = 15
-MAX_FUTURE_MONTHS = 180
+MAX_FUTURE_MONTHS = 120
 INITIAL_FUTURE_MONTHS = 24
 MAX_QUALIFICATION_MONTHS = 60
 REQUIRED_SERIES = ('home', 'home_lower', 'home_upper', 'rent', 'stock', 'cpi', 'rate15', 'rate30')

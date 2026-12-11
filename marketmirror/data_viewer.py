@@ -7,6 +7,10 @@ from .forecast_policy import publication_policy, allowed_projection
 UNITS={'home':'USD','home_lower':'USD','home_upper':'USD','rent':'USD/month','stock':'% monthly return','rate30':'% annual rate','rate15':'% annual rate','cpi':'Index','fhfa':'Index','rent_cpi':'Index','gas':'USD/gallon','dollar':'Index','treasury10':'% annual yield'}
 SHORT={'home':'Home (middle)','home_lower':'Home (lower)','home_upper':'Home (upper)','rent':'Rent','stock':'Stock return','rate30':'30-year rate','rate15':'15-year rate','cpi':'CPI','fhfa':'FHFA','rent_cpi':'Rent CPI','gas':'Gasoline','dollar':'Dollar index','treasury10':'Treasury yield'}
 
+# Active viewer columns are sourced from the current report-aligned inventory.
+SHORT={k:v for k,v in SHORT.items() if k in {spec[0] for spec in SERIES}}
+UNITS={k:v for k,v in UNITS.items() if k in SHORT}
+
 def dataset(repo):
     _,rows=repo.snapshot();actual={k:{} for k in SHORT}
     for row in rows:

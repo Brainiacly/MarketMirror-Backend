@@ -21,5 +21,5 @@ FORMULAS=(
 ('Portfolio growth','ending portfolio = opening portfolio × (1 + stock return) + monthly deposit','Monthly growth applies to the opening balance before the new contribution. Buyer starts with leftover cash after closing and down payment; renter starts with full cash.'),
 ('Home value and net sale equity','home = purchase price × current home index / starting home index; net equity = home × (1 - selling rate) - outstanding loan','The home-price series scales the purchase price. Selling costs reduce the amount realized.'),
 ('Ending wealth','buy = net sale equity + buyer portfolio; rent = renter portfolio; difference = buy - rent','The report compares wealth under the same assumptions. It does not determine mortgage eligibility or advise an investment.'),
-('Forecast coverage ceiling','months = min(180, floor(verified continuous months × 15/12))','The operational period is further limited by independent qualification and the required common data. A mathematical ceiling is not evidence of accuracy.'),
+('Forecast coverage ceiling','months = min(120, floor(verified continuous months × 15/12))','The operational period is further limited by independent qualification and the required common data. A mathematical ceiling is not evidence of accuracy.'),
 )

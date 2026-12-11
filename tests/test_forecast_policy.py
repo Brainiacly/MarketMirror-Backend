@@ -33,3 +33,12 @@ def test_shared_endpoint_and_missing_series():
     assert not allowed_projection(policy, 'fhfa', '2015-09')
     del data['cpi']
     assert publication_policy(data)['shared_through'] is None
+
+
+def test_fallback_series_does_not_limit_30_year_forecast():
+    data={k:observed(144) for k in REQUIRED_SERIES}
+    data.pop('rate15')
+    policy=publication_policy(data)
+    assert policy['shared_through']=='2021-12'
+    assert allowed_projection(policy,'rate30','2013-12')
+    assert not allowed_projection(policy,'rate15','2013-12')

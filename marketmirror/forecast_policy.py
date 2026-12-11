@@ -9,6 +9,7 @@ MAX_FUTURE_MONTHS = 120
 INITIAL_FUTURE_MONTHS = 24
 MAX_QUALIFICATION_MONTHS = 60
 REQUIRED_SERIES = ('home', 'home_lower', 'home_upper', 'rent', 'stock', 'cpi', 'rate15', 'rate30')
+COMMON_REQUIRED_SERIES = tuple(k for k in REQUIRED_SERIES if k != 'rate15')
 
 
 def month_index(month):
@@ -50,21 +51,21 @@ def series_limit(observed, series=None):
 
 def publication_policy(data):
     limits = {key: series_limit(data.get(key, {}), key) for key in REQUIRED_SERIES}
-    complete = all(item['through'] is not None for item in limits.values())
-    through = min(item['through'] for item in limits.values()) if complete else None
+    complete = all(limits[k]['through'] is not None for k in COMMON_REQUIRED_SERIES)
+    through = min(limits[k]['through'] for k in COMMON_REQUIRED_SERIES) if complete else None
     return {'history_ratio': HISTORY_RATIO, 'forecast_ratio': FORECAST_RATIO,
             'cap_months': MAX_FUTURE_MONTHS, 'series': limits,
             'shared_through': through,
-            'limiting_series': [key for key, item in limits.items() if item['through'] == through],
+            'limiting_series': [key for key in COMMON_REQUIRED_SERIES if limits[key]['through'] == through],
             'potential_only': True}
 
 
 def operational_endpoint(policy, qualified_months=INITIAL_FUTURE_MONTHS):
     if not policy['shared_through']:return None
-    anchor=min(item['last_verified'] for item in policy['series'].values())
+    anchor=min(policy['series'][k]['last_verified'] for k in COMMON_REQUIRED_SERIES)
     return min(policy['shared_through'],month_label(month_index(anchor)+min(MAX_QUALIFICATION_MONTHS,qualified_months)))
 
 def allowed_projection(policy, series, month):
     item = policy['series'].get(series)
     end = operational_endpoint(policy, policy.get('qualified_months',INITIAL_FUTURE_MONTHS))
-    return bool(item and end and item['last_verified'] < month <= end)
+    return bool(item and end and item['last_verified'] and item['last_verified'] < month <= min(end,item['through']))

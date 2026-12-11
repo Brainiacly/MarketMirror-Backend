@@ -18,9 +18,18 @@ def context(repo,city,term,price_tier='middle'):
     from .prepared_market import published
     p=published(repo)
     keys=keymap(city,term,price_tier)
-    if not p:return market(repo,city,term,price_tier),{k:{} for k in keys},{},None,p
+    from .mortgage_fallback import qualified_rate_estimates
+    if not p:
+        data=market(repo,city,term,price_tier);gaps={k:{} for k in keys}
+        if term==30:
+            rate15={r['month']:r['value'] for r in repo.rows(read.series(),dict(key='rate15',region='US'))}
+            gaps['rate']=qualified_rate_estimates(data['rate'],rate15)
+        return data,gaps,{},None,p
     data={k:p['verified'].get(s,{}) for k,(s,_) in keys.items()}
-    gaps={k:p['estimates'].get(s,{}) for k,(s,_) in keys.items()}
+    gaps={k:p['estimates'].get(s,{}).copy() for k,(s,_) in keys.items()}
+    if term==30:
+        fallback=qualified_rate_estimates(data['rate'],p['verified'].get('rate15',{}))
+        gaps['rate']={**gaps['rate'],**fallback}
     forecasts={}
     policy=publication_policy(p['verified'])
     for k,(s,_) in keys.items():
@@ -132,6 +141,7 @@ def compare(repo,scenario):
         # A mortgage is fixed at the rate applicable on the starting date, not re-priced monthly.
         rate_kind='User-entered' if scenario.rate_override is not None else target_value(data,forecasts,'rate',start_month,gaps)[1]
         row['provenance']['rate']={'classification':rate_kind,'value':scenario.rate_override if scenario.rate_override is not None else d['rate'],'as_of':start_month}
+        if rate_kind=='Estimated':row['provenance']['rate'].update(gaps['rate'][start_month])
         if rate_kind=='Estimated' and m==start_month:
             used_estimates.append(dict(month=m,**gaps['rate'][m]));row['label']='Estimated' if row['label']!='Forecast' else 'Forecast'
         if rate_kind=='Forecast' and m==start_month:
@@ -141,7 +151,7 @@ def compare(repo,scenario):
     for key,value in expense_values.items():
         if key in options:expense_provenance[key]={'label':'User-entered','source':None,'year':scenario.year,'unit':expense_provenance[key]['unit']}
         else:options[key]=value
-    result=simulate(rows,scenario.cash,scenario.loan,scenario.term,**options);sources=repo.rows(read.source_rows());delta=result['final']['buy']-result['final']['rent'];notice=[]
+    result=simulate(rows,scenario.cash,scenario.loan,scenario.term,**options);sources=[source for source in repo.rows(read.source_rows()) if source['key'] not in ('gas','dollar','treasury10')];delta=result['final']['buy']-result['final']['rent'];notice=[]
     if duration<requested:notice.append(f'Requested {requested} months; comparison shortened to {duration} months ({periods[-1]}) due to selected stay.')
     counts={label:sum(row['label']==label for row in rows) for label in ('Historical','Estimated','Forecast')}
     notice.append(f'Market dates from {periods[0]} to {periods[-1]} (including the starting observation): {counts["Historical"]} historical, {counts["Estimated"]} estimated, {counts["Forecast"]} forecast months; mixed months use the least-certain classification.')

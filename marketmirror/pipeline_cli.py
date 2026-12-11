@@ -15,12 +15,12 @@ def main():
     try:
         if sys.argv[1]=='retry-source':
             from .config import ROOT
-            from .providers import adapters
+            from .providers import active_adapters
             from .maintenance import refresh
             from .prepared_market import prepare
             from filelock import FileLock
             from datetime import datetime,timezone
-            (ROOT/'runtime').mkdir(parents=True,exist_ok=True);selected=[a for a in adapters() if a.key==sys.argv[2]]
+            (ROOT/'runtime').mkdir(parents=True,exist_ok=True);selected=[a for a in active_adapters() if a.key==sys.argv[2]]
             if len(selected)!=1:raise ValueError('Unknown market source')
             with FileLock(str(ROOT/'runtime'/'model-pipeline.lock'),timeout=0):
                 print('Pipeline started: refresh; '+datetime.now(timezone.utc).isoformat(),flush=True)

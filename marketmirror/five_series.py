@@ -27,7 +27,7 @@ BASELINE_POLICY='training-geometric-drift-v1'
 CITY='San Diego, CA'
 
 class FiveOutputNet(nn.Module):
-    def __init__(self,features,hidden=16,layers=1,bias=True,bias_init=0.,output_head='linear',dtype=torch.float64,seed=None,initialize=True):
+    def __init__(self,features,hidden=16,layers=1,bias=True,bias_init=0.,output_head='linear',dtype=torch.float64,seed=None,initialize=True,weight_min=-1.,weight_max=1.,bias_min=-1.,bias_max=1.):
         super().__init__()
         self.lstm=nn.LSTM(2*features,hidden,num_layers=layers,bias=bias,batch_first=True,dtype=dtype)
         activations={'relu':nn.ReLU,'leaky_relu':lambda:nn.LeakyReLU(.01),'tanh':nn.Tanh,'gelu':nn.GELU}
@@ -36,7 +36,7 @@ class FiveOutputNet(nn.Module):
         else:raise ValueError('Unknown output head activation')
         self.head=nn.Linear(hidden,5,bias=bias,dtype=dtype)
         self.output_head=output_head
-        self.initialization_seed=random_initial_parameters(self,seed) if initialize else None
+        self.initialization_seed=random_initial_parameters(self,seed,weight_min,weight_max,bias_min,bias_max) if initialize else None
     def forward(self,x):return self.head(self.projection(self.lstm(x)[0][:,-1,:]))
 
 
@@ -106,7 +106,7 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
     torch.set_num_threads(max(1,int(torch_threads)));seed=resolve_seed(seed) if initial is None else seed;x,y,mask,mean,sd,ix=fitting_data(a,settings.lookback,train_end,validation_end)
     dtype=initial['lstm.weight_ih_l0'].dtype if initial is not None else torch.float64
     x=x.to(dtype=dtype);y=y.to(dtype=dtype)
-    net=FiveOutputNet(a.shape[1],settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,seed=seed,initialize=initial is None)
+    net=FiveOutputNet(a.shape[1],settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,seed=seed,initialize=initial is None,weight_min=settings.weight_min,weight_max=settings.weight_max,bias_min=settings.bias_min,bias_max=settings.bias_max)
     if initial is not None:net.load_state_dict(initial)
     initial_checksum=parameter_checksum(net)
     progress(f"Starting {'restored' if initial is not None else 'new'} model; seed={seed}; initial parameter SHA256={initial_checksum}")
@@ -308,6 +308,7 @@ def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def train_candidate(repo,epochs=40,optional=(),settings=None,progress=print,stop_requested=None,resume=None):
     settings=replace(settings or TrainingSettings(),bias=True,bias_init=0.)
     if resume is None:
+        optional=tuple(k for k in optional if k not in INDICATORS)
         _,rows=repo.snapshot();months,a,series,features=prepare(rows,optional);tr,va=split(a,settings.lookback)
     else:
         frozen,checkpoint,parent=resume;settings=TrainingSettings(**frozen['settings']);rows=[{'source':k,'region':CITY if k in ('home','home_lower','home_upper','rent') else 'US','month':m,'value':v} for k,values in frozen['series'].items() for m,v in values.items()];months,a,series,features=prepare(rows,frozen['features'][5:]);tr,va=frozen['split']

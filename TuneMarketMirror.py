@@ -21,7 +21,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 ROOT = Path(__file__).resolve().parent
 TARGETS = ('home', 'rent', 'stock', 'home_lower', 'home_upper')
 from marketmirror.indicators import INDICATORS
-OPTIONAL = ('rate15', 'rate30', 'cpi', *INDICATORS)
+OPTIONAL = ('rate15', 'rate30', 'cpi')
 FINALIST_REPEATS = 2
 ALPHAS=(.000010,.000025,.000050,.000075,.000100,.000150,.000200,.000250,.000300,.000400,.000500,.000750,.001000,.001500,.002000,.002500,.003000,.004000,.005000,.010000)
 HEADS=('linear','relu','leaky_relu','tanh','gelu')

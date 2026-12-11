@@ -39,30 +39,24 @@ def bootstrap(repo,password):
     if missing and not password: raise ValueError('Set MM_ADMIN_PASSWORD for initial administrator setup')
 
 
-def login(repo,username,password,code=None):
+def login(repo,username,password,code=None,allow_dev=True,force_totp=False):
     import os
     from . import totp
-    from .sql.schema import automation_settings
-    secret=os.getenv("MM_ADMIN_TOTP_SECRET", "")
+    from . import authenticator_devices as devices
     token=None
     with repo.engine.begin() as c:
         record=c.execute(select(admins).where(admins.c.username==username).with_for_update()).mappings().first()
         if record is not None and not (record['locked_until'] and record['locked_until']>now()):
-            key='totp:'+username
-            prior=c.execute(select(automation_settings.c.payload).where(automation_settings.c.key==key).with_for_update()).scalar_one_or_none()
             password_ok=password_matches(password,record['password_hash'])
-            required=totp.required()
-            counter=totp.match(secret,code,(prior or {}).get('counter',-1)) if password_ok and required else None
-            dev_ok=password_ok and totp.development_code_matches(code)
-            if not password_ok or (required and counter is None and not dev_ok):
+            required=totp.required() or force_totp
+            device=devices.match(c,username,code) if password_ok and required else None
+            dev_ok=allow_dev and not force_totp and password_ok and totp.development_code_matches(code)
+            if not password_ok or (required and device is None and not dev_ok):
                 failures=(0 if record['locked_until'] and record['locked_until']<=now() else record['failures'])+1
                 c.execute(update(admins).where(admins.c.username==username).values(failures=failures,locked_until=now()+timedelta(minutes=15) if failures>=5 else None))
             else:
                 c.execute(update(admins).where(admins.c.username==username).values(failures=0,locked_until=None))
-                if required and counter is not None:
-                    value={'counter':counter}
-                    if prior is None:c.execute(insert(automation_settings).values(key=key,payload=value))
-                    else:c.execute(update(automation_settings).where(automation_settings.c.key==key).values(payload=value))
+                if device is not None:devices.audit(c,'Administrator sign-in: '+device)
                 token=create_session(c,username)
     return token
 
@@ -79,11 +73,12 @@ def logout(repo,token):
 
 
 def change_password(repo,username,old,new):
-    if len(new)<12 or len(new)>256: raise ValueError('New password must contain 12–256 characters')
+    from .authenticator_devices import validate_password, policy
     with repo.engine.begin() as c:
         row=c.execute(select(admins).where(admins.c.username==username).with_for_update()).mappings().one()
         matches=password_matches(old,row['password_hash'])
         if matches:
+            validate_password(new,policy(c))
             c.execute(update(admins).where(admins.c.username==username).values(password_hash=password_hash(new)))
             c.execute(delete(admin_sessions).where(admin_sessions.c.username==username))
     if not matches: raise ValueError('Incorrect current password')

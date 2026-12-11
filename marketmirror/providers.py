@@ -125,3 +125,8 @@ def validate(rows,key,allow_gaps=False):
     for region in {r['region'] for r in rows}:
         months=sorted(r['month'] for r in rows if r['region']==region)
         if not allow_gaps and key!='cpi' and len(months)!=len(pd.period_range(months[0],months[-1],freq='M')): raise ValueError('Provider has missing internal months')
+
+
+def active_adapters():
+    """Do not refresh retired optional indicators; preserve existing historical records."""
+    return [adapter for adapter in adapters() if adapter.key not in INDICATORS]

@@ -23,8 +23,14 @@ class TrainingSettings:
     recovery_factor: float = .5
     automatic: bool = False
     output_head: str = "linear"
+    weight_min: float = -1.0
+    weight_max: float = 1.0
+    bias_min: float = -1.0
+    bias_max: float = 1.0
 
     def __post_init__(self):
+        for low,high in ((self.weight_min,self.weight_max),(self.bias_min,self.bias_max)):
+            if not math.isfinite(low) or not math.isfinite(high) or not -10 <= low <= high <= 10 or round(low,5)!=low or round(high,5)!=high:raise ValueError("Initialization ranges must be ordered, within -10 to 10, with at most five decimal places")
         if self.output_head not in OUTPUT_HEADS:raise ValueError('Unknown output head activation')
         if not math.isfinite(self.learning_rate) or not .000001 <= self.learning_rate <= .1:
             raise ValueError('Alpha (learning rate) must be between 0.000001 and 0.1')
@@ -59,11 +65,12 @@ class TrainingSettings:
                    checkpoint_recent=int(data.get('checkpoint_recent',defaults.checkpoint_recent)),
                    checkpoint_best=int(data.get('checkpoint_best',defaults.checkpoint_best)),
                    recovery_attempts=int(data.get('recovery_attempts',defaults.recovery_attempts)),
-                   recovery_factor=float(data.get('recovery_factor',defaults.recovery_factor)))
+                   recovery_factor=float(data.get('recovery_factor',defaults.recovery_factor)),
+                   **{k:float(data.get(k,getattr(defaults,k))) for k in ("weight_min","weight_max","bias_min","bias_max")})
 
     def train_kwargs(self, epochs):
         result = asdict(self)
-        for key in ('checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head'):result.pop(key)
+        for key in ('checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head','weight_min','weight_max','bias_min','bias_max'):result.pop(key)
         result['min_epochs'] = min(self.min_epochs, epochs)
         if not self.automatic:result.pop('automatic')
         return result

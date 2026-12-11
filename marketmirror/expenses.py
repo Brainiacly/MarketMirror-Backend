@@ -22,8 +22,25 @@ def import_csv(repo,path):
             c.execute(delete(expense_rates).where(expense_rates.c.market==r['market'],expense_rates.c.item==r['item'],expense_rates.c.year==r['year']))
             c.execute(insert(expense_rates).values(**r))
     return len(rows)
+def administrator_defaults(repo):
+    from .automation import load
+    raw=load(repo,'expense-defaults-v1') if hasattr(repo,'engine') else {}
+    return {k:float(raw.get(k,v[0])) for k,v in DEFAULTS.items()}
+
+def save_administrator_defaults(repo,data):
+    from .automation import save
+    values={}
+    for key,(_,unit) in DEFAULTS.items():
+        value=float(data[key]);maximum=.2 if unit=='fraction' else 100000
+        if not math.isfinite(value) or not 0<=value<=maximum:raise ValueError('Invalid expense default')
+        values[key]=value
+    save(repo,'expense-defaults-v1',values);repo.event('settings','Default calculation assumptions updated')
+
 def defaults(repo,market,year):
     values={k:v[0] for k,v in DEFAULTS.items()}; provenance={k:{'label':'Assumption','source':'Illustrative prototype default','year':None,'unit':v[1]} for k,v in DEFAULTS.items()}
+    configured=administrator_defaults(repo)
+    for k,v in configured.items():
+        if v!=values[k]:values[k]=v;provenance[k]['source']='Administrator configured default'
     if hasattr(repo,'engine'):
         rows=repo.rows(select(expense_rates).where(expense_rates.c.year==year,expense_rates.c.market.in_((market,'California','US'))))
         for r in sorted(rows,key=lambda r:('US','California',market).index(r['market'])):

@@ -113,7 +113,7 @@ def create_app(repo=None):
     @app.get('/api/data')
     def data():
         monthly=service.comparison_month_options(app.state.repo)
-        return dict(coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,sources=app.state.repo.rows(read.source_rows()))
+        return dict(coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,sources=[source for source in app.state.repo.rows(read.source_rows()) if source['key'] not in ('gas','dollar','treasury10')])
     @app.post('/api/defaults')
     def defaults(s:Scenario):
         try: return service.defaults(app.state.repo,s.city,s.year,s.term,s.price_tier,s.start_month)

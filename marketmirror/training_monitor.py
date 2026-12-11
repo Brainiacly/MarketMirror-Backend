@@ -8,7 +8,7 @@ from .pipeline import CITY, REQUIRED_FEATURES, OPTIONAL_FEATURES, prepare, train
 from . import gap_policy
 from .forecast import split_indices
 
-SOURCES={'home':'Middle-tier home values','home_lower':'Lower-tier home values','home_upper':'Upper-tier home values','rent':'Rental prices','stock':'Stock total returns','rate30':'30-year mortgage rate','rate15':'15-year mortgage rate','cpi':'Consumer Price Index','fhfa':'FHFA house price index','rent_cpi':'U.S. rent CPI (historical proxy)','gas':'Gasoline prices','dollar':'Broad U.S. dollar index','treasury10':'10-year Treasury yield'}
+SOURCES={'home':'Middle-tier home values','home_lower':'Lower-tier home values','home_upper':'Upper-tier home values','rent':'Rental prices','stock':'Stock total returns','rate30':'30-year mortgage rate','rate15':'15-year mortgage rate','cpi':'Consumer Price Index','fhfa':'FHFA house price index','rent_cpi':'U.S. rent CPI (historical proxy)'}
 STAMP=r'\d{4}-\d{2}-\d{2}T\S+'
 START=re.compile(r'(?m)^(?:'+STAMP+r' )?Pipeline started: (\w+)(?:; ('+STAMP+r'))?[^\n]*')
 PREFIX=re.compile(r'(?m)^'+STAMP+r' ')

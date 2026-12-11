@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from .config import ROOT
 from .artifact_paths import model_path
 from .display_dates import display_dates
-from . import auth, automation, training_monitor, gap_policy
+from . import auth, automation, training_monitor, gap_policy, authenticator_devices as devices
 from .sql import read
 from .pipeline import OPTIONAL_FEATURES
 from .training_settings import TrainingSettings, OUTPUT_HEADS
@@ -69,11 +69,11 @@ def admin_router(root=ROOT):
     def page(title,body,status=200,refresh=False,row=None):
         shell='signin-shell' if title=='Administrator sign-in' else 'admin-shell'
         refresh_tag=''
-        navigation='' if not row or title=='Model management' else '<nav class="operation-nav" aria-label="Administration sections"><a href="/admin#admin-data">Prepare</a><a href="/admin#admin-training">Train</a><a href="/admin#admin-deployment">Test</a><a href="/admin#admin-deploy">Deploy</a><a href="/admin#admin-checkpoints">Saved models</a><a href="/admin/automatic-settings">Automatic settings</a><a href="/admin/operations">Operations logs</a></nav>' 
+        navigation='' if not row else '<nav class="mm-admin-tabs" aria-label="Administration sections"><a href="/admin#admin-data">Data</a><a href="/admin#admin-training">Training</a><a href="/admin#admin-deployment">Testing</a><a href="/admin#admin-deploy">Deployment</a><a href="/admin#admin-checkpoints">Saved Models</a><a href="/admin/calculations">Calculations</a><a href="/admin#admin-automation">Settings</a><a href="/admin#admin-testing">Website Checks</a><a href="/admin#admin-security">Security</a><a href="/admin/operations">Maintenance</a><a href="/admin/notifications">Alerts</a></nav>' 
         from string import Template
         template=Template((ROOT/'admin_ui'/'templates'/'admin-shell.html').read_text(encoding='utf-8'))
         public_site = ('https://brainiacly.github.io/MarketMirror/' if os.getenv('MM_DEPLOYMENT', 'development').strip().lower() == 'production' else 'http://127.0.0.1:5173/')
-        return HTMLResponse(template.substitute(public_site=public_site, title=escape(title),refresh_tag=refresh_tag,account=admin_menu(row),shell=shell,navigation=navigation,body=body),status_code=status,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'})
+        return HTMLResponse(template.substitute(public_site=public_site, title=escape(title),refresh_tag=refresh_tag,account=admin_menu(row),shell=shell,navigation=navigation,body=body,footer_account=form("logout",row["csrf"],"Sign Out") if row else ""),status_code=status,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY'})
     def session(request):
         return auth.session(request.app.state.repo,request.cookies.get(COOKIE))
     def require(request):
@@ -211,7 +211,7 @@ def admin_router(root=ROOT):
         if not row: return RedirectResponse('/admin/login',303)
         t=row['csrf'];repo=request.app.state.repo
         from .totp import required
-        security_info='<p>Authenticator: '+('Enabled / required' if required() else 'Disabled for local development')+'</p><p><a href="/admin/instructions/Authenticator.txt">Authenticator.txt</a> · <a href="/admin/instructions/Email.txt">Email.txt</a> · <a href="/admin/instructions/ServerSetup.txt">ServerSetup.txt</a> · <a href="/admin/instructions/Installation.txt">Installation.txt</a></p>'
+        security_info='<p><a href="/admin/authenticators">Manage Individual Authenticators and Password Policy</a></p><p>Authenticator: '+('Enabled / required' if required() else 'Disabled for local development')+'</p><p><a href="/admin/instructions/Authenticator.txt">Authenticator.txt</a> · <a href="/admin/instructions/Email.txt">Email.txt</a> · <a href="/admin/instructions/ServerSetup.txt">ServerSetup.txt</a> · <a href="/admin/instructions/Installation.txt">Installation.txt</a></p>'
         with lock:
             state=running_label(('pipeline','tuning','tests')) or (' | '.join(f'{job_info.get(key,(key,0))[0]}: '+('Finished (exit 0)' if job.returncode==0 else 'Stopped — open error log') for key,job in jobs.items()) if jobs else 'Not started in this server session')
             job=jobs.get('pipeline')
@@ -222,9 +222,9 @@ def admin_router(root=ROOT):
         if prepared:
             gap_count=sum(len(v) for v in prepared['estimates'].values());policy=publication_policy(prepared['verified']);projection_count=sum(allowed_projection(policy,k,m) for k,v in prepared['forecasts'].items() for m in v);prep_status=f'<p>Published dataset: {escape(prepared["version"])} · {gap_count} historical estimates · {projection_count} projected values. Forecast model: {escape(prepared.get("model_id") or "None")}. {escape(prepared.get("report",{}).get("forecast",{}).get("blocked",""))}</p>'
         if prepared:
-            prep_status+='<p>Forecast policy: 12:15 verified-history ratio, at most 180 future months per series. Absolute potential common endpoint: '+escape(policy['shared_through'] or 'Unavailable')+'. Initial operational horizon: 24 months; subject to model qualification and publication.</p><ul>'+''.join(f'<li>{escape(k)}: {v["continuous_months"]} continuous verified months; {v["limit_months"]} potential future months; through {escape(v["through"] or "Unavailable")}</li>' for k,v in policy['series'].items())+'</ul>'
+            prep_status+='<p>Forecast policy: 12:15 verified-history ratio, at most 120 future months per series. Absolute potential common endpoint: '+escape(policy['shared_through'] or 'Unavailable')+'. Initial operational horizon: 24 months; subject to model qualification and publication.</p><ul>'+''.join(f'<li>{escape(k)}: {v["continuous_months"]} continuous verified months; {v["limit_months"]} potential future months; through {escape(v["through"] or "Unavailable")}</li>' for k,v in policy['series'].items())+'</ul>'
         else:
-            prep_status+='<p>Forecast policy: 12:15 verified-history ratio, maximum 180 future months per series; model qualification required.</p>'
+            prep_status+='<p>Forecast policy: 12:15 verified-history ratio, maximum 120 future months per series; model qualification required.</p>'
         from .public_data import shared_coverage
         prep_status+=shared_coverage(prepared)
         versions=''; archived='';deploy_cards='';models=repo.rows(read.model_rows())
@@ -308,11 +308,12 @@ def admin_router(root=ROOT):
         saved={'epochs':500, **asdict(TrainingSettings()), 'optional':[]} | automation.load(repo,MANUAL_SETTINGS_KEY)
         def setting(key):return escape(str(saved[key]),quote=True)
         epochs=f'<label>Maximum epochs<input name="epochs" type="number" min="1" max="2000" value="{setting("epochs")}" required></label>'
-        features='<fieldset class="training-features"><legend>Training series</legend><p>Required prediction targets</p>'+''.join(f'<label><input type="checkbox" checked disabled> {label} (required)</label>' for label in ('Lower-tier home values','Middle-tier home values','Upper-tier home values','Rental prices','Stock total returns'))+'<p>Optional historical predictors (future unknown values are masked). Missing months are listed in Data readiness. Only verified targets enter the training loss; missing inputs are explicitly masked. CPI is not required for LSTM training; the comparison engine handles inflation separately.</p>'+''.join(f'<label><input type="checkbox" name="feature_{key}" value="1" {"checked" if key in saved["optional"] else ""}> {escape(label)}</label>' for key,label in OPTIONAL_FEATURES.items())+'</fieldset>'
+        features='<fieldset class="training-features"><legend>Training series</legend><p>Required prediction targets</p>'+''.join(f'<label><input type="checkbox" checked disabled> {label} (required)</label>' for label in ('Lower-tier home values','Middle-tier home values','Upper-tier home values','Rental prices','Stock total returns'))+'<p>Optional historical predictors (future unknown values are masked). Missing months are listed in Data readiness. Only verified targets enter the training loss; missing inputs are explicitly masked. CPI is not required for LSTM training; the comparison engine handles inflation separately.</p>'+''.join(f'<label><input type="checkbox" name="feature_{key}" value="1" {"checked" if key in saved["optional"] else ""}> {escape(label)}</label>' for key,label in OPTIONAL_FEATURES.items() if key not in ("gas","dollar","treasury10"))+'</fieldset>'
         head_options=''.join(f'<option value="{key}" {"selected" if saved["output_head"]==key else ""}>{label}</option>' for key,label in OUTPUT_HEADS.items())
-        tuning=f'<fieldset class="training-features training-settings"><legend>Training settings</legend><label>Alpha (learning rate)<input type="number" name="learning_rate" min="0.000001" max="0.1" step="any" value="{setting("learning_rate")}" required></label><label>Hidden units (cell capacity)<input type="number" name="hidden" min="8" max="256" value="{setting("hidden")}" required></label><label>LSTM layers<input type="number" name="layers" min="1" max="4" value="{setting("layers")}" required></label><label>Memory (lookback months)<input type="number" name="lookback" min="2" max="600" value="{setting("lookback")}" required></label><label>Output activation<select name="output_head">{head_options}</select></label><label><input type="checkbox" name="automatic" value="true" {"checked" if saved["automatic"] else ""}> Reduce alpha automatically when validation stalls</label><label>Early stopping patience<input type="number" name="patience" min="1" max="2000" value="{setting("patience")}" required></label><label>Minimum epochs before early stopping (capped at maximum)<input type="number" name="min_epochs" min="1" max="2000" value="{setting("min_epochs")}" required></label><p>New weights and biases are independently randomized from -1 to 1 at five decimal places. Training uses float64. The LSTM gates and final linear predictions remain unchanged. Nonlinear heads insert one hidden layer. Automatic Set Settings runs at least 100 epochs per trial and checks 6, 12, 24, 36 months and 10, 20, 30, 40, 50 years of memory. Lengths without enough verified fitting and validation data are reported and skipped. <a href="/admin/instructions/SettingsSearch.txt">Settings search instructions</a>.</p></fieldset>'
+        tuning=f'<fieldset class="training-features training-settings"><legend>Training settings</legend><label>Alpha (learning rate)<input type="number" name="learning_rate" min="0.000001" max="0.1" step="any" value="{setting("learning_rate")}" required></label><label>Hidden units (cell capacity)<input type="number" name="hidden" min="8" max="256" value="{setting("hidden")}" required></label><label>LSTM layers<input type="number" name="layers" min="1" max="4" value="{setting("layers")}" required></label><label>Memory (lookback months)<input type="number" name="lookback" min="2" max="600" value="{setting("lookback")}" required></label><label>Output activation<select name="output_head">{head_options}</select></label><label><input type="checkbox" name="automatic" value="true" {"checked" if saved["automatic"] else ""}> Reduce alpha automatically when validation stalls</label><label>Early stopping patience<input type="number" name="patience" min="1" max="2000" value="{setting("patience")}" required></label><label>Minimum epochs before early stopping (capped at maximum)<input type="number" name="min_epochs" min="1" max="2000" value="{setting("min_epochs")}" required></label><p>New weights and biases are independently randomized within the selected ranges at five decimal places. Training uses float64. The LSTM gates and final linear predictions remain unchanged. Nonlinear heads insert one hidden layer. Automatic Set Settings runs at least 100 epochs per trial and checks 6, 12, 24, 36 months and 10, 20, 30, 40, 50 years of memory. Lengths without enough verified fitting and validation data are reported and skipped. <a href="/admin/instructions/SettingsSearch.txt">Settings search instructions</a>.</p></fieldset>'
+        ranges='<fieldset class="training-features training-settings"><legend>Starting weight and bias ranges</legend>'+''.join(f'<label>{label}<input type="number" name="{key}" min="-10" max="10" step="0.00001" value="{setting(key)}" required></label>' for key,label in (("weight_min","Minimum starting weight"),("weight_max","Maximum starting weight"),("bias_min","Minimum starting bias"),("bias_max","Maximum starting bias")))+'</fieldset>'
         recovery=f'<fieldset class="training-features training-settings"><legend>Checkpoint and recovery settings</legend><label>Recent epochs to keep<input name="checkpoint_recent" type="number" min="5" max="50" value="{setting("checkpoint_recent")}" required></label><label>Best validation epochs to keep<input name="checkpoint_best" type="number" min="5" max="50" value="{setting("checkpoint_best")}" required></label><label>Automatic recovery attempts (0 disables)<input name="recovery_attempts" type="number" min="0" max="10" value="{setting("recovery_attempts")}" required></label><label>Alpha multiplier after recovery<input name="recovery_factor" type="number" min="0.1" max="0.9" step="any" value="{setting("recovery_factor")}" required></label><p>The five-output trainer saves recent and best checkpoints and uses early stopping. Resume a saved candidate from its best checkpoint below; optimizer state is restored and the learning-rate scheduler starts a new continuation cycle.</p></fieldset>'
-        epochs+='<details class="advanced-training"><summary>Advanced training settings</summary>'+tuning+features+recovery+'</details>'
+        epochs+=tuning+ranges+'<details class="advanced-training"><summary>Training series and checkpoint settings</summary>'+features+recovery+'</details>'
         training_form=form("train",t,"Train new model",epochs).replace('<form ','<form id="manual-training-form" ',1)+'<p id="training-save-status" role="status">Settings save automatically. Each successful run saves a separate candidate. Existing models are not replaced or rejected.</p>'
         
         limits=gap_policy.load(repo)
@@ -334,7 +335,7 @@ def admin_router(root=ROOT):
         from .training_monitor import SOURCES
         retry_options=''.join(f'<option value="{key}">{escape(label)}</option>' for key,label in SOURCES.items())
         retry_form=form('retry-source',t,'Retry selected source',f'<label>Data source<select name="source">{retry_options}</select></label>')
-        return page('Model management',f'{help_tip("How to use this page","Prepare the data. Train the model. Test it on separate past data. If it passes, deploy it. Open the question mark beside any section for help.")}<div class="admin-command"><div><span class="command-eyebrow">MODEL OPERATIONS</span><strong>Prepare → Train → Test → Deploy</strong><p>Signed in as {escape(row["username"])}</p></div><div class="command-state"><span class="command-eyebrow">LAST ACTION (AT PAGE LOAD)</span><strong>{escape(state)}</strong></div></div><nav class="admin-section-nav modular-nav" aria-label="Administration sections"><div class="admin-nav-group"><strong>Build a model</strong><div><a href="#admin-data">1. Prepare</a><a href="#admin-training">2. Train</a><a href="#admin-deployment">3. Model tests</a><a href="#admin-deploy">4. Deploy</a></div></div><div class="admin-nav-group"><strong>Manage models</strong><div><a href="#admin-checkpoints">Saved models</a><a href="#admin-automation">Automation</a></div></div><div class="admin-nav-group"><strong>Manage website</strong><div><a href="#admin-testing">Website checks</a><a href="/admin/notifications">Alerts</a><a href="/admin/operations">Operations logs</a><a href="#admin-security">Account security</a></div></div></nav><div class="admin-grid"><section id="admin-data" class="panel blue-panel"><h2>1. Prepare data</h2>{help_tip("Prepare data","Click Download and prepare data to get new numbers. See which dates we have and what is missing. Open Missing data limits to set how many missing months can be estimated for comparisons. Training uses real records only.")}<p>Get the latest numbers and check which months are ready to use. <a href="/admin/instructions/PreparedMarket.txt">Gap and forecast preparation instructions</a>.</p>{form("refresh",t,"Download and prepare data")}{retry_form}<iframe class="training-monitor data-monitor" title="Verified data readiness" src="/admin/progress/data?embedded=true" loading="lazy"></iframe>{gap_section}</section><section id="admin-training" class="panel green-panel"><h2>2. Train the model</h2>{help_tip("Train the model","Train a new candidate using all five required outputs. Training preserves all saved candidates. The status tells you when training is done. Open the error log if something goes wrong.")}<p>Train the five-output model using verified past data. Your live model will not change.</p><iframe class="training-monitor run-monitor" title="Training and model test activity" src="/admin/progress/activity?embedded=true" loading="lazy"></iframe>{stop_control}<p><a href="/admin/automatic-settings">Automatic Set Settings</a></p>{training_form}</section><section id="admin-deployment" class="panel"><h2>3. Model tests</h2>{help_tip("Test and deploy","Test the candidate on independent data. Each output is evaluated against its own baseline. Deploy only after mandatory tests pass. If a test fails, read its diagnostic report before training again. The old live model stays available.")}<p class="admin-active">{status}</p><p>Choose any saved candidate and test it on separate past data. If it passes, open Deploy. <a href="/admin?refresh=results#admin-deployment">Refresh test results</a> · <a href="/admin/logs/errors">Error log</a>.</p><p><a href="#admin-training">View live training and testing activity</a></p>{test_picker}<p><a href="#admin-checkpoints">View saved models, training dates and test results</a>.</p></section>{deploy_section}{checkpoint_section}{automation_section}<section id="admin-testing" class="panel orange-panel"><h2>Website checks</h2>{help_tip("Website checks","Run all tests to check the website code. These are not prediction tests. Open the logs to see what passed or failed.")}<p>These check the website and its code, not forecasting accuracy.</p>{form("run-all",t,"Run all tests")}<iframe class="training-monitor test-monitor" title="Website test status" src="/admin/progress/software?embedded=true" loading="lazy"></iframe><details class="admin-log-links"><summary>View logs</summary><p>{links}</p></details></section><section id="admin-security" class="panel"><h2>Account security</h2>{security_info}{help_tip("Account security","Change your password here. Sign out when you finish.")}{form("password",t,"Change password",'<label>Current password<input type="password" name="old" required></label><label>New password<input type="password" name="new" minlength="12" required></label>')}{form("logout",t,"Sign out")}</section></div>',row=row)
+        return page('Model management',f'{help_tip("How to use this page","Prepare the data. Train the model. Test it on separate past data. If it passes, deploy it. Open the question mark beside any section for help.")}<div class="admin-command"><div><span class="command-eyebrow">MODEL OPERATIONS</span><strong>Prepare → Train → Test → Deploy</strong><p>Signed in as {escape(row["username"])}</p></div><div class="command-state"><span class="command-eyebrow">LAST ACTION (AT PAGE LOAD)</span><strong>{escape(state)}</strong></div></div><section class="mm-shared-monitor" aria-label="Shared operation status"><iframe class="training-monitor run-monitor" title="Shared Training, Testing and Deployment Status" src="/admin/progress/activity?embedded=true"></iframe></section><div class="admin-grid"><section id="admin-data" class="panel blue-panel"><h2>1. Prepare data</h2>{help_tip("Prepare data","Click Download and prepare data to get new numbers. See which dates we have and what is missing. Open Missing data limits to set how many missing months can be estimated for comparisons. Training uses real records only.")}<p>Get the latest numbers and check which months are ready to use. <a href="/admin/instructions/PreparedMarket.txt">Gap and forecast preparation instructions</a>.</p>{form("refresh",t,"Download and prepare data")}{retry_form}<iframe class="training-monitor data-monitor" title="Verified data readiness" src="/admin/progress/data?embedded=true" loading="lazy"></iframe>{gap_section}</section><section id="admin-training" class="panel green-panel"><h2>2. Train the model</h2>{help_tip("Train the model","Train a new candidate using all five required outputs. Training preserves all saved candidates. The status tells you when training is done. Open the error log if something goes wrong.")}<p>Train the five-output model using verified past data. Your live model will not change.</p>{stop_control}<p><a href="/admin/automatic-settings">Automatic Set Settings</a></p>{training_form}</section><section id="admin-deployment" class="panel"><h2>3. Model tests</h2>{help_tip("Test and deploy","Test the candidate on independent data. Each output is evaluated against its own baseline. Deploy only after mandatory tests pass. If a test fails, read its diagnostic report before training again. The old live model stays available.")}<p class="admin-active">{status}</p><p>Choose any saved candidate and test it on separate past data. If it passes, open Deploy. <a href="/admin?refresh=results#admin-deployment">Refresh test results</a> · <a href="/admin/logs/errors">Error log</a>.</p>{test_picker}<p><a href="#admin-checkpoints">View saved models, training dates and test results</a>.</p></section>{deploy_section}{checkpoint_section}{automation_section}<section id="admin-testing" class="panel orange-panel"><h2>Website checks</h2>{help_tip("Website checks","Run all tests to check the website code. These are not prediction tests. Open the logs to see what passed or failed.")}<p>These check the website and its code, not forecasting accuracy.</p>{form("run-all",t,"Run all tests")}<iframe class="training-monitor test-monitor" title="Website test status" src="/admin/progress/software?embedded=true" loading="lazy"></iframe><details class="admin-log-links"><summary>View logs</summary><p>{links}</p></details></section><section id="admin-security" class="panel"><h2>Account security</h2>{security_info}{help_tip("Account security","Change your password here. Sign out when you finish.")}{form("password",t,"Change password",'<label>Current password<input type="password" name="old" required></label><label>New password<input type="password" name="new" minlength="15" maxlength="256" autocomplete="new-password" required></label>')}{form("logout",t,"Sign out")}</section></div>',row=row)
     def read_log(name):
         if name=="errors":return training_monitor.error_history({key:read_log(key) for key in ("manual","pipeline","gaps")})
         path=reports/names[name]
@@ -381,6 +382,42 @@ def admin_router(root=ROOT):
         if 'text/html' in request.headers.get('accept',''):
             return page(f'{name.title()} log',help_tip('Read this log','This is a record of what happened. Look for errors or failed checks. Use Download log to keep a copy for troubleshooting.')+f'<section class="panel"><p><a href="/admin">Return to administration</a></p><pre class="training-log">{escape(display_dates(content))}</pre><p><a href="/admin/logs/{name}?raw=1" download>Download log</a></p></section>',row=row) if request.query_params.get('raw')!='1' else PlainTextResponse(content,headers={'Cache-Control':'no-store','Content-Disposition':f'attachment; filename="{names[name]}"'})
         return PlainTextResponse(content,headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+    def security_verification():
+        return '<label>Current shared password<input type="password" name="password" autocomplete="current-password" required></label><label>Fresh code from an enrolled authenticator<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>'
+
+    def verify_security(repo,row,data):
+        token=auth.login(repo,row['username'],data.get('password',''),data.get('code',''),allow_dev=False,force_totp=True)
+        if not token:raise HTTPException(403,'Password or fresh authenticator code was not accepted. Try a new code.')
+        auth.logout(repo,token)
+
+    @router.get('/admin/authenticators')
+    def authenticator_page(request:Request):
+        row=require(request);repo=request.app.state.repo;t=row['csrf']
+        registered=devices.list_devices(repo)
+        body='<section class="panel"><h2>Registered Authenticators</h2><p>All administrators use the shared sign-in. Each device has an independent code. Your original enrollment remains connected.</p>'
+        for ident,name,last in registered:
+            body+='<article class="security-device"><h3>'+escape(name)+'</h3><p>'+escape(last)+'</p>'
+            if len(registered)>1:body+='<details><summary>Revoke authenticator</summary>'+form('revoke-authenticator',t,'Revoke',f'<input type="hidden" name="device" value="{escape(ident)}">'+security_verification())+'</details>'
+            body+='</article>'
+        if devices.ready():body+='<h3>Add Authenticator</h3>'+form('enroll-authenticator',t,'Begin Enrollment','<label>Device name<input name="name" maxlength="60" required></label>'+security_verification())
+        else:body+='<p>Additional enrollment is unavailable until the server encryption key is configured. Existing sign-in still works. See the update installation instructions.</p>'
+        settings=devices.password_policy(repo)
+        body+='</section><section class="panel"><h2>Password Policy</h2><p>Applies to future password changes. The existing password remains valid until changed.</p>'
+        options=f'<label>Minimum password length<input type="number" name="minimum" min="15" max="128" value="{settings["minimum"]}" required></label>'
+        options+=''.join(f'<label><input type="checkbox" name="{k}" value="1" {"checked" if settings[k] else ""}> Require {k}</label>' for k in ('uppercase','lowercase','number','special'))
+        body+=form('password-policy',t,'Save Password Policy',options+security_verification())+'<p>Maximum length: 256. Basic weak-password rejection, existing lockout and production TOTP remain enforced.</p></section><section class="panel"><h2>Change Shared Password</h2>'+form('password',t,'Change Password','<label>Current password<input name="old" type="password" autocomplete="current-password" required></label><label>New password<input name="new" type="password" autocomplete="new-password" maxlength="256" required></label>')+'<p>Changing the shared password signs out every administrator.</p></section>'
+        return page('Account Security',body,row=row)
+
+    @router.get('/admin/calculations')
+    def calculation_page(request:Request):
+        row=require(request)
+        from .calculations import FORMULAS
+        from .expenses import administrator_defaults, DEFAULTS
+        values=administrator_defaults(request.app.state.repo)
+        controls=''.join(f'<label>{escape(k.replace("_"," ").title())} ({escape(unit)})<input name="{k}" type="number" step="any" min="0" max="{.2 if unit=="fraction" else 100000}" value="{values[k]}" required></label>' for k,(_,unit) in DEFAULTS.items())
+        body='<section class="panel"><h2>Default Calculation Assumptions</h2><p>Applies to future comparisons only when published expense data or user-entered values do not override the default. Rates are fractions, not percentages.</p>'+form('calculation-defaults',row['csrf'],'Save Defaults',controls)+form('calculation-reset',row['csrf'],'Restore Defaults')+'</section><section class="panel"><p>Implemented formulas and assumptions. Changes to calculation methods require validation and a software release.</p><div class="table-scroll"><table><thead><tr><th>Calculation</th><th>Formula</th><th>Meaning</th></tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+escape(str(value))+'</td>' for value in formula)+'</tr>' for formula in FORMULAS)+'</tbody></table></div></section>'
+        return page('Calculations',body,row=row)
+
     @router.get('/admin/progress/{name}')
     def progress_page(name:str,request:Request,embedded:bool=False):
         row=require(request)
@@ -415,6 +452,21 @@ def admin_router(root=ROOT):
             else:body=training_monitor.test_body(None)
             if run:body+='<h3>Latest details</h3><pre class="monitor-tail">'+escape(display_dates('\n'.join(run['text'].splitlines()[-18:])))+'</pre>'
             if active:body='<p role="status">'+escape(running_label() or 'Operation running')+'</p>'+body
+            if name=='activity':
+                deployment=automation.load(request.app.state.repo,'admin-deployment-status')
+                if deployment and not active and deployment.get('started','')>=(run or {}).get('stamp',''):
+                    stage=int(deployment.get('stage',0));state=deployment.get('state','unknown')
+                    if state=='running' and not pipeline_active():state='interrupted';deployment['message']='Previous deployment did not record completion; verify the active model and operations log.'
+                    body=f'<p class="monitor-state">Deployment: {escape(state.title())}</p><progress max="3" value="{stage}" aria-label="Deployment steps"></progress><p>{stage} / 3 steps completed</p><p>{escape(deployment.get("message",""))}</p>'
+                if jobs.get('tuning') is not None and jobs['tuning'].poll() is None:
+                    folder=root/'runtime'/'tuning';path=folder/'admin-status.json'
+                    try:search=json.loads(path.read_text(encoding='utf8'))
+                    except (OSError,ValueError):search={}
+                    run_id=search.get('run','');log_path=folder/(run_id+'.log')
+                    text=log_path.read_text(encoding='utf8',errors='replace') if re.fullmatch(r'admin_[0-9a-f]{32}',run_id) and log_path.is_file() else ''
+                    pct,phase=progress_from_log(text)
+                    body=f'<p class="monitor-state">Automatic Settings Search</p><progress max="100" value="{pct}" aria-label="Settings search progress"></progress><p>{escape(phase)}</p><pre class="monitor-tail">{escape(text[-4000:])}</pre>'
+
         else:
             title='Training status'
             selected=logs if name=='current' else {name:logs[name]}
@@ -435,6 +487,25 @@ def admin_router(root=ROOT):
     @router.post('/admin/{action}')
     async def action(action:str,request:Request):
         row,data=await protected(request);repo=request.app.state.repo
+        if action in ('enroll-authenticator','confirm-authenticator','revoke-authenticator','password-policy'):
+            try:
+                if action=='enroll-authenticator':
+                    verify_security(repo,row,data);secret=devices.begin(repo,row['username'],row['csrf'],data.get('name',''))
+                    # Never include a secret in a URL, audit log or public API.
+                    body='<section class="panel"><h2>Enroll a new device</h2><p>In the new administrator’s authenticator app choose manual setup, time-based, six digits, 30 seconds. Enter the key below. Do not share or screenshot it.</p><p><code>'+escape(secret)+'</code></p><p>Expires after five minutes. Enter a code generated by the NEW device to confirm enrollment.</p>'+form('confirm-authenticator',row['csrf'],'Confirm Enrollment','<label>New device code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>')+'</section>'
+                    response=page('Authenticator Enrollment',body,row=row);response.headers['Referrer-Policy']='no-referrer';return response
+                if action=='confirm-authenticator':devices.confirm(repo,row['username'],row['csrf'],data.get('code',''))
+                elif action=='revoke-authenticator':
+                    verify_security(repo,row,data);devices.revoke(repo,row['username'],data.get('device',''));response=RedirectResponse('/admin/login',303);response.delete_cookie(COOKIE);return response
+                elif action=='password-policy':
+                    verify_security(repo,row,data);devices.set_policy(repo,row['username'],data)
+                return RedirectResponse('/admin/authenticators',303)
+            except ValueError as exc:return page('Security Change Not Saved','<p>'+escape(str(exc))+'</p><p><a href="/admin/authenticators">Return to Account Security</a></p>',400,row=row)
+        if action in ('calculation-defaults','calculation-reset'):
+            from .expenses import save_administrator_defaults, DEFAULTS
+            try:save_administrator_defaults(repo,{k:v[0] for k,v in DEFAULTS.items()} if action=='calculation-reset' else data)
+            except (ValueError,TypeError,KeyError):raise HTTPException(422,'Invalid calculation assumptions. Check the permitted ranges.')
+            return RedirectResponse('/admin/calculations',303)
         if action=='logout':
             auth.logout(repo,request.cookies[COOKIE]);response=RedirectResponse('/admin/login',303);response.delete_cookie(COOKIE);return response
         if action=='experimental-model':
@@ -473,9 +544,9 @@ def admin_router(root=ROOT):
         if action in ('train','new','auto-new','train-five','all','save-training','reset-training','test-model','refresh','gap-train','gap-reset','gap-rebuild','predict-resume','transition','select-training','clear-selection','cleanup-models') and 'tuning' in jobs and jobs['tuning'].poll() is None:
             raise HTTPException(409,'Automatic settings search is running; wait until it completes')
         if action=='retry-source':
-            from .providers import adapters
+            from .providers import active_adapters
             key=data.get('source','')
-            if key not in {a.key for a in adapters()}:raise HTTPException(422,'Unknown market data source')
+            if key not in {a.key for a in active_adapters()}:raise HTTPException(422,'Unknown market data source')
             with lock:
                 block_if_busy()
                 reports.mkdir(parents=True,exist_ok=True)
@@ -534,21 +605,34 @@ def admin_router(root=ROOT):
                     launch('pipeline','model test',[sys.executable,'-u','-m','marketmirror.pipeline_cli','test',version],env,output)
             return RedirectResponse('/admin#admin-deployment',303)
         if action=='transition':
+            repo_key='admin-deployment-status'
+            operation=data.get('action','');version=data.get('version','')
+            started=automation.utcnow().isoformat()
+            def record(stage,state,message):
+                automation.save(repo,repo_key,dict(started=started,stage=stage,state=state,message=message,operation=operation,version=version[:64]))
+            stage=0
             try:
                 if 'pipeline' in jobs and jobs['pipeline'].poll() is None:raise HTTPException(409,'Wait for the current job to finish')
                 (root/'runtime').mkdir(parents=True,exist_ok=True)
                 with FileLock(str(root/'runtime'/'model-pipeline.lock'),timeout=0):
-                    if data.get('action') in ('approve','rollback'):
-                        target=next((m for m in repo.rows(read.model_rows()) if m['id']==data.get('version')),None)
+                    record(0,'running','Validating the selected model')
+                    if operation in ('approve','rollback'):
+                        target=next((m for m in repo.rows(read.model_rows()) if m['id']==version),None)
                         if not target or target['metadata_json'].get('protocol')!='five-v1' or target['metadata_json'].get('baseline_policy')!='training-geometric-drift-v1' or not target['metadata_json'].get('admin_tested') or not target['metadata_json'].get('eligible'):raise ValueError('Only independently tested five-output models may be deployed')
                         from .prepared_market import preflight_candidate
                         preflight_candidate(repo,target,progress=lambda message: repo.event('prepared',message))
-                    repo.transition(data.get('version',''),data.get('action',''))
-                    if data.get('action') in ('approve','rollback'):
+                    stage=1;record(stage,'running','Applying the model state transition')
+                    repo.transition(version,operation)
+                    stage=2;record(stage,'running','Preparing the published market dataset')
+                    if operation in ('approve','rollback'):
                         from .prepared_market import prepare as prepare_market
                         prepare_market(repo,progress=lambda message: repo.event('prepared',message))
+                    stage=3;record(stage,'complete','Model transition and preparation completed')
             except Timeout as exc:raise HTTPException(409,'Wait for the current job to finish') from exc
-            except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+            except ValueError as exc:
+                record(stage,'failed',str(exc));raise HTTPException(422,str(exc)) from exc
+            except Exception:
+                record(stage,'failed','Operation interrupted or failed. Inspect the operations log and active model.');raise
             return RedirectResponse('/admin#admin-deploy',303)
         if action=='remove-rejected':
             if data.get('version')==training_sessions.selected(repo).get('run'):raise HTTPException(422,'Selected training model is protected')
@@ -589,7 +673,7 @@ def admin_router(root=ROOT):
         if not 1<=epochs<=2000:raise HTTPException(422,'Epochs must be 1–2000')
         try: settings=TrainingSettings.from_form({**data,"bias":"true","bias_init":"0"},epochs)
         except (ValueError,TypeError,OverflowError) as exc: raise HTTPException(422,str(exc)) from exc
-        optional=[key for key in OPTIONAL_FEATURES if data.get('feature_'+key)=='1']
+        optional=[key for key in OPTIONAL_FEATURES if key not in ('gas','dollar','treasury10') and data.get('feature_'+key)=='1']
         if any(k.startswith('feature_') and k[8:] not in OPTIONAL_FEATURES for k in data):raise HTTPException(422,'Unknown training feature')
         if action=='save-training':
             automation.save(repo,MANUAL_SETTINGS_KEY,{'epochs':epochs,**asdict(settings),'optional':optional})

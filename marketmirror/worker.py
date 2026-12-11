@@ -25,7 +25,7 @@ def training_options():
     epochs = int(os.getenv('MM_TRAIN_EPOCHS', '2000'))
     if not 1 <= epochs <= 2000:
         raise ValueError('MM_TRAIN_EPOCHS must be 1–2000')
-    fields = {key: os.environ['MM_TRAIN_'+key.upper()] for key in ('learning_rate','hidden','layers','lookback','bias','bias_init','patience','min_epochs','checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','automatic','output_head') if 'MM_TRAIN_'+key.upper() in os.environ}
+    fields = {key: os.environ['MM_TRAIN_'+key.upper()] for key in ('learning_rate','hidden','layers','lookback','bias','bias_init','patience','min_epochs','checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','automatic','output_head','weight_min','weight_max','bias_min','bias_max') if 'MM_TRAIN_'+key.upper() in os.environ}
     settings = TrainingSettings.from_form(fields, epochs)
     optional = tuple(filter(None, os.getenv('MM_TRAIN_FEATURES', '').split(',')))
     select_features(optional)
@@ -44,6 +44,7 @@ def tick(repo, ready_at, progress):
         from dataclasses import asdict
         epochs=int(saved.get('epochs',epochs));optional=tuple(saved.get('optional',optional))
         tuning=TrainingSettings(**{**asdict(tuning),**{k:saved[k] for k in asdict(tuning) if k in saved}})
+    optional=tuple(k for k in optional if k not in ("gas","dollar","treasury10"))
     features = select_features(optional)
     five=True
     if five:

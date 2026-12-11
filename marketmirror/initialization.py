@@ -29,12 +29,13 @@ def parameter_checksum(net):
     return digest.hexdigest()
 
 
-def random_initial_parameters(net,seed=None):
+def random_initial_parameters(net,seed=None,weight_min=-1.,weight_max=1.,bias_min=-1.,bias_max=1.):
     """One independent draw per weight/bias on the inclusive five-decimal grid."""
     seed=resolve_seed(seed)
     generator=torch.Generator(device='cpu').manual_seed(seed)
     with torch.no_grad():
-        for parameter in net.parameters():
-            values=torch.randint(-100000,100001,parameter.shape,generator=generator,device='cpu')
+        for name,parameter in net.named_parameters():
+            low,high=(bias_min,bias_max) if "bias" in name else (weight_min,weight_max)
+            values=torch.randint(round(low*100000),round(high*100000)+1,parameter.shape,generator=generator,device='cpu')
             parameter.copy_(values.to(dtype=parameter.dtype,device=parameter.device)/100000)
     return seed

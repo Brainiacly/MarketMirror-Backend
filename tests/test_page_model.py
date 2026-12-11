@@ -30,13 +30,13 @@ from page_fixture import exported,check_page,page_repo,page_client,browser_sites
 import pytest
 
 def test_model_public_json_and_static_page(page_client):
-    d=page_client.get('/api/public/overview').json();assert d['model'] is None and len(d['sources'])==13;assert all(s['counts']['Verified']==25 for s in d['sources']);assert all('artifact' not in s for s in d['sources'])
+    d=page_client.get('/api/public/overview').json();assert d['model'] is None and len(d['sources'])==10 and not {'gas','dollar','treasury10'} & {s['key'] for s in d['sources']};assert all(s['counts']['Verified']==25 for s in d['sources']);assert all('artifact' not in s for s in d['sources'])
 
 @pytest.mark.browser
 @pytest.mark.parametrize('engine',['chromium','firefox','webkit'])
 def test_browser_model(browser_sites,engine):
     with browser_page(engine) as page:
-        page.goto(browser_sites[0]+'model.html');page.get_by_text('Model and data loaded.',exact=True).wait_for();assert page.locator('.coverage-item').count()==13;page.locator('.coverage-item summary').first.click();assert page.locator('.coverage-item table').first.is_visible();assert '12/12' in page.locator('.coverage-item').first.inner_text();responsive(page)
+        page.goto(browser_sites[0]+'model.html');page.get_by_text('Model and data loaded.',exact=True).wait_for();assert page.locator('.coverage-item').count()==10;page.locator('.coverage-item summary').first.click();assert page.locator('.coverage-item table').first.is_visible();assert '12/12' in page.locator('.coverage-item').first.inner_text();responsive(page)
 
 
 def test_public_model_markup(exported):

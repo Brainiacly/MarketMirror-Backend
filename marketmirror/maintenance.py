@@ -3,7 +3,7 @@ from pathlib import Path
 import os, subprocess, shutil
 from datetime import datetime,timezone
 from .config import ROOT
-from .providers import adapters,validate
+from .providers import active_adapters,validate
 
 from .backup_tools import backup
 
@@ -12,7 +12,7 @@ class DownloadCancelled(RuntimeError):
 
 
 def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=None):
-    selected=list(providers if providers is not None else adapters())
+    selected=list(providers if providers is not None else active_adapters())
     for index,adapter in enumerate(selected,1):
         if stop_requested and stop_requested():raise DownloadCancelled('Download stopped safely; previously verified data retained')
         if progress is not None:progress(f'Source {index}/{len(selected)}')

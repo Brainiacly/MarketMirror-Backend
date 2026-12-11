@@ -19,7 +19,7 @@ def test_interpolation_only_after_evidence_and_only_missing():
 
 def test_limits_and_coverage():
     d={k:{m:100. for m in pd.period_range('2000-01',periods=144,freq='M').astype(str)} for k in fp.REQUIRED_SERIES};p=fp.publication_policy(d)
-    assert p['shared_through']=='2026-12' and fp.operational_endpoint(p)=='2013-12'
+    assert p['shared_through']=='2021-12' and fp.operational_endpoint(p)=='2013-12'
     assert fp.allowed_projection(p,'rent','2013-12') and not fp.allowed_projection(p,'rent','2014-01')
     assert '144 months' in public_data.shared_coverage({'verified':d})
     assert 'Statistical historical estimates: 1 months' in public_data.coverage_detail({}, {'2000-01':{'method':'linear'}}, {})

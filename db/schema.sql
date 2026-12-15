@@ -1,0 +1,70 @@
+CREATE TABLE IF NOT EXISTS admins (
+	username VARCHAR(64) NOT NULL, 
+	password_hash VARCHAR(255) NOT NULL, 
+	failures INTEGER NOT NULL, 
+	locked_until DATETIME, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (username)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS events (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	created_at DATETIME NOT NULL, 
+	status VARCHAR(20) NOT NULL, 
+	message TEXT NOT NULL, 
+	PRIMARY KEY (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS models (
+	id VARCHAR(64) NOT NULL, 
+	state VARCHAR(20) NOT NULL, 
+	metadata_json JSON NOT NULL, 
+	artifact VARCHAR(255) NOT NULL, 
+	PRIMARY KEY (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS notifications (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	created_at DATETIME NOT NULL, 
+	category VARCHAR(40) NOT NULL, 
+	message TEXT NOT NULL, 
+	email_status VARCHAR(20) NOT NULL, 
+	acknowledged DATETIME, 
+	PRIMARY KEY (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS sources (
+	`key` VARCHAR(40) NOT NULL, 
+	url VARCHAR(1024) NOT NULL, 
+	retrieved_at DATETIME NOT NULL, 
+	sha256 VARCHAR(64) NOT NULL, 
+	PRIMARY KEY (`key`)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS surveys (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	answer VARCHAR(10) NOT NULL, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT valid_answer CHECK (answer IN ('yes','no','partly'))
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS forecasts (
+	model_id VARCHAR(64) NOT NULL, 
+	region VARCHAR(100) NOT NULL, 
+	month VARCHAR(7) NOT NULL, 
+	home FLOAT NOT NULL, 
+	rent FLOAT NOT NULL, 
+	stock FLOAT NOT NULL, 
+	PRIMARY KEY (model_id, region, month), 
+	FOREIGN KEY(model_id) REFERENCES models (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS observations (
+	source VARCHAR(40) NOT NULL, 
+	region VARCHAR(100) NOT NULL, 
+	month VARCHAR(7) NOT NULL, 
+	value FLOAT NOT NULL, 
+	PRIMARY KEY (source, region, month), 
+	FOREIGN KEY(source) REFERENCES sources (`key`)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;

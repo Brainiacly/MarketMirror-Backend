@@ -1,0 +1,147 @@
+# /marketmirror/admin/pages/learn.py
+"""LEARN: a plain-language guide for administrators. What Market Mirror does, where the numbers come from,
+how estimates and held revisions work, how the model is trained and tested, and what to do each week.
+Every technical term is given with its official name and a plain meaning, so anyone can run the site."""
+from fastapi import Request
+from marketmirror.admin import ui
+
+
+def _terms(rows):
+    return ui.table(['Official name', 'What it means', 'Where you see it'], rows, 'Terms')
+
+
+def guide(ctx):
+    from marketmirror.data.maintenance import REVISION_LIMIT, STOCK_REVISION_LIMIT
+    from marketmirror.forecasting.five_series import ACCEPTANCE, TOLERANCE, STALL_RANGES
+    from marketmirror.forecasting.training_settings import admin_defaults, EPOCHS, DEFAULT_MOST
+    d = admin_defaults()
+    limits = ''.join(f'<li><strong>{name}</strong>: {ACCEPTANCE[key][1]:g}{unit} or less, {ACCEPTANCE[key][0]}-month-ahead forecasts '
+                     f'(accepted up to {ACCEPTANCE[key][1] * (1 + TOLERANCE):g}{unit}).</li>'
+                     for key, name, unit in (('home', 'Home values (MAPE)', '%'), ('rent', 'Rent (MAPE)', '%'), ('stock', 'Stock returns (MAE)', ' percentage points')))
+    contents = ''.join(f'<li><a href="#{k}">{t}</a></li>' for k, t in (
+        ('purpose', 'What Market Mirror does'), ('pages', 'What each page is for'), ('week', 'What to do each week'),
+        ('data', 'Where the numbers come from'), ('estimates', 'Estimates: filling missing months'), ('revisions', 'Held revisions'),
+        ('model', 'The forecasting model'), ('prepare', 'How the data is prepared'), ('training', 'Training a model'), ('settings', 'Training settings explained'),
+        ('accuracy', 'Testing and accuracy'), ('approve', 'Approving, restoring, continuing and deleting'), ('tests', 'System tests and model tests'),
+        ('security', 'Sign-in and accounts')))
+    body = ui.heading('Learn', 'How Market Mirror works and how to run it. Each term is shown with its official name and what it means.')
+    body += ui.card('Contents', f'<ol class="toc">{contents}</ol>')
+    body += ui.card('What Market Mirror does', (
+        '<p>Market Mirror is an educational simulator. A visitor enters how much cash they have and when they would start, and the site compares two paths month by month: '
+        '<strong>buying a home</strong> (down payment, mortgage, taxes, insurance, upkeep, then selling) and <strong>renting and investing</strong> the money instead (rent, with the rest invested in the stock market).</p>'
+        '<p>The comparison uses real San Diego home values and rents, U.S. mortgage rates, inflation and stock returns. Months before the data are estimated from its trend, months after it are forecast, '
+        'and every month is labeled Historical, Estimated or Forecast so visitors can see how reliable it is. The further a month is from real data, the less reliable it is.</p>'
+        '<p>This admin site keeps that data current, trains and tests the forecasting model, and keeps the system safe and backed up.</p>'), 'purpose')
+    body += ui.card('What each page is for', ui.table(['Page', 'Use it to'], [
+        ['Dashboard', 'See at a glance whether data, the model, tests and backups are healthy.'],
+        ['Data updates', 'Download the newest data (Update data), see each source, and every value by month.'],
+        ['Held revisions', 'Accept or reject large changes a source made to past values.'],
+        ['Models', 'Download, train, test and approve forecasting models; open any model to see its details.'],
+        ['Tests and logs', 'Run the system tests that check the program itself works, and read the logs.'],
+        ['Alerts', 'See problems that need attention, then clear them.'],
+        ['Settings', 'Change schedules, the gap limit for estimates and email alerts.'],
+        ['Accounts', 'Add administrators, reset sign-in, change your password, make new recovery codes.'],
+        ['Backup and restore', 'Make a backup or put an earlier backup back.'],
+        ['Learn', 'This guide.']], 'Pages'), 'pages')
+    body += ui.card('What to do each week', (
+        '<ol><li>Open the <strong>Dashboard</strong>. Anything red or amber links to what needs attention.</li>'
+        '<li>Check <strong>Held revisions</strong>. Accept a change if the source corrected its data; reject it if it looks like an error.</li>'
+        '<li>Check <strong>Alerts</strong>, fix what they describe, then clear them.</li>'
+        '<li>Once a month, after new data arrives: <strong>Models</strong> → Train model. When training and testing finish, approve the candidate if it is eligible.</li>'
+        '<li>Make sure a recent backup exists in <strong>Backup and restore</strong>.</li></ol>'
+        '<p>Data updates, backups and monthly training also run on their own schedule (Settings); these steps are for checking them.</p>'), 'week')
+    body += ui.card('Where the numbers come from', ui.table(['Data', 'Source', 'Plain meaning'], [
+        ['Home values (lower, middle, upper tier)', 'Zillow Home Value Index (ZHVI)', 'The typical home value each month, for cheaper, typical and pricier homes.'],
+        ['Rent', 'Zillow Observed Rent Index (ZORI)', 'The typical asking rent each month.'],
+        ['Older home values', 'FHFA House Price Index', 'A price index going back further than Zillow; scaled to Zillow dollars.'],
+        ['Mortgage rates', 'Freddie Mac PMMS 30- and 15-year fixed (via FRED)', 'The average rate lenders offered that month.'],
+        ['Inflation', 'Consumer Price Index (CPI-U, BLS via FRED)', 'How much prices rose, used to show today\'s dollars.'],
+        ['Stock returns', 'S&P 500 total return (Shiller data)', 'How much the stock market gained or lost each month, with dividends.']], 'Sources')
+        + '<p>A value published by the source is <strong>Verified</strong>. Only verified values are used to train the model.</p>', 'data')
+    body += ui.card('Estimates: filling missing months', (
+        '<p>When a month has no published value, Market Mirror estimates it so comparisons can still run. Estimates are always labeled and are <strong>never used to train the model</strong> (Table 15). '
+        'Open a source in Data updates to see every month, its value and how it was found.</p>')
+        + _terms([
+            ['Linear interpolation', 'A short gap is filled with a straight line between the months on either side. The gap limit in Settings sets how many missing months in a row are allowed.', 'Data updates → source → Values by month'],
+            ['FHFA index scaling', 'Before Zillow begins, home values follow the FHFA index, scaled so it matches Zillow where both exist.', 'Same'],
+            ['Rent backfill (mean rent-to-home-value ratio)', 'Before rent data begins, rent is the home value times the average rent-to-value ratio seen later.', 'Same'],
+            ['Backward trend estimate', 'Before any data, values are worked back from the growth of the first ten years of data.', 'Comparison results'],
+            ['Forecast trend extension', 'Past the end of the model\'s forecast, values continue its trend, with a widening range.', 'Comparison results']])
+        + '<p>A dash (—) in a table means there is no value for that cell yet, usually because that source has not been downloaded or that model has not been tested. Run Update data or Run model tests to fill it.</p>', 'estimates')
+    body += ui.card('Held revisions', (
+        f'<p>Sources sometimes change values they published before. Small corrections load normally. A change of more than {REVISION_LIMIT:.0%} of the old value '
+        f'(or {STOCK_REVISION_LIMIT * 100:g} percentage points for stock returns) is <strong>held</strong>: the old verified value stays in use until you decide (FR-DATA-02).</p>'
+        '<p><strong>Accept</strong> when the source genuinely corrected its data. <strong>Reject</strong> when it looks like a mistake; the same value is not held again. '
+        'After accepting, run Update data so the change is published. Held values are never estimated: the verified value stays until you accept.</p>'), 'revisions')
+    body += ui.card('The forecasting model', (
+        '<p>The model is an <strong>LSTM</strong> (long short-term memory network), a kind of neural network built for sequences. It reads the last few years of monthly data '
+        '(the <em>lookback</em>) and predicts next month for five series at once: home values in three tiers, rent and stock returns. '
+        'Repeating that month after month gives a forecast up to 30 years ahead.</p>'
+        '<p>The data is split by time into three parts: <strong>training</strong> (the model learns from it), <strong>validation</strong> (used while training to pick the best weights) '
+        'and <strong>test</strong> (held back until the end to measure accuracy honestly). The test months are never seen during training.</p>'), 'model')
+    body += ui.card('Training a model', (
+        f'<p>Select <strong>Train model</strong> on the Models page. Training always runs at least {EPOCHS:,} <strong>epochs</strong> (one epoch is one full pass over the training data). '
+        f'It keeps going while it is still improving, up to the most epochs ({DEFAULT_MOST:,} by default), and stops after {STALL_RANGES} ranges with no better one.</p>'
+        '<p>Training is split into <strong>ranges</strong> of consecutive epochs. The saved model is not the single best epoch, which could be a lucky guess: it is the middle of the range '
+        'whose <em>average</em> validation loss is lowest, so it was good consistently. Open a model to see <em>Where training did well</em>.</p>'
+        '<p><strong>Smart alpha</strong>: at the end of each range, if validation stopped improving, the learning rate doubles to move faster; if it got worse, it is cut. '
+        'If a step ever produces an invalid number, training goes back to the last good weights with a smaller learning rate.</p>'
+        '<p>When training ends, the new model (a <strong>candidate</strong>) is tested straight away. <strong>Continue training</strong> runs another round from a model\'s weights and saves the result as a new candidate.</p>'), 'training')
+    body += ui.card('Training settings explained', _terms([
+        ['Epoch', 'One full pass over the training data.', f'Fewest epochs ({EPOCHS:,}) and Most epochs ({DEFAULT_MOST:,})'],
+        ['Learning rate (alpha, α)', f'How big each correction is. Small is slow but steady. Default {d.learning_rate:g}.', 'Basic settings'],
+        ['Hidden units', f'How much the LSTM can remember at once. Default {d.hidden}.', 'Basic settings'],
+        ['LSTM layers', f'LSTMs stacked on each other. Default {d.layers}.', 'Basic settings'],
+        ['Lookback', f'Months of history the model reads for each prediction. Default {d.lookback}.', 'Basic settings'],
+        ['Range size (stable window)', f'Consecutive epochs averaged when choosing the best model. Default {d.patience}.', 'Basic settings'],
+        ['Layers and their activation functions', 'Input → LSTM layer(s) → optional dense layer → output layer. Inside the LSTM the gates use sigmoid and the memory uses tanh; these are fixed by the LSTM design. The output layer is linear, which forecasting numbers requires.', 'Learn'],
+        ['Dense layer activation', 'Adds one layer after the LSTM with this function: Direct linear (no extra layer), ReLU, Leaky ReLU, Tanh or GELU.', 'Advanced settings'],
+        ['Backpropagation through time (BPTT)', 'How the model finds out which weights caused an error: the error is traced back through every month in the lookback.', 'Learn'],
+        ['Optimizer (weight update method)', 'How the weights move once backpropagation has found the gradients: Adam (default), AdamW, Nadam, RMSprop or SGD with momentum.', 'Advanced settings'],
+        ['Smart alpha (adaptive learning rate)', 'Raises alpha when progress stalls and lowers it when results get worse.', 'Advanced settings'],
+        ['Beta 1 (β₁, momentum)', f'How much each step keeps the direction of earlier steps. Default {d.adam_beta1:g}. Used as momentum by RMSprop and SGD.', 'Advanced settings'],
+        ['Beta 2 (β₂)', f'How much each step remembers earlier step sizes. Default {d.adam_beta2:g}. RMSprop uses it as its smoothing constant.', 'Advanced settings'],
+        ['Epsilon (ε)', f'A tiny number that keeps steps finite. Default {d.adam_epsilon:g}.', 'Advanced settings'],
+        ['Weight decay (L2 regularization)', f'Gently pulls weights toward zero to avoid memorizing noise. Default {d.weight_decay:g} (off).', 'Advanced settings'],
+        ['Starting weights and biases (initialization range)', f'Every weight and bias starts at its own random value between the minimum and maximum. Default {d.weight_min:g} to {d.weight_max:g}.', 'Advanced settings'],
+        ['Validation loss (balanced mean squared error)', 'How far off the model is on the validation months, with each series weighted equally. Lower is better.', 'Training output and model details']]), 'settings')
+    body += ui.card('How the data is prepared for the model', (
+        '<p><strong>Units.</strong> Home values and rent are turned into monthly percent changes, so every tier and city is on the same scale; stock returns already are. '
+        'Each series is then <strong>standardized</strong> (z-score: minus its average, divided by its spread) so no series dominates because of its size.</p>'
+        '<p><strong>No data leakage.</strong> The average and spread used for scaling come from the training months only. Validation and test months are never used to fit '
+        'or scale the model, the downturn test refits on earlier data only, and estimated values are never training or test targets.</p>'
+        '<p><strong>Why longer forecasts are harder.</strong> The model learns to predict one month ahead, but it is tested 12 months ahead by feeding its own predictions back in, '
+        'so small errors add up. The lower and upper home tiers move more than the middle tier, so they usually show larger errors.</p>'), 'prepare')
+    body += ui.card('Testing and accuracy', (
+        '<p>Testing measures each series on the held-back test months, forecasting 12 months ahead (1 month for stock returns), and compares the LSTM with a simple <strong>baseline</strong> trend forecast. '
+        'A series uses the LSTM only if it beats the baseline and is within the Table 10 limit; otherwise it uses the baseline if that is within the limit, or it is not forecast.</p>'
+        f'<ul>{limits}</ul>'
+        f'<p>Limits are applied with a {TOLERANCE:.0%} tolerance, so a result like 5.007% against a 5% limit still passes.</p>')
+        + _terms([
+            ['MAPE (mean absolute percentage error)', 'The average forecast miss, in percent of the real value.', 'Home values and rent'],
+            ['MAE (mean absolute error)', 'The average forecast miss, in percentage points.', 'Stock returns'],
+            ['Baseline (statistical benchmark)', 'A simple trend forecast the LSTM must beat to be used.', 'Accuracy table'],
+            ['Housing downturn test (NFR-MOD-03)', 'The model is refit on earlier data and checked on a real housing decline it never saw. Home values must pass it.', 'Model details'],
+            ['Eligible', 'Every required check passed; the candidate can be approved.', 'Models, step 3']]), 'accuracy')
+    body += ui.card('Approving, restoring, continuing and deleting', (
+        '<ul><li><strong>Approve</strong> puts an eligible candidate in use; forecasts are republished. The previous model is kept.</li>'
+        '<li><strong>Reject</strong> keeps a candidate out of use.</li>'
+        '<li><strong>Restore</strong> puts an earlier approved model back in use.</li>'
+        '<li><strong>Continue training</strong> runs another round from a model\'s weights as a new candidate.</li>'
+        '<li><strong>Delete</strong> removes a model that is not in use, with its files. The approved model cannot be deleted.</li></ul>'), 'approve')
+    body += ui.card('System tests and model tests', (
+        '<p><strong>System tests</strong> (Tests and logs) check that the program works: pages, calculations, data checks and security. They also run every time the server starts, '
+        'and the site does not start if a required one fails.</p>'
+        '<p><strong>Model tests</strong> (Models, step 3) check forecast accuracy against Table 10. They run automatically after training.</p>'), 'tests')
+    body += ui.card('Sign-in and accounts', (
+        '<p>Every sign-in needs your password and a 6-digit code from your authenticator app (two-factor sign-in, NFR-SEC-05). '
+        'A new administrator signs in with a temporary password, then chooses their own, scans the QR code and saves ten recovery codes. '
+        'A recovery code works once if a phone is lost. Accounts are managed only in Accounts.</p>'), 'security')
+    return body
+
+
+def register(router, ctx):
+    @router.get('/admin/learn')
+    def learn_page(request: Request):
+        row = ctx.require(request)
+        return ctx.page('Learn', guide(ctx), row, active='learn')

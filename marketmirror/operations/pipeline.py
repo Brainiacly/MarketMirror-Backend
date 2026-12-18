@@ -38,7 +38,7 @@ def publish(repo, progress=print):
         prepare(repo, progress=progress)
 
 
-def train(repo, epochs=None, progress=print, stop_requested=None):
+def train(repo, epochs=None, progress=print, stop_requested=None, continue_from=None):
     """Train a new candidate on a copy of the verified data (FR-ADM-03, NFR-MOD-05) with the saved training settings."""
     from marketmirror.forecasting.five_series import train_candidate
     from marketmirror.forecasting.training_settings import load_saved
@@ -46,8 +46,23 @@ def train(repo, epochs=None, progress=print, stop_requested=None):
     epochs = epochs or saved_epochs
     with lock():
         progress('Training started: ' + datetime.now(timezone.utc).isoformat() + f' ({epochs} epochs)')
-        version = train_candidate(repo, epochs, settings=settings, progress=progress, stop_requested=stop_requested)
+        record = None
+        if continue_from:
+            if not re.fullmatch(r'[0-9a-f]{32}', str(continue_from)):
+                raise ValueError('Invalid model version')
+            record = next((m for m in repo.rows(read.model_rows()) if m['id'] == continue_from), None)
+            if record is None:
+                raise ValueError('Choose a saved model to continue')
+        version = train_candidate(repo, epochs, settings=settings, progress=progress, stop_requested=stop_requested,
+                                  **({'continue_from': record} if record is not None else {}))
         progress('Training finished: candidate ' + version)
+        # Download, train, test: the new candidate is tested against Table 10 straight away, so it is
+        # ready to approve or reject when training ends. Run model tests repeats the test on demand.
+        from marketmirror.forecasting.five_series import test_candidate
+        row = next(m for m in repo.rows(read.model_rows()) if m['id'] == version)
+        progress('Model testing started: ' + version)
+        meta = test_candidate(repo, row, progress)
+        progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible') + '. ' + str(meta.get('reason', '')))
         return version
 
 

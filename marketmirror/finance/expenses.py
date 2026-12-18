@@ -11,6 +11,10 @@ DEFAULTS = {
 
 
 def defaults(repo=None, market=None, year=None):
-    values = {k: v[0] for k, v in DEFAULTS.items()}
-    provenance = {k: {'label': 'Assumption', 'source': v[2], 'year': None, 'unit': v[1]} for k, v in DEFAULTS.items()}
+    """The starting values visitors see: the administrator's calculation settings, or the report values."""
+    from marketmirror.finance import calc_settings
+    active = calc_settings.load(repo) if repo is not None else dict(calc_settings.REPORT)
+    values = {k: active.get(k, v[0]) for k, v in DEFAULTS.items()}
+    provenance = {k: {'label': 'Assumption', 'source': v[2] if abs(values[k] - v[0]) < 1e-12 else 'Set by the site administrator', 'year': None, 'unit': v[1]}
+                  for k, v in DEFAULTS.items()}
     return values, provenance

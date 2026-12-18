@@ -82,10 +82,10 @@ def register(router, ctx):
     async def job_train(request: Request):
         await ctx.protected(request)
         ctx.start_job('Model training (new candidate)', ['train'], stoppable=True)
-        return ctx.back('/admin/models#job')
+        return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
 
     @router.post('/admin/job/stop')
     async def job_stop(request: Request):
         await ctx.protected(request)
         ctx.stop_job()
-        return ctx.back('/admin#job')
+        return ctx.back(ctx.same_site(request, '/admin') + '#job')

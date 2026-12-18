@@ -59,7 +59,7 @@ def register(router, ctx):
                          f'{ui.when(min(values))} to {ui.when(max(values))}' if values else 'No data', result,
                          str(len(estimates.get(key, {}))), f'<a href="/admin/held">{ui.status_tag(f"{waiting} held", "warn")}</a>' if waiting else '0'])
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
-        body = ui.heading('Data updates', f'Published data version: {ui.when(prepared.get("created_at"))}. {ui.escape(gap_policy.load(repo).text())}')
+        body = ui.heading('Data updates', f'Published data version: {ui.when(prepared.get("created_at"))}. {ui.escape(gap_policy.load(repo).text())} <a href="/admin/learn#estimates">Learn more</a>')
         body += ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', disabled_reason=locked)),
                         note='Downloads and checks every source, backs up the database and republishes the data. '
                              'Large changes to past values are held for review in <a href="/admin/held">Held revisions</a>.')
@@ -73,7 +73,7 @@ def register(router, ctx):
         row = ctx.require(request)
         from marketmirror.data.maintenance import pending_revisions
         held = pending_revisions(request.app.state.repo)
-        body = ui.heading('Held revisions', 'Large changes to past values wait here until you accept or reject them. The verified value stays in use until you decide.')
+        body = ui.heading('Held revisions', 'Large changes to past values wait here until you accept or reject them. The verified value stays in use until you decide. <a href="/admin/learn#revisions">Learn more</a>')
         body += ui.card('Revisions waiting for review',
                         ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for review.', 'ok'), 'held',
@@ -106,6 +106,16 @@ def register(router, ctx):
         body += ui.card('Details', ui.table(['Item', 'Value'], facts, 'Source details'))
         body += ui.card('Held revisions', ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for this source.', 'ok'))
+        # Every month this source has, verified or estimated, so the counts above can be checked value by value.
+        def show(v):
+            return f'{v:,.4f}' if abs(v) < 100 else f'{v:,.2f}'
+        months = sorted(set(values) | set(estimated), reverse=True)
+        table = [[ui.when(m), show(values[m]) if m in values else show(estimated[m]['value']) if isinstance(estimated.get(m), dict) else '—',
+                  ui.status_tag('Verified', 'ok') if m in values else ui.status_tag('Estimated', 'warn'),
+                  'Published value' if m in values else ui.escape(str(estimated[m].get('method', 'Estimated'))) if isinstance(estimated.get(m), dict) else 'Estimated'] for m in months]
+        body += ui.card('Values by month', (f'<details class="review"><summary>Show all {len(months):,} months</summary>' + ui.table(['Month', 'Value', 'Type', 'How it was found'], table, 'Values by month') + '</details>')
+                        if months else '<p>No values yet. Run Update data to download this source.</p>', 'values',
+                        note='Verified values are published by the source. Estimated values fill gaps for comparisons only (Table 15) and are never used to train the model.')
         body += ui.card('Recent results', ui.table(['Time', 'Result', 'Details'], [[ui.when(e['created_at']), ui.status_tag(*RESULTS[e['status']]), ui.escape(e['message'])] for e in history], 'Recent results')
                         if history else '<p>No results recorded yet.</p>')
         return ctx.page(SERIES[key], body, row, active='data')

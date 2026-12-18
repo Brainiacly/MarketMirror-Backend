@@ -95,9 +95,13 @@ def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     from marketmirror.forecasting import training_settings
     from marketmirror.forecasting.training_settings import TrainingSettings
     monkeypatch.setattr(training_settings, 'load_saved', lambda repo: (TrainingSettings(hidden=16), 80))
-    assert pipeline.train(Mock(), 3, calls.append) == 'a' * 32
-    assert pipeline.train(Mock(), None, calls.append) == 'a' * 32
-    assert trained == [(3, 16), (80, 16)]
+    # Training is followed straight away by the Table 10 test of the new candidate.
+    tested = []
+    monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress: tested.append(row['id']) or {'eligible': True, 'reason': 'ok'})
+    repo = Mock(); repo.rows.return_value = [{'id': 'a' * 32}]
+    assert pipeline.train(repo, 3, calls.append) == 'a' * 32
+    assert pipeline.train(repo, None, calls.append) == 'a' * 32
+    assert trained == [(3, 16), (80, 16)] and tested == ['a' * 32] * 2
     repo = Mock()
     repo.rows.return_value = [{'id': 'b' * 32, 'state': 'candidate', 'metadata_json': {'protocol': 'five-v1'}}]
     monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress: {'eligible': True})
@@ -114,7 +118,7 @@ def test_pipeline_cli(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(pipeline_cli, 'database_url', lambda: 'sqlite://')
     done = []
     monkeypatch.setattr(pipeline, 'update_data', lambda r, p, s: done.append('update'))
-    monkeypatch.setattr(pipeline, 'train', lambda r, e, p, s: done.append(('train', e)))
+    monkeypatch.setattr(pipeline, 'train', lambda r, e, p, s, continue_from=None: done.append(('train', e) if continue_from is None else ('continue', e, continue_from)))
     monkeypatch.setattr(pipeline, 'test', lambda r, v, p: done.append(('test', v)))
     marker = tmp_path / 'stop.flag'
     marker.write_text('')

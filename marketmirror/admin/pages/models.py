@@ -29,8 +29,44 @@ def accuracy(meta):
         unit = ' pts' if key == 'stock' else '%'
         fmt = lambda v: f'{v:.2f}{unit}' if isinstance(v, (int, float)) else '—'
         using = {'lstm': ui.status_tag('LSTM', 'ok'), 'statistical': ui.status_tag('Baseline', 'neutral'), 'none': ui.status_tag('Unavailable', 'bad')}.get(m.get('method'), '—')
-        rows.append([ui.escape(SERIES[key]), fmt(m.get('lstm_error')), fmt(m.get('baseline_error')), fmt(m.get('error_limit')), using, ui.escape(str(m.get('reason', '')))])
-    return ui.table(['Series', 'LSTM error', 'Baseline error', 'Allowed error', 'Forecast method', 'Why'], rows, 'Evaluation results') if rows else '<p>Not tested yet. Select Run model tests.</p>'
+        rows.append([ui.escape(SERIES[key]), fmt(m.get('lstm_error')), fmt(m.get('baseline_error')), (fmt(m.get('error_limit')) + (f' (accepted to {fmt(m.get("error_allowance"))})' if m.get('error_allowance') else '')), using, ui.escape(str(m.get('reason', '')))])
+    legend = ('<p class="note"><strong>How to read this.</strong> Each error is how far off the 12-month-ahead forecasts were on months the model never saw. '
+              'Home values and rent use <strong>MAPE</strong> (mean absolute percentage error: the average miss, in percent). '
+              'Stock returns use <strong>MAE</strong> (mean absolute error: the average miss, in percentage points). Lower is better. '
+              'The <strong>baseline</strong> is a simple trend forecast; the LSTM is used only when it beats the baseline and is within the allowed error. '
+              '<a href="/admin/learn#accuracy">Learn more</a></p>')
+    return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error (Table 10)', 'Forecast method', 'Why'], rows, 'Evaluation results') + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
+
+
+def settings_form(repo, t, parts=False):
+    """Training settings form: the basics, with every other setting under an expandable Advanced settings section."""
+    from marketmirror.forecasting.training_settings import load_saved, FIELDS, EPOCHS, admin_defaults, ADVANCED, SAVED, form_value
+    settings, epochs = load_saved(repo)
+    values = {'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}}
+    defaults = {'epochs': EPOCHS, **{k: form_value(admin_defaults(), k) for k in SAVED}}
+    controls = '<div class="fields three">' + ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in FIELDS) + '</div>'
+
+    def control(name, kind, options, lo, hi, step):
+        if kind in ('choice', 'yesno'):
+            pairs = options.items() if kind == 'choice' else (('true', 'Yes'), ('false', 'No'))
+            return f'<select name="{name}">' + ''.join(f'<option value="{k}"{" selected" if values[name] == k else ""}>{ui.escape(v)}</option>' for k, v in pairs) + '</select>'
+        return ui.number(name, lo, hi, values[name], step)
+    fields = ''
+    for name, label, kind, *rest in ADVANCED:
+        if kind in ('choice', 'yesno'):
+            fields += ui.field(label, control(name, kind, rest[0], None, None, None))
+        else:
+            fields += ui.field(label, control(name, 'number', None, kind, rest[0], rest[1]))
+    changed = sum(values[name] != defaults[name] for name, *_ in ADVANCED)
+    controls += (f'<details class="review advanced"><summary>Advanced settings{f" ({changed} changed)" if changed else ""}</summary>'
+                 '<p class="note">Weight update method, layer activation, smart alpha, optimizer constants and the ranges for the random starting weights and biases. '
+                 'Each weight and bias starts at its own random value within its range. The defaults suit most data. <a href="/admin/learn#settings">What each setting means</a></p>'
+                 f'<div class="fields three">{fields}</div></details>')
+    form = ('<div class="settings-forms">' + ui.form('models/settings', t, 'Save settings', controls, 'secondary')
+            + ui.form('models/settings/reset', t, 'Reset to defaults', '', 'secondary',
+                      confirm=('Reset the training settings?', 'Every training setting goes back to its recommended default. Saved models are not changed.', 'Reset to defaults', False))
+            + '</div>')
+    return (form, values, defaults) if parts else form
 
 
 def register(router, ctx):
@@ -54,22 +90,44 @@ def register(router, ctx):
                    + (accuracy(meta) if current else ui.message('Older model format. It cannot be approved; train a new model.', 'warn'))
                    + (f'<p class="note">{ui.escape(str(meta["reason"]))}</p>' if meta.get('reason') else ''))
         review = f'<details class="review"{" open" if state != "retired" else ""}><summary>Review candidate</summary>{details}</details>' if state == 'candidate' else details
-        return (f'<article class="card model"><div class="card-head"><h3>Model {version[:8]} {ui.status_tag(label, kind)}</h3></div>{review}'
+        buttons += manage_buttons(m, t, locked)
+        return (f'<article class="card model"><div class="card-head"><h3><a href="/admin/models/{version}">Model {version[:8]}</a> {ui.status_tag(label, kind)}</h3></div>{review}'
                 f'{ui.actions(*buttons) if buttons else ""}</article>')
+
+    def manage_buttons(m, t, locked):
+        """Continue training (another round from these weights), Restore (an earlier approved version) and Delete."""
+        from marketmirror.forecasting.training_settings import load_saved
+        version, state = m['id'], m['state']
+        ident = ui.hidden(version=version)
+        _, epochs = load_saved(m.get('_repo')) if m.get('_repo') is not None else (None, 1000)
+        out = []
+        if m['metadata_json'].get('protocol') == 'five-v1':
+            out.append(ui.form('models/continue', t, f'Continue training ({epochs:,} more epochs)', ident, 'secondary',
+                               confirm=('Continue training this model?', f'Training starts from model {version[:8]} and runs {epochs:,} more epochs. The result is saved and tested as a new candidate; this model is kept until you delete it.', 'Continue training', False),
+                               disabled_reason=locked))
+        if state == 'retired':
+            out.append(ui.form('models/transition', t, 'Restore model', ident + ui.hidden(action='rollback'), 'secondary',
+                               confirm=('Restore this model?', f'Model {version[:8]} replaces the approved model for all forecasts, and the data is republished.', 'Restore model', False),
+                               disabled_reason=locked))
+        if state != 'approved':
+            out.append(ui.form('models/delete', t, 'Delete model', ident, 'danger',
+                               confirm=('Delete this model?', f'Model {version[:8]}, its forecasts and its files are deleted. This cannot be undone.', 'Delete model', True),
+                               disabled_reason=locked))
+        return out
 
     @router.get('/admin/models')
     def models_page(request: Request):
         row = ctx.require(request)
         repo = request.app.state.repo
         t = row['csrf']
-        from marketmirror.forecasting.training_settings import load_saved, FIELDS, EPOCHS, TrainingSettings
         models = sorted(repo.rows(read.model_rows()), key=lambda m: m['metadata_json'].get('trained_at', ''), reverse=True)
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
+        models = [dict(m, _repo=repo) for m in models]
         approved = [m for m in models if m['state'] == 'approved']
         candidates = [m for m in models if m['state'] == 'candidate']
-        body = ui.heading('Models', 'A series uses the LSTM only when its tested error is below the baseline and within the limit: '
+        body = ui.heading('Models', 'A series uses the LSTM only when its tested error is below the baseline and within the limit (with a 10% tolerance): '
                           '5% for home values and 6% for rent 12 months ahead, and 4 percentage points for monthly stock returns (Table 10). '
-                          'A candidate is used only after its tests pass and you approve it. Work through the steps in order: download, train, test, approve.')
+                          'A candidate is used only after its tests pass and you approve it. Work through the steps in order: download, train, test, approve. <a href="/admin/learn#training">Learn how training works</a>')
         # 1. Download: the verified data the model learns from (Data updates downloads it)
         from marketmirror.data.prepared_market import published
         verified = published(repo).get('verified', {})
@@ -79,17 +137,14 @@ def register(router, ctx):
                         f'Training uses only verified values.</p>' + ui.actions('<a class="btn btn-secondary" href="/admin/data">Open Data updates</a>'),
                         'data', status=data_status)
         # 2. Train: settings and the Train model button, with the job output right below
-        settings, epochs = load_saved(repo)
-        values = {'epochs': epochs, **{k: getattr(settings, k) for k in ('learning_rate', 'hidden', 'layers', 'lookback', 'patience')}}
-        defaults = {'epochs': EPOCHS, **{k: getattr(TrainingSettings(), k) for k in ('learning_rate', 'hidden', 'layers', 'lookback', 'patience')}}
-        controls = '<div class="fields three">' + ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in FIELDS) + '</div>'
+        form, values, defaults = settings_form(repo, t, parts=True)
         job = ctx.running()
         training = bool(job) and 'train' in str(job.get('label', '')).lower()
         train_status = ('Training now', 'warn') if training else (('Waiting for another job', 'warn') if locked else ('Ready to train', 'ok'))
         body += ui.card('2. Train a new model',
                         '<h3>Training settings ' + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</h3>'
-                        + ui.form('models/settings', t, 'Save settings', controls, 'secondary')
-                        + '<h3>Start training</h3>' + ui.actions(ui.form('job/train', t, 'Train model', disabled_reason=locked)), 'train',
+                        + form
+                        + '<h3>Start training</h3>' + ui.actions(ui.form('job/train', t, 'Train model', disabled_reason=locked), '<a class="btn btn-secondary" href="/admin/training">Open the training center</a>'), 'train',
                         note='Settings are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
                              'Training uses a copy of the verified data and never uses estimated values. It can take several minutes; progress appears below.',
                         status=train_status)
@@ -105,18 +160,19 @@ def register(router, ctx):
         else:
             review_status = ('Not eligible', 'bad')
         body += ui.card('3. Test the model and approve it', ''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Select Train model in step 2 to create one.</p>',
-                        'candidates', note='Model tests are here, not on Tests and logs: Run model tests measures each candidate\'s forecast error against the baseline '
-                        'and the Table 10 limits. Then approve or reject the candidate.', status=review_status)
+                        'candidates', note='Model tests are here, not on Tests and logs. Each new model is tested automatically when training finishes: its forecast error is measured '
+                        'against the baseline and the Table 10 limits. Run model tests repeats the test. Then approve or reject the candidate.', status=review_status)
         # 4. Approved model in use
         body += ui.card('4. Approved model', ''.join(model_card(m, t, locked) for m in approved) or '<p>No model is approved yet. Train a model, test it and approve it.</p>',
                         'approved', note='Forecasts use this model. Each series shows the method it uses (Table 10).',
                         status=('In use', 'ok') if approved else ('None approved', 'warn'))
         # 5. Model history
-        history = [[ui.escape(m['id'][:8]), ui.status_tag(*(candidate_state(m['metadata_json']) if m['state'] == 'candidate' else STATES.get(m['state'], (m['state'], 'neutral')))),
+        history = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(m["id"][:8])}</a>', ui.status_tag(*(candidate_state(m['metadata_json']) if m['state'] == 'candidate' else STATES.get(m['state'], (m['state'], 'neutral')))),
                     ui.when(m['metadata_json'].get('trained_at')), 'Yes' if m['metadata_json'].get('admin_tested') else 'No',
-                    'Yes' if m['metadata_json'].get('eligible') else 'No'] for m in models]
-        body += ui.card('5. Model history', ui.table(['Version', 'Status', 'Trained', 'Tested', 'Passed Table 10'], history, 'Model history') if history else '<p>No models yet.</p>',
-                        'history', note='Previous approved versions can be restored from Backup and restore.',
+                    'Yes' if m['metadata_json'].get('eligible') else 'No', f'{int(m["metadata_json"].get("total_epochs", m["metadata_json"].get("epochs", 0)) or 0):,}',
+                    ui.actions(*manage_buttons(m, t, locked)) if m['state'] != 'candidate' else 'See step 3'] for m in models]
+        body += ui.card('5. Model history', ui.table(['Version', 'Status', 'Trained', 'Tested', 'Passed Table 10', 'Epochs', 'Actions'], history, 'Model history') if history else '<p>No models yet.</p>',
+                        'history', note='Select a version to see its details. Restore puts an earlier approved version back in use; Delete removes a model that is not in use.',
                         status=(f'{len(models)} version{"s" if len(models) != 1 else ""}', 'neutral'))
         return ctx.page('Models', body, row, active='models')
 
@@ -129,7 +185,104 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', 'Training settings saved')
-        return ctx.back('/admin/models')
+        return ctx.back(ctx.same_site(request, '/admin/models'))
+
+    @router.post('/admin/models/settings/reset')
+    async def reset_settings(request: Request):
+        _, _ = await ctx.protected(request)
+        from marketmirror.forecasting.training_settings import KEY
+        from marketmirror.operations import automation
+        automation.save(request.app.state.repo, KEY, {})
+        request.app.state.repo.event('settings', 'Training settings reset to the defaults')
+        return ctx.back(ctx.same_site(request, '/admin/models'))
+
+    @router.post('/admin/models/continue')
+    async def model_continue(request: Request):
+        _, data = await ctx.protected(request)
+        version = data.get('version', '')
+        if not re.fullmatch(r'[0-9a-f]{32}', version):
+            raise HTTPException(422, 'Choose a saved model.')
+        ctx.start_job(f'Model training (continue {version[:8]})', ['train', '-', version], stoppable=True)
+        return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
+
+    @router.post('/admin/models/delete')
+    async def model_delete(request: Request):
+        _, data = await ctx.protected(request)
+        version = data.get('version', '')
+        if not re.fullmatch(r'[0-9a-f]{32}', version):
+            raise HTTPException(422, 'Choose a saved model.')
+        if ctx.busy():
+            raise HTTPException(409, 'Wait for the current job to finish.')
+        from marketmirror.forecasting.five_series import delete_model
+        try:
+            delete_model(request.app.state.repo, version)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('admin', f'Model {version[:8]} deleted')
+        return ctx.back('/admin/models#history')
+
+    @router.get('/admin/models/{version}')
+    def model_detail(version: str, request: Request):
+        row = ctx.require(request)
+        repo = request.app.state.repo
+        if not re.fullmatch(r'[0-9a-f]{32}', version):
+            raise HTTPException(404, 'Model not found')
+        m = next((x for x in repo.rows(read.model_rows()) if x['id'] == version), None)
+        if m is None:
+            raise HTTPException(404, 'Model not found')
+        return ctx.page(f'Model {version[:8]}', detail_page(m, row, repo), row, active='models')
+
+    def detail_page(m, row, repo):
+        from marketmirror.forecasting.artifact_paths import model_path
+        meta, state = m['metadata_json'], m['state']
+        label, kind = candidate_state(meta) if state == 'candidate' else STATES.get(state, (state, 'neutral'))
+        summary = meta.get('training_summary') or {}
+        facts = [['Status', ui.status_tag(label, kind)], ['Version', f'<code>{ui.escape(m["id"])}</code>'],
+                 ['Trained', ui.when(meta.get('trained_at'))], ['Tested', ui.when(meta.get('tested_at')) if meta.get('admin_tested') else 'Not yet'],
+                 ['Data', f'{ui.escape(str(meta.get("first_month", "?")))} to {ui.escape(str(meta.get("last_month", "?")))}'],
+                 ['Training, validation and test periods', f'through {ui.escape(str(meta.get("train_through", "?")))}, through {ui.escape(str(meta.get("validation_through", "?")))}, then to {ui.escape(str(meta.get("last_month", "?")))}'],
+                 ['Epochs this round (ran / fewest)', f'{int(summary.get("epochs_completed", meta.get("epochs", 0)) or 0):,} / {int(meta.get("epochs", 0) or 0):,}'],
+                 ['Why training stopped', ui.escape(str(summary.get('stop_reason', '—')))], ['Total epochs', f'{int(meta.get("total_epochs", meta.get("epochs", 0)) or 0):,}'],
+                 ['Chosen epoch', f'{summary.get("best_epoch", meta.get("best_epoch", "—"))} (middle of the best {summary.get("stable_window", "—")} consecutive epochs)'],
+                 ['Validation loss at chosen epoch', f'{summary["best_validation_loss"]:.6f}' if isinstance(summary.get('best_validation_loss'), (int, float)) else '—'],
+                 ['Learning rate (alpha)', ui.escape(str(meta.get('learning_rate', '—')))], ['Hidden units, layers, lookback', f'{meta.get("hidden", "—")}, {meta.get("layers", "—")}, {meta.get("lookback", "—")} months'],
+                 ['Continued from', f'<a href="/admin/models/{ui.escape(meta["continued_from"])}">{ui.escape(meta["continued_from"][:8])}</a>' if meta.get('continued_from') else 'New model'],
+                 ['Training time', f'{summary["duration_seconds"] / 60:.1f} minutes' if isinstance(summary.get('duration_seconds'), (int, float)) else '—']]
+        body = ui.heading(f'Model {m["id"][:8]}', '<a href="/admin/models">Back to Models</a>')
+        body += ui.card('Summary', ui.table(['Item', 'Value'], facts, 'Model summary') + ui.actions(*manage_buttons(dict(m, _repo=repo), row['csrf'], 'Another job is running. Wait for it to finish.' if ctx.busy() else None)), 'summary')
+        body += ui.card('Accuracy against Table 10', accuracy(meta) if meta.get('protocol') == 'five-v1' else '<p>Older model format.</p>', 'accuracy',
+                        note=ui.escape(str(meta.get('reason', ''))))
+        ranges = summary.get('ranges') or []
+        if ranges:
+            chosen = summary.get('best_epoch')
+            best = sorted(ranges, key=lambda r: r['average'])[:5]
+            def range_row(r):
+                mark = ui.status_tag('Chosen', 'ok') if isinstance(chosen, int) and r['first'] <= chosen <= r['last'] else ''
+                return [f'{r["first"]:,}–{r["last"]:,}', f'{r["average"]:.6f}', f'{r["lowest"]:.6f} to {r["highest"]:.6f}', f'{r["alpha"]:g}', mark]
+            head = ['Epochs', 'Average validation loss', 'Range (lowest to highest)', 'Alpha', '']
+            body += ui.card('Where training did well', ui.table(head, [range_row(r) for r in best], 'Best ranges')
+                            + f'<details class="review"><summary>All {len(ranges):,} ranges</summary>' + ui.table(head, [range_row(r) for r in ranges], 'All ranges') + '</details>', 'ranges',
+                            note='Training is split into ranges of consecutive epochs. A range with a low average and a narrow spread was consistently good, not lucky once. '
+                                 'The saved model is the middle epoch of the best range. Validation loss is the balanced mean squared error on held-out months (lower is better). '
+                                 '<a href="/admin/learn#training">Learn more</a>')
+        down = meta.get('downturn_evaluation') or {}
+        if down:
+            rows = [[ui.escape(SERIES.get(k, k)), f'{v["lstm"]:.2f}' if isinstance(v.get('lstm'), (int, float)) else '—', f'{v["statistical"]:.2f}' if isinstance(v.get('statistical'), (int, float)) else '—', 'Yes' if v.get('coverage_passed') else 'No'] for k, v in down.get('series', {}).items()]
+            body += ui.card('Housing downturn test (NFR-MOD-03)', ui.table(['Series', 'LSTM error', 'Baseline error', 'Enough data'], rows, 'Downturn test'), 'downturn',
+                            note=f'{ui.escape(str(down.get("first", "?")))} to {ui.escape(str(down.get("last", "?")))}, with the model refit on earlier data only.')
+        try:
+            folder = model_path(ctx.root, m['artifact']).parent
+        except ValueError:
+            folder = None  # model files are missing or stored elsewhere: show the database details only
+        for name, title in (('TrainingSummary.txt', 'Training report'), ('TestingSummary.txt', 'Testing report')):
+            path = folder / name if folder else None
+            if path and path.is_file():
+                body += ui.card(title, ui.output(name.split('.')[0], path.read_text(encoding='utf-8', errors='replace')[-20000:], title))
+        epochs_file = folder / 'TrainingEpochs.csv' if folder else None
+        if epochs_file and epochs_file.is_file():
+            lines = epochs_file.read_text(encoding='utf-8').splitlines()
+            body += ui.card('Training by epoch', ui.output('epochs', '\n'.join(lines[:1] + lines[-200:]), 'Training by epoch'), note='The last 200 epochs: training loss, validation loss, gradient and learning rate.')
+        return body
 
     @router.post('/admin/models/test')
     async def model_test(request: Request):
@@ -138,7 +291,7 @@ def register(router, ctx):
         if not re.fullmatch(r'[0-9a-f]{32}', version):
             raise HTTPException(422, 'Choose a saved candidate.')
         ctx.start_job(f'Model tests for {version[:8]}', ['test', version])
-        return ctx.back('/admin/models#job')
+        return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
 
     @router.post('/admin/models/transition')
     async def model_transition(request: Request):

@@ -3,8 +3,9 @@ from dataclasses import dataclass
 from math import expm1, log1p
 
 # HUD Mortgagee Letter 2023-05 (case numbers endorsed on or after March 20, 2023).
-FHA_UPFRONT_RATE = .0175
+FHA_UPFRONT_RATE = .0175  # report value; the active value comes from Settings > Calculations
 FHA_HIGH_BALANCE = 726200
+from marketmirror.finance import calc_settings as cs
 
 
 @dataclass(frozen=True)
@@ -36,13 +37,13 @@ class Loan:
 class Conventional:
     def build(self, price, down, term):
         # The prototype uses an illustrative insurance rate below twenty percent down.
-        insurance_rate = .005 if down / price < .2 else 0
-        return Loan(price - down, insurance_rate, 0, .03, term * 12, 'original')
+        insurance_rate = cs.value('conventional_pmi') if down / price < cs.value('conventional_pmi_threshold') else 0
+        return Loan(price - down, insurance_rate, 0, cs.value('conventional_min_down'), term * 12, 'original')
 
 
 def fha_annual_rate(base_loan, loan_to_value, term):
     """Annual MIP rate and duration in months from HUD ML 2023-05."""
-    high = base_loan > FHA_HIGH_BALANCE
+    high = base_loan > cs.value('fha_high_balance')
     if term > 15:
         rate = (.0070 if loan_to_value <= .95 else .0075) if high else (.0050 if loan_to_value <= .95 else .0055)
         duration = 132 if loan_to_value <= .90 else term * 12
@@ -59,16 +60,16 @@ class FHA:
     def build(self, price, down, term):
         base = price - down
         loan_to_value = base / price
-        fee = base * FHA_UPFRONT_RATE
+        fee = base * cs.value('fha_upfront')
         rate, duration = fha_annual_rate(base, loan_to_value, term)
-        return Loan(base + fee, rate, fee, .035, duration, 'annual_average')
+        return Loan(base + fee, rate, fee, cs.value('fha_min_down'), duration, 'annual_average')
 
 
 class VA:
     def build(self, price, down, term):
         # First-use VA funding fee by down payment; no monthly mortgage insurance.
         fraction = down / price
-        fee_rate = .0125 if fraction >= .1 else .015 if fraction >= .05 else .0215
+        fee_rate = cs.value('va_fee_high') if fraction >= .1 else cs.value('va_fee_mid') if fraction >= .05 else cs.value('va_fee_low')
         principal = price - down
         fee = principal * fee_rate
         return Loan(principal + fee, 0, fee, 0, 0)

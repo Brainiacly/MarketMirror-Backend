@@ -86,7 +86,11 @@ def test_full_ten_year_projection_from_frozen_model(tmp_path,monkeypatch):
     repo.candidate(dict(id='test-model',state='approved',metadata_json=meta,artifact=str(w.relative_to(tmp_path))))
     result=pm.prepare(repo,progress=lambda _:None)
     assert result['model_id']=='test-model',result['report']
-    assert all(len(result['forecasts'][k])==120 for k in (*pm.five.TARGETS,'rate15','rate30','cpi'))
+    # Forecasts run 30 years past today (FORECAST_YEARS), not a fixed 10 years past the data.
+    import pandas as pd
+    from datetime import datetime, timezone
+    end=str(pd.Period(datetime.now(timezone.utc).strftime('%Y-%m'),'M')+pm.FORECAST_YEARS*12)
+    assert all(max(result['forecasts'][k])==end for k in (*pm.five.TARGETS,'rate15','rate30','cpi'))
     assert result['forecasts']['stock']['2021-12']['value']==pytest.approx(.005)
     assert pm.published(repo)['version']==result['version'];assert len(repo.rows(read.model_rows()))==1
     assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))['monthly'])==600

@@ -29,17 +29,28 @@ def observed_maps(rows):
     return out
 
 
-def linear(observed, source, limit):
-    """Fill gaps of at most `limit` consecutive missing months between published values."""
+GAP_LABELS = {'linear': 'Linear interpolation', 'growth': 'Compound growth interpolation', 'carry': 'Last value carried forward'}
+
+
+def linear(observed, source, limit, method='linear'):
+    """Fill gaps of at most `limit` consecutive missing months between published values: a straight line, steady
+    compound growth between the two months (better for prices, which grow by percent), or the last value repeated."""
     estimates = {}
     months = sorted(observed)
     for left, right in zip(months, months[1:]):
         a, b = pd.Period(left, 'M'), pd.Period(right, 'M')
         gap = b.ordinal - a.ordinal - 1
         if 0 < gap <= limit:
+            lo, hi = observed[left], observed[right]
             for i in range(1, gap + 1):
-                estimates[str(a + i)] = dict(value=observed[left] + (observed[right] - observed[left]) * i / (gap + 1),
-                                             source=source, method='Linear interpolation', left=left, right=right)
+                f = i / (gap + 1)
+                if method == 'growth' and lo > 0 and hi > 0:
+                    value = lo * (hi / lo) ** f
+                elif method == 'carry':
+                    value = lo
+                else:
+                    value = lo + (hi - lo) * f
+                estimates[str(a + i)] = dict(value=value, source=source, method=GAP_LABELS.get(method, 'Linear interpolation'), left=left, right=right)
     return estimates
 
 
@@ -71,10 +82,11 @@ def reconstruct(data, policy, progress=print):
     for key in SERIES:
         if key == 'fhfa' or not data.get(key):
             continue
-        found = linear(data[key], key, policy.consecutive)
+        method = getattr(policy, 'method', 'linear')
+        found = linear(data[key], key, policy.consecutive, method)
         estimates[key].update(found)
         if found:
-            report.append({'series': key, 'method': 'Linear interpolation', 'count': len(found)})
+            report.append({'series': key, 'method': GAP_LABELS.get(method, 'Linear interpolation'), 'count': len(found)})
     for key in HOMES:
         if data.get(key) and data.get('fhfa'):
             found = index_to_dollars(data[key], data['fhfa'])

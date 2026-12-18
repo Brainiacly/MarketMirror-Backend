@@ -23,6 +23,37 @@ def settings_form(action, token, label, controls, **kw):
     return ui.form(action, token, label, controls, **kw).replace('</button>', '</button><button class="btn btn-secondary" type="reset">Cancel</button>', 1)
 
 
+def calculations_card(repo, t):
+    """Settings > Calculations: every cost and loan rule the comparison uses, a preset list and Reset to report values."""
+    from marketmirror.finance import calc_settings
+    values = calc_settings.load(repo)
+    current = calc_settings.matching_preset(values)
+    def shown(name, unit):
+        v = values[name]
+        return f'{v * 100:g}' if unit == 'fraction' else f'{v:g}'
+    def unit_text(unit):
+        return '%' if unit == 'fraction' else '$ a year' if unit == 'USD/year' else '$'
+
+    def report_value(name, unit):
+        v = calc_settings.REPORT[name]
+        return f'{v * 100:g}%' if unit == 'fraction' else f'${v:,.0f}'
+    fields = ''.join(ui.field(f'{label} ({unit_text(unit)})',
+                              f'<input name="{name}" inputmode="decimal" value="{shown(name, unit)}{"%" if unit == "fraction" else ""}" required>'
+                              f'<span class="hint">{ui.escape(help_)} Report value: {report_value(name, unit)}.</span>')
+                     for name, (label, unit, _, __, ___, help_) in calc_settings.FIELDS.items())
+    presets = ''.join(f'<option value="{k}"{" selected" if k == current else ""}>{ui.escape(v[0])}</option>' for k, v in calc_settings.PRESETS.items())
+    preset_form = ui.form('settings/calculations', t, 'Use this preset', '<div class="fields two">' + ui.field('Preset', f'<select name="preset">{presets}</select>') + '</div>', 'secondary',
+                          confirm=('Use this preset?', 'Every calculation value is replaced with the preset. Visitors see the new starting values on their next comparison.', 'Use preset', False))
+    reset = ui.form('settings/calculations', t, 'Reset to report values', ui.hidden(preset='report'), 'secondary',
+                    confirm=('Reset the calculation settings?', 'Every value goes back to the report value (Table 13).', 'Reset', False))
+    custom = settings_form('settings/calculations', t, 'Save calculation settings', f'<div class="fields three">{fields}</div>')
+    status = ui.status_tag(calc_settings.PRESETS[current][0], 'ok' if current == 'report' else 'neutral') if current else ui.status_tag('Custom values', 'warn')
+    return ui.card('Calculations', f'<p>Current: {status}</p>' + ui.actions(preset_form, reset)
+                   + f'<details class="review"><summary>Adjust each value</summary>{custom}</details>', 'calculations',
+                   note='The costs and loan rules every comparison uses. Visitors can still change the costs for their own comparison; these are the starting values. '
+                        'Choose a preset, adjust any value, or reset to the report values. Percent values can be typed with or without %.')
+
+
 def register(router, ctx):
     @router.get('/admin/settings')
     def settings_page(request: Request):
@@ -40,9 +71,14 @@ def register(router, ctx):
                     + ui.field('Weekly test day', '<select name="test_weekday">' + ''.join(f'<option value="{i}"{" selected" if p["test_weekday"] == i else ""}>{d}</option>' for i, d in enumerate(DAYS)) + '</select>')
                     + ui.field('Weekly test hour (UTC, 0–23)', ui.number('test_hour', 0, 23, p['test_hour'])) + '</div>')
         body += ui.card('Data maintenance and testing schedule', settings_form('settings/schedule', t, 'Save settings', schedule), 'schedule')
-        body += ui.card('Missing-information limit', settings_form('settings/gaps', t, 'Save settings',
-                        ui.field('Longest gap filled by linear interpolation (months, 0–12)', ui.number('consecutive', 0, gap_policy.MAXIMUM, gap_policy.load(repo).consecutive))),
-                        'gaps', note='Short gaps are filled and labeled Estimated. Longer gaps stay missing. Run Update data to apply a change.')
+        gp = gap_policy.load(repo)
+        body += ui.card('Missing data points', settings_form('settings/gaps', t, 'Save settings', '<div class="fields two">'
+                        + ui.field('Longest gap filled (months, 0–12)', ui.number('consecutive', 0, gap_policy.MAXIMUM, gp.consecutive))
+                        + ui.field('How gaps are filled', '<select name="method">' + ''.join(f'<option value="{k}"{" selected" if gp.method == k else ""}>{ui.escape(v)}</option>' for k, v in gap_policy.METHODS.items()) + '</select>')
+                        + '</div>'),
+                        'gaps', note='Filled months are labeled Estimated and are never used to train or test the model (Table 15). Longer gaps stay missing. '
+                             'Steady growth usually fits prices and rents better than a straight line. Run Update data to apply a change. <a href="/admin/learn#estimates">Learn more</a>')
+        body += calculations_card(repo, t)
         e = email_settings(repo)
         body += ui.card('Notifications', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send alerts by email', e['enabled'] and e['alerts']))
                         + ui.actions(ui.form('settings/test-email', t, 'Send test email', style='secondary')),
@@ -103,6 +139,18 @@ def register(router, ctx):
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', message)
         return ctx.back(f'/admin/settings#{anchor}')
+
+    @router.post('/admin/settings/calculations')
+    async def save_calculations(request: Request):
+        from marketmirror.finance import calc_settings
+        _, data = await ctx.protected(request)
+        try:
+            values = calc_settings.preset(data['preset']) if data.get('preset') else data
+            calc_settings.save(request.app.state.repo, values)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', 'Calculation settings changed' + (f" to the {data['preset']} preset" if data.get('preset') else ''))
+        return ctx.back('/admin/settings#calculations')
 
     @router.post('/admin/settings/schedule')
     async def save_schedule(request: Request):

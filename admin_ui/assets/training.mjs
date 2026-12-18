@@ -1,0 +1,240 @@
+// /admin_ui/assets/training.mjs — Training center: live meters, line charts and diagrams for model training and testing.
+const COLORS = Object.freeze({
+  training: "#22d3ee", validation: "#f472b6", alpha: "#fbbf24", best: "rgba(52, 211, 153, 0.18)", bestLine: "#34d399",
+  grid: "rgba(148, 163, 184, 0.16)", text: "#cbd5e1", muted: "#7c8ba1", lstm: "#22d3ee", baseline: "#a78bfa", limit: "#f8fafc",
+  pass: "#34d399", fail: "#f87171", warn: "#fbbf24"
+});
+const RING = 2 * Math.PI * 50;
+
+export const fmt = (v, digits = 4) => (v === null || v === undefined || !Number.isFinite(v) ? "—"
+  : Math.abs(v) !== 0 && (Math.abs(v) < 0.001 || Math.abs(v) >= 100000) ? v.toExponential(2) : v.toFixed(digits));
+
+export function colorScale(t) {
+  // 0 = best (green) … 1 = worst (red), through amber.
+  const stops = [[52, 211, 153], [251, 191, 36], [248, 113, 113]];
+  const x = Math.max(0, Math.min(1, t)) * 2, i = Math.min(1, Math.floor(x)), f = x - i;
+  const c = stops[i].map((v, k) => Math.round(v + (stops[i + 1][k] - v) * f));
+  return `rgb(${c.join(",")})`;
+}
+
+function setup(canvas) {
+  const ratio = globalThis.devicePixelRatio || 1;
+  const width = canvas.clientWidth || canvas.parentElement.clientWidth || 600;
+  const height = Number(canvas.getAttribute("height")) || 260;
+  canvas.style.height = `${height}px`;
+  canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.font = "12px Inter, system-ui, sans-serif";
+  return { ctx, width, height };
+}
+
+function empty(ctx, width, height, text) {
+  ctx.fillStyle = COLORS.muted; ctx.textAlign = "center"; ctx.fillText(text, width / 2, height / 2);
+}
+
+export function logRange(values) {
+  const good = values.filter((v) => Number.isFinite(v) && v > 0);
+  if (!good.length) return [1e-3, 1];
+  let lo = Math.min(...good), hi = Math.max(...good);
+  if (lo === hi) { lo /= 2; hi *= 2; }
+  return [Math.pow(10, Math.floor(Math.log10(lo) * 4) / 4), Math.pow(10, Math.ceil(Math.log10(hi) * 4) / 4)];
+}
+
+function drawLoss(canvas, data, hover) {
+  const { ctx, width, height } = setup(canvas);
+  const epochs = data.epochs || [];
+  if (!epochs.length) return empty(ctx, width, height, "No training recorded yet. Train a model or choose one above.");
+  const pad = { l: 58, r: 62, t: 16, b: 30 };
+  const W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const maxEpoch = Math.max(data.maximum || 0, epochs[epochs.length - 1].epoch, 1);
+  const [lo, hi] = logRange(epochs.flatMap((e) => [e.training_loss, e.validation_loss]));
+  const [alo, ahi] = logRange(epochs.map((e) => e.alpha));
+  const X = (e) => pad.l + (e / maxEpoch) * W;
+  const Y = (v) => pad.t + H - ((Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo))) * H;
+  const A = (v) => pad.t + H - ((Math.log10(v) - Math.log10(alo)) / (Math.log10(ahi) - Math.log10(alo))) * H;
+  // Grid and axes
+  ctx.strokeStyle = COLORS.grid; ctx.fillStyle = COLORS.muted; ctx.lineWidth = 1; ctx.textAlign = "right";
+  for (let k = 0; k <= 4; k++) {
+    const v = Math.pow(10, Math.log10(lo) + (k / 4) * (Math.log10(hi) - Math.log10(lo))), y = Y(v);
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + W, y); ctx.stroke(); ctx.fillText(fmt(v, 3), pad.l - 6, y + 4);
+  }
+  ctx.textAlign = "left"; ctx.fillStyle = COLORS.alpha;
+  for (let k = 0; k <= 2; k++) {
+    const v = Math.pow(10, Math.log10(alo) + (k / 2) * (Math.log10(ahi) - Math.log10(alo)));
+    ctx.fillText(fmt(v, 5), pad.l + W + 6, A(v) + 4);
+  }
+  ctx.fillStyle = COLORS.muted; ctx.textAlign = "center";
+  for (let k = 0; k <= 5; k++) { const e = Math.round((k / 5) * maxEpoch); ctx.fillText(e.toLocaleString(), X(e), height - 8); }
+  // Best range and fewest-epochs line
+  const best = (data.ranges || []).reduce((b, r) => (!b || r.average < b.average ? r : b), null);
+  if (best) {
+    ctx.fillStyle = COLORS.best; ctx.fillRect(X(best.first), pad.t, Math.max(2, X(best.last) - X(best.first)), H);
+    if (data.best_epoch) { ctx.strokeStyle = COLORS.bestLine; ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(X(data.best_epoch), pad.t); ctx.lineTo(X(data.best_epoch), pad.t + H); ctx.stroke(); }
+  }
+  if (data.minimum && data.minimum < maxEpoch) {
+    ctx.strokeStyle = COLORS.muted; ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.moveTo(X(data.minimum), pad.t); ctx.lineTo(X(data.minimum), pad.t + H); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const line = (key, color, scale, width_ = 1.6) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width_; ctx.beginPath(); let started = false;
+    for (const e of epochs) {
+      const v = e[key]; if (!(v > 0)) { started = false; continue; }
+      const x = X(e.epoch), y = scale(v);
+      if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  };
+  ctx.shadowColor = COLORS.training; ctx.shadowBlur = 6; line("training_loss", COLORS.training, Y);
+  ctx.shadowColor = COLORS.validation; line("validation_loss", COLORS.validation, Y); ctx.shadowBlur = 0;
+  line("alpha", COLORS.alpha, A, 1.2);
+  // Alpha changes: amber markers along the top
+  ctx.fillStyle = COLORS.alpha;
+  for (const ev of (data.events || []).filter((e) => e.kind === "alpha")) {
+    const x = X(ev.epoch); ctx.beginPath(); ctx.moveTo(x - 4, pad.t); ctx.lineTo(x + 4, pad.t); ctx.lineTo(x, pad.t + 7); ctx.fill();
+  }
+  if (hover !== null && hover !== undefined) {
+    const e = epochs.reduce((b, p) => (Math.abs(X(p.epoch) - hover) < Math.abs(X(b.epoch) - hover) ? p : b), epochs[0]);
+    const x = X(e.epoch);
+    ctx.strokeStyle = "rgba(248,250,252,0.5)"; ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + H); ctx.stroke();
+    const lines = [`Epoch ${e.epoch.toLocaleString()}`, `Training loss ${fmt(e.training_loss, 6)}`, `Validation loss ${fmt(e.validation_loss, 6)}`, `Alpha ${fmt(e.alpha, 6)}`];
+    const boxX = Math.min(x + 10, width - 190);
+    ctx.fillStyle = "rgba(15,23,42,0.92)"; ctx.fillRect(boxX, pad.t + 8, 180, 74); ctx.strokeStyle = "rgba(34,211,238,0.6)"; ctx.strokeRect(boxX, pad.t + 8, 180, 74);
+    ctx.textAlign = "left";
+    lines.forEach((t, i) => { ctx.fillStyle = [COLORS.text, COLORS.training, COLORS.validation, COLORS.alpha][i]; ctx.fillText(t, boxX + 10, pad.t + 26 + i * 16); });
+  }
+}
+
+function drawRanges(canvas, data) {
+  const { ctx, width, height } = setup(canvas);
+  const ranges = data.ranges || [];
+  if (!ranges.length) return empty(ctx, width, height, "Ranges appear after the first range of epochs.");
+  const pad = { l: 50, r: 10, t: 10, b: 26 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const values = ranges.map((r) => r.average), lo = Math.min(...values), hi = Math.max(...values);
+  const bw = W / ranges.length;
+  ranges.forEach((r, i) => {
+    const t = hi === lo ? 0 : (r.average - lo) / (hi - lo);
+    const h = Math.max(2, (0.15 + 0.85 * t) * H);  // taller and redder = higher loss
+    ctx.fillStyle = colorScale(t); ctx.fillRect(pad.l + i * bw + 1, pad.t + H - h, Math.max(1, bw - 2), h);
+  });
+  ctx.fillStyle = COLORS.muted; ctx.textAlign = "right"; ctx.fillText(fmt(hi, 3), pad.l - 6, pad.t + 10); ctx.fillText(fmt(lo, 3), pad.l - 6, pad.t + H);
+  ctx.textAlign = "center"; ctx.fillText(`epochs ${ranges[0].first.toLocaleString()}–${ranges[ranges.length - 1].last.toLocaleString()}`, pad.l + W / 2, height - 6);
+}
+
+function drawBars(canvas, rows, emptyText) {
+  const { ctx, width, height } = setup(canvas);
+  if (!rows.length) return empty(ctx, width, height, emptyText);
+  const pad = { l: 132, r: 110, t: 8, b: 20 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const top = Math.max(...rows.flatMap((r) => [r.lstm, r.baseline, r.allowance || r.limit].filter(Number.isFinite)), 1) * 1.1;
+  const X = (v) => pad.l + (v / top) * W, rowH = H / rows.length;
+  rows.forEach((r, i) => {
+    const y = pad.t + i * rowH;
+    ctx.fillStyle = COLORS.text; ctx.textAlign = "right"; ctx.fillText(r.name, pad.l - 8, y + rowH / 2 + 4);
+    const bar = (v, color, dy) => { if (!Number.isFinite(v)) return; ctx.fillStyle = color; ctx.fillRect(pad.l, y + dy, Math.max(1, X(v) - pad.l), rowH * 0.3); };
+    const ok = r.limit === undefined ? r.lstm <= r.baseline : r.lstm <= (r.allowance || r.limit);
+    bar(r.lstm, ok ? COLORS.lstm : COLORS.fail, rowH * 0.12); bar(r.baseline, COLORS.baseline, rowH * 0.5);
+    if (Number.isFinite(r.limit)) {
+      ctx.strokeStyle = COLORS.limit; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(r.limit), y + 2); ctx.lineTo(X(r.limit), y + rowH - 2); ctx.stroke();
+      if (r.allowance) { ctx.strokeStyle = COLORS.warn; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(r.allowance), y + 2); ctx.lineTo(X(r.allowance), y + rowH - 2); ctx.stroke(); ctx.setLineDash([]); }
+    }
+    ctx.textAlign = "left"; ctx.fillStyle = COLORS.muted;
+    ctx.fillStyle = ok ? COLORS.pass : COLORS.fail;
+    ctx.fillText(`${fmt(r.lstm, 2)} vs ${fmt(r.baseline, 2)}${r.unit ? ` ${r.unit}` : ""}`, width - pad.r + 8, y + rowH / 2 + 4);
+  });
+}
+
+export function architecture(a) {
+  const blocks = [
+    ["Input", `${a.lookback ?? "?"} months × ${a.features ? a.features : "each series"} (values + present flags)`],
+    ["LSTM", `${a.layers ?? "?"} layer${a.layers === 1 ? "" : "s"} × ${a.hidden ?? "?"} units · gates σ, memory tanh`],
+    ["Dense", a.dense && a.dense !== "linear" ? `${a.hidden ?? "?"} units · ${a.dense}` : "none (direct)"],
+    ["Output", "5 forecasts · linear"]
+  ];
+  const w = 150, gap = 22, h = 96, total = blocks.length * w + (blocks.length - 1) * gap;
+  const parts = blocks.map(([title, text], i) => {
+    const x = i * (w + gap);
+    const arrow = i < blocks.length - 1 ? `<path d="M${x + w + 3} ${h / 2 + 10} l${gap - 8} 0" class="arch-arrow" marker-end="url(#arrowhead)"/>` : "";
+    return `<g><rect x="${x}" y="10" width="${w}" height="${h}" rx="10" class="arch-box arch-${i}"/><text x="${x + w / 2}" y="36" class="arch-title">${title}</text>`
+      + `<foreignObject x="${x + 6}" y="40" width="${w - 12}" height="${h - 30}"><div xmlns="http://www.w3.org/1999/xhtml" class="arch-text">${text}</div></foreignObject></g>${arrow}`;
+  }).join("");
+  const footer = `Backpropagation through time · optimizer ${String(a.optimizer || "adam").toUpperCase()}${a.weights ? ` · ${a.weights.toLocaleString()} weights, ${a.biases.toLocaleString()} biases` : ""}`;
+  return `<svg viewBox="-4 0 ${total + 8} 140" role="img" aria-label="Model layout"><defs><marker id="arrowhead" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#22d3ee"/></marker></defs>${parts}`
+    + `<text x="${total / 2}" y="132" class="arch-foot">${footer}</text></svg>`;
+}
+
+function meter(root, name, fraction, value, color) {
+  const fig = root.querySelector(`[data-meter="${name}"]`); if (!fig) return;
+  const ring = fig.querySelector(".value");
+  const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
+  ring.style.strokeDasharray = `${RING}`; ring.style.strokeDashoffset = `${RING * (1 - f)}`;
+  if (color) ring.style.stroke = color;
+  fig.querySelector("strong").textContent = value;
+}
+
+export function render(doc, data, hover = null) {
+  const root = doc.getElementById("lab"); if (!root) return;
+  const epochs = data.epochs || [], last = epochs[epochs.length - 1] || {}, first = epochs[0] || {};
+  const running = Boolean(data.live && data.live.running);
+  const pill = doc.getElementById("labPill");
+  pill.textContent = running ? (data.stage ? "Testing" : "Training") : data.mode === "model" ? "Saved model" : "Idle";
+  pill.dataset.state = running ? "running" : "idle";
+  doc.getElementById("labJob").textContent = data.mode === "model"
+    ? `Model ${data.id.slice(0, 8)} · ${data.state}${data.stop_reason ? ` · ${data.stop_reason}` : ""}` : (data.live?.label || "");
+  const maximum = data.maximum || last.epoch || 0;
+  meter(root, "progress", maximum ? (last.epoch || 0) / maximum : 0, last.epoch ? `${last.epoch.toLocaleString()} / ${maximum.toLocaleString()}` : "—", "#22d3ee");
+  meter(root, "alpha", last.alpha ? (Math.log10(last.alpha) + 6) / 4 : 0, fmt(last.alpha, 6), COLORS.alpha);
+  const improve = (key) => (first[key] && last[key] ? 1 - last[key] / first[key] : 0);
+  meter(root, "training", improve("training_loss"), fmt(last.training_loss, 5), COLORS.training);
+  meter(root, "validation", improve("validation_loss"), fmt(last.validation_loss, 5), COLORS.validation);
+  const best = (data.ranges || []).reduce((b, r) => (!b || r.average < b.average ? r : b), null);
+  meter(root, "best", best && first.validation_loss ? 1 - best.average / first.validation_loss : 0, best ? `${fmt(best.average, 5)} @ ${best.first}–${best.last}` : "—", COLORS.bestLine);
+  const stage = data.stage ? data.stage.number : data.tested ? 5 : 0;
+  meter(root, "stage", stage / 5, data.stage ? `${stage} / 5` : data.tested ? (data.eligible ? "Passed" : "Not eligible") : "—", data.tested && !data.eligible ? COLORS.fail : COLORS.pass);
+  drawLoss(doc.getElementById("lossChart"), data, hover);
+  drawRanges(doc.getElementById("rangeChart"), data);
+  drawBars(doc.getElementById("accuracyChart"), data.accuracy || [], "Accuracy appears when a model has been tested.");
+  drawBars(doc.getElementById("downturnChart"), (data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "No downturn results yet.");
+  const note = doc.getElementById("downturnNote");
+  if (data.downturn_period && data.downturn_period[0]) note.textContent = `${data.downturn_period[0]} to ${data.downturn_period[1]}: a real housing decline the model never saw. The LSTM must not miss by more than the baseline.`;
+  doc.getElementById("architecture").innerHTML = architecture(data.architecture || {});
+  const events = (data.events || []).slice(-60).reverse();
+  doc.getElementById("labEvents").innerHTML = events.length
+    ? events.map((e) => `<li class="ev-${e.kind}"><span class="ev-epoch">${e.epoch === null || e.epoch === undefined ? "testing" : `epoch ${Number(e.epoch).toLocaleString()}`}</span><span>${String(e.text).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c])}</span></li>`).join("")
+    : "<li>Nothing yet.</li>";
+  const log = doc.getElementById("labLog");
+  if (log) log.textContent = (data.messages || []).join("\n") || (data.mode === "model" ? `Saved model. ${data.reason || ""}` : "Waiting…");
+}
+
+export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
+  const root = doc.getElementById("lab"); if (!root) return false;
+  const select = doc.getElementById("labModel");
+  let latest = null, hover = null, timer = null;
+  const picks = () => doc.querySelectorAll("[data-selected-model]");
+  const choose = (id) => { for (const input of picks()) input.value = id || ""; };
+  let wasRunning = null;
+  const tick = async () => {
+    const id = select.value;
+    try {
+      const response = await fetcher(`${root.dataset.url}${id ? `?model=${encodeURIComponent(id)}` : ""}`, { credentials: "same-origin", cache: "no-store" });
+      if (response.ok) {
+        latest = await response.json();
+        // A job just finished: reload so the buttons and the model list are current.
+        if (wasRunning && !latest.live.running && root.dataset.reload !== "off") { globalThis.location?.reload(); return; }
+        wasRunning = latest.live.running;
+        if (!id && latest.latest_model) choose(latest.latest_model);
+        render(doc, latest, hover);
+      }
+    } catch { /* keep the last picture if the connection drops */ }
+    timer = schedule(tick, latest && latest.live && latest.live.running ? 2000 : 10000);
+  };
+  select.addEventListener("change", () => { choose(select.value); if (timer) clearTimeout(timer); tick(); });
+  if (root.dataset.selected) { select.value = root.dataset.selected; choose(root.dataset.selected); }
+  const canvas = doc.getElementById("lossChart");
+  canvas.addEventListener("mousemove", (e) => { hover = e.offsetX; if (latest) drawLoss(canvas, latest, hover); });
+  canvas.addEventListener("mouseleave", () => { hover = null; if (latest) drawLoss(canvas, latest, null); });
+  globalThis.addEventListener?.("resize", () => latest && render(doc, latest, hover));
+  tick();
+  return true;
+}
+
+if (typeof document !== "undefined") start();

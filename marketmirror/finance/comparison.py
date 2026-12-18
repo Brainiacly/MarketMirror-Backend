@@ -191,8 +191,14 @@ def compare(repo,scenario):
     if duration<requested:notice.append(f'Requested {requested} months; comparison shortened to {duration} months ({periods[-1]}) due to selected stay.')
     counts={label:sum(row['label']==label for row in rows) for label in ('Historical','Estimated','Forecast')}
     notice.append(f'Market data used: {counts["Historical"]} historical, {counts["Estimated"]} estimated and {counts["Forecast"]} forecast months.')
-    if used_estimates:notice.append(f'{len(used_estimates)} historical values were estimated by linear interpolation, FHFA index scaling or rent backfill (Table 15). Estimates are labeled and never used to train the model.')
-    if used_forecasts:notice.append('Future values are forecasts from the approved model or its baseline, not guarantees. Uncertainty increases over longer forecast periods. Future inflation uses the ten-year CPI growth rate and the mortgage rate stays at the last published rate.')
+    if used_estimates:
+        backward=[e for e in used_estimates if str(e.get('method','')).startswith('Estimated backward')]
+        notice.append(f'{len(used_estimates)} values are estimated (Table 15), not historical: they are labeled and never used to train the model.')
+        if backward:notice.append(f'{len(backward)} come from before the market data begins and are estimated from the trend of its first ten years; the further back, the less reliable they are.')
+    if used_forecasts:
+        notice.append('Future values are forecasts from the approved LSTM model or its baseline, not guarantees. Uncertainty increases over longer forecast periods. Future inflation uses the ten-year CPI growth rate and the mortgage rate stays at the last published rate.')
+        if any('trend' in str(f.get('method','')) for f in used_forecasts):notice.append('Some months are past the end of the published forecast and continue its trend; treat them as rough estimates.')
+    if scenario.term not in (15,30):notice.append(f'The {scenario.term}-year mortgage rate is estimated from the 15- and 30-year rates.')
     notice.append('Educational estimates, not guarantees or recommendations. Excludes income and investment taxes, investment account fees, HOA fees, moving costs and rental deposits.')
     return dict(**result,estimates=used_estimates,forecast_values=used_forecasts,forecast_ranges=forecast_ranges(used_forecasts),warnings=[w for w in (check['warning'],) if w],scenario={**scenario.model_dump(),'years':(duration+11)//12,'duration_months':duration},requested_years=scenario.years,requested_months=requested,comparison_months=duration,comparison_start=periods[0],coverage_counts=counts,defaults=d,sources=sources,summary=f'{"Buying" if delta>0 else "Renting and investing" if delta<0 else "Neither path"} finished ahead by ${abs(delta):,.0f} under these assumptions.',notice=' '.join(notice),data_through=periods[-1],classification='Calculated using prepared projections and historical data' if used_forecasts else 'Calculated from historical observations and estimated or user-entered assumptions',model_version=approved['id'] if approved and used_forecasts else None,market_version=publication.get('version'))
 

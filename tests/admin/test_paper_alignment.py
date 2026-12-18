@@ -192,8 +192,13 @@ def test_table_10_acceptance_and_downturn_rules(monkeypatch):
     assert 'insufficient downturn coverage' in coverage['home']['reason']
     failed = {'home': record(3, 4, 'home')}
     failed['home']['baseline_eligible'] = False
+    # NFR-MOD-03 sets no separate limit in the downturn: matching the baseline passes, clearly worse fails.
     five.qualify(failed, {'series': {'home': {'coverage_passed': True, 'lstm': 9.0, 'statistical': 9.0}}})
-    assert failed['home']['method'] == 'none' and 'downturn errors' in failed['home']['reason']
+    assert failed['home']['method'] == 'lstm' and 'downturn test' in failed['home']['reason']
+    worse = {'home': record(3, 4, 'home')}
+    worse['home']['baseline_eligible'] = False
+    five.qualify(worse, {'series': {'home': {'coverage_passed': True, 'lstm': 12.0, 'statistical': 9.0}}})
+    assert worse['home']['method'] == 'none' and 'more than the baseline' in worse['home']['reason']
 
 
 def test_recursive_errors_measure_twelve_month_levels():

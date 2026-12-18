@@ -262,12 +262,40 @@ def test_model_management(repo, client, processes):
     assert client.post('/admin/models/settings', data={'token': token, 'epochs': '0'}).status_code == 422
     assert client.post('/admin/models/settings', data={'token': token, 'epochs': '20', 'hidden': '2'}).status_code == 422
     assert client.post('/admin/models/settings', data={'token': token, 'epochs': 'x'}).status_code == 422
-    assert client.post('/admin/models/settings', data={'token': token, 'epochs': '50', 'learning_rate': '0.01', 'hidden': '16', 'layers': '2', 'lookback': '12', 'patience': '9'}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/models/settings', data={'token': token, 'epochs': '1000', 'learning_rate': '0.01', 'hidden': '16', 'layers': '2', 'lookback': '12', 'patience': '9'}, follow_redirects=False).status_code == 303
     from marketmirror.forecasting.training_settings import load_saved
     settings, epochs = load_saved(repo)
-    assert epochs == 50 and settings.hidden == 16 and settings.lookback == 12
-    automation.save(repo, 'training_settings', {'epochs': 9999})
-    assert load_saved(repo)[1] == 500
+    assert epochs == 1000 and settings.hidden == 16 and settings.lookback == 12
+    assert client.post('/admin/models/settings', data={'token': token, 'epochs': '999'}).status_code == 422
+    # Advanced settings: output activation, Adam and the starting ranges, saved with the basics.
+    assert 'Advanced settings' in client.get('/admin/models').text
+    advanced = {'token': token, 'epochs': '1000', 'learning_rate': '0.0001', 'hidden': '32', 'layers': '1', 'lookback': '24', 'patience': '20',
+                'output_head': 'tanh', 'automatic': 'true', 'recovery_factor': '0.5', 'adam_beta1': '0.85', 'adam_beta2': '0.995', 'adam_epsilon': '1e-7',
+                'weight_decay': '0.001', 'bias': 'true', 'weight_min': '-0.5', 'weight_max': '0.5', 'bias_min': '-0.1', 'bias_max': '0.1'}
+    assert client.post('/admin/models/settings', data=advanced, follow_redirects=False).status_code == 303
+    saved, _ = load_saved(repo)
+    assert (saved.output_head, saved.automatic, saved.adam_beta1, saved.weight_decay, saved.weight_min, saved.bias_max) == ('tanh', True, .85, .001, -.5, .1)
+    assert 'Advanced settings (' in client.get('/admin/models').text
+    assert client.post('/admin/models/settings', data=advanced | {'weight_min': '2'}).status_code == 422
+    # Settings saved before the 1,000-epoch minimum fall back to the defaults: 1,000 epochs at alpha 0.0001.
+    automation.save(repo, 'training_settings', {'epochs': 500, 'learning_rate': .003})
+    settings, epochs = load_saved(repo)
+    assert epochs == 1000 and settings.learning_rate == .0001
+    # Each model has a details page; models not in use can be continued or deleted, earlier versions restored.
+    page = client.get('/admin/models').text
+    assert f'href="/admin/models/{"e" * 32}"' in page and 'Restore model' in page and 'Delete model' in page and 'Continue training (1,000 more epochs)' in page
+    detail = client.get('/admin/models/' + 'b' * 32)
+    assert detail.status_code == 200 and 'Accuracy against Table 10' in detail.text and 'Total epochs' in detail.text
+    assert client.get('/admin/models/' + 'z' * 32).status_code == 404
+    for done in processes:
+        done.returncode = 0
+    processes.clear()
+    assert client.post('/admin/models/continue', data={'token': token, 'version': 'b' * 32}, follow_redirects=False).status_code == 303
+    assert processes[0].args[0][-3:] == ['train', '-', 'b' * 32]
+    processes[0].returncode = 0
+    assert client.post('/admin/models/delete', data={'token': token, 'version': 'a' * 32}).status_code == 422
+    assert client.post('/admin/models/delete', data={'token': token, 'version': 'd' * 32}, follow_redirects=False).status_code == 303
+    assert 'd' * 32 not in [m['id'] for m in repo.rows(select(schema.models))]
 
 
 def test_model_approval_rejection_and_restore(repo, client, monkeypatch):
@@ -330,7 +358,7 @@ def test_alerts_and_logs(repo, client):
 def test_settings_and_notices(repo, client):
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    for text in ('Data maintenance and testing schedule', 'Missing-information limit', 'Notifications', 'Maintenance notices', 'Server guides', 'type="reset">Cancel'):
+    for text in ('Data maintenance and testing schedule', 'Missing data points', 'Notifications', 'Maintenance notices', 'Server guides', 'type="reset">Cancel'):
         assert text in page, text
     assert client.post('/admin/settings/schedule', data={'token': token, 'download': '1', 'train': '1', 'month_day': '5', 'refresh_hour': '3', 'test_weekday': '2', 'test_hour': '4'}, follow_redirects=False).status_code == 303
     assert automation.policy(repo)['month_day'] == 5
@@ -396,3 +424,71 @@ def test_account_security(repo, client):
     client.cookies.clear()
     client.post('/admin/login', data={'username': 'admin', 'password': 'A much longer new password 2026'})
     assert client.post('/admin/login/verify', data={'code': codes[0]}).status_code == 401
+
+
+def test_learn_guide(client):
+    """The admin guide explains each page, the estimates, held revisions, training and accuracy in plain words."""
+    sign_in(client)
+    page = client.get('/admin/learn')
+    assert page.status_code == 200
+    for text in ('What Market Mirror does', 'What to do each week', 'Linear interpolation', 'Held revisions', 'MAPE (mean absolute percentage error)',
+                 'MAE (mean absolute error)', 'Beta 1', 'Learning rate (alpha', 'Optimizer (weight update method)', 'No data leakage', 'Where training did well', 'href="/admin/learn"'):
+        assert text in page.text, text
+    assert 'href="/admin/learn#training"' in client.get('/admin/models').text
+
+
+def test_training_center(repo, client, processes):
+    """One dashboard to train, continue, test and watch models: meters, charts and events from the live job log."""
+    token = sign_in(client)
+    model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
+    page = client.get('/admin/training')
+    assert page.status_code == 200
+    for text in ('Training center', 'lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model', 'Continue selected model',
+                 'Test selected model', 'Advanced settings', 'Reset to defaults', '/static/training.mjs', 'href="/admin/training"'):
+        assert text in page.text, text
+    from marketmirror.admin.pages import training
+    parsed = training.parse_job_log('old\n=== Model training started x ===\nTraining five-output candidate abc\nEpoch 1/40: training loss 0.9; validation loss 1.0\n'
+                                    'Epoch 2/40: training loss 0.8; validation loss 0.95\nEpoch 2: validation stopped improving; alpha 0.0001 -> 0.00015\n'
+                                    'Epoch 3/40: training loss 0.7; validation loss 0.9\nIndependent downturn test: 2008-01 through 2008-12\nEpoch 1/40: training loss 5; validation loss 5\n'
+                                    'Testing 3/5: independent downturn evaluation\n')
+    assert [e['epoch'] for e in parsed['epochs']] == [1, 2, 3] and parsed['maximum'] == 40
+    assert parsed['epochs'][0]['alpha'] == 0.0001 and parsed['epochs'][2]['alpha'] == 0.00015
+    assert parsed['stage'] == {'number': 3, 'text': 'independent downturn evaluation'}
+    assert [e['kind'] for e in parsed['events']] == ['note', 'alpha', 'note', 'stage']
+    assert training.ranges_from(parsed['epochs'], 2)[0] == {'first': 1, 'last': 2, 'average': 0.975, 'lowest': 0.95, 'highest': 1.0, 'alpha': 0.0001}
+    live = client.get('/admin/training/data').json()
+    assert live['mode'] == 'live' and live['latest_model'] == 'a' * 32 and 'architecture' in live
+    saved = client.get('/admin/training/data?model=' + 'a' * 32).json()
+    assert saved['mode'] == 'model' and saved['accuracy'] and saved['id'] == 'a' * 32
+    assert client.get('/admin/training/data?model=bad').status_code == 422
+    assert client.post('/admin/models/settings/reset', data={'token': token}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/job/train', data={'token': token}, headers={'referer': 'http://testserver/admin/training'},
+                       follow_redirects=False).headers['location'] == '/admin/training#job'
+
+
+def test_calculation_settings_and_gap_methods(repo, client):
+    """Settings > Calculations: presets, each value, reset; and how missing data points are filled."""
+    from marketmirror.finance import calc_settings, loans
+    from marketmirror.finance.expenses import defaults
+    from marketmirror.data import estimates, gap_policy
+    token = sign_in(client)
+    page = client.get('/admin/settings').text
+    for text in ('Calculations', 'Report defaults (Table 13)', 'Higher costs (cautious)', 'Reset to report values', 'Adjust each value', 'How gaps are filled', 'Steady growth'):
+        assert text in page, text
+    assert client.post('/admin/settings/calculations', data={'token': token, 'preset': 'higher'}, follow_redirects=False).status_code == 303
+    assert defaults(repo)[0]['closing'] == .04 and 'Higher costs' in client.get('/admin/settings').text
+    custom = {k: str(v) for k, v in calc_settings.REPORT.items()} | {'token': token, 'conventional_pmi': '1%', 'insurance': '2,000'}
+    assert client.post('/admin/settings/calculations', data=custom, follow_redirects=False).status_code == 303
+    calc_settings.load(repo)
+    assert loans.strategy('conventional').build(100000, 5000, 30).annual_mi == .01 and 'Custom values' in client.get('/admin/settings').text
+    assert client.post('/admin/settings/calculations', data=custom | {'tax': '9%'}).status_code == 422
+    assert client.post('/admin/settings/calculations', data={'token': token, 'preset': 'report'}, follow_redirects=False).status_code == 303
+    assert calc_settings.load(repo) == calc_settings.REPORT
+    # Gap filling: steady growth follows percent growth; carry forward repeats; the choice is saved.
+    observed = {'2020-01': 100., '2020-04': 133.1}
+    assert round(estimates.linear(observed, 'home', 3, 'growth')['2020-02']['value'], 6) == 110.
+    assert estimates.linear(observed, 'home', 3, 'carry')['2020-03']['value'] == 100.
+    assert estimates.linear(observed, 'home', 3)['2020-02']['method'] == 'Linear interpolation'
+    assert client.post('/admin/settings/gaps', data={'token': token, 'consecutive': '3', 'method': 'growth'}, follow_redirects=False).status_code == 303
+    assert gap_policy.load(repo) == gap_policy.GapPolicy(3, 'growth')
+    assert client.post('/admin/settings/gaps', data={'token': token, 'consecutive': '3', 'method': 'lstm'}).status_code == 422

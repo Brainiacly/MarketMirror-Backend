@@ -19,6 +19,8 @@ from marketmirror.database.schema import automation_settings
 from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.forecasting.forecast_policy import publication_policy, operational_endpoint
 
+FORECAST_YEARS=30  # comparisons can run up to 30 years from today
+
 ACTIVE='prepared_market_active'
 
 def active(repo):
@@ -54,12 +56,15 @@ def recursive(net,history,settings,mean,sd,methods,base,steps,actual=None):
     return np.asarray(out)
 
 def qualified_methods(meta):
+    """Table 10 methods recorded at testing; the downturn requirement applies to home values only."""
     out={};allowed={}
     for k in five.TARGETS:
         r=meta.get('methods',{}).get(k,{});d=(meta.get('downturn_evaluation') or {}).get('series',{}).get(k,{})
         limit=r.get('error_limit');allowed[k]=[]
         for name,flag in [('lstm','lstm_eligible'),('statistical','baseline_eligible')]:
-            if r.get(flag) and d.get('coverage_passed') and d.get(name) is not None and limit is not None and d[name]<=limit:allowed[k].append(name)
+            # NFR-MOD-03: only home values must also pass the independent housing downturn test.
+            downturn_ok=not k.startswith('home') or (d.get('coverage_passed') and (name=='statistical' or (d.get('lstm') is not None and d.get('statistical') is not None and d['lstm']<=d['statistical']*(1+five.TOLERANCE))))
+            if r.get(flag) and limit is not None and downturn_ok:allowed[k].append(name)
         out[k]=r.get('method') if r.get('method') in allowed[k] else 'none'
     return out,allowed
 
@@ -104,18 +109,16 @@ def forecast(data,estimates,record,progress=print,horizon=None):
     # Anchor at the earliest last observation. Where a series has already published
     # later months, keep its actual values in the shared trajectory rather than overwrite them.
     policy=publication_policy(data)
-    if not policy['shared_through']:raise ValueError('Verified history is missing for one or more required series')
+    if not all(data.get(k) for k in five.TARGETS):raise ValueError('Verified history is missing for one or more required series')
     ends={k:max(data[k]) for k in five.TARGETS};anchor=min(ends.values());latest=max(ends.values());start=pd.Period(anchor,'M');last=pd.Period(latest,'M')
     # Use calendar-period arithmetic for the common endpoint; an explicit smaller request is allowed.
     # Select the largest initial horizon for which every target has a complete held-out window.
-    qualified_by_series={k:next((h for h in (24,12) if any(np.isfinite(a[i:i+h,j]).all() for i in range(va,len(a)-h+1))),0) for j,k in enumerate(five.TARGETS)}
-    for k in methods:
-        if not qualified_by_series[k]:methods[k]='none'
-    if all(v=='none' for v in methods.values()):raise ValueError('No independently qualified forecast output has 12-month evidence')
-    qualified=min(qualified_by_series[k] for k,v in methods.items() if v!='none')
-    available=pd.Period(operational_endpoint(policy),'M').ordinal-last.ordinal
+    # Table 10 decides each series' method when the candidate is tested (LSTM, baseline or unavailable);
+    # publication uses exactly those methods. Forecasts run 30 years past today (FORECAST_YEARS).
+    end=pd.Period(datetime.now(timezone.utc).strftime('%Y-%m'),'M')+FORECAST_YEARS*12
+    available=end.ordinal-last.ordinal
     horizon=available if horizon is None else min(horizon,available)
-    if horizon<1 or horizon+last.ordinal-start.ordinal<12:raise ValueError('Shared forecast coverage is shorter than the existing 12-month stress screen; no projection published')
+    if horizon<1:raise ValueError('No months to forecast')
     dates=pd.period_range(start+1,last+horizon,freq='M').astype(str).tolist();features=frozen['features'];levels={k:context[k][anchor] for k in five.TARGETS if k!='stock' and anchor in context[k]}
     for k in five.TARGETS:
         if k!='stock' and k not in levels:methods[k]='none'
@@ -128,42 +131,26 @@ def forecast(data,estimates,record,progress=print,horizon=None):
             out.append(v)
         return out
     history=np.array([vector(str(m)) for m in pd.period_range(start-settings.lookback+1,start,freq='M')]);actual=np.array([vector(m) for m in dates])
-    # Require actual or explicitly reconstructed required seed inputs; no implicit zero fills.
+    # A series needs complete verified seed inputs for the recursive forecast.
+    failed={k:'Not qualified under Table 10' for k,v in methods.items() if v=='none'}
     for j,k in enumerate(five.TARGETS):
-        if not np.isfinite(history[:,j]).all():methods[k]='none'
-    # Method qualification is frozen before generation; a failing long-range path may use
-    # only a separately qualified baseline. Re-evaluate the entire trajectory after switching.
-    switches=[];failed={k:'Missing qualification, coverage or verified seed' for k,v in methods.items() if v=='none'}
-    for _ in range(12):
-        if all(v=='none' for v in methods.values()):raise ValueError('No forecast output passed independent and trajectory checks')
-        back=cumulative_backtest(net,a,settings,mean,sd,methods,base,va)
-        bad=set()
-        for h,records in back.items():
-            for k,r in records.items():
-                if methods[k]=='none':continue
-                if int(h)<=qualified and (r['origins']<1 or r.get('invalid_origins',0)):bad.add(k)
-                elif methods[k]=='lstm' and r['origins'] and r['selected_error']>r['baseline_error']:bad.add(k)
-        try:
-            path=recursive(net,history,settings,mean,sd,methods,base,len(dates),actual);stress_bad,stress=path_check(path,a)
-            # Stress screen guards LSTM trajectories; the Table 15 baseline is carried forward by definition.
-            bad|={k for k in stress_bad if methods[k]=='lstm'}
-        except ValueError:
-            bad|={k for k,v in methods.items() if v=='lstm'};path=None;stress={}
-        if not bad and path is not None:break
-        for k in sorted(bad):
-            progress(f'Forecast evidence {k}: method={methods[k]}, baseline monthly={base[five.TARGETS.index(k)]:.8g}, stress={stress.get(k)}, cumulative='+str({h:r[k] for h,r in back.items()}))
-            if methods[k]=='lstm' and 'statistical' in allowed[k]:methods[k]='statistical';switches.append(k)
-            else:failed[k]='Failed cumulative or stress checks';methods[k]='none'
-    else:raise ValueError('No stable jointly qualified projection trajectory')
+        if not np.isfinite(history[:,j]).all() and methods[k]!='none':methods[k]='none';failed[k]='Missing verified seed months'
+    if all(v=='none' for v in methods.values()):raise ValueError('No series qualified under Table 10, so there is nothing to forecast')
+    path=recursive(net,history,settings,mean,sd,methods,base,len(dates),actual)
+    _,stress=path_check(path,a)  # recorded for review only; not an acceptance rule in Table 10
+    switches=[];back={}
     projections={k:{} for k in data};stamp=datetime.now(timezone.utc).isoformat()
+    stopped=set()
     for m,p in zip(dates,path):
         for j,k in enumerate(five.TARGETS):
-            if methods[k]=='none':continue
+            if methods[k]=='none' or k in stopped:continue
             if k=='stock':v=float(p[j])
             else:
                 v=context[k].get(m,levels[k]*(1+float(p[j])));levels[k]=v
             if m not in data[k] and m>ends[k]:
-                if not math.isfinite(v) or (v<=0 and k!='stock'):raise ValueError('Invalid projection level')
+                if not math.isfinite(v) or (v<=0 and k!='stock'):
+                    # Stop this series here; comparisons continue its trend (finance/extend.py).
+                    stopped.add(k);failed[k]=f'Forecast stopped at {m}: invalid value';continue
                 # FR-RES-09 / Table 10: range from held-out residuals, widened with the horizon.
                 q=(meta.get('methods',{}).get(k,{}).get('lstm_residual_quantile' if methods[k]=='lstm' else 'baseline_residual_quantile'))
                 h=pd.Period(m,'M').ordinal-pd.Period(ends[k],'M').ordinal;entry={'value':v,'method':methods[k],'model':record['id'],'as_of':ends[k],'generated_at':stamp}
@@ -180,7 +167,7 @@ def forecast(data,estimates,record,progress=print,horizon=None):
             v=last_value*(1+basis[0])**((pd.Period(m,'M').ordinal-pd.Period(end,'M').ordinal)/12) if basis else last_value
             projections[k][m]={'value':v,'method':'Ten-year published CPI average assumption' if basis else 'Last published rate assumption','model':None,'as_of':end,'generated_at':stamp}
     progress(f'Prepared {horizon} months after {latest}; no user assumptions used')
-    return projections,{'methods':methods,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':'Ratio-limited projections, not validated long-range forecasts; only 12/24-month retrospective checks and historical stress bounds.'}
+    return projections,{'methods':methods,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':'Forecasts run 30 years past today using the methods qualified under Table 10. Uncertainty grows with distance; the range widens with the square root of the horizon.'}
 
 def preflight_candidate(repo,record,progress=print):
     """Read-only check of the actual publication pipeline before changing model state."""

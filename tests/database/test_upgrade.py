@@ -103,3 +103,9 @@ def test_authenticator_saved_at_setup_wins_over_env_key(monkeypatch):
     with repo.engine.connect() as c:
         assert enrollment.state(c, 'admin') == 'active'
     assert auth.login(repo, 'admin', 'Brand-New-12', totp.code_at(new, totp.counter_now() + 1))
+
+
+def test_table_10_tolerance():
+    """5.007% against a 5% limit is accepted; more than 10% over the limit is not."""
+    from marketmirror.forecasting.five_series import within
+    assert within(5.007, 5.0) and within(5.5, 5.0) and not within(5.51, 5.0) and not within(None, 5.0)

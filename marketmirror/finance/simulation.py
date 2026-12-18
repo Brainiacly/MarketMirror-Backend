@@ -140,7 +140,8 @@ def cash_check(cash, lowest_price, price, closing, loan_type='conventional', ter
     result = {'warning': None, 'blocked': None}
     if lowest_price and lowest_price > 0:
         target = lowest_price * closing + lowest_price * .2
-        if cash < target - LOW_CASH_MARGIN:
+        from marketmirror.finance import calc_settings
+        if cash < target - calc_settings.value('low_cash_margin'):
             result['warning'] = (f'Your starting cash is ${target - cash:,.0f} below the closing costs and 20% down payment '
                                  f'(${target:,.0f}) for the lowest available home price level. You can continue; '
                                  'the comparison remains valid, but a smaller down payment adds mortgage insurance and borrowing costs.')

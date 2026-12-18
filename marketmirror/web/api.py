@@ -4,6 +4,7 @@ import os
 from marketmirror.security.auth import bootstrap
 from contextlib import asynccontextmanager
 from typing import Literal
+from fastapi.responses import JSONResponse
 from fastapi import FastAPI,HTTPException,Request
 from fastapi.responses import FileResponse,Response
 from fastapi.staticfiles import StaticFiles
@@ -45,6 +46,9 @@ def create_app(repo=None):
                 app.state.repo.initialize()
                 bootstrap(app.state.repo,os.getenv("MM_ADMIN_PASSWORD",""))
         else: app.state.repo=repo
+        from marketmirror.web import public_api
+        from datetime import datetime, timezone
+        public_api.STARTED=datetime.now(timezone.utc)
         yield
         if repo is None: app.state.repo.engine.dispose()
     app=FastAPI(title='Market Mirror',lifespan=lifespan)
@@ -103,6 +107,10 @@ def create_app(repo=None):
     def overview():
         from marketmirror.web.public_api import overview
         return overview(app.state.repo)
+    @app.get('/api/public/status')
+    def public_status():
+        from marketmirror.web.public_api import status
+        return JSONResponse(status(app.state.repo), headers={'Cache-Control': 'no-store'})
     @app.get('/api/health')
     def health():
         app.state.repo.rows(read.source_rows()); return {'status':'ok'}

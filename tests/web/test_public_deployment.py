@@ -85,3 +85,20 @@ def test_connected_frontend_and_backend_http(browser_sites):
         assert len(json.load(response)['monthly']) == 24
 
 
+
+
+def test_public_status_lights_and_charts():
+    """Status: server and database lights, data freshness by source and chart series for the public page."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    from fastapi.testclient import TestClient
+    from marketmirror.database.repository import Repository
+    from marketmirror.web.api import create_app
+    repo = Repository(create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False}))
+    repo.initialize()
+    with TestClient(create_app(repo)) as client:
+        data = client.get('/api/public/status').json()
+    assert data['server']['online'] is True and data['database']['online'] is True and data['database']['latency_ms'] >= 0
+    assert data['server']['uptime_seconds'] is not None
+    assert [c['key'] for c in data['charts']] == ['home', 'rent', 'rate30', 'stock']
+    assert {'behind', 'months', 'estimated'} <= set(data['sources'][0])

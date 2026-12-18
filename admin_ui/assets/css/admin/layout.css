@@ -183,3 +183,14 @@ main:focus {
   font-size: 1.15rem;
   color: var(--navy);
 }
+
+/* Sun/moon day-night switch in the header. The moon shows in day mode (switch to night); the sun shows at night. */
+.theme-toggle { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; border: 1px solid #ffffff40; background: #ffffff14; color: #fff; cursor: pointer; transition: background .2s, transform .3s; }
+.theme-toggle:hover { background: #ffffff2b; }
+.theme-toggle:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.theme-toggle svg { width: 22px; height: 22px; grid-area: 1 / 1; transition: opacity .25s, transform .4s; }
+.theme-toggle .sun { opacity: 0; transform: rotate(-90deg) scale(.6); color: #ffd36b; }
+.theme-toggle .moon { opacity: 1; color: #e8eef7; }
+:root[data-theme="dark"] .theme-toggle .sun { opacity: 1; transform: none; }
+:root[data-theme="dark"] .theme-toggle .moon { opacity: 0; transform: rotate(90deg) scale(.6); }
+@media (prefers-reduced-motion: reduce) { .theme-toggle, .theme-toggle svg { transition: none; } }

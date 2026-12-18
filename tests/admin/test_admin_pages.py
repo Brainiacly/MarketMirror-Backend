@@ -183,7 +183,7 @@ def test_pending_step_expires(repo, client, monkeypatch):
 def test_frame_sidebar_and_errors(repo, client):
     sign_in(client)
     page = client.get('/admin').text
-    for label in ('Dashboard', 'Data updates', 'Held revisions', 'Models', 'Tests and logs', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
+    for label in ('Dashboard', 'Data updates', 'Held revisions', 'Models and training', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
         assert f'<span class="label">{label}</span>' in page
     assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as admin' in page
     assert page.count('aria-current="page"') == 1
@@ -252,7 +252,7 @@ def test_model_management(repo, client, processes):
     model(repo, 'f' * 32, 'rejected', protocol='legacy', reason='old')
     page = client.get('/admin/models').text
     for text in ('Approved — in use', 'Ready to approve', 'Waiting for tests', 'Not eligible', 'Review candidate', 'Approve model', 'Reject model', 'Run model tests',
-                 'Available after the model tests pass', 'Training settings', 'Save settings', 'Train model', 'Model history', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
+                 'Available after the model tests pass', 'Training settings', 'Save settings', 'Train new model', 'Model history', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
         assert text in page, text
     assert 'Older model format' not in page
     assert client.post('/admin/models/test', data={'token': token, 'version': 'bad'}).status_code == 422
@@ -292,6 +292,9 @@ def test_model_management(repo, client, processes):
     processes.clear()
     assert client.post('/admin/models/continue', data={'token': token, 'version': 'b' * 32}, follow_redirects=False).status_code == 303
     assert processes[0].args[0][-3:] == ['train', '-', 'b' * 32]
+    # While that job runs, an untested model it is not using can still be deleted; the one it uses cannot.
+    assert client.post('/admin/models/delete', data={'token': token, 'version': 'c' * 32}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/models/delete', data={'token': token, 'version': 'b' * 32}).status_code == 409
     processes[0].returncode = 0
     assert client.post('/admin/models/delete', data={'token': token, 'version': 'a' * 32}).status_code == 422
     assert client.post('/admin/models/delete', data={'token': token, 'version': 'd' * 32}, follow_redirects=False).status_code == 303
@@ -441,10 +444,12 @@ def test_training_center(repo, client, processes):
     """One dashboard to train, continue, test and watch models: meters, charts and events from the live job log."""
     token = sign_in(client)
     model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
-    page = client.get('/admin/training')
-    assert page.status_code == 200
-    for text in ('Training center', 'lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model', 'Continue selected model',
-                 'Test selected model', 'Advanced settings', 'Reset to defaults', '/static/training.mjs', 'href="/admin/training"'):
+    # Models and the training center are one page; the old address opens it.
+    assert client.get('/admin/training', follow_redirects=False).headers['location'] == '/admin/models#lab'
+    page = client.get('/admin/models')
+    assert page.status_code == 200 and page.text.count('Advanced settings') == 1 and 'id="job"' not in page.text
+    for text in ('Training dashboard', 'Testing dashboard', 'lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model', 'Continue selected model',
+                 'Test selected model', 'Advanced settings', 'Reset to defaults', '/static/training.mjs', 'Models and training'):
         assert text in page.text, text
     from marketmirror.admin.pages import training
     parsed = training.parse_job_log('old\n=== Model training started x ===\nTraining five-output candidate abc\nEpoch 1/40: training loss 0.9; validation loss 1.0\n'
@@ -462,8 +467,8 @@ def test_training_center(repo, client, processes):
     assert saved['mode'] == 'model' and saved['accuracy'] and saved['id'] == 'a' * 32
     assert client.get('/admin/training/data?model=bad').status_code == 422
     assert client.post('/admin/models/settings/reset', data={'token': token}, follow_redirects=False).status_code == 303
-    assert client.post('/admin/job/train', data={'token': token}, headers={'referer': 'http://testserver/admin/training'},
-                       follow_redirects=False).headers['location'] == '/admin/training#job'
+    assert client.post('/admin/job/train', data={'token': token}, headers={'referer': 'http://testserver/admin/models'},
+                       follow_redirects=False).headers['location'] == '/admin/models#job'
 
 
 def test_calculation_settings_and_gap_methods(repo, client):
@@ -492,3 +497,34 @@ def test_calculation_settings_and_gap_methods(repo, client):
     assert client.post('/admin/settings/gaps', data={'token': token, 'consecutive': '3', 'method': 'growth'}, follow_redirects=False).status_code == 303
     assert gap_policy.load(repo) == gap_policy.GapPolicy(3, 'growth')
     assert client.post('/admin/settings/gaps', data={'token': token, 'consecutive': '3', 'method': 'lstm'}).status_code == 422
+
+
+def test_admin_times_show_in_the_site_time_zone(monkeypatch):
+    """Times are stored in UTC and shown in Pacific time (MM_DISPLAY_TZ) with the zone, not as raw UTC."""
+    from marketmirror.admin import ui
+    monkeypatch.delenv('MM_DISPLAY_TZ', raising=False)
+    assert ui.when('2026-12-18T06:06:00+00:00') == 'December 17, 2026 at 10:06 PM PST'
+    assert ui.when('2026-07-01 20:00:00') == 'July 1, 2026 at 1:00 PM PDT'
+    assert ui.when('2026-09') == 'September 2026'
+    monkeypatch.setenv('MM_DISPLAY_TZ', 'UTC')
+    assert ui.when('2026-12-18T06:06:00+00:00') == 'December 18, 2026 at 6:06 AM UTC'
+
+
+def test_training_and_testing_are_separate(client):
+    """Step 2 holds the training settings and the training dashboard; step 3 holds the test settings and the testing dashboard."""
+    token = sign_in(client)
+    page = client.get('/admin/models').text
+    train, test = page.index('2. Train a new model'), page.index('3. Test the model and approve it')
+    assert train < page.index('Training dashboard') < page.index('lossChart') < test
+    assert test < page.index('Test settings') < page.index('Testing dashboard') < page.index('accuracyChart')
+    assert page.count('Advanced settings') == 1 and 'Save test settings' in page and 'Report values' in page
+    assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home': '7', 'limit_rent': '6', 'limit_stock': '4', 'tolerance': '5',
+                       'horizon_home': '6', 'horizon_rent': '12', 'horizon_stock': '1', 'downturn_allowance': '20', 'beat_baseline': 'true'}, follow_redirects=False).status_code == 303
+    from marketmirror.forecasting import test_settings
+    saved = test_settings.load(client.app.state.repo)
+    assert saved.limit_home == 7 and saved.horizon_home == 6 and saved.acceptance('home_lower') == (6, 7) and saved.tolerance_factor == 1.05
+    page = client.get('/admin/models').text
+    assert 'Your values saved' in page and '7% for home values 6 months ahead' in page
+    assert client.post('/admin/models/test-settings', data={'token': token, 'horizon_home': '5'}).status_code == 422
+    assert client.post('/admin/models/test-settings/reset', data={'token': token}, follow_redirects=False).status_code == 303
+    assert test_settings.load(client.app.state.repo) == test_settings.DEFAULTS

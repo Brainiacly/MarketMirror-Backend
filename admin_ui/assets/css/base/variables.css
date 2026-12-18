@@ -22,3 +22,31 @@
   --gap: 16px;
   --font: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
 }
+
+/* Night theme: same layout, darker surfaces. Chosen with the sun/moon switch; remembered per browser. */
+:root { --surface-red: #fbeaea; --surface-purple: #f3e8ff; --navy-bg: #123e6e; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --text: #e3ebf5;
+  --muted: #a5b4c6;
+  --navy: #cfe0f5;
+  --navy-bg: #0d2a4a;
+  --blue: #6aa8f0;
+  --blue-dark: #4b8fdc;
+  --green: #4fd1a1;
+  --red: #f28b8b;
+  --gold: #e8c27a;
+  --line: #2c3e55;
+  --control-line: #50657e;
+  --surface: #131d2b;
+  --surface-blue: #16263b;
+  --surface-green: #12291f;
+  --surface-grey: #0f1824;
+  --surface-warn: #2e2410;
+  --surface-red: #321718;
+  --surface-purple: #261a38;
+  --line-warn: #d29a35;
+}
+:root[data-theme="dark"] body { background: #0a121c; color: var(--text); }
+:root[data-theme="dark"] input, :root[data-theme="dark"] select, :root[data-theme="dark"] textarea { background: var(--surface); color: var(--text); }
+:root[data-theme="dark"] img.logo-light { display: none; }

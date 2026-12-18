@@ -5,7 +5,7 @@ saved model can be opened to see where its training did well and how it tested."
 import re
 import time
 from fastapi import HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from marketmirror.database import read
 from marketmirror.admin import ui
 from marketmirror.admin.pages.data import SERIES
@@ -28,11 +28,13 @@ def parse_job_log(text):
     """Read the newest job's section of the job log: epochs (main training only), alpha changes, test stages."""
     section = text[text.rfind('\n=== '):] if '\n=== ' in text else text
     title = section.strip().splitlines()[0].strip('= ').strip() if section.strip() else ''
-    epochs, events, stage, maximum, phase, messages = [], [], None, None, 'training', []
+    epochs, events, stage, maximum, phase, messages, test_messages = [], [], None, None, 'training', [], []
     alpha = None
+    if 'test' in title.lower() and 'train' not in title.lower():
+        phase = 'testing'
     for line in section.splitlines():
         line = line.strip()
-        if line.startswith('Independent downturn test') or line.startswith('Testing '):
+        if line.startswith(('Independent downturn test', 'Testing ', 'Test settings:', 'Testing model', 'Downturn refit')):
             phase = 'testing'
         if (m := ALPHA.match(line)) and phase == 'training':
             alpha = _number(m.group(4))
@@ -49,13 +51,13 @@ def parse_job_log(text):
                               'Continuing model', 'Training five-output', 'Job failed', 'Independent downturn test')):
             events.append({'epoch': epochs[-1]['epoch'] if epochs else 0, 'kind': 'note', 'text': line[:300]})
         if line and not EPOCH.match(line):
-            messages.append(line[:300])
+            (test_messages if phase == 'testing' else messages).append(line[:300])
     # The first alpha recorded applies from the start until it changes.
     first_alpha = next((e['from'] for e in events if e['kind'] == 'alpha'), None)
     for e in epochs:
         if e['alpha'] is None:
             e['alpha'] = first_alpha
-    return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:]}
+    return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:], 'test_messages': test_messages[-40:]}
 
 
 def ranges_from(epochs, window):
@@ -98,55 +100,87 @@ def model_view(m):
             'total_epochs': meta.get('total_epochs', meta.get('epochs')), 'duration': summary.get('duration_seconds')}
 
 
+def _ring(name, label):
+    return (f'<figure class="meter" data-meter="{name}"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/>'
+            f'<circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>{label}</span></figcaption></figure>')
+
+
+def _choices(models, picked):
+    from marketmirror.admin.pages.models import STATES, candidate_state
+    return ''.join(f'<option value="{ui.escape(m["id"])}"{" selected" if m["id"] == picked else ""}>{ui.escape(m["id"][:8])} · '
+                   f'{ui.escape((candidate_state(m["metadata_json"]) if m["state"] == "candidate" else STATES.get(m["state"], (m["state"], "")))[0])}</option>' for m in models)
+
+
+def _stop(t):
+    return ui.form('job/stop', t, 'Stop', style='danger', confirm=('Stop the current job?', 'The job stops safely at its next epoch. Models already saved are not changed.', 'Stop job', True))
+
+
+def training_dashboard(ctx, request, row):
+    """Step 2's live dashboard: train or continue a model and watch epochs, loss, alpha and ranges as they happen."""
+    models = request.app.state.repo.rows(read.model_rows())
+    locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
+    t = row['csrf']
+    selected = request.query_params.get('model', '')
+    pick = '<input type="hidden" name="version" value="" data-selected-model>'
+    controls = (ui.form('job/train', t, 'Train new model', disabled_reason=locked)
+                + (ui.form('models/continue', t, 'Continue selected model', pick, 'secondary', disabled_reason=locked,
+                           confirm=('Continue training the selected model?', 'Training starts from its weights and runs another round. The result is saved and tested as a new candidate.', 'Continue training', False)) if models else '')
+                + _stop(t))
+    return f'''
+<section class="lab" id="lab" data-url="/admin/training/data" data-selected="{ui.escape(selected)}">
+  <header class="lab-top">
+<div><h2 class="lab-title">Training dashboard</h2><p>Train a new model or continue one, and watch every epoch as it happens. <a href="/admin/learn#training">How training works</a></p></div>
+<div class="lab-status"><span class="lab-pill" id="labPill">Idle</span><span id="labJob">No job is running.</span></div>
+  </header>
+  <div class="lab-controls">
+<label>Model <select id="labModel" data-model-select><option value="">Live job</option>{_choices(models, selected)}</select></label>
+<div class="lab-buttons">{controls}</div>
+  </div>
+  <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("training", "Training loss")}{_ring("validation", "Validation loss")}{_ring("best", "Best range average")}</div>
+  <div class="lab-grid">
+<article class="lab-panel wide"><h3>Loss and alpha by epoch</h3><p class="lab-note">Training loss (cyan) and validation loss (magenta), log scale. Amber line: alpha. Green band: the best range, whose middle epoch is saved. Dashed line: fewest epochs.</p><canvas id="lossChart" height="320"></canvas></article>
+<article class="lab-panel"><h3>Ranges</h3><p class="lab-note">Average validation loss of each range of consecutive epochs. Greener is better.</p><canvas id="rangeChart" height="240"></canvas></article>
+<article class="lab-panel"><h3>Model layout</h3><p class="lab-note">How the data flows through the network.</p><div id="architecture" class="arch"></div></article>
+<article class="lab-panel wide"><h3>Where things happened</h3><p class="lab-note">Alpha changes, stops and saves, by epoch.</p><ol class="lab-events" id="trainEvents"><li>Nothing yet.</li></ol></article>
+<article class="lab-panel wide"><h3>Training messages</h3><pre class="lab-log" id="labLog">Waiting…</pre></article>
+  </div>
+</section>
+<script type="module" src="/static/training.mjs?v=4"></script>'''
+
+
+def testing_dashboard(ctx, request, row):
+    """Step 3's live dashboard: test a model and watch each stage, the accuracy against the limits and the downturn result."""
+    models = request.app.state.repo.rows(read.model_rows())
+    locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
+    t = row['csrf']
+    selected = request.query_params.get('model', '')
+    pick = '<input type="hidden" name="version" value="" data-selected-model>'
+    controls = (ui.form('models/test', t, 'Test selected model', pick, disabled_reason=locked) if models else '<p class="lab-note">Train a model first.</p>') + _stop(t)
+    return f'''
+<section class="lab lab-test" id="testLab">
+  <header class="lab-top">
+<div><h2 class="lab-title">Testing dashboard</h2><p>Test a model on months it never saw and on a real housing downturn, against the test settings above. <a href="/admin/learn#accuracy">How testing works</a></p></div>
+<div class="lab-status"><span class="lab-pill" id="testPill">Idle</span><span id="testJob">No test is running.</span></div>
+  </header>
+  <div class="lab-controls">
+<label>Model <select id="testModel" data-model-select><option value="">Newest model</option>{_choices(models, selected)}</select></label>
+<div class="lab-buttons">{controls}</div>
+  </div>
+  <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Series passing")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
+  <div class="lab-grid">
+<article class="lab-panel"><h3>Accuracy against the limits</h3><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="260"></canvas></article>
+<article class="lab-panel"><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="260"></canvas></article>
+<article class="lab-panel wide"><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
+<article class="lab-panel wide"><h3>Testing messages</h3><pre class="lab-log" id="testLog">Waiting…</pre></article>
+  </div>
+</section>'''
+
+
 def register(router, ctx):
     @router.get('/admin/training')
     def training_center(request: Request):
-        row = ctx.require(request)
-        from marketmirror.admin.pages.models import settings_form, STATES, candidate_state
-        repo = request.app.state.repo
-        models = repo.rows(read.model_rows())
-        locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
-        t = row['csrf']
-        choices = ''.join(f'<option value="{ui.escape(m["id"])}">{ui.escape(m["id"][:8])} · '
-                          f'{ui.escape((candidate_state(m["metadata_json"]) if m["state"] == "candidate" else STATES.get(m["state"], (m["state"], "")))[0])}</option>' for m in models)
-        selected = request.query_params.get('model', '')
-        pick = '<input type="hidden" name="version" value="" data-selected-model>'
-        controls = (ui.form('job/train', t, 'Train new model', disabled_reason=locked)
-                    + (ui.form('models/continue', t, 'Continue selected model', pick, 'secondary', disabled_reason=locked,
-                               confirm=('Continue training the selected model?', 'Training starts from its weights and runs another round. The result is saved and tested as a new candidate.', 'Continue training', False))
-                       + ui.form('models/test', t, 'Test selected model', pick, 'secondary', disabled_reason=locked) if models else '')
-                    + ui.form('job/stop', t, 'Stop', style='danger', confirm=('Stop the current job?', 'The job stops safely at its next epoch. Models already saved are not changed.', 'Stop job', True)))
-        body = f'''
-<section class="lab" id="lab" data-url="/admin/training/data" data-selected="{ui.escape(selected)}">
-  <header class="lab-top">
-    <div><h1>Training center</h1><p>Set up, train, continue and test models, and watch every number as it happens. <a href="/admin/learn#training">How training works</a></p></div>
-    <div class="lab-status"><span class="lab-pill" id="labPill">Idle</span><span id="labJob">No job is running.</span></div>
-  </header>
-  <div class="lab-controls">
-    <label>View <select id="labModel"><option value="">Live job</option>{choices}</select></label>
-    <div class="lab-buttons">{controls}</div>
-  </div>
-  <div class="lab-meters" id="labMeters">
-    <figure class="meter" data-meter="progress"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/><circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>Epochs</span></figcaption></figure>
-    <figure class="meter" data-meter="alpha"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/><circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>Alpha (learning rate)</span></figcaption></figure>
-    <figure class="meter" data-meter="training"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/><circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>Training loss</span></figcaption></figure>
-    <figure class="meter" data-meter="validation"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/><circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>Validation loss</span></figcaption></figure>
-    <figure class="meter" data-meter="best"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/><circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>Best range average</span></figcaption></figure>
-    <figure class="meter" data-meter="stage"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/><circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>Testing stage</span></figcaption></figure>
-  </div>
-  <div class="lab-grid">
-    <article class="lab-panel wide"><h2>Loss and alpha by epoch</h2><p class="lab-note">Training loss (cyan) and validation loss (magenta), log scale. Amber line: alpha. Green band: the best range, whose middle epoch is saved. Dashed line: fewest epochs.</p><canvas id="lossChart" height="320"></canvas></article>
-    <article class="lab-panel"><h2>Ranges</h2><p class="lab-note">Average validation loss of each range of consecutive epochs. Greener is better.</p><canvas id="rangeChart" height="240"></canvas></article>
-    <article class="lab-panel"><h2>Model layout</h2><p class="lab-note">How the data flows through the network.</p><div id="architecture" class="arch"></div></article>
-    <article class="lab-panel"><h2>Accuracy against Table 10</h2><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="260"></canvas></article>
-    <article class="lab-panel"><h2>Housing downturn test</h2><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="260"></canvas></article>
-    <article class="lab-panel wide"><h2>Where things happened</h2><p class="lab-note">Alpha changes, test stages and results, by epoch.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
-    <article class="lab-panel wide"><h2>Live messages</h2><pre class="lab-log" id="labLog">Waiting…</pre></article>
-  </div>
-</section>
-<section class="card" id="settings"><div class="card-head"><h2>Training settings</h2><p>Change the settings, save them, then select Train new model above.</p></div>{settings_form(repo, t)}</section>
-<script type="module" src="/static/training.mjs?v=3"></script>'''
-        return ctx.page('Training center', body, row, active='training')
+        # Models and the training center are one page now.
+        return RedirectResponse('/admin/models' + (f"?model={request.query_params['model']}" if re.fullmatch(r'[0-9a-f]{32}', request.query_params.get('model', '')) else '') + '#lab', 308)
 
     @router.get('/admin/training/data')
     def training_data(request: Request):
@@ -175,6 +209,7 @@ def register(router, ctx):
                              'best_epoch': (best['first'] + best['last']) // 2 if best else None,
                              'accuracy': view['accuracy'] if view else [], 'downturn': view['downturn'] if view else [],
                              'downturn_period': view['downturn_period'] if view else [None, None],
+                             'tested': view['tested'] if view else False, 'eligible': view['eligible'] if view else False, 'reason': view['reason'] if view else None,
                              'architecture': {'lookback': settings.lookback, 'hidden': settings.hidden, 'layers': settings.layers, 'dense': settings.output_head,
                                               'optimizer': settings.optimizer, 'features': None},
                              'latest_model': latest['id'] if latest else None}, headers={'Cache-Control': 'no-store'})

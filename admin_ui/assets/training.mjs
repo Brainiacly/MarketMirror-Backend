@@ -166,7 +166,7 @@ export function architecture(a) {
 }
 
 function meter(root, name, fraction, value, color) {
-  const fig = root.querySelector(`[data-meter="${name}"]`); if (!fig) return;
+  const fig = (root.ownerDocument || root).querySelector(`[data-meter="${name}"]`); if (!fig) return;
   const ring = fig.querySelector(".value");
   const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
   ring.style.strokeDasharray = `${RING}`; ring.style.strokeDashoffset = `${RING * (1 - f)}`;
@@ -174,15 +174,29 @@ function meter(root, name, fraction, value, color) {
   fig.querySelector("strong").textContent = value;
 }
 
+const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+const TEST_NOTE = /^(Model testing|Independent downturn|Test settings|Candidate not eligible|Required prototype)/;
+
+function eventList(items) {
+  return items.length
+    ? items.map((e) => `<li class="ev-${e.kind}"><span class="ev-epoch">${e.epoch === null || e.epoch === undefined ? "testing" : `epoch ${Number(e.epoch).toLocaleString()}`}</span><span>${esc(e.text)}</span></li>`).join("")
+    : "<li>Nothing yet.</li>";
+}
+
+function setText(doc, id, text) { const el = doc.getElementById(id); if (el) el.textContent = text; }
+
 export function render(doc, data, hover = null) {
-  const root = doc.getElementById("lab"); if (!root) return;
+  const root = doc.getElementById("lab") || doc.getElementById("testLab"); if (!root) return;
   const epochs = data.epochs || [], last = epochs[epochs.length - 1] || {}, first = epochs[0] || {};
   const running = Boolean(data.live && data.live.running);
+  const testing = running && (Boolean(data.stage) || /test/i.test(data.live?.label || "") && !/training/i.test(data.live?.label || ""));
+  const saved = data.mode === "model" ? `Model ${data.id.slice(0, 8)} · ${data.state}` : "";
   const pill = doc.getElementById("labPill");
-  pill.textContent = running ? (data.stage ? "Testing" : "Training") : data.mode === "model" ? "Saved model" : "Idle";
-  pill.dataset.state = running ? "running" : "idle";
-  doc.getElementById("labJob").textContent = data.mode === "model"
-    ? `Model ${data.id.slice(0, 8)} · ${data.state}${data.stop_reason ? ` · ${data.stop_reason}` : ""}` : (data.live?.label || "");
+  if (pill) { pill.textContent = running && !testing ? "Training" : running ? "Testing (after training)" : saved ? "Saved model" : "Idle"; pill.dataset.state = running && !testing ? "running" : "idle"; }
+  setText(doc, "labJob", saved ? `${saved}${data.stop_reason ? ` · ${data.stop_reason}` : ""}` : running && !testing ? data.live.label : "No training is running.");
+  const tpill = doc.getElementById("testPill");
+  if (tpill) { tpill.textContent = testing ? "Testing" : running ? "Waiting for training" : data.tested ? (data.eligible ? "Passed" : "Not eligible") : saved ? "Not tested" : "Idle"; tpill.dataset.state = testing ? "running" : data.tested && !data.eligible ? "bad" : "idle"; }
+  setText(doc, "testJob", testing ? data.live.label : saved || (data.latest_model ? `Newest model ${data.latest_model.slice(0, 8)}` : "No test is running."));
   const maximum = data.maximum || last.epoch || 0;
   meter(root, "progress", maximum ? (last.epoch || 0) / maximum : 0, last.epoch ? `${last.epoch.toLocaleString()} / ${maximum.toLocaleString()}` : "—", "#22d3ee");
   meter(root, "alpha", last.alpha ? (Math.log10(last.alpha) + 6) / 4 : 0, fmt(last.alpha, 6), COLORS.alpha);
@@ -193,24 +207,38 @@ export function render(doc, data, hover = null) {
   meter(root, "best", best && first.validation_loss ? 1 - best.average / first.validation_loss : 0, best ? `${fmt(best.average, 5)} @ ${best.first}–${best.last}` : "—", COLORS.bestLine);
   const stage = data.stage ? data.stage.number : data.tested ? 5 : 0;
   meter(root, "stage", stage / 5, data.stage ? `${stage} / 5` : data.tested ? (data.eligible ? "Passed" : "Not eligible") : "—", data.tested && !data.eligible ? COLORS.fail : COLORS.pass);
-  drawLoss(doc.getElementById("lossChart"), data, hover);
-  drawRanges(doc.getElementById("rangeChart"), data);
-  drawBars(doc.getElementById("accuracyChart"), data.accuracy || [], "Accuracy appears when a model has been tested.");
-  drawBars(doc.getElementById("downturnChart"), (data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "No downturn results yet.");
+  const accuracy = data.accuracy || [];
+  const tested = accuracy.filter((a) => a.lstm !== null && a.lstm !== undefined);
+  const using = accuracy.filter((a) => a.method && a.method !== "none").length;
+  meter(root, "passing", tested.length ? using / accuracy.length : 0, tested.length ? `${using} / ${accuracy.length}` : "—", using ? COLORS.pass : COLORS.fail);
+  for (const key of ["home", "rent", "stock"]) {
+    const a = accuracy.find((x) => x.key === key);
+    const err = a && (a.method === "statistical" ? a.baseline : a.lstm);
+    const allow = a && (a.allowance || a.limit);
+    const ok = a && a.method && a.method !== "none";
+    meter(root, key, err !== null && err !== undefined && allow ? err / allow : 0,
+      err !== null && err !== undefined ? `${fmt(err, 2)}${a.unit === "pts" ? " pts" : "%"}${allow ? ` / ${fmt(allow, 2)}` : ""}` : "—", ok ? COLORS.pass : COLORS.fail);
+  }
+  if (doc.getElementById("lossChart")) drawLoss(doc.getElementById("lossChart"), data, hover);
+  if (doc.getElementById("rangeChart")) drawRanges(doc.getElementById("rangeChart"), data);
+  if (doc.getElementById("accuracyChart")) drawBars(doc.getElementById("accuracyChart"), accuracy, "Accuracy appears when a model has been tested.");
+  if (doc.getElementById("downturnChart")) drawBars(doc.getElementById("downturnChart"), (data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "No downturn results yet.");
   const note = doc.getElementById("downturnNote");
-  if (data.downturn_period && data.downturn_period[0]) note.textContent = `${data.downturn_period[0]} to ${data.downturn_period[1]}: a real housing decline the model never saw. The LSTM must not miss by more than the baseline.`;
-  doc.getElementById("architecture").innerHTML = architecture(data.architecture || {});
-  const events = (data.events || []).slice(-60).reverse();
-  doc.getElementById("labEvents").innerHTML = events.length
-    ? events.map((e) => `<li class="ev-${e.kind}"><span class="ev-epoch">${e.epoch === null || e.epoch === undefined ? "testing" : `epoch ${Number(e.epoch).toLocaleString()}`}</span><span>${String(e.text).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c])}</span></li>`).join("")
-    : "<li>Nothing yet.</li>";
-  const log = doc.getElementById("labLog");
-  if (log) log.textContent = (data.messages || []).join("\n") || (data.mode === "model" ? `Saved model. ${data.reason || ""}` : "Waiting…");
+  if (note && data.downturn_period && data.downturn_period[0]) note.textContent = `${data.downturn_period[0]} to ${data.downturn_period[1]}: a real housing decline the model never saw. The LSTM must not miss by much more than the baseline.`;
+  const arch = doc.getElementById("architecture"); if (arch) arch.innerHTML = architecture(data.architecture || {});
+  const events = (data.events || []).slice(-80).reverse();
+  const isTest = (e) => e.kind === "stage" || (e.kind === "note" && TEST_NOTE.test(e.text));
+  const trainList = doc.getElementById("trainEvents"); if (trainList) trainList.innerHTML = eventList(events.filter((e) => !isTest(e)).slice(0, 60));
+  const testList = doc.getElementById("labEvents"); if (testList) testList.innerHTML = eventList(events.filter(isTest).slice(0, 60));
+  setText(doc, "labLog", (data.messages || []).join("\n") || (saved ? `Saved model. ${data.reason || ""}` : "Waiting…"));
+  setText(doc, "testLog", (data.test_messages || []).join("\n") || (saved ? (data.tested ? `Tested. ${data.reason || ""}` : "This model has not been tested yet. Select Test selected model.") : "Waiting…"));
 }
 
 export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
-  const root = doc.getElementById("lab"); if (!root) return false;
-  const select = doc.getElementById("labModel");
+  const root = doc.getElementById("lab") || doc.getElementById("testLab"); if (!root) return false;
+  if (!root.dataset.url) root.dataset.url = "/admin/training/data";
+  const selects = [...doc.querySelectorAll("[data-model-select]")];
+  const select = selects[0];
   let latest = null, hover = null, timer = null;
   const picks = () => doc.querySelectorAll("[data-selected-model]");
   const choose = (id) => { for (const input of picks()) input.value = id || ""; };
@@ -230,11 +258,12 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
     } catch { /* keep the last picture if the connection drops */ }
     timer = schedule(tick, latest && latest.live && latest.live.running ? 2000 : 10000);
   };
-  select.addEventListener("change", () => { choose(select.value); if (timer) clearTimeout(timer); tick(); });
-  if (root.dataset.selected) { select.value = root.dataset.selected; choose(root.dataset.selected); }
+  // Both dashboards look at the same model: changing one list changes the other.
+  for (const box of selects) box.addEventListener("change", () => { for (const other of selects) other.value = box.value; choose(box.value); if (timer) clearTimeout(timer); tick(); });
+  if (root.dataset.selected) { for (const box of selects) box.value = root.dataset.selected; choose(root.dataset.selected); }
   const canvas = doc.getElementById("lossChart");
-  canvas.addEventListener("mousemove", (e) => { hover = e.offsetX; if (latest) drawLoss(canvas, latest, hover); });
-  canvas.addEventListener("mouseleave", () => { hover = null; if (latest) drawLoss(canvas, latest, null); });
+  if (canvas) canvas.addEventListener("mousemove", (e) => { hover = e.offsetX; if (latest) drawLoss(canvas, latest, hover); });
+  if (canvas) canvas.addEventListener("mouseleave", () => { hover = null; if (latest) drawLoss(canvas, latest, null); });
   globalThis.addEventListener?.("resize", () => latest && render(doc, latest, hover));
   tick();
   return true;

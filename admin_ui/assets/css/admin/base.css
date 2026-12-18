@@ -54,7 +54,7 @@ p {
   top: 8px;
   z-index: 50;
   padding: 8px 12px;
-  background: #fff;
+  background: var(--surface);
 }
 
 .skip:focus {

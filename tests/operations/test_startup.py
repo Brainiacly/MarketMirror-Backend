@@ -75,13 +75,25 @@ def test_gate_rejects(gate_deps,case):
     else:assert 'FINAL: BLOCKED' in summary
 
 
-def test_launcher_blocks(monkeypatch,capsys):
+@pytest.fixture
+def no_real_database(monkeypatch):
+    """The launcher tests must never write to the real database. Without this, every test run recorded a fake
+    'Critical tests at server start — Failed: RuntimeError: bad regression' row, a failed event and a restart alert."""
+    recorded=[]
+    monkeypatch.setattr(start,'record_test_run',lambda *a:recorded.append(a))
+    monkeypatch.setattr(start,'record_restart',lambda:recorded.append('restart'))
+    monkeypatch.setattr(start.Repository,'connect',Mock(side_effect=AssertionError('a launcher test tried to open the real database')))
+    return recorded
+
+
+def test_launcher_blocks(monkeypatch,capsys,no_real_database):
     monkeypatch.setattr(start,'gate',Mock(side_effect=RuntimeError('bad regression')))
     worker=Mock();server=Mock();monkeypatch.setattr(start.subprocess,'Popen',worker);monkeypatch.setattr(start.subprocess,'call',server)
     assert start.main()==1;worker.assert_not_called();server.assert_not_called();assert 'STARTUP BLOCKED' in capsys.readouterr().err
+    assert no_real_database[0][2] is False  # the failure was recorded on the stub, not in the real database
 
 @pytest.mark.parametrize('failure',[False,True])
-def test_launcher_process_cleanup(monkeypatch,failure):
+def test_launcher_process_cleanup(monkeypatch,failure,no_real_database):
     monkeypatch.setattr(start,'gate',lambda:None);worker=Mock();server=Mock(return_value=0)
     monkeypatch.setattr(start.subprocess,'Popen',Mock(return_value=worker));monkeypatch.setattr(start.subprocess,'call',server)
     if failure:

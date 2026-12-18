@@ -31,7 +31,8 @@ BASELINE_POLICY='carry-forward-v1'
 # must still beat the baseline to be used. Results above the limit but inside the tolerance are flagged.
 TOLERANCE=.10
 STALL_RANGES=5  # ranges past the minimum without a better one before training stops
-def within(error,limit):return error is not None and limit is not None and error<=limit*(1+TOLERANCE)
+def within(error,limit,tolerance=TOLERANCE):return error is not None and limit is not None and error<=limit*(1+tolerance)
+from marketmirror.forecasting.test_settings import TestSettings
 ACCEPTANCE={'home':(12,5.0),'home_lower':(12,5.0),'home_upper':(12,5.0),'rent':(12,6.0),'stock':(1,4.0)}
 CITY='San Diego, CA'
 
@@ -257,7 +258,8 @@ def recursive_errors(net,a,settings,mean,sd,base,start,end,h):
         out[k]=(errors(predicted[mask,j],actual[mask,j],j),errors(np.full(int(mask.sum()),reference[j]),actual[mask,j],j))
     return out
 
-def score(net,a,settings,mean,sd,train_end,val_end,series,legacy=False):
+def score(net,a,settings,mean,sd,train_end,val_end,series,legacy=False,test=None):
+    rules=test or TestSettings();tol=rules.tolerance/100
     pred=predict_rows(net,a,settings.lookback,mean,sd);base=baseline(a,train_end);results={}
     for j,key in enumerate(TARGETS):
         actual=a[:,j];val=(np.arange(len(a))>=train_end)&(np.arange(len(a))<val_end)&np.isfinite(actual)&np.isfinite(pred[:,j]);test=(np.arange(len(a))>=val_end)&np.isfinite(actual)&np.isfinite(pred[:,j]);fit=np.isfinite(actual[(0 if legacy else settings.lookback):train_end]).sum()
@@ -268,17 +270,17 @@ def score(net,a,settings,mean,sd,train_end,val_end,series,legacy=False):
             # Table 10: a series uses the LSTM only when its error is lower than the baseline
             # and within the series' maximum error; otherwise the baseline only if it meets
             # the same limit; otherwise the forecast is unavailable (FR-MISS-02).
-            horizon,limit=ACCEPTANCE[key];record.update(error_limit=limit,error_allowance=round(limit*(1+TOLERANCE),6),horizon_months=horizon)
+            horizon,limit=rules.acceptance(key);record.update(error_limit=limit,error_allowance=round(limit*(1+tol),6),horizon_months=horizon,tolerance=rules.tolerance)
             held=recursive_errors(net,a,settings,mean,sd,base,val_end,len(a),horizon)[key];checked=recursive_errors(net,a,settings,mean,sd,base,train_end,val_end,horizon)[key]
             record.update(lstm_error=avg(held[0]),baseline_error=avg(held[1]),lstm_validation=avg(checked[0]),baseline_validation=avg(checked[1]),test_origins=int(len(held[0])))
             lstm_ok=len(series[key])>=120 if key.startswith('home') else True
             enough=len(held[0])>=1 and record['lstm_error'] is not None and record['baseline_error'] is not None
             # One-step validation residuals size the forecast range (widened by horizon).
             record.update(lstm_residual_quantile=float(np.quantile(ve,.9)),baseline_residual_quantile=float(np.quantile(vb,.9)))
-            record.update(lstm_eligible=bool(enough and lstm_ok and within(record['lstm_error'],limit) and record['lstm_error']<record['baseline_error']),baseline_eligible=bool(enough and within(record['baseline_error'],limit)))
-            if record['lstm_eligible']:record.update(method='lstm',reason=f'LSTM {horizon}-month error is within the {limit:g} limit (10% tolerance: {limit*(1+TOLERANCE):g}) and lower than the baseline',residual_quantile=record['lstm_residual_quantile'])
-            elif record['baseline_eligible']:record.update(method='statistical',reason=f'LSTM did not qualify; baseline {horizon}-month error is within the {limit:g} limit (10% tolerance: {limit*(1+TOLERANCE):g})',residual_quantile=record['baseline_residual_quantile'])
-            else:record['reason']=f'Neither method met the Table 10 limit of {limit:g} (with 10% tolerance, {limit*(1+TOLERANCE):g}) on {horizon}-month-ahead held-out forecasts'
+            record.update(lstm_eligible=bool(enough and lstm_ok and within(record['lstm_error'],limit,tol) and (record['lstm_error']<record['baseline_error'] or not rules.beat_baseline)),baseline_eligible=bool(enough and within(record['baseline_error'],limit,tol)))
+            if record['lstm_eligible']:record.update(method='lstm',reason=f'LSTM {horizon}-month error is within the {limit:g} limit ({rules.tolerance:g}% tolerance: {limit*(1+tol):g}) and '+('lower than the baseline' if rules.beat_baseline else 'the baseline rule is off'),residual_quantile=record['lstm_residual_quantile'])
+            elif record['baseline_eligible']:record.update(method='statistical',reason=f'LSTM did not qualify; baseline {horizon}-month error is within the {limit:g} limit ({rules.tolerance:g}% tolerance: {limit*(1+tol):g})',residual_quantile=record['baseline_residual_quantile'])
+            else:record['reason']=f'Neither method met the Table 10 limit of {limit:g} (with {rules.tolerance:g}% tolerance, {limit*(1+tol):g}) on {horizon}-month-ahead held-out forecasts'
         results[key]=record
     return results,base
 
@@ -348,7 +350,8 @@ def downturn_window(a,lookback,validation_end):
         if counts[0][0]>=24 and counts[0][1]>=6:eligible.append((-covered,float(np.prod(1+window)),i))
     return min(eligible)[2] if eligible else None
 
-def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,seed=None):
+def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,seed=None,test=None):
+    test=test or TestSettings()
     if validation_end is None:_,validation_end=split(a,settings.lookback)
     i=downturn_window(a,settings.lookback,validation_end)
     if i is None:return None
@@ -358,15 +361,16 @@ def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,s
     net,mean,sd,_=fit_model(a[:i],settings,epochs,fit_end,i,seed=seed,progress=lambda _:None)
     base=baseline(a,fit_end);result={}
     for j,key in enumerate(TARGETS):
-        horizon,_=ACCEPTANCE[key];window=a[:i+12]
+        horizon,_=test.acceptance(key);window=a[:i+12]
         lstm,stat=recursive_errors(net,window,settings,mean,sd,base,i,i+12,horizon)[key]
         count=int(np.isfinite(a[i:i+12,j]).sum());fit=int(np.isfinite(a[settings.lookback:fit_end,j]).sum());val=int(np.isfinite(a[fit_end:i,j]).sum());ok=fit>=24 and val>=6 and count>=6 and len(lstm)>0
         result[key]={'months':count,'fit_months':fit,'validation_months':val,'horizon_months':horizon,'lstm':float(lstm.mean()) if ok else None,'statistical':float(stat.mean()) if ok and len(stat) else None,'coverage_passed':ok}
     progress('Independent downturn test: '+months[i]+' through '+months[i+11]);return {'seed':seed,'first':months[i],'last':months[i+11],'fit_through':months[fit_end-1],'validation_through':months[i-1],'series':result}
 
-def qualify(methods,downturn):
+def qualify(methods,downturn,test=None):
     """NFR-MOD-03: home value forecasts must also pass an independent housing downturn.
     Rent and stock forecasts are qualified on their chronological held-out periods."""
+    factor=(test or TestSettings()).downturn_factor
     for key,record in methods.items():
         if record.get('method','none')=='none':continue
         if not key.startswith('home'):continue
@@ -380,7 +384,7 @@ def qualify(methods,downturn):
                 # it sets no separate error limit there. A downturn is harder by nature, so the LSTM passes when it
                 # does no worse than the baseline on it. The 12-month Table 10 limit still applies (held-out test).
                 lstm,base=d.get('lstm'),d.get('statistical')
-                if record['method']=='statistical' or (lstm is not None and base is not None and lstm<=base*(1+TOLERANCE)):
+                if record['method']=='statistical' or (lstm is not None and base is not None and lstm<=base*factor):
                     record['reason']+=f'; downturn test: {"LSTM" if record["method"]=="lstm" else "baseline"} average miss {(lstm if record["method"]=="lstm" else base):.2f}% (LSTM {lstm:.2f}%, baseline {base:.2f}%)';continue
                 if record.get('baseline_eligible'):
                     record.update(method='statistical',residual_quantile=record['baseline_residual_quantile'],reason=f'LSTM missed more than the baseline in the downturn test (LSTM {lstm:.2f}%, baseline {base:.2f}%); using the baseline');continue
@@ -468,8 +472,11 @@ def _test_candidate(repo,record,progress=print):
     data=json.loads(frozen.read_text());rows=[{'source':k,'region':CITY if k in ('home','home_lower','home_upper','rent') else 'US','month':m,'value':v} for k,s in data['series'].items() for m,v in s.items()];months,a,series,features=prepare(rows,data['features'][5:]);settings=TrainingSettings(**data['settings']);tr,va=data.get('split',[int(len(a)*.6),int(len(a)*.8)]);mean=np.asarray(meta['mean'],np.float64);sd=np.asarray(meta['sd'],np.float64)
     torch.set_num_threads(1);net=restore_net(len(features),settings,torch.load(weights,map_location='cpu',weights_only=True));
     if next(net.parameters()).dtype==torch.float32:a=a.astype(np.float32);mean=mean.astype(np.float32);sd=sd.astype(np.float32)
+    from marketmirror.forecasting import test_settings as tests_config
+    from dataclasses import asdict as _asdict
+    test=tests_config.load(repo);progress('Test settings: '+', '.join(f'{k}={v}' for k,v in _asdict(test).items()))
     progress('Testing 1/5: scoring verified holdout observations and baselines')
-    methods,base=score(net,a,settings,mean,sd,tr,va,series,legacy=meta.get('diagnostic_version',0)<3)
+    methods,base=score(net,a,settings,mean,sd,tr,va,series,legacy=meta.get('diagnostic_version',0)<3,test=test)
     progress('Testing 2/5: generating and reproducing frozen forecasts')
     expected=all_forecasts(net,months,a,series,settings,mean,sd,methods,base,version)
     stored=repo.rows(select(series_forecasts).where(series_forecasts.c.model_id==version))
@@ -482,7 +489,7 @@ def _test_candidate(repo,record,progress=print):
     actual={(r['series'],r['month'],r['method']):r for r in stored}
     reproduced=bool(expected) and len(expected)==len(actual) and all((r['series'],r['month'],r['method']) in actual and all(math.isclose(r[k],actual[(r['series'],r['month'],r['method'])][k],rel_tol=1e-6,abs_tol=1e-7) for k in ('value','low','high')) for r in expected)
     progress('Testing 3/5: independent downturn evaluation')
-    downturn=downturn_test(a,series,months,settings,data['epochs'],progress,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'));qualify(methods,downturn)
+    downturn=downturn_test(a,series,months,settings,data['epochs'],progress,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test);qualify(methods,downturn,test)
     _,published=repo.snapshot()
     progress('Testing 4/5: current data and output compatibility')
     available,compatible,compatibility_details=compatibility_check(series,methods,stored,published)
@@ -491,7 +498,7 @@ def _test_candidate(repo,record,progress=print):
     eligible=bool(reproduced and any(v['method']!='none' for v in methods.values()))
     progress('Testing 5/5: cumulative diagnostics and saving evidence')
     write_report(weights.parent,'TestingSummary.txt',{'model':version,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
-    meta.update(methods=methods,admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn and compatibility checks passed; administrator approval required.' if eligible else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.',tested_at=datetime.now(timezone.utc).isoformat())
+    meta.update(methods=methods,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn and compatibility checks passed; administrator approval required.' if eligible else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.',tested_at=datetime.now(timezone.utc).isoformat())
     with repo.engine.begin() as c:
         changed=c.execute(update(models).where(models.c.id==version,models.c.state=='candidate').values(metadata_json=meta))
         if changed.rowcount!=1:raise ValueError('Candidate state changed during testing')

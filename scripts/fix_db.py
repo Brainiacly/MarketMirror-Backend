@@ -31,7 +31,7 @@ RETIRED_SOURCES = ('gas', 'dollar', 'treasury10', 'rent_cpi')
 UNUSED_TABLES = ('expense_rates', 'verification_codes')
 OPTIONAL_TABLE = 'problem_reports'   # dropped only when empty; problems are now admin alerts
 KEEP_PREFIXES = ('market_', 'totp:', 'mfa:', 'account:')
-KEEP_SETTINGS = ('policy', 'state', 'weekly_tests', 'email_alerts', 'historical_gap_limits', 'prepared_market_active', 'training_settings')
+KEEP_SETTINGS = ('policy', 'state', 'weekly_tests', 'email_alerts', 'historical_gap_limits', 'prepared_market_active', 'training_settings', 'test_settings')
 QUARTER_MONTHS = ('01', '04', '07', '10')
 
 
@@ -64,6 +64,8 @@ def plan(engine):
             found.append((f'Unused table {OPTIONAL_TABLE} to drop' if not rows else f'{OPTIONAL_TABLE} kept: it has {rows} rows (review, then drop it by hand)', 0 if rows else 1))
         if 'automation_settings' in tables:
             found.append(('Retired saved settings to remove', len(retired_settings(c))))
+        if 'test_runs' in tables:
+            found.append(('Fake failed test runs to remove', count(c, "SELECT COUNT(*) FROM test_runs WHERE summary = 'RuntimeError: bad regression'")))
         missing = [t for t in ('held_revisions', 'maintenance_notices', 'recovery_codes', 'test_runs') if t not in tables]
         found.append(('Missing tables to create: ' + (', '.join(missing) or 'none'), len(missing)))
     return found
@@ -98,6 +100,10 @@ def apply(repo, progress=print, publish=True):
         for name in old:
             c.execute(text(f'DELETE FROM automation_settings WHERE {key} = :k'), {'k': name})
         progress(f'Settings: removed {len(old)} retired entries' + (f" ({', '.join(old)})." if old else '.'))
+        if 'test_runs' in tables:
+            # Fake runs written by an old launcher test that reached the real database ("RuntimeError: bad regression").
+            n = c.execute(text("DELETE FROM test_runs WHERE summary = 'RuntimeError: bad regression'")).rowcount
+            progress(f'Test runs: removed {n} fake failed runs left by an old test.')
     for table in UNUSED_TABLES:
         if table in tables:
             with engine.begin() as c:

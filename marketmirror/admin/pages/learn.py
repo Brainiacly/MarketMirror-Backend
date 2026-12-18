@@ -116,7 +116,10 @@ def guide(ctx):
         '<p>Testing measures each series on the held-back test months, forecasting 12 months ahead (1 month for stock returns), and compares the LSTM with a simple <strong>baseline</strong> trend forecast. '
         'A series uses the LSTM only if it beats the baseline and is within the Table 10 limit; otherwise it uses the baseline if that is within the limit, or it is not forecast.</p>'
         f'<ul>{limits}</ul>'
-        f'<p>Limits are applied with a {TOLERANCE:.0%} tolerance, so a result like 5.007% against a 5% limit still passes.</p>')
+        f'<p>Limits are applied with a {TOLERANCE:.0%} tolerance, so a result like 5.007% against a 5% limit still passes.</p>'
+        '<p><strong>Training settings and test settings are separate.</strong> Training settings (Models, step 2) shape how the model learns. '
+        'Test settings (Models, step 3) are the pass rules above: the limits, the tolerance, how many months ahead each test forecast reaches, and the downturn allowance. '
+        'The values listed here are the report defaults; Reset to report values puts them back.</p>')
         + _terms([
             ['MAPE (mean absolute percentage error)', 'The average forecast miss, in percent of the real value.', 'Home values and rent'],
             ['MAE (mean absolute error)', 'The average forecast miss, in percentage points.', 'Stock returns'],

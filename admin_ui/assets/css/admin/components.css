@@ -3,7 +3,7 @@
   display: grid;
   gap: 14px;
   padding: 20px 16px;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-top: 3px solid var(--blue);
   border-radius: 10px;
@@ -50,7 +50,7 @@
   padding: 14px;
   color: var(--text);
   text-decoration: none;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-left: 5px solid #8496a5;
   border-radius: 8px;
@@ -107,7 +107,7 @@
 
 .btn-secondary {
   color: var(--blue);
-  background: #fff;
+  background: var(--surface);
 }
 
 .btn-secondary:hover {
@@ -116,12 +116,12 @@
 
 .btn-danger {
   color: var(--red);
-  background: #fff;
+  background: var(--surface);
   border-color: var(--red);
 }
 
 .btn-danger:hover {
-  background: #fbeaea;
+  background: var(--surface-red);
 }
 
 .btn:disabled {
@@ -180,7 +180,7 @@ textarea {
   padding: 0 12px;
   font: 500 1rem var(--font);
   color: var(--text);
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--control-line);
   border-radius: 8px;
 }
@@ -209,19 +209,19 @@ textarea {
 
 .message.ok {
   color: #0e5b45;
-  background: #e8f5ee;
+  background: var(--surface-green);
   border-color: #a9d8c0;
 }
 
 .message.warn {
-  background: #fff6e3;
+  background: var(--surface-warn);
   border-color: #c98a1c;
   font-weight: 500;
 }
 
 .message.error {
   color: var(--red);
-  background: #fbeaea;
+  background: var(--surface-red);
   border-color: #e5b3b3;
 }
 
@@ -241,18 +241,18 @@ textarea {
 
 .tag.ok {
   color: #0e5b45;
-  background: #e8f5ee;
+  background: var(--surface-green);
   border-color: #a9d8c0;
 }
 
 .tag.warn {
-  background: #fff2d9;
+  background: var(--surface-warn);
   border-color: #e5c07b;
 }
 
 .tag.bad {
   color: var(--red);
-  background: #fbeaea;
+  background: var(--surface-red);
   border-color: #e5b3b3;
 }
 
@@ -274,7 +274,7 @@ td {
   padding: 9px 10px;
   text-align: left;
   vertical-align: top;
-  border-bottom: 1px solid #dfe8f1;
+  border-bottom: 1px solid var(--line);
 }
 
 thead th {
@@ -286,7 +286,7 @@ thead th {
 }
 
 tbody tr:nth-child(even) {
-  background: #f6f9fc;
+  background: var(--surface-grey);
 }
 
 td form {
@@ -421,7 +421,7 @@ dialog::backdrop {
   padding: 10px 14px;
   list-style: none;
   font-family: ui-monospace, Consolas, monospace;
-  background: #f5f8fb;
+  background: var(--surface-grey);
   border: 1px solid var(--line);
   border-radius: 8px;
 }
@@ -437,7 +437,7 @@ dl.facts {
   gap: 6px 16px;
   margin: 0;
   padding: 10px 14px;
-  background: #f5f8fb;
+  background: var(--surface-grey);
   border: 1px solid var(--line);
   border-radius: 8px;
 }

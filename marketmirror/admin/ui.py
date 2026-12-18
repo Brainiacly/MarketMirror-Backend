@@ -11,7 +11,7 @@ from marketmirror.core.display_dates import display_dates
 
 # Sidebar sections: the windows of the Administrator Window Navigation Diagram (Figure 22).
 SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'),
-            ('held', '/admin/held', 'Held revisions', '∥'), ('models', '/admin/models', 'Models', '◈'), ('training', '/admin/training', 'Training center', '⚡'),
+            ('held', '/admin/held', 'Held revisions', '∥'), ('models', '/admin/models', 'Models and training', '◈'),
             ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'),
             ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'),
             ('backups', '/admin/backups', 'Backup and restore', '⟲'), ('learn', '/admin/learn', 'Learn', '?'))
@@ -117,8 +117,33 @@ def security_fields():
             + field('Your authenticator or recovery code', '<input name="code" autocomplete="one-time-code" required maxlength="14">') + '</div>')
 
 
+def local_time(value):
+    """Stored times are UTC; show them in the site's time zone (MM_DISPLAY_TZ, default Pacific)."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    text = str(value).strip().replace('Z', '+00:00')
+    if len(text) < 16 or not text[10:11] in ('T', ' '):
+        return None
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    try:
+        zone = ZoneInfo(os.getenv('MM_DISPLAY_TZ', 'America/Los_Angeles') or 'UTC')
+    except Exception:
+        zone = timezone.utc
+    return moment.astimezone(zone)
+
+
 def when(value, short=False):
     if not value:
         return 'Not yet'
-    text = str(value)
-    return escape(display_dates(text[:10] if short else text[:16].replace('T', ' ')))
+    moment = local_time(value)
+    if moment is None:
+        text = str(value)
+        return escape(display_dates(text[:10] if short else text[:16].replace('T', ' ')))
+    if short:
+        return escape(display_dates(moment.strftime('%Y-%m-%d')))
+    return escape(display_dates(moment.strftime('%Y-%m-%d %H:%M')) + ' ' + (moment.tzname() or ''))

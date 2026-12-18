@@ -63,7 +63,7 @@ def qualified_methods(meta):
         limit=r.get('error_limit');allowed[k]=[]
         for name,flag in [('lstm','lstm_eligible'),('statistical','baseline_eligible')]:
             # NFR-MOD-03: only home values must also pass the independent housing downturn test.
-            downturn_ok=not k.startswith('home') or (d.get('coverage_passed') and (name=='statistical' or (d.get('lstm') is not None and d.get('statistical') is not None and d['lstm']<=d['statistical']*(1+five.TOLERANCE))))
+            downturn_ok=not k.startswith('home') or (d.get('coverage_passed') and (name=='statistical' or (d.get('lstm') is not None and d.get('statistical') is not None and d['lstm']<=d['statistical']*(1+(meta.get('test_settings') or {}).get('downturn_allowance',five.TOLERANCE*100)/100))))
             if r.get(flag) and limit is not None and downturn_ok:allowed[k].append(name)
         out[k]=r.get('method') if r.get('method') in allowed[k] else 'none'
     return out,allowed

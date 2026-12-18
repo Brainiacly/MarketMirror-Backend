@@ -69,6 +69,26 @@ def settings_form(repo, t, parts=False):
     return (form, values, defaults) if parts else form
 
 
+def test_settings_form(repo, t):
+    """Test settings: the pass rules (Table 10 limits, tolerance, how far ahead, downturn allowance), apart from training."""
+    from marketmirror.forecasting import test_settings as tests_config
+    current = tests_config.load(repo)
+    def control(name, low, high, step):
+        if name.startswith('horizon_'):
+            return f'<select name="{name}">' + ''.join(f'<option value="{h}"{" selected" if getattr(current, name) == h else ""}>{h} month{"s" if h != 1 else ""}</option>' for h in tests_config.HORIZONS) + '</select>'
+        return ui.number(name, low, high, f'{getattr(current, name):g}', step)
+    fields = ''.join(ui.field(label, control(name, low, high, step) + f'<small class="hint">{ui.escape(hint)}</small>') for name, label, hint, low, high, step in tests_config.FIELDS)
+    beat = (f'<select name="beat_baseline"><option value="true"{" selected" if current.beat_baseline else ""}>Yes (report rule)</option>'
+            f'<option value="false"{"" if current.beat_baseline else " selected"}>No, the limit is enough</option></select>')
+    fields += ui.field('LSTM must beat the baseline', beat + '<small class="hint">Table 10: the LSTM is used only when it misses by less than the simple trend.</small>')
+    tag = ui.status_tag('Report values') if tests_config.is_default(current) else ui.status_tag('Your values saved', 'ok')
+    form = ('<div class="settings-forms">' + ui.form('models/test-settings', t, 'Save test settings', f'<div class="fields three">{fields}</div>', 'secondary')
+            + ui.form('models/test-settings/reset', t, 'Reset to report values', '', 'secondary',
+                      confirm=('Reset the test settings?', 'The limits, tolerance and test reach go back to the report values (Table 10). Models already tested keep their results until tested again.', 'Reset', False))
+            + '</div>')
+    return f'<h3>Test settings {tag}</h3>' + form, current
+
+
 def register(router, ctx):
     def model_card(m, t, locked):
         from marketmirror.forecasting.five_series import BASELINE_POLICY
@@ -110,9 +130,12 @@ def register(router, ctx):
                                confirm=('Restore this model?', f'Model {version[:8]} replaces the approved model for all forecasts, and the data is republished.', 'Restore model', False),
                                disabled_reason=locked))
         if state != 'approved':
+            # Any model not in use can be deleted, tested or not, even while another job runs; only the model
+            # the running job is using is locked.
+            busy_with_it = locked and version[:8] in str((ctx.running() or {}).get('label', ''))
             out.append(ui.form('models/delete', t, 'Delete model', ident, 'danger',
                                confirm=('Delete this model?', f'Model {version[:8]}, its forecasts and its files are deleted. This cannot be undone.', 'Delete model', True),
-                               disabled_reason=locked))
+                               disabled_reason='The running job is using this model.' if busy_with_it else None))
         return out
 
     @router.get('/admin/models')
@@ -125,8 +148,10 @@ def register(router, ctx):
         models = [dict(m, _repo=repo) for m in models]
         approved = [m for m in models if m['state'] == 'approved']
         candidates = [m for m in models if m['state'] == 'candidate']
-        body = ui.heading('Models', 'A series uses the LSTM only when its tested error is below the baseline and within the limit (with a 10% tolerance): '
-                          '5% for home values and 6% for rent 12 months ahead, and 4 percentage points for monthly stock returns (Table 10). '
+        from marketmirror.admin.pages.training import training_dashboard, testing_dashboard
+        test_form, rules = test_settings_form(repo, t)
+        body = ui.heading('Models and training', f'A series uses the LSTM only when its tested error is {"below the baseline and " if rules.beat_baseline else ""}within the limit (with a {rules.tolerance:g}% tolerance): '
+                          f'{rules.limit_home:g}% for home values {rules.horizon_home} months ahead, {rules.limit_rent:g}% for rent {rules.horizon_rent} months ahead, and {rules.limit_stock:g} percentage points for stock returns {rules.horizon_stock} month{"s" if rules.horizon_stock != 1 else ""} ahead (Table 10 by default). '
                           'A candidate is used only after its tests pass and you approve it. Work through the steps in order: download, train, test, approve. <a href="/admin/learn#training">Learn how training works</a>')
         # 1. Download: the verified data the model learns from (Data updates downloads it)
         from marketmirror.data.prepared_market import published
@@ -144,11 +169,10 @@ def register(router, ctx):
         body += ui.card('2. Train a new model',
                         '<h3>Training settings ' + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</h3>'
                         + form
-                        + '<h3>Start training</h3>' + ui.actions(ui.form('job/train', t, 'Train model', disabled_reason=locked), '<a class="btn btn-secondary" href="/admin/training">Open the training center</a>'), 'train',
-                        note='Settings are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
-                             'Training uses a copy of the verified data and never uses estimated values. It can take several minutes; progress appears below.',
+                        + training_dashboard(ctx, request, row), 'train',
+                        note='Training settings shape how the model learns. They are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
+                             'Training uses a copy of the verified data and never uses estimated values. When training finishes the model is tested automatically (step 3) and this page refreshes.',
                         status=train_status)
-        body += ctx.job_panel(row)
         # 3. Test and approve candidates
         states = [candidate_state(m['metadata_json']) for m in candidates]
         if not candidates:
@@ -159,9 +183,12 @@ def register(router, ctx):
             review_status = ('Waiting for tests', 'warn')
         else:
             review_status = ('Not eligible', 'bad')
-        body += ui.card('3. Test the model and approve it', ''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Select Train model in step 2 to create one.</p>',
-                        'candidates', note='Model tests are here, not on Tests and logs. Each new model is tested automatically when training finishes: its forecast error is measured '
-                        'against the baseline and the Table 10 limits. Run model tests repeats the test. Then approve or reject the candidate.', status=review_status)
+        testing = bool(job) and 'test' in str(job.get('label', '')).lower() and 'training' not in str(job.get('label', '')).lower()
+        body += ui.card('3. Test the model and approve it', test_form + testing_dashboard(ctx, request, row)
+                        + '<h3>Candidates</h3>' + (''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Select Train new model in step 2 to create one.</p>'),
+                        'candidates', note='Test settings decide whether a model is good enough to use; they do not change how it learns. Model tests are here, not on Tests and logs. '
+                        'Each new model is tested automatically when training finishes; after you change a test setting, select Test selected model or Run model tests to judge a model by the new rules. '
+                        'This page refreshes when a test finishes. Then approve or reject the candidate.', status=('Testing now', 'warn') if testing else review_status)
         # 4. Approved model in use
         body += ui.card('4. Approved model', ''.join(model_card(m, t, locked) for m in approved) or '<p>No model is approved yet. Train a model, test it and approve it.</p>',
                         'approved', note='Forecasts use this model. Each series shows the method it uses (Table 10).',
@@ -187,6 +214,25 @@ def register(router, ctx):
         request.app.state.repo.event('settings', 'Training settings saved')
         return ctx.back(ctx.same_site(request, '/admin/models'))
 
+    @router.post('/admin/models/test-settings')
+    async def save_test_settings(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.forecasting import test_settings as tests_config
+        try:
+            tests_config.save_from_form(request.app.state.repo, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', 'Model test settings saved')
+        return ctx.back(ctx.same_site(request, '/admin/models') + '#candidates')
+
+    @router.post('/admin/models/test-settings/reset')
+    async def reset_test_settings(request: Request):
+        _, _ = await ctx.protected(request)
+        from marketmirror.forecasting import test_settings as tests_config
+        tests_config.reset(request.app.state.repo)
+        request.app.state.repo.event('settings', 'Model test settings reset to the report values')
+        return ctx.back(ctx.same_site(request, '/admin/models') + '#candidates')
+
     @router.post('/admin/models/settings/reset')
     async def reset_settings(request: Request):
         _, _ = await ctx.protected(request)
@@ -211,8 +257,8 @@ def register(router, ctx):
         version = data.get('version', '')
         if not re.fullmatch(r'[0-9a-f]{32}', version):
             raise HTTPException(422, 'Choose a saved model.')
-        if ctx.busy():
-            raise HTTPException(409, 'Wait for the current job to finish.')
+        if version[:8] in str((ctx.running() or {}).get('label', '')):
+            raise HTTPException(409, 'The running job is using this model. Wait for it to finish.')
         from marketmirror.forecasting.five_series import delete_model
         try:
             delete_model(request.app.state.repo, version)

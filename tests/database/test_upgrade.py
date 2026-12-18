@@ -109,3 +109,17 @@ def test_table_10_tolerance():
     """5.007% against a 5% limit is accepted; more than 10% over the limit is not."""
     from marketmirror.forecasting.five_series import within
     assert within(5.007, 5.0) and within(5.5, 5.0) and not within(5.51, 5.0) and not within(None, 5.0)
+
+
+def test_fix_db_removes_fake_test_runs():
+    from sqlalchemy import create_engine, insert, select
+    from marketmirror.database.repository import Repository, now
+    from marketmirror.database.schema import test_runs
+    from scripts import fix_db
+    repo = Repository(create_engine('sqlite://')); repo.initialize()
+    with repo.engine.begin() as c:
+        c.execute(insert(test_runs), [dict(kind='startup', started_at=now(), finished_at=now(), passed=0, summary='RuntimeError: bad regression'),
+                                      dict(kind='startup', started_at=now(), finished_at=now(), passed=0, summary='RuntimeError: real failure')])
+    assert ('Fake failed test runs to remove', 1) in fix_db.plan(repo.engine)
+    fix_db.apply(repo, progress=lambda _: None, publish=False)
+    assert [r['summary'] for r in repo.rows(select(test_runs))] == ['RuntimeError: real failure']

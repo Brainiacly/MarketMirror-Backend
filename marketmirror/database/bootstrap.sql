@@ -1,13 +1,13 @@
--- /db/01_build.sql
+-- /marketmirror/database/bootstrap.sql
 -- ONE-TIME installation for a fresh local MySQL 8.4 server. Run as administrator.
 -- The two CREATE USER statements return unique generated passwords. Copy them into .env.
 -- Do not capture output in shared logs. Do not rerun against existing accounts.
--- No DROP, TRUNCATE, or INSERT statements. Existing tables are not migrated here; startup performs safe upgrades.
+-- No DROP, TRUNCATE, or INSERT statements. Existing tables are not migrated.
 CREATE DATABASE IF NOT EXISTS marketmirror CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE DATABASE IF NOT EXISTS marketmirror_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 CREATE USER 'marketmirror_app'@'127.0.0.1' IDENTIFIED BY RANDOM PASSWORD;
 CREATE USER 'marketmirror_test'@'127.0.0.1' IDENTIFIED BY RANDOM PASSWORD;
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, REFERENCES, SHOW VIEW, CREATE VIEW, TRIGGER ON marketmirror.* TO 'marketmirror_app'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, REFERENCES, SHOW VIEW, TRIGGER ON marketmirror.* TO 'marketmirror_app'@'127.0.0.1';
 -- FR-ADM-08: the admin page restores mysqldump backups, which drop, recreate and lock tables.
 GRANT DROP, ALTER, LOCK TABLES ON marketmirror.* TO 'marketmirror_app'@'127.0.0.1';
 -- This account must NEVER have privileges on the production database.
@@ -369,37 +369,3 @@ CREATE TABLE IF NOT EXISTS series_forecasts (
 	FOREIGN KEY(model_id) REFERENCES models (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
-
-USE marketmirror;
--- Optional development/operations reporting objects. Run in the selected schema as a MySQL administrator.
--- No data changes. The app uses SQLAlchemy; these objects are not required by its runtime.
-CREATE OR REPLACE DEFINER = 'marketmirror_app'@'127.0.0.1' SQL SECURITY INVOKER VIEW mm_source_coverage AS
-SELECT s.`key` AS source, o.region, MIN(o.month) AS first_month, MAX(o.month) AS last_month,
-       COUNT(o.month) AS observation_count, s.retrieved_at
-FROM sources s LEFT JOIN observations o ON o.source = s.`key`
-GROUP BY s.`key`, o.region, s.retrieved_at;
-
-CREATE OR REPLACE DEFINER = 'marketmirror_app'@'127.0.0.1' SQL SECURITY INVOKER VIEW mm_model_inventory AS
-SELECT m.id, m.state, COUNT(sf.model_id) AS forecast_rows
-FROM models m LEFT JOIN series_forecasts sf ON m.id = sf.model_id
-GROUP BY m.id, m.state;
-
-DROP PROCEDURE IF EXISTS mm_check_data_coverage;
-DELIMITER $$
-CREATE PROCEDURE mm_check_data_coverage(IN p_source VARCHAR(40))
-SQL SECURITY INVOKER READS SQL DATA
-BEGIN
-  SELECT source, region, first_month, last_month, observation_count, retrieved_at
-  FROM mm_source_coverage
-  WHERE p_source IS NULL OR source = p_source
-  ORDER BY source, region;
-END$$
-DELIMITER ;
-
--- No static seed rows are required by the full Market Mirror backend.
--- Application settings default in Python. The administrator is created interactively.
--- Actual sources/observations must be downloaded and validated, never fabricated.
--- After initialization, these counts are expected to be zero until data is imported.
-SELECT COUNT(*) AS registered_sources FROM sources;
-SELECT COUNT(*) AS market_observations FROM observations;
-SELECT COUNT(*) AS model_versions FROM models;

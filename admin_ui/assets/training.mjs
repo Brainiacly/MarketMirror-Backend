@@ -20,7 +20,10 @@ export function colorScale(t) {
 function setup(canvas) {
   const ratio = globalThis.devicePixelRatio || 1;
   const width = canvas.clientWidth || canvas.parentElement.clientWidth || 600;
-  const height = Number(canvas.getAttribute("height")) || 260;
+  // The drawing buffer is resized below (canvas.height), which also changes the height attribute; keep the
+  // designed height separately so the chart never grows on screens that scale pixels (125%, 150%, 200%).
+  if (!canvas.dataset.height) canvas.dataset.height = canvas.getAttribute("height") || "260";
+  const height = Math.min(480, Number(canvas.dataset.height) || 260);
   canvas.style.height = `${height}px`;
   canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
   const ctx = canvas.getContext("2d");

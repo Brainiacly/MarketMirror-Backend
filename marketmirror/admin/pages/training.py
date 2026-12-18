@@ -145,7 +145,7 @@ def register(router, ctx):
   </div>
 </section>
 <section class="card" id="settings"><div class="card-head"><h2>Training settings</h2><p>Change the settings, save them, then select Train new model above.</p></div>{settings_form(repo, t)}</section>
-<script type="module" src="/static/training.mjs?v=2"></script>'''
+<script type="module" src="/static/training.mjs?v=3"></script>'''
         return ctx.page('Training center', body, row, active='training')
 
     @router.get('/admin/training/data')

@@ -1,0 +1,152 @@
+# /marketmirror/finance/simulation.py
+from math import isfinite
+from marketmirror.finance.loans import strategy, payment, schedule as loan_schedule
+
+
+def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
+             selling=.06, tax=.012, maintenance=.01, insurance=1800,
+             renter_insurance=240, price_override=None, rent_override=None,
+             rate_override=None, years_in_home=None):
+    # The starting observation sets the reference values for every later month.
+    if len(rows) < 2:
+        raise ValueError('At least one month plus the starting observation is required')
+    if any(not all(isfinite(row[key]) and row[key] > 0 for key in ('home', 'rent', 'cpi'))
+           or not isfinite(row['stock']) or row['stock'] <= -1 for row in rows):
+        raise ValueError('Invalid market observation: positive levels and fractional stock return above -1 required')
+    start = rows[0]
+    price = price_override if price_override is not None else start['home']
+    rate = rate_override if rate_override is not None else start['rate']
+    rent = rent_override if rent_override is not None else start['rent']
+    assumptions = [price, rate, rent, cash, closing, selling, tax, maintenance, insurance, renter_insurance]
+    if (not all(isfinite(value) and value >= 0 for value in assumptions)
+            or price <= 0 or rent <= 0 or closing >= 1 or selling >= 1):
+        raise ValueError('Invalid financial assumption')
+
+    # Closing costs and the required down payment determine the initial cash shortfall.
+    closing_cost = price * closing
+    minimum_down = price * strategy(loan_type).build(price, 0, term).minimum_down
+    available = max(0, cash - closing_cost)
+    # The cash left after closing costs is the down payment (Shared Money Rules).
+    requested = min(available, price)
+    down = max(requested, minimum_down)
+    initial_shortfall = max(0, down + closing_cost - cash)
+    if initial_shortfall > 1e-7:
+        raise ValueError(f"Starting cash is insufficient by ${initial_shortfall:,.2f} for closing costs and down payment.")
+    initial_shortfall = 0.0
+    if years_in_home is not None:
+        if not 1 <= years_in_home <= (len(rows) - 1) // 12:
+            raise ValueError('Years in home must be within comparison period')
+        rows = rows[:years_in_home * 12 + 1]
+
+    # Both paths begin with the same cash before the purchase expenses are deducted.
+    loan = strategy(loan_type).build(price, max(0, down), term)
+    balance = loan.principal
+    monthly_payment = payment(balance, rate, term * 12)
+    # Scheduled balances (payments current) set the mortgage insurance basis and termination.
+    scheduled = loan_schedule(balance, rate, term * 12, monthly_payment)
+    buyer = max(0, cash - closing_cost - down)
+    renter = cash
+    assessed = price
+    inflation_scale = 1.
+    buy_spend = rent_spend = interest_total = 0.
+    mortgage_insurance_active = True
+    yearly = []
+    monthly_rows = []
+    used_forecast = start.get('label') == 'Forecast'
+    used_estimate = start.get('label') == 'Estimated'
+
+    for month_number, row in enumerate(rows[1:], 1):
+        # Adjust annual expenses using the CPI ratio and rent index at each anniversary.
+        if month_number > 1 and (month_number - 1) % 12 == 0:
+            annual_cpi_ratio = rows[month_number - 1]['cpi'] / rows[month_number - 13]['cpi']
+            assessed *= 1 + min(.02, annual_cpi_ratio - 1)
+            inflation_scale *= annual_cpi_ratio
+            starting_rent = rent_override if rent_override is not None else start['rent']
+            rent = starting_rent * rows[month_number - 1]['rent'] / start['rent']
+
+        # Convert the annual percentage rate to a monthly fraction and reduce the loan balance.
+        interest = balance * rate / 1200
+        paid = min(monthly_payment, balance + interest)
+        balance = max(0, balance + interest - paid)
+        # FR-CALC-03: conventional PMI ends at 78% of original value or the loan midpoint.
+        if loan_type == 'conventional' and (balance <= price * .78 or month_number >= term * 6):
+            mortgage_insurance_active = False
+        mortgage_insurance = loan.insurance(month_number, scheduled) if mortgage_insurance_active else 0
+
+        # Monthly ownership costs include the loan, taxes, upkeep, insurance and mortgage insurance.
+        property_tax = assessed * tax / 12
+        upkeep_and_insurance = (insurance + price * maintenance) * inflation_scale / 12
+        owner_cost = paid + property_tax + upkeep_and_insurance + mortgage_insurance
+        rent_cost = rent + renter_insurance * inflation_scale / 12
+        buy_spend += owner_cost
+        rent_spend += rent_cost
+        interest_total += interest
+
+        # Whichever path costs less this month invests the difference to keep spending equal.
+        shared_spending = max(owner_cost, rent_cost)
+        owner_contribution = max(0, rent_cost - owner_cost)
+        renter_contribution = max(0, owner_cost - rent_cost)
+        buyer_opening, renter_opening = buyer, renter
+        buyer_gain = buyer_opening * row['stock']
+        renter_gain = renter_opening * row['stock']
+        buyer = buyer_opening + buyer_gain + owner_contribution
+        renter = renter_opening + renter_gain + renter_contribution
+        if not all(isfinite(value) for value in (buyer, renter, balance)):
+            raise ValueError('Nonfinite financial result')
+
+        # Home value follows the market index, and net equity deducts selling costs and the loan.
+        used_forecast = used_forecast or row.get('label') == 'Forecast'
+        used_estimate = used_estimate or row.get('label') == 'Estimated'
+        home = price * row['home'] / start['home']
+        equity = home * (1 - selling) - balance
+        snapshot = dict(
+            buyer_opening=buyer_opening, renter_opening=renter_opening,
+            stock_return=row['stock'], buyer_gain=buyer_gain, renter_gain=renter_gain,
+            market_provenance=row.get('provenance', {}), month_data_type=row.get('label', 'Historical'),
+            year=(month_number + 11) // 12, month=row['month'], buy=equity + buyer, rent=renter,
+            equity=equity, home_equity=home - balance, selling_cost=home * selling, home=home,
+            loan=balance, buyer_investment=buyer, owner_cost=owner_cost, rent_cost=rent_cost,
+            owner_contribution=owner_contribution, renter_contribution=renter_contribution,
+            shared_spending=shared_spending, wealth_difference=equity + buyer - renter,
+            expense_difference=owner_cost - rent_cost,
+            label='Forecast' if used_forecast else 'Estimated' if used_estimate else 'Calculated',
+        )
+        monthly_rows.append(snapshot)
+        # Keep the final month in the yearly report even if the last year is incomplete.
+        if month_number % 12 == 0 or month_number == len(rows) - 1:
+            yearly.append(snapshot.copy())
+
+    return dict(
+        initial_renter_investment=cash, initial_buyer_investment=max(0, cash - closing_cost - down),
+        initial_shortfall=initial_shortfall, requested_down_payment=requested, years_in_home=years_in_home,
+        underfunded=bool(initial_shortfall), monthly=monthly_rows, yearly=yearly, final=yearly[-1],
+        closing_cost=closing_cost, down_payment=down, upfront_fee=loan.upfront_fee,
+        mortgage_payment=monthly_payment, buy_spend=buy_spend, rent_spend=rent_spend, interest=interest_total,
+    )
+
+
+
+
+LOW_CASH_MARGIN = 10000
+
+
+def cash_check(cash, lowest_price, price, closing, loan_type='conventional', term=30):
+    """FR-CALC-05 checks run before a comparison.
+
+    warning: cash is more than $10,000 below closing costs plus a 20% down payment
+    on the lowest available home price level; the user may continue.
+    blocked: cash cannot cover closing costs plus the loan type's minimum down payment.
+    """
+    result = {'warning': None, 'blocked': None}
+    if lowest_price and lowest_price > 0:
+        target = lowest_price * closing + lowest_price * .2
+        if cash < target - LOW_CASH_MARGIN:
+            result['warning'] = (f'Your starting cash is ${target - cash:,.0f} below the closing costs and 20% down payment '
+                                 f'(${target:,.0f}) for the lowest available home price level. You can continue; '
+                                 'the comparison remains valid, but a smaller down payment adds mortgage insurance and borrowing costs.')
+    minimum = price * strategy(loan_type).build(price, 0, term).minimum_down
+    needed = price * closing + minimum
+    if cash < needed:
+        result['blocked'] = (f'Starting cash is insufficient by ${needed - cash:,.2f} for closing costs and the minimum down payment '
+                             f'for this loan type, so a reliable comparison cannot be completed.')
+    return result

@@ -1,0 +1,216 @@
+# /marketmirror/admin/pages/settings.py
+"""SETTINGS & SECURITY: scheduling, missing-data limit, notifications, maintenance notices, and account security
+(recovery codes, password, guides). SAVE SETTINGS validates before applying; Cancel discards unsaved changes."""
+import os
+from fastapi import HTTPException, Request
+from fastapi.responses import RedirectResponse
+from marketmirror.operations import automation
+from marketmirror.data import gap_policy
+from marketmirror.core.display_dates import display_dates
+from marketmirror.admin import ui
+from marketmirror.admin.context import COOKIE
+from marketmirror.admin.pages.signin import DOCS
+
+DAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+
+
+def settings_form(action, token, label, controls, **kw):
+    """SAVE SETTINGS beside CANCEL (reset the form to the saved values)."""
+    return ui.form(action, token, label, controls, **kw).replace('</button>', '</button><button class="btn btn-secondary" type="reset">Cancel</button>', 1)
+
+
+def register(router, ctx):
+    @router.get('/admin/settings')
+    def settings_page(request: Request):
+        row = ctx.require(request)
+        repo = request.app.state.repo
+        t = row['csrf']
+        from marketmirror.operations.notify import settings as email_settings
+        from marketmirror.operations import notices
+        from marketmirror.security import recovery_codes
+        p = automation.policy(repo)
+        body = ui.heading('Settings & security', 'Changes are checked before they are saved. Cancel restores the saved values.')
+        schedule = (ui.check('download', 'Download and check data each month', p['download']) + ui.check('train', 'Train a new candidate after new data loads', p['train'])
+                    + '<div class="fields four">' + ui.field('Monthly update day (1–28)', ui.number('month_day', 1, 28, p['month_day']))
+                    + ui.field('Update hour (UTC, 0–23)', ui.number('refresh_hour', 0, 23, p['refresh_hour']))
+                    + ui.field('Weekly test day', '<select name="test_weekday">' + ''.join(f'<option value="{i}"{" selected" if p["test_weekday"] == i else ""}>{d}</option>' for i, d in enumerate(DAYS)) + '</select>')
+                    + ui.field('Weekly test hour (UTC, 0–23)', ui.number('test_hour', 0, 23, p['test_hour'])) + '</div>')
+        body += ui.card('Data maintenance and testing schedule', settings_form('settings/schedule', t, 'Save settings', schedule), 'schedule')
+        body += ui.card('Missing-information limit', settings_form('settings/gaps', t, 'Save settings',
+                        ui.field('Longest gap filled by linear interpolation (months, 0–12)', ui.number('consecutive', 0, gap_policy.MAXIMUM, gap_policy.load(repo).consecutive))),
+                        'gaps', note='Short gaps are filled and labeled Estimated. Longer gaps stay missing. Run Update data to apply a change.')
+        e = email_settings(repo)
+        body += ui.card('Notifications', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send alerts by email', e['enabled'] and e['alerts']))
+                        + ui.actions(ui.form('settings/test-email', t, 'Send test email', style='secondary')),
+                        'email', note='Alerts always appear in Alerts &amp; logs. Email is optional and never used for sign-in. See <a href="/admin/instructions/Email.txt">Email.txt</a>.')
+        upcoming = notices.upcoming(repo)
+        listing = ui.table(['Starts', 'Ends', 'Message', 'Action'], [[ui.escape(display_dates(n['starts_at'])), ui.escape(display_dates(n['ends_at'])), ui.escape(n['message']),
+                           ui.form('settings/notice-cancel', t, 'Cancel notice', ui.hidden(id=int(n['id'])), 'danger', confirm=('Cancel this notice?', 'Users will no longer see it.', 'Cancel notice', True))]
+                          for n in upcoming], 'Scheduled maintenance notices') if upcoming else '<p>No maintenance notices are scheduled.</p>'
+        create = ('<div class="fields two">' + ui.field('Starts (UTC)', '<input type="datetime-local" name="starts_at" required>')
+                  + ui.field('Ends (UTC)', '<input type="datetime-local" name="ends_at" required>') + '</div>'
+                  + ui.field('Message shown to users', '<input name="message" maxlength="500" required value="Market Mirror will be briefly unavailable for scheduled maintenance.">'))
+        body += ui.card('Maintenance notices', listing + ui.form('settings/notice', t, 'Schedule notice', create), 'notices',
+                        note='Users see a notice on the site from when it is scheduled until the window ends. Schedule it at least three days ahead.')
+        left = recovery_codes.remaining(repo, row['username'])
+        from marketmirror.security import enrollment
+        labels = {'active': 'Active', 'setup': 'First sign-in pending', 'expired': 'Temporary password expired'}
+        rows = []
+        for name, status in enrollment.overview(repo):
+            if name == row['username']:
+                actions = '<span class="note">This is you</span>'
+            else:
+                actions = ui.actions(
+                    ui.form('settings/accounts/reset', t, 'Reset sign-in', ui.hidden(username=name) + ui.security_fields(), 'secondary',
+                            confirm=(f'Reset sign-in for {name}?', f'{name} gets a new temporary password and must set up a new password and authenticator. Their old phone and recovery codes stop working.', 'Reset sign-in', True)),
+                    ui.form('settings/accounts/remove', t, 'Remove account', ui.hidden(username=name) + ui.security_fields(), 'danger',
+                            confirm=(f'Remove {name}?', f'{name} can no longer sign in. This cannot be undone.', 'Remove account', True)))
+            rows.append([ui.escape(name), ui.status_tag(labels[status], 'ok' if status == 'active' else 'warn'), actions])
+        add = ui.form('settings/accounts/add', t, 'Add administrator', ui.field('Username (3–32 lowercase letters, digits or underscores)',
+                      '<input name="username" pattern="[a-z][a-z0-9_]{2,31}" maxlength="32" autocomplete="off" required>') + ui.security_fields(), 'primary',
+                      confirm=('Add an administrator?', 'Market Mirror creates a temporary password and shows it once. Give the username and temporary password to the new administrator in person.', 'Add administrator', False))
+        body += ui.card('Account security: administrator accounts', ui.table(['Username', 'Status', 'Actions'], rows, 'Administrator accounts') + add, 'accounts',
+                        note=f'Each administrator has their own password, authenticator and recovery codes. A new or reset account signs in with a temporary password '
+                             f'(valid {enrollment.TEMPORARY_HOURS} hours) and then sets up their own password and authenticator. Use Reset sign-in for a lost phone or forgotten password.')
+        body += ui.card('Account security: recovery codes', ui.form('settings/recovery-codes', t, 'Create recovery codes', ui.security_fields(), 'secondary',
+                        confirm=('Create new recovery codes?', 'All unused codes stop working. The new codes are shown once.', 'Create recovery codes', True)),
+                        'codes', note=f'{left} unused codes remain. Each code works once if the authenticator device is lost. Sign-in always needs the password and a code; see <a href="/admin/instructions/Authenticator.txt">Authenticator.txt</a>.')
+        body += ui.card('Account security: password', ui.form('settings/password', t, 'Change password', '<div class="fields two">'
+                        + ui.field('Current password', '<input name="old" type="password" autocomplete="current-password" required>')
+                        + ui.field('New password (at least 15 characters)', '<input name="new" type="password" autocomplete="new-password" minlength="15" maxlength="256" required>') + '</div>', 'secondary',
+                        confirm=('Change your password?', 'Every session, including this one, is signed out.', 'Change password', False)), 'password')
+        body += ui.card('Server guides', '<ul class="links">' + ''.join(f'<li><a href="/admin/instructions/{d}">{d}</a></li>' for d in DOCS) + '</ul>')
+        return ctx.page('Settings & security', body, row, active='settings')
+
+    async def saved(request, change, message, anchor):
+        _, data = await ctx.protected(request)
+        try:
+            change(request.app.state.repo, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', message)
+        return ctx.back(f'/admin/settings#{anchor}')
+
+    @router.post('/admin/settings/schedule')
+    async def save_schedule(request: Request):
+        return await saved(request, automation.save_policy, 'Schedule changed', 'schedule')
+
+    @router.post('/admin/settings/gaps')
+    async def save_gaps(request: Request):
+        return await saved(request, gap_policy.save, 'Interpolation gap limit changed; run a data update to apply it', 'gaps')
+
+    @router.post('/admin/settings/email')
+    async def save_email(request: Request):
+        def change(repo, data):
+            enabled = data.get('enabled') == '1'
+            if enabled and not all(os.getenv(k, '').strip() for k in ('MM_EMAIL_ADDRESS', 'MM_EMAIL_APP_PASSWORD', 'MM_ADMIN_EMAILS')):
+                raise ValueError('Set the email account and administrator inbox on the server first (Email.txt).')
+            automation.save(repo, 'email_alerts', {'enabled': enabled, 'alerts': enabled})
+        return await saved(request, change, 'Email notifications changed', 'email')
+
+    @router.post('/admin/settings/test-email')
+    async def test_email(request: Request):
+        await ctx.protected(request)
+        repo = request.app.state.repo
+        from marketmirror.operations.notify import notify, settings as email_settings
+        policy = email_settings(repo)
+        if not (policy['enabled'] and policy['alerts']):
+            raise HTTPException(422, 'Turn on email alerts first.')
+        notify(repo, 'test', 'Administrator email delivery test')
+        return ctx.back('/admin/alerts')
+
+    @router.post('/admin/settings/notice')
+    async def schedule_notice(request: Request):
+        row, data = await ctx.protected(request)
+        from marketmirror.operations import notices
+        try:
+            notices.schedule(request.app.state.repo, data.get('starts_at', ''), data.get('ends_at', ''), data.get('message', ''), row['username'])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return ctx.back('/admin/settings#notices')
+
+    @router.post('/admin/settings/notice-cancel')
+    async def cancel_notice(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.operations import notices
+        try:
+            notices.cancel(request.app.state.repo, int(data.get('id', '0')))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return ctx.back('/admin/settings#notices')
+
+    def temporary_page(row, username, password, heading):
+        body = ui.heading(heading) + ui.card('Temporary sign-in', (
+            f'<dl class="facts"><dt>Username</dt><dd><code>{ui.escape(username)}</code></dd><dt>Temporary password</dt><dd><code id="temporary">{ui.escape(password)}</code></dd></dl>'
+            f'<p>Give these to {ui.escape(username)} in person or by phone, not by email. The temporary password works for 72 hours and is shown only now. '
+            'At first sign-in they choose their own password, add Market Mirror to their authenticator app and save their recovery codes.</p>'
+            + ui.actions('<button class="btn btn-secondary" type="button" data-copy="temporary">Copy password</button>', '<a class="btn btn-primary" href="/admin/settings#accounts">Done</a>')))
+        return ctx.page(heading, body, row, active='settings')
+
+    async def account_change(request):
+        row, data = await ctx.protected(request)
+        repo = request.app.state.repo
+        ctx.verify_security(repo, row, data)
+        return row, data, repo
+
+    @router.post('/admin/settings/accounts/add')
+    async def add_account(request: Request):
+        row, data, repo = await account_change(request)
+        from marketmirror.security import enrollment
+        try:
+            username, password = enrollment.add(repo, data.get('username', ''), row['username'])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return temporary_page(row, username, password, 'Administrator added')
+
+    @router.post('/admin/settings/accounts/reset')
+    async def reset_account(request: Request):
+        row, data, repo = await account_change(request)
+        from marketmirror.security import enrollment
+        try:
+            password = enrollment.reset(repo, data.get('username', ''), row['username'])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return temporary_page(row, data.get('username', ''), password, 'Sign-in reset')
+
+    @router.post('/admin/settings/accounts/remove')
+    async def remove_account(request: Request):
+        row, data, repo = await account_change(request)
+        from marketmirror.security import enrollment
+        try:
+            enrollment.remove(repo, data.get('username', ''), row['username'])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return ctx.back('/admin/settings#accounts')
+
+    @router.post('/admin/settings/recovery-codes')
+    async def new_recovery_codes(request: Request):
+        row, data = await ctx.protected(request)
+        repo = request.app.state.repo
+        ctx.verify_security(repo, row, data)
+        from marketmirror.security import recovery_codes
+        from sqlalchemy import select
+        from marketmirror.database.schema import admins
+        with repo.engine.begin() as c:
+            c.execute(select(admins).where(admins.c.username == row['username']).with_for_update())
+            codes = recovery_codes.create(c, row['username'])
+        repo.event('security', 'One-time recovery codes created')
+        body = ui.heading('Save these recovery codes') + ui.card('Recovery codes', '<p>Each code works once. Store them offline. They will not be shown again.</p><ul class="codes">'
+                                                                 + ''.join(f'<li><code>{ui.escape(code)}</code></li>' for code in codes) + '</ul>'
+                                                                 + ui.actions('<button class="btn btn-secondary" type="button" data-copy="codes">Copy codes</button>', '<a class="btn btn-primary" href="/admin/settings#codes">Done</a>')
+                                                                 + f'<pre id="codes" class="visually-hidden">{ui.escape(chr(10).join(codes))}</pre>')
+        response = ctx.page('Recovery codes', body, row, active='settings')
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        return response
+
+    @router.post('/admin/settings/password')
+    async def change_password(request: Request):
+        row, data = await ctx.protected(request)
+        from marketmirror.security import auth
+        try:
+            auth.change_password(request.app.state.repo, row['username'], data.get('old', ''), data.get('new', ''))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        response = RedirectResponse('/admin/login', 303)
+        response.delete_cookie(COOKIE)
+        return response

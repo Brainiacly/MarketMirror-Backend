@@ -1,0 +1,40 @@
+# /marketmirror/operations/pipeline_cli.py
+"""Administrator-started background job: update | train <epochs> | test <version>."""
+import os
+import sys
+from pathlib import Path
+from marketmirror.core.config import database_url
+from marketmirror.database.repository import Repository
+from marketmirror.operations import pipeline
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    marker = os.getenv('MM_TRAIN_STOP_FILE', '')
+    stop = Path(marker).exists if marker else None
+    progress = lambda message: print(message, flush=True)
+    repo = Repository.connect(database_url())
+    try:
+        repo.initialize()
+        action = argv[0]
+        if action == 'update':
+            pipeline.update_data(repo, progress, stop)
+        elif action == 'train':
+            pipeline.train(repo, int(argv[1]) if len(argv) > 1 else None, progress, stop)
+        elif action == 'test':
+            pipeline.test(repo, argv[1], progress)
+        else:
+            raise ValueError('Unknown job')
+    except Exception as exc:
+        progress(f'Job failed: {type(exc).__name__}: {exc}')
+        repo.event('failed', f'Administrator job {argv[0] if argv else ""} failed: {type(exc).__name__}')
+        return 1
+    finally:
+        if marker:
+            Path(marker).unlink(missing_ok=True)
+        repo.engine.dispose()
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

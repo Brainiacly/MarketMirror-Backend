@@ -1,0 +1,145 @@
+# /marketmirror/web/api.py
+import mimetypes
+import os
+from marketmirror.security.auth import bootstrap
+from contextlib import asynccontextmanager
+from typing import Literal
+from fastapi import FastAPI,HTTPException,Request
+from fastapi.responses import FileResponse,Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from urllib.parse import urlsplit
+from pydantic import BaseModel,Field,ConfigDict
+from marketmirror.core.config import ROOT,database_url,live_preview
+from marketmirror.database.repository import Repository
+from marketmirror.finance import comparison as service
+from marketmirror.database import read
+from marketmirror.admin.router import admin_router
+
+class Scenario(BaseModel):
+    model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
+    city:Literal['San Diego, CA']; year:int=Field(ge=1900,le=2100); cash:float=Field(ge=0,le=100_000_000); years:int=Field(ge=1,le=50)
+    start_month:int=Field(default=1,ge=1,le=12)
+    duration_months:int|None=Field(default=None,ge=1,le=600)
+    years_in_home:int|None=Field(default=None,ge=1,le=50)
+    price_tier:Literal['lower','middle','upper']='middle'
+    loan:Literal['conventional','fha','va']='conventional'; term:Literal[15,30]=30
+    closing:float|None=Field(default=None,ge=0,le=.2); selling:float|None=Field(default=None,ge=0,le=.2); tax:float|None=Field(default=None,ge=0,le=.1); maintenance:float|None=Field(default=None,ge=0,le=.1)
+    insurance:float|None=Field(default=None,ge=0,le=100000); renter_insurance:float|None=Field(default=None,ge=0,le=100000)
+    price_override:float|None=Field(default=None,gt=0,le=100_000_000); rent_override:float|None=Field(default=None,gt=0,le=100000); rate_override:float|None=Field(default=None,ge=0,le=30)
+class Problem(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    category:Literal["general","calculation","data","accessibility"]="general"
+    message:str=Field(min_length=1,max_length=2000)
+
+class Feedback(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    answer:Literal['yes','no','partly']
+
+def create_app(repo=None):
+    @asynccontextmanager
+    async def lifespan(app):
+        if repo is None:
+            app.state.repo=Repository.connect(database_url())
+            if not live_preview():
+                app.state.repo.upgrade_on_startup()
+                bootstrap(app.state.repo,os.getenv("MM_ADMIN_PASSWORD",""))
+        else: app.state.repo=repo
+        yield
+        if repo is None: app.state.repo.engine.dispose()
+    app=FastAPI(title='Market Mirror',lifespan=lifespan)
+    # Public Pages origin; loopback preview is opt-in and development-only.
+    origins=[]
+    origin=os.getenv('MM_PUBLIC_FRONTEND_ORIGIN','').strip()
+    if origin:
+        parsed=urlsplit(origin)
+        if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+            raise ValueError('MM_PUBLIC_FRONTEND_ORIGIN must be an HTTPS origin without a repository path')
+        origins.append(origin)
+    local_origin=os.getenv('MM_LOCAL_FRONTEND_ORIGIN','').strip()
+    if local_origin and os.getenv('MM_DEPLOYMENT','development').strip().lower()=='development':
+        if local_origin!='http://127.0.0.1:5173':
+            raise ValueError('MM_LOCAL_FRONTEND_ORIGIN must be http://127.0.0.1:5173')
+        origins.append(local_origin)
+    if origins:
+        app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=['GET','POST'],allow_headers=['Content-Type'],max_age=600)
+    from marketmirror.web.rate_limit import RateLimiter
+    limiter=RateLimiter(limit=60)
+    @app.middleware('http')
+    async def protect_public_requests(request,call_next):
+        if repo is None and live_preview() and (request.url.path.startswith('/admin') or request.url.path in ('/api/problem','/api/feedback')):
+            from fastapi.responses import JSONResponse
+            return JSONResponse({'detail':'Live database preview is read-only. Switch to local for administrator access or feedback.'},status_code=403,headers={'Cache-Control':'no-store'})
+        if request.method=='POST' and request.url.path in {'/api/compare','/api/cash-check','/api/defaults','/api/report.pdf','/api/problem','/api/feedback'}:
+            from fastapi.responses import JSONResponse
+            if not limiter.allow((request.client.host if request.client else 'unknown',request.url.path)):
+                return JSONResponse({'detail':'Too many requests. Please try again in a minute.'},status_code=429,headers={'Retry-After':'60','Cache-Control':'no-store'})
+        response=await call_next(request)
+        if request.url.path.startswith('/api/') or request.url.path.startswith('/admin'):
+            response.headers['Cache-Control']='no-store'
+        return response
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+    from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+    from fastapi.exception_handlers import http_exception_handler
+    from html import escape
+    @app.exception_handler(StarletteHTTPException)
+    async def admin_errors(request,exc):
+        # Administrator forms show a readable page; the public API keeps JSON errors.
+        if not request.url.path.startswith('/admin'):return await http_exception_handler(request,exc)
+        if exc.status_code==401 and request.method=='GET':return RedirectResponse('/admin/login',303)
+        back=request.headers.get('referer') or '/admin'
+        if not back.startswith(str(request.base_url)):back='/admin'
+        body=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not completed | Market Mirror Admin</title><link rel="stylesheet" href="/static/admin.css?v=5"></head><body><main><section class="panel error"><h1>Not completed</h1><p>{escape(str(exc.detail))}</p><p><a href="{escape(back)}">Go back</a></p></section></main></body></html>'
+        return HTMLResponse(body,status_code=exc.status_code,headers={'Cache-Control':'no-store'})
+    mimetypes.add_type('text/javascript', '.mjs', strict=True)
+    mimetypes.add_type('text/javascript', '.js', strict=True)
+    admin = admin_router(ROOT)
+    app.include_router(admin)
+    app.state.admin = admin.context
+    # Only private administrator assets are served by the backend; the public site is separate.
+    admin_assets = ROOT / 'admin_ui' / 'assets'
+    app.mount('/static', StaticFiles(directory=admin_assets), name='admin_static')
+    @app.get('/api/public/overview')
+    def overview():
+        from marketmirror.web.public_api import overview
+        return overview(app.state.repo)
+    @app.get('/api/health')
+    def health():
+        app.state.repo.rows(read.source_rows()); return {'status':'ok'}
+    @app.get('/api/data')
+    def data():
+        monthly=service.comparison_month_options(app.state.repo)
+        from marketmirror.operations.notices import upcoming
+        return dict(maintenance=upcoming(app.state.repo),coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,sources=[source for source in app.state.repo.rows(read.source_rows()) if source['key'] in service.SOURCE_KEYS])
+    @app.post('/api/defaults')
+    def defaults(s:Scenario):
+        try: return service.defaults(app.state.repo,s.city,s.year,s.term,s.price_tier,s.start_month)
+        except ValueError as e: raise HTTPException(422,str(e)) from e
+    @app.post('/api/cash-check')
+    def cash_check(s:Scenario):
+        # FR-CALC-05: shown before the comparison runs; the user may continue past a warning.
+        try: return service.cash_check_scenario(app.state.repo,s)
+        except ValueError as e: raise HTTPException(422,str(e)) from e
+    @app.post('/api/compare')
+    def compare(s:Scenario):
+        try:
+            return service.compare(app.state.repo,s)
+        except ValueError as e: raise HTTPException(422,str(e)) from e
+    @app.post('/api/report.pdf')
+    def pdf(s:Scenario):
+        from marketmirror.web.report_pdf import render
+        try: result=service.compare(app.state.repo,s)
+        except ValueError as e: raise HTTPException(422,str(e)) from e
+        return Response(render(result),media_type='application/pdf',headers={'Content-Disposition':'attachment; filename=MarketMirror.pdf','Cache-Control':'no-store'})
+    @app.post('/api/problem',status_code=201)
+    def problem(s:Problem):
+        from marketmirror.operations.notify import notify
+        notify(app.state.repo,'problem',s.category+': '+s.message,email_body='A new problem report is available in the admin Alerts section.')
+        return {'saved':True}
+    @app.post('/api/feedback',status_code=201)
+    def feedback(s:Feedback): app.state.repo.survey(s.answer); return {'saved':True}
+    return app
+
+app=create_app()
+
+

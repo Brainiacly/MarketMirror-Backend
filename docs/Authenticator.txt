@@ -1,0 +1,57 @@
+MARKET MIRROR - ADMINISTRATOR ACCOUNTS AND AUTHENTICATOR
+
+Two-factor sign-in (password plus a six-digit authenticator code) is required in every build,
+including local development. There is no setting that turns it off (NFR-SEC-05). Email is never
+used as a second factor. Everything below is done in the admin site; no PowerShell or server
+commands are needed.
+
+WHAT YOU NEED
+A phone with a time-based authenticator app, such as Microsoft Authenticator or Google
+Authenticator. The server clock must be correct (it is synchronized automatically on Ubuntu).
+
+ADD AN ADMINISTRATOR
+1. Sign in and open Settings & security > Account security: administrator accounts.
+2. Enter the new username (3-32 lowercase letters, digits or underscores), then your own password
+   and a current code to confirm it is you. Select Add administrator.
+3. Market Mirror shows the username and a temporary password once. Give both to the new
+   administrator in person or by phone, never by email. The temporary password works for 72 hours.
+
+FIRST SIGN-IN (THE NEW ADMINISTRATOR)
+1. Open Admin sign in from the footer of the site and sign in with the username and temporary password.
+2. The First sign-in setup page opens:
+   - Choose your own password (at least 15 characters).
+   - In the authenticator app, add an account and enter the setup key shown (or use the link on
+     the phone). The account is named Market Mirror: your username.
+   - Enter the six-digit code from the app and select Finish setup.
+3. Save the ten one-time recovery codes that appear. Each works once if the phone is lost.
+   They are not shown again. Then select Continue to dashboard.
+From then on, sign-in is the password and a code from the app.
+
+LOST PHONE OR FORGOTTEN PASSWORD
+Another administrator opens Settings & security, selects Reset sign-in for that account and
+confirms with their own password and code. The person gets a new temporary password and repeats
+FIRST SIGN-IN. Their old phone, password and recovery codes stop working. If you still have a
+recovery code, you can sign in with it and create new codes under Account security: recovery codes.
+You cannot reset or remove your own account, and the last account cannot be removed.
+
+HANDOVER
+1. The team adds the client's administrators as above and watches each one complete first sign-in.
+2. Each client administrator confirms they can sign in with their own password and code.
+3. The client removes the team's accounts (Remove account), or keeps one for the support period.
+
+HOW KEYS ARE STORED
+Passwords are stored only as salted hashes. Authenticator keys are stored encrypted in the
+database; the encryption key is MM_AUTH_KEY in the server's .env file, created automatically the
+first time Market Mirror starts. Keep .env out of GitHub and include it in the secure server backup,
+because without it no stored authenticator key can be read. Recovery codes are stored only as hashes.
+
+FIRST ACCOUNT ON A NEW SERVER
+For a fresh local database, use python -m scripts.init_local_admin from backend before starting
+the app (see TEAM-HANDOFF.md). It creates the temporary admin account and prints its credentials
+once. The existing production admin must not be reinitialized. The legacy MM_ADMIN_PASSWORD
+bootstrap remains available for a fresh server only.
+
+OLDER SETUP
+Accounts whose key was saved in .env by the earlier scripts (MM_ADMIN_TOTP_SECRET...) keep working.
+scripts/admin_accounts.py still exists for recovery from the server console if every administrator
+is locked out.

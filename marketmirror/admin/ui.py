@@ -1,0 +1,120 @@
+# /marketmirror/admin/ui.py
+"""Building blocks for the administrator pages: the page frame, sidebar, buttons, forms, tables and messages.
+
+Every page uses these helpers so buttons, spacing and messages look and behave the same everywhere
+(UI design: Interface Templates; Interface Objects, Actions and Icons)."""
+import os
+from html import escape
+from string import Template
+from fastapi.responses import HTMLResponse
+from marketmirror.core.display_dates import display_dates
+
+# Sidebar sections (UI design: Administrative Dashboard).
+SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data management', '⇅'),
+            ('models', '/admin/models', 'Model management', '◈'), ('tests', '/admin/tests', 'System tests', '✓'),
+            ('recovery', '/admin/recovery', 'Backup &amp; recovery', '⟲'), ('alerts', '/admin/alerts', 'Alerts &amp; logs', '!'),
+            ('settings', '/admin/settings', 'Settings &amp; security', '⚙'))
+
+
+def public_site():
+    """Where RETURN TO MARKET MIRROR and CANCEL lead: the public website."""
+    return (os.getenv('MM_PUBLIC_SITE_URL', '').strip() or (os.getenv('MM_LOCAL_FRONTEND_ORIGIN', '').strip() + '/' if os.getenv('MM_LOCAL_FRONTEND_ORIGIN', '').strip() else '')
+            or 'https://brainiacly.github.io/MarketMirror/')
+
+
+HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY'}
+
+
+def page(root, title, body, row=None, status=200, active=None):
+    template = Template((root / 'admin_ui' / 'templates' / 'shell.html').read_text(encoding='utf-8'))
+    if row:
+        links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == active else ""}><span class="icon" aria-hidden="true">{icon}</span>'
+                        f'<span class="label">{label}</span></a>' for key, href, label, icon in SECTIONS)
+        sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
+                   '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
+                   f'<nav id="sidebarNav" aria-label="Administration">{links}</nav></aside>')
+        account = (f'<span class="who">Signed in as {escape(row["username"])}</span>'
+                   + form('logout', row['csrf'], 'Sign out', style='secondary'))
+        layout = 'with-sidebar'
+    else:
+        sidebar, account, layout = '', f'<a class="btn btn-secondary" href="{escape(public_site())}">Return to Market Mirror</a>', 'no-sidebar'
+    html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout)
+    return HTMLResponse(html, status_code=status, headers=HEADERS)
+
+
+def heading(title, intro=''):
+    return f'<div class="page-head"><h1>{escape(title)}</h1>{f"<p>{intro}</p>" if intro else ""}</div>'
+
+
+def card(title, body, ident='', note=''):
+    return (f'<section class="card"{f" id=\"{ident}\"" if ident else ""}><div class="card-head"><h2>{escape(title)}</h2>'
+            f'{f"<p>{note}</p>" if note else ""}</div>{body}</section>')
+
+
+def form(action, token, label, extra='', style='primary', confirm=None, disabled_reason=None):
+    """A POST form with the CSRF token. confirm=(title, message, action, danger) asks first (UI design: confirmation messages).
+    disabled_reason shows the button greyed out with the reason next to it (constraint-based design)."""
+    attrs = ''
+    if confirm:
+        title, message, action_label, danger = confirm
+        attrs = (f' data-confirm-title="{escape(title)}" data-confirm="{escape(message)}" data-confirm-action="{escape(action_label)}"'
+                 f'{" data-danger" if danger else ""}')
+    disabled = f' disabled aria-describedby="why-{escape(action.replace("/", "-"))}"' if disabled_reason else ''
+    why = f'<p class="why" id="why-{escape(action.replace("/", "-"))}">{escape(disabled_reason)}</p>' if disabled_reason else ''
+    return (f'<form method="post" action="/admin/{action}"{attrs}><input type="hidden" name="token" value="{escape(token)}">'
+            f'{extra}<button class="btn btn-{style}"{disabled}>{escape(label)}</button>{why}</form>')
+
+
+def hidden(**values):
+    return ''.join(f'<input type="hidden" name="{escape(k)}" value="{escape(str(v))}">' for k, v in values.items())
+
+
+def actions(*parts):
+    return '<div class="actions">' + ''.join(parts) + '</div>'
+
+
+def table(headers, rows, caption=''):
+    head = ''.join(f'<th scope="col">{escape(h)}</th>' for h in headers)
+    body = ''.join('<tr>' + ''.join(f'<td>{cell}</td>' for cell in r) + '</tr>' for r in rows)
+    cap = f'<caption class="visually-hidden">{escape(caption)}</caption>' if caption else ''
+    return f'<div class="table-wrap" tabindex="0" role="region" aria-label="{escape(caption or headers[0])}"><table>{cap}<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+def status_tag(label, kind='neutral'):
+    """Descriptive labels, not color alone: kind is ok, warn, bad or neutral."""
+    return f'<span class="tag {kind}">{escape(label)}</span>'
+
+
+def message(text, kind='info'):
+    return f'<p class="message {kind}" role="status">{text}</p>'
+
+
+def output(ident, text, label='Output'):
+    """Selectable diagnostic output with a Copy output button (UI design: Alerts and Operational Logs)."""
+    return (f'<div class="output"><div class="output-head"><strong>{escape(label)}</strong>'
+            f'<button class="btn btn-secondary" type="button" data-copy="{ident}">Copy output</button></div>'
+            f'<pre id="{ident}" class="log" tabindex="0">{escape(text)}</pre></div>')
+
+
+def field(label, control, note=''):
+    return f'<label class="field"><span class="field-label">{escape(label)}</span>{control}{f"<span class=\"note\">{escape(note)}</span>" if note else ""}</label>'
+
+
+def number(name, lo, hi, value, step=1):
+    return f'<input type="number" name="{name}" min="{lo}" max="{hi}" step="{step}" value="{escape(str(value))}" required>'
+
+
+def check(name, label, on):
+    return f'<label class="check"><input type="checkbox" name="{name}" value="1"{" checked" if on else ""}> {escape(label)}</label>'
+
+
+def security_fields():
+    return ('<div class="fields two">' + field('Your password', '<input name="password" type="password" autocomplete="current-password" required>')
+            + field('Your authenticator or recovery code', '<input name="code" autocomplete="one-time-code" required maxlength="14">') + '</div>')
+
+
+def when(value, short=False):
+    if not value:
+        return 'Not yet'
+    text = str(value)
+    return escape(display_dates(text[:10] if short else text[:16].replace('T', ' ')))

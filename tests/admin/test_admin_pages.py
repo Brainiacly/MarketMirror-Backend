@@ -1,0 +1,387 @@
+# /tests/admin/test_admin_pages.py
+# Administrator site (UI design: Administrative User Interface): two-step sign-in, Dashboard, Data management,
+# Model management, System tests, Backup & recovery, Alerts & logs, and Settings & security.
+import re
+from datetime import timedelta
+from unittest.mock import Mock
+import pytest
+from fastapi.testclient import TestClient
+from filelock import FileLock
+from sqlalchemy import create_engine, insert, select
+from sqlalchemy.pool import StaticPool
+from marketmirror.admin import context
+from marketmirror.security import auth
+from marketmirror.operations import automation, backup_tools, notices
+from marketmirror.data import maintenance, prepared_market
+from marketmirror.web.api import create_app
+from marketmirror.database.repository import Repository, now
+from marketmirror.database import schema
+from auth_fixture import fresh_code
+
+PASSWORD = 'ExamplePassword12!'
+
+
+class FakeProcess:
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.returncode = None
+
+    def poll(self):
+        return self.returncode
+
+
+@pytest.fixture
+def repo():
+    r = Repository(create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool))
+    r.initialize()
+    auth.bootstrap(r, PASSWORD)
+    yield r
+    r.engine.dispose()
+
+
+@pytest.fixture
+def processes(monkeypatch):
+    made = []
+
+    def popen(*args, **kwargs):
+        made.append(FakeProcess(*args))
+        return made[-1]
+    monkeypatch.setattr(context.subprocess, 'Popen', popen)
+    return made
+
+
+@pytest.fixture
+def client(repo, processes):
+    with TestClient(create_app(repo)) as c:
+        yield c
+
+
+def lock_path(c):
+    return str(c.app.state.admin.root / 'runtime' / 'model-pipeline.lock')
+
+
+def sign_in(c):
+    assert c.post('/admin/login', data={'username': 'admin', 'password': PASSWORD}, follow_redirects=False).headers['location'] == '/admin/login/verify'
+    assert c.post('/admin/login/verify', data={'code': fresh_code()}, follow_redirects=False).headers['location'] == '/admin'
+    return re.search(r'name="token" value="([^"]+)"', c.get('/admin').text).group(1)
+
+
+def model(repo, ident, state, **meta):
+    from marketmirror.forecasting.five_series import BASELINE_POLICY
+    base = {'protocol': 'five-v1', 'baseline_policy': BASELINE_POLICY, 'trained_at': '2026-12-01T00:00:00', 'first_month': '2000-01', 'last_month': '2026-09',
+            'methods': {'home': {'method': 'lstm', 'lstm_error': 3.1, 'baseline_error': 4.0, 'error_limit': 5.0, 'reason': 'ok'}, 'stock': {'method': 'none'}, 'rent': {'method': 'statistical'}, 'bad': 1}}
+    with repo.engine.begin() as c:
+        c.execute(insert(schema.models).values(id=ident, state=state, artifact='x', metadata_json=base | meta))
+
+
+def test_two_step_sign_in(repo, client):
+    assert client.get('/admin', follow_redirects=False).headers['location'] == '/admin/login'
+    first = client.get('/admin/login').text
+    assert 'Step 1 of 2' in first and 'name="code"' not in first and 'Return to Market Mirror' in first and 'Cancel' in first
+    assert client.get('/admin/login/verify', follow_redirects=False).headers['location'] == '/admin/login'
+    assert 'timed out' in client.post('/admin/login/verify', data={'code': '123456'}).text
+    wrong = client.post('/admin/login', data={'username': 'admin', 'password': 'wrong'})
+    assert wrong.status_code == 401 and 'was not accepted' in wrong.text
+    assert client.post('/admin/login', data={'username': 'admin', 'password': PASSWORD}, follow_redirects=False).status_code == 303
+    page = client.get('/admin/login/verify').text
+    assert 'Step 2 of 2' in page and 'Use recovery code' in page
+    assert 'One-time recovery code' in client.get('/admin/login/verify?recovery=1').text
+    for attempt in range(2):
+        bad = client.post('/admin/login/verify', data={'code': '000000'})
+        assert bad.status_code == 401 and 'Wait for a new code' in bad.text
+    third = client.post('/admin/login/verify', data={'code': 'ABCD-EFGH-IJKL'})
+    assert 'not accepted 3 times' in third.text
+    client.post('/admin/login', data={'username': 'admin', 'password': PASSWORD})
+    assert client.get('/admin/login/cancel', follow_redirects=False).headers['location'].startswith('https://')
+    token = sign_in(client)
+    assert client.get('/admin/login', follow_redirects=False).headers['location'] == '/admin'
+    assert client.post('/admin/logout', data={'token': 'wrong'}).status_code == 403
+    assert client.post('/admin/logout', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/login'
+    assert client.post('/admin/job/update', data={'token': token}).status_code == 401
+    big = client.post('/admin/login', content=b'x' * 9000, headers={'content-type': 'application/x-www-form-urlencoded'})
+    assert big.status_code == 400
+
+
+def test_account_without_authenticator_sets_it_up_in_the_admin_site(repo, client, monkeypatch):
+    # No PowerShell: an account with no authenticator goes to FIRST SIGN-IN SETUP after its password.
+    monkeypatch.setenv('MM_ADMIN_TOTP_SECRET', '')
+    response = client.post('/admin/login', data={'username': 'admin', 'password': PASSWORD}, follow_redirects=False)
+    assert response.headers['location'] == '/admin/login/setup'
+    assert 'First sign-in setup' in client.get('/admin/login/setup').text
+
+
+def setup_key(page):
+    return re.search(r'<code id="setupKey">([A-Z2-7 ]+)</code>', page).group(1).replace(' ', '')
+
+
+def test_add_administrator_first_sign_in_reset_and_remove(repo, client):
+    from marketmirror.security import enrollment, totp
+    t = sign_in(client)
+    page = client.get('/admin/settings').text
+    assert 'Add administrator' in page and 'This is you' in page
+    # Adding needs the current administrator's password and code; the temporary password is shown once.
+    assert client.post('/admin/settings/accounts/add', data={'token': t, 'username': 'clint', 'password': PASSWORD, 'code': 'bad'}).status_code == 403
+    added = client.post('/admin/settings/accounts/add', data={'token': t, 'username': 'clint', 'password': PASSWORD, 'code': fresh_code()})
+    assert added.status_code == 200 and 'Temporary password' in added.text
+    temporary = re.search(r'<code id="temporary">([^<]+)</code>', added.text).group(1)
+    assert 'First sign-in pending' in client.get('/admin/settings').text
+    with TestClient(client.app) as new:
+        assert new.post('/admin/login', data={'username': 'clint', 'password': temporary}, follow_redirects=False).headers['location'] == '/admin/login/setup'
+        assert new.get('/admin/login/verify', follow_redirects=False).headers['location'] == '/admin/login'
+        page = new.get('/admin/login/setup').text
+        key = setup_key(page)
+        assert 'otpauth://totp/Market%20Mirror%3Aclint?secret=' + key in page
+        good = totp.code_at(key, totp.counter_now())
+        bad = new.post('/admin/login/setup', data={'new': 'Clint-Own-Password-1', 'confirm': 'different-password-1', 'code': good})
+        assert bad.status_code == 422 and 'do not match' in bad.text and setup_key(bad.text) == key
+        assert 'not the temporary one' in new.post('/admin/login/setup', data={'new': temporary, 'confirm': temporary, 'code': good}).text
+        done = new.post('/admin/login/setup', data={'new': 'Clint-Own-Password-1', 'confirm': 'Clint-Own-Password-1', 'code': totp.code_at(key, totp.counter_now())})
+        assert done.status_code == 200 and 'Setup complete' in done.text and done.text.count('<li><code>') == 10
+        assert new.get('/admin').status_code == 200
+    # The key is stored encrypted, never in plain text, and normal two-step sign-in now works.
+    with repo.engine.connect() as c:
+        stored = c.execute(select(schema.automation_settings.c.payload).where(schema.automation_settings.c.key == 'mfa:clint')).scalar_one()
+        assert key not in str(stored) and enrollment.secret(c, 'clint') == key and enrollment.state(c, 'clint') == 'active'
+    with TestClient(client.app) as again:
+        assert again.post('/admin/login', data={'username': 'clint', 'password': temporary}).status_code == 401
+        assert again.post('/admin/login', data={'username': 'clint', 'password': 'Clint-Own-Password-1'}, follow_redirects=False).headers['location'] == '/admin/login/verify'
+    assert 'Active' in client.get('/admin/settings').text
+    # Reset for a lost phone: new temporary password, old key and recovery codes gone.
+    reset = client.post('/admin/settings/accounts/reset', data={'token': t, 'username': 'clint', 'password': PASSWORD, 'code': fresh_code()})
+    assert reset.status_code == 200 and 'Temporary password' in reset.text
+    with repo.engine.connect() as c:
+        assert enrollment.state(c, 'clint') == 'setup' and enrollment.stored_secret(c, 'clint') == ''
+    # A temporary password expires.
+    with repo.engine.begin() as c:
+        c.execute(schema.automation_settings.update().where(schema.automation_settings.c.key == 'account:clint').values(payload={'setup': True, 'expires': '2000-01-01T00:00:00'}))
+    temporary = re.search(r'<code id="temporary">([^<]+)</code>', reset.text).group(1)
+    with TestClient(client.app) as late:
+        assert 'has expired' in late.post('/admin/login', data={'username': 'clint', 'password': temporary}).text
+    assert 'Temporary password expired' in client.get('/admin/settings').text
+    # You cannot reset or remove yourself; removing another account needs confirmation fields.
+    assert client.post('/admin/settings/accounts/reset', data={'token': t, 'username': 'admin', 'password': PASSWORD, 'code': fresh_code()}).status_code == 422
+    assert client.post('/admin/settings/accounts/remove', data={'token': t, 'username': 'clint', 'password': PASSWORD, 'code': fresh_code()}, follow_redirects=False).status_code == 303
+    assert 'clint' not in client.get('/admin/settings').text
+
+
+def test_pending_step_expires(repo, client, monkeypatch):
+    from marketmirror.admin.pages import signin
+    client.post('/admin/login', data={'username': 'admin', 'password': PASSWORD})
+    monkeypatch.setattr(signin.time, 'monotonic', lambda: 10 ** 9)
+    assert client.get('/admin/login/verify', follow_redirects=False).headers['location'] == '/admin/login'
+
+
+def test_frame_sidebar_and_errors(repo, client):
+    sign_in(client)
+    page = client.get('/admin').text
+    for label in ('Dashboard', 'Data management', 'Model management', 'System tests', 'Backup &amp; recovery', 'Alerts &amp; logs', 'Settings &amp; security'):
+        assert f'<span class="label">{label}</span>' in page
+    assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as admin' in page
+    assert page.count('aria-current="page"') == 1
+    missing = client.get('/admin/data/unknown', headers={'referer': 'http://testserver/admin/data'})
+    assert missing.status_code == 404 and 'href="http://testserver/admin/data"' in missing.text
+    assert client.get('/api/nothing').json() == {'detail': 'Not Found'}
+
+
+def test_dashboard_and_jobs(repo, client, processes):
+    token = sign_in(client)
+    model(repo, 'a' * 32, 'approved')
+    model(repo, 'b' * 32, 'candidate')
+    page = client.get('/admin').text
+    for text in ('Approved model', 'aaaaaaaa', 'Candidates to review', 'Open alerts', 'Held data revisions', 'Latest system tests', 'No runs yet', 'Update data', 'Train model', 'No job is running', 'Copy output'):
+        assert text in page, text
+    assert client.post('/admin/job/stop', data={'token': token}).status_code == 409
+    assert client.post('/admin/job/update', data={'token': token}, headers={'referer': 'http://testserver/admin/data'}, follow_redirects=False).headers['location'] == '/admin/data#job'
+    status = client.get('/admin/job').json()
+    assert status['running'] and 'In progress: Data update' in status['label'] and '=== Data update started' in status['log']
+    busy = client.get('/admin').text
+    assert 'data-running="true"' in busy and 'Stop job' in busy and 'Another job is running' in busy and 'disabled' in busy
+    assert client.post('/admin/job/train', data={'token': token}).status_code == 409
+    assert client.post('/admin/job/stop', data={'token': token}, follow_redirects=False).status_code == 303
+    processes[0].returncode = 0
+    assert 'completed successfully' in client.get('/admin/job').json()['label']
+    assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/models#job'
+    assert processes[1].args[0][-1] == 'train'
+    processes[1].returncode = 1
+    assert 'stopped or failed' in client.get('/admin/job').json()['label']
+    with FileLock(lock_path(client)):
+        assert client.post('/admin/job/update', data={'token': token}).status_code == 409
+
+
+def test_data_management_and_held_revisions(repo, client, monkeypatch):
+    token = sign_in(client)
+    repo.replace(dict(key='home', url='https://example.com/home.csv', retrieved_at=now(), sha256='a' * 64), [dict(source='home', region='San Diego, CA', month='2020-01', value=1.)])
+    repo.event('loaded', 'home: 1 row loaded')
+    repo.event('failed', 'rent: download failed')
+    prepared_market.prepare(repo, progress=lambda _: None)
+    maintenance.hold(repo, [dict(source='home', region='San Diego, CA', month='2020-01', old_value=1., new_value=3.)])
+    page = client.get('/admin/data').text
+    for text in ('Home values (middle)', 'Downloaded, checked and loaded', 'Failed', '1 held', 'Approve revision', 'Reject revision', 'data-confirm=', 'Update data'):
+        assert text in page, text
+    detail = client.get('/admin/data/home').text
+    assert 'https://example.com/home.csv' in detail and 'Verified months' in detail and 'Approve revision' in detail and '1 row loaded' in detail
+    assert 'No results recorded yet' in client.get('/admin/data/cpi').text
+    ident = str(maintenance.pending_revisions(repo)[0]['id'])
+    monkeypatch.setattr(maintenance, 'backup', Mock())
+    done = client.post('/admin/revision-decision', data={'token': token, 'id': ident, 'decision': 'accept'}, headers={'referer': 'http://testserver/admin/data/home'}, follow_redirects=False)
+    assert done.headers['location'] == '/admin/data/home#held'
+    assert repo.rows(select(schema.observations))[0]['value'] == 3.
+    assert client.post('/admin/revision-decision', data={'token': token, 'id': ident, 'decision': 'reject'}).status_code == 422
+    assert 'No revisions are waiting for review' in client.get('/admin/data').text
+
+
+def test_model_management(repo, client, processes):
+    token = sign_in(client)
+    model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
+    model(repo, 'b' * 32, 'candidate', admin_tested=True, eligible=True)
+    model(repo, 'c' * 32, 'candidate')
+    model(repo, 'd' * 32, 'candidate', admin_tested=True, eligible=False)
+    model(repo, 'e' * 32, 'retired', admin_tested=True, eligible=True)
+    model(repo, 'f' * 32, 'rejected', protocol='legacy', reason='old')
+    page = client.get('/admin/models').text
+    for text in ('Approved — in use', 'Ready to approve', 'Waiting for tests', 'Not eligible', 'Review candidate', 'Approve model', 'Reject model', 'Run model tests',
+                 'Available after the model tests pass', 'Training settings', 'Save settings', 'Train model', 'Model history', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
+        assert text in page, text
+    assert 'Older model format' not in page
+    assert client.post('/admin/models/test', data={'token': token, 'version': 'bad'}).status_code == 422
+    assert client.post('/admin/models/test', data={'token': token, 'version': 'c' * 32}, follow_redirects=False).status_code == 303
+    assert processes[0].args[0][-2:] == ['test', 'c' * 32]
+    assert client.post('/admin/models/transition', data={'token': token, 'version': 'b' * 32, 'action': 'approve'}).status_code == 409
+    assert client.post('/admin/models/settings', data={'token': token, 'epochs': '0'}).status_code == 422
+    assert client.post('/admin/models/settings', data={'token': token, 'epochs': '20', 'hidden': '2'}).status_code == 422
+    assert client.post('/admin/models/settings', data={'token': token, 'epochs': 'x'}).status_code == 422
+    assert client.post('/admin/models/settings', data={'token': token, 'epochs': '50', 'learning_rate': '0.01', 'hidden': '16', 'layers': '2', 'lookback': '12', 'patience': '9'}, follow_redirects=False).status_code == 303
+    from marketmirror.forecasting.training_settings import load_saved
+    settings, epochs = load_saved(repo)
+    assert epochs == 50 and settings.hidden == 16 and settings.lookback == 12
+    automation.save(repo, 'training_settings', {'epochs': 9999})
+    assert load_saved(repo)[1] == 500
+
+
+def test_model_approval_rejection_and_restore(repo, client, monkeypatch):
+    model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
+    model(repo, 'b' * 32, 'candidate', admin_tested=True, eligible=True)
+    model(repo, 'c' * 32, 'candidate')
+    calls = []
+    monkeypatch.setattr(prepared_market, 'preflight_candidate', lambda repo, target, progress: calls.append(('preflight', target['id'])) or progress('ok'))
+    monkeypatch.setattr(prepared_market, 'prepare', lambda repo, progress: calls.append('prepare') or progress('ok'))
+    token = sign_in(client)
+    post = lambda version, action, **kw: client.post('/admin/models/transition', data={'token': token, 'version': version, 'action': action}, **kw)
+    assert post('b' * 32, 'bogus').status_code == 422
+    assert post('c' * 32, 'approve').status_code == 422
+    assert post('b' * 32, 'approve', follow_redirects=False).status_code == 303
+    assert {m['id'][0]: m['state'] for m in repo.rows(select(schema.models))} == {'a': 'retired', 'b': 'approved', 'c': 'candidate'}
+    assert calls == [('preflight', 'b' * 32), 'prepare']
+    recovery = client.get('/admin/recovery').text
+    assert 'Model aaaaaaaa' in recovery and 'Restore model' in recovery and 'Review model' in recovery
+    assert post('a' * 32, 'rollback', headers={'referer': 'http://testserver/admin/recovery'}, follow_redirects=False).headers['location'] == '/admin/recovery'
+    assert post('c' * 32, 'reject', follow_redirects=False).status_code == 303
+    assert {m['id'][0]: m['state'] for m in repo.rows(select(schema.models))} == {'a': 'approved', 'b': 'retired', 'c': 'rejected'}
+    with FileLock(lock_path(client)):
+        assert post('c' * 32, 'reject').status_code == 409
+
+
+def test_system_tests(repo, client, processes):
+    token = sign_in(client)
+    with repo.engine.begin() as c:
+        c.execute(insert(schema.test_runs).values(kind='weekly', started_at=now(), finished_at=now(), passed=1, summary='PASS all'))
+        c.execute(insert(schema.test_runs).values(kind='startup', started_at=now(), finished_at=now(), passed=0, summary='FAIL'))
+        c.execute(insert(schema.test_runs).values(kind='manual', started_at=now()))
+    page = client.get('/admin/tests').text
+    for text in ('Test categories', 'Full suite on the weekly schedule', 'Passed', 'Failed', 'Running', 'Run all tests', 'Latest test run output', 'Results and coverage summary'):
+        assert text in page, text
+    first = repo.rows(select(schema.test_runs))[0]['id']
+    assert 'PASS all' in client.get(f'/admin/tests/{first}').text
+    assert client.get('/admin/tests/9999').status_code == 404
+    assert client.post('/admin/tests/run', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/tests#run'
+    assert 'The full test suite is running' in client.get('/admin/tests').text
+    assert client.post('/admin/tests/run', data={'token': token}).status_code == 409
+    (client.app.state.admin.reports / 'python-summary.txt').write_text('100% coverage')
+    assert '100% coverage' in client.get('/admin/tests').text
+
+
+def test_alerts_and_logs(repo, client):
+    token = sign_in(client)
+    from marketmirror.operations.notify import notify
+    notify(repo, 'problem', 'A long problem report ' + 'x' * 100)
+    page = client.get('/admin/alerts').text
+    assert 'Problem report' in page and 'Clear alert' in page and 'Clear all alerts' in page and 'Copy output' in page and 'Recent events' in page
+    for name in context.LOGS:
+        assert client.get(f'/admin/logs/{name}', follow_redirects=False).headers['location'] == f'/admin/alerts?log={name}#logs'
+        assert client.get(f'/admin/alerts?log={name}').status_code == 200
+    assert client.get('/admin/logs/unknown').status_code == 404
+    assert 'Administrator jobs' in client.get('/admin/alerts?log=unknown').text
+    assert client.post('/admin/alerts/clear', data={'token': token}, follow_redirects=False).status_code == 303
+    assert 'No open alerts' in client.get('/admin/alerts').text
+
+
+def test_settings_and_notices(repo, client):
+    token = sign_in(client)
+    page = client.get('/admin/settings').text
+    for text in ('Data maintenance and testing schedule', 'Missing-information limit', 'Notifications', 'Maintenance notices', 'Account security: recovery codes',
+                 'Account security: password', 'Server guides', 'type="reset">Cancel'):
+        assert text in page, text
+    assert client.post('/admin/settings/schedule', data={'token': token, 'download': '1', 'train': '1', 'month_day': '5', 'refresh_hour': '3', 'test_weekday': '2', 'test_hour': '4'}, follow_redirects=False).status_code == 303
+    assert automation.policy(repo)['month_day'] == 5
+    assert client.post('/admin/settings/schedule', data={'token': token, 'month_day': '40'}).status_code == 422
+    assert client.post('/admin/settings/gaps', data={'token': token, 'consecutive': '4'}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/settings/gaps', data={'token': token, 'consecutive': '99'}).status_code == 422
+    start = now() + timedelta(days=4)
+    form = {'token': token, 'starts_at': start.strftime('%Y-%m-%dT%H:%M'), 'ends_at': (start + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'), 'message': 'Planned.'}
+    assert client.post('/admin/settings/notice', data=form, follow_redirects=False).status_code == 303
+    assert client.post('/admin/settings/notice', data=form | {'starts_at': 'x'}).status_code == 422
+    assert 'Planned.' in client.get('/admin/settings').text and 'Scheduled maintenance' in client.get('/admin').text
+    ident = notices.upcoming(repo)[0]['id']
+    assert client.post('/admin/settings/notice-cancel', data={'token': token, 'id': str(ident)}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/settings/notice-cancel', data={'token': token, 'id': str(ident)}).status_code == 422
+    assert client.get('/admin/instructions/Email.txt').status_code == 200
+    assert client.get('/admin/instructions/.env').status_code == 404
+
+
+def test_backups_create_and_restore(repo, client, tmp_path, monkeypatch):
+    token = sign_in(client)
+    monkeypatch.setattr(backup_tools, 'ROOT', tmp_path)
+    assert 'No backups yet' in client.get('/admin/recovery').text
+    made = Mock(return_value=tmp_path / 'new.sql')
+    monkeypatch.setattr(backup_tools, 'backup', made)
+    assert client.post('/admin/recovery/backup', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/recovery#backups'
+    assert any('Backup created: new.sql' in e['message'] for e in repo.rows(select(schema.events)))
+    made.side_effect = RuntimeError('no mysqldump')
+    assert client.post('/admin/recovery/backup', data={'token': token}).status_code == 500
+    with FileLock(lock_path(client)):
+        assert client.post('/admin/recovery/backup', data={'token': token}).status_code == 409
+    (tmp_path / 'runtime' / 'backups').mkdir(parents=True)
+    (tmp_path / 'runtime' / 'backups' / 'one.sql').write_text('dump')
+    page = client.get('/admin/recovery').text
+    assert 'one.sql' in page and 'Restore backup' in page and 'Confirm restore' in page
+    form = {'token': token, 'backup': 'one.sql', 'password': PASSWORD}
+    assert client.post('/admin/recovery/restore', data=form).status_code == 422
+    assert client.post('/admin/recovery/restore', data=form | {'confirm': '1', 'code': '000000', 'password': 'wrong'}).status_code == 403
+    restore = Mock(return_value={'restored': 'one.sql', 'safety_backup': 'safe.sql', 'verified': False})
+    monkeypatch.setattr(backup_tools, 'restore', restore)
+    assert client.post('/admin/recovery/restore', data=form | {'confirm': '1', 'code': fresh_code()}, follow_redirects=False).headers['location'] == '/admin/login'
+    assert any('verification FAILED' in e['message'] for e in repo.rows(select(schema.events)))
+    token = sign_in(client)
+    for error, status in ((ValueError('Select a listed backup file.'), 422), (RuntimeError('mysql'), 500)):
+        monkeypatch.setattr(backup_tools, 'restore', Mock(side_effect=error))
+        assert client.post('/admin/recovery/restore', data=form | {'token': token, 'confirm': '1', 'code': fresh_code()}).status_code == status
+    with FileLock(lock_path(client)):
+        assert client.post('/admin/recovery/restore', data=form | {'token': token, 'confirm': '1', 'code': fresh_code()}).status_code == 409
+
+
+def test_account_security(repo, client):
+    token = sign_in(client)
+    assert '0 unused codes remain' in client.get('/admin/settings').text
+    assert client.post('/admin/settings/recovery-codes', data={'token': token, 'password': 'wrong', 'code': fresh_code()}).status_code == 403
+    shown = client.post('/admin/settings/recovery-codes', data={'token': token, 'password': PASSWORD, 'code': fresh_code()})
+    codes = re.findall(r'<code>([A-Z0-9-]{14})</code>', shown.text)
+    assert len(codes) == 10 and shown.headers['referrer-policy'] == 'no-referrer' and 'Copy codes' in shown.text
+    assert '10 unused codes remain' in client.get('/admin/settings').text
+    assert client.post('/admin/settings/password', data={'token': token, 'old': 'wrong', 'new': 'x' * 20}).status_code == 422
+    assert client.post('/admin/settings/password', data={'token': token, 'old': PASSWORD, 'new': 'A much longer new password 2026'}, follow_redirects=False).status_code == 303
+    client.cookies.clear()
+    client.post('/admin/login', data={'username': 'admin', 'password': 'A much longer new password 2026'})
+    assert client.post('/admin/login/verify', data={'code': codes[0]}, follow_redirects=False).headers['location'] == '/admin'
+    client.cookies.clear()
+    client.post('/admin/login', data={'username': 'admin', 'password': 'A much longer new password 2026'})
+    assert client.post('/admin/login/verify', data={'code': codes[0]}).status_code == 401

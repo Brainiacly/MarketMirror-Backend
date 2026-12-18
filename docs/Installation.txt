@@ -1,0 +1,3 @@
+MARKET MIRROR - INSTALLATION AND UPDATES
+
+See TEAM-HANDOFF.md for full setup. Fresh local installation: run db/01_build.sql once as DBA, configure .env privately, then python -m scripts.init_local_admin and python -m scripts.local_dev. Existing installation: keep .env and runtime; take a private backup, then start normally. Startup automatically upgrades known legacy schemas using the configured database credentials. No manual upgrade SQL. Do not run old reset or rebuild scripts on a populated database.

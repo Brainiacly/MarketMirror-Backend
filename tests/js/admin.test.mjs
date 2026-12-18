@@ -1,0 +1,152 @@
+// /tests/js/admin.test.mjs
+import assert from 'node:assert/strict';
+import test from './select-test.mjs';
+
+function page(running = 'true') {
+  const nodes = {
+    job: {dataset: {running, jobUrl: '/admin/job'}},
+    'job-label': {textContent: ''},
+    'job-log': {textContent: '', scrollTop: 0, scrollHeight: 90},
+  };
+  return {nodes, getElementById: id => nodes[id]};
+}
+
+function queue() {
+  const waiting = [];
+  const schedule = (fn, ms) => waiting.push([fn, ms]);
+  const next = async () => { const [fn] = waiting.shift(); await fn(); };
+  return {waiting, schedule, next};
+}
+
+test('job panel stays idle when nothing is running', async () => {
+  assert.equal((await import('../../admin_ui/assets/admin.mjs')).watchJob(page('false')), false);
+  const empty = {getElementById: () => null};
+  assert.equal((await import('../../admin_ui/assets/admin.mjs')).watchJob(empty), false);
+});
+
+test('job panel polls until the job finishes', async () => {
+  const {watchJob} = await import('../../admin_ui/assets/admin.mjs');
+  const doc = page();
+  const q = queue();
+  const replies = [
+    {ok: false},
+    {ok: true, json: async () => ({running: true, label: 'Data update is running', log: 'one'})},
+    {ok: true, json: async () => ({running: false, label: 'Data update finished', log: 'two'})},
+  ];
+  const urls = [];
+  const fetcher = async (url, options) => { urls.push([url, options.cache]); return replies.shift(); };
+  assert.equal(watchJob(doc, fetcher, q.schedule, 10), true);
+  assert.equal(q.waiting[0][1], 10);
+  await q.next();
+  assert.equal(q.waiting.length, 0);
+  q.schedule(async () => {}, 0); q.waiting.shift();
+  watchJob(doc, fetcher, q.schedule, 10);
+  await q.next();
+  assert.equal(doc.nodes['job-label'].textContent, 'Data update is running');
+  assert.equal(doc.nodes['job-log'].scrollTop, 90);
+  await q.next();
+  assert.equal(doc.nodes['job-label'].textContent, 'Data update finished');
+  assert.equal(doc.nodes.job.dataset.running, 'false');
+  assert.equal(q.waiting.length, 0);
+  assert.deepEqual(urls[0], ['/admin/job', 'no-store']);
+});
+
+test('job panel keeps the last status when the connection drops', async () => {
+  const {watchJob} = await import('../../admin_ui/assets/admin.mjs');
+  const doc = page();
+  const q = queue();
+  watchJob(doc, async () => { throw new Error('offline'); }, q.schedule, 5);
+  await q.next();
+  assert.equal(q.waiting.length, 1);
+  assert.equal(doc.nodes['job-label'].textContent, '');
+});
+
+function element(extra = {}) {
+  const listeners = {}, classes = new Set(), attrs = {};
+  return {listeners, attrs, dataset: {}, textContent: '', className: '',
+    classList: {toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: c => classes.has(c)},
+    setAttribute: (k, v) => { attrs[k] = String(v); }, getAttribute: k => attrs[k] ?? null,
+    addEventListener: (n, fn, capture) => { listeners[n] = fn; }, ...extra};
+}
+
+test('sidebar collapses and remembers the choice; the menu opens it on small screens', async () => {
+  const {initSidebar} = await import('../../admin_ui/assets/admin.mjs');
+  const label = {textContent: ''}, icon = {textContent: ''};
+  const toggle = element({querySelector: sel => sel === '.label' ? label : icon});
+  const menu = element(), side = element(), body = element();
+  const doc = {body, getElementById: id => ({sidebarToggle: toggle, menuButton: menu, sidebar: side})[id]};
+  const store = new Map();
+  const storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v)};
+  assert.equal(initSidebar({getElementById: () => null}, storage), false);
+  store.set('mm-admin-sidebar', 'collapsed');
+  assert.equal(initSidebar(doc, storage), true);
+  assert.equal(body.classList.contains('collapsed'), true);
+  assert.equal(label.textContent, 'Expand sidebar');
+  toggle.listeners.click();
+  assert.equal(body.classList.contains('collapsed'), false);
+  assert.equal(toggle.attrs['aria-expanded'], 'true');
+  assert.equal(store.get('mm-admin-sidebar'), 'open');
+  menu.listeners.click();
+  assert.equal(side.classList.contains('open'), true);
+  const broken = {getItem() { throw new Error('x'); }, setItem() { throw new Error('x'); }};
+  assert.equal(initSidebar(doc, broken), true);
+  assert.equal(initSidebar({...doc, getElementById: id => ({sidebarToggle: toggle, sidebar: side})[id]}), true);
+});
+
+test('forms that need confirmation ask first; Cancel keeps everything', async () => {
+  const {initConfirm} = await import('../../admin_ui/assets/admin.mjs');
+  assert.equal(initConfirm({getElementById: () => null}), false);
+  const dialog = element({showModal() { this.open = true; }, close() { this.open = false; }});
+  const ok = element(), cancel = element(), title = element(), text = element();
+  const docListeners = {};
+  const doc = {getElementById: id => ({confirmDialog: dialog, confirmOk: ok, confirmCancel: cancel, confirmTitle: title, confirmText: text})[id],
+    addEventListener: (n, fn) => { docListeners[n] = fn; }};
+  assert.equal(initConfirm(doc), true);
+  let submitted = 0;
+  const form = {dataset: {confirm: 'Every table is replaced.', confirmTitle: 'Restore?', confirmAction: 'Confirm restore', danger: ''},
+    checkValidity: () => true, requestSubmit: () => { submitted++; }};
+  let prevented = false;
+  docListeners.submit({target: form, preventDefault: () => { prevented = true; }});
+  assert.equal(prevented, true);
+  assert.equal(dialog.open, true);
+  assert.equal(title.textContent, 'Restore?');
+  assert.equal(ok.className, 'btn btn-danger');
+  cancel.listeners.click();
+  assert.equal(dialog.open, false);
+  assert.equal(submitted, 0);
+  docListeners.submit({target: form, preventDefault() {}});
+  ok.listeners.click();
+  assert.equal(submitted, 1);
+  assert.equal(form.dataset.confirmed, 'yes');
+  ok.listeners.click();
+  assert.equal(submitted, 1);
+  let plainPrevented = false;
+  docListeners.submit({target: {dataset: {}}, preventDefault: () => { plainPrevented = true; }});
+  docListeners.submit({target: form, preventDefault: () => { plainPrevented = true; }});
+  docListeners.submit({target: {dataset: {confirm: 'x'}, checkValidity: () => false}, preventDefault: () => { plainPrevented = true; }});
+  assert.equal(plainPrevented, false);
+  const fallback = {dataset: {confirm: 'x'}, checkValidity: () => true, submit: () => { submitted++; }};
+  docListeners.submit({target: fallback, preventDefault() {}});
+  assert.equal(title.textContent, 'Are you sure?');
+  assert.equal(ok.textContent, 'Continue');
+  assert.equal(ok.className, 'btn btn-primary');
+  ok.listeners.click();
+  assert.equal(submitted, 2);
+});
+
+test('Copy output copies the output text', async () => {
+  const {initCopy} = await import('../../admin_ui/assets/admin.mjs');
+  const listeners = {};
+  const source = {textContent: 'log text'};
+  const doc = {addEventListener: (n, fn) => { listeners[n] = fn; }, getElementById: () => source};
+  const copied = [];
+  initCopy(doc, {writeText: async t => { copied.push(t); }});
+  const button = {dataset: {copy: 'log'}, textContent: 'Copy output'};
+  await listeners.click({target: {closest: () => button}});
+  assert.deepEqual(copied, ['log text']);
+  assert.equal(button.textContent, 'Copied');
+  await listeners.click({target: {closest: () => null}});
+  initCopy(doc, {writeText: async () => { throw new Error('denied'); }});
+  await listeners.click({target: {closest: () => button}});
+  assert.equal(button.textContent, 'Select the text to copy');
+});

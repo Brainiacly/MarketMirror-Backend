@@ -1,14 +1,66 @@
+# Secrets and private runtime state
 .env
 .env.*
 !.env.example
+!.env.update.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql.gz
+*.dump
+*.sqlite*
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+/runtime/
+/backups/
+/database.sql
+/market-transfer/
+# Installed dependencies and generated test artifacts
 .venv/
 venv/
-__pycache__/
-.pytest_cache/
 node_modules/
-runtime/
-backups/
-*.db
-*.sql.gz
-*.backup
-*.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage/
+playwright-report/
+test-results/
+*.log
+*.zip
+*.tar.gz
+.DS_Store
+Thumbs.db
+
+# Local-only launchers and exported source/log dumps
+*.[pP][sS]1
+[Cc]ontent*.txt
+[Pp]asted text*.txt
+.local/
+*.bak
+*.old
+*.tar
+*.tar.gz
+
+# Case-insensitive source dumps
+[Cc][Oo][Nn][Tt][Ee][Nn][Tt]*.[Tt][Xx][Tt]
+
+# Never commit arbitrary SQL dumps; only the tracked schema scripts.
+*.sql
+
+
+# Local account notes and lock files
+Note account.txt
+*.lock
+
+# Local test output
+.pytest-temp-*/
+
+# Canonical release SQL (no dumps or secret-bearing seed files).
+!db/01_build.sql
+deploy.env

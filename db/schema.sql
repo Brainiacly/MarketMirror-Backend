@@ -1,3 +1,5 @@
+-- /db/schema.sql
+-- Generated from marketmirror/database/schema.py.
 CREATE TABLE IF NOT EXISTS admins (
 	username VARCHAR(64) NOT NULL, 
 	password_hash VARCHAR(255) NOT NULL, 
@@ -5,6 +7,12 @@ CREATE TABLE IF NOT EXISTS admins (
 	locked_until DATETIME, 
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (username)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS automation_settings (
+	`key` VARCHAR(40) NOT NULL, 
+	payload JSON NOT NULL, 
+	PRIMARY KEY (`key`)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS events (
@@ -33,6 +41,17 @@ CREATE TABLE IF NOT EXISTS notifications (
 	PRIMARY KEY (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS observation_revisions (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	source VARCHAR(40) NOT NULL, 
+	region VARCHAR(100) NOT NULL, 
+	month VARCHAR(7) NOT NULL, 
+	old_value DOUBLE NOT NULL, 
+	new_value DOUBLE NOT NULL, 
+	recorded_at DATETIME NOT NULL, 
+	PRIMARY KEY (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS sources (
 	`key` VARCHAR(40) NOT NULL, 
 	url VARCHAR(1024) NOT NULL, 
@@ -49,22 +68,112 @@ CREATE TABLE IF NOT EXISTS surveys (
 	CONSTRAINT valid_answer CHECK (answer IN ('yes','no','partly'))
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS test_runs (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	kind VARCHAR(10) NOT NULL, 
+	started_at DATETIME NOT NULL, 
+	finished_at DATETIME, 
+	passed INTEGER, 
+	summary TEXT, 
+	PRIMARY KEY (id), 
+	CONSTRAINT valid_test_kind CHECK (kind IN ('startup','weekly','manual'))
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+	token_hash VARCHAR(64) NOT NULL, 
+	username VARCHAR(64) NOT NULL, 
+	expires_at DATETIME NOT NULL, 
+	csrf VARCHAR(64) NOT NULL, 
+	PRIMARY KEY (token_hash), 
+	FOREIGN KEY(username) REFERENCES admins (username) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS forecast_evaluations (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	model_id VARCHAR(64) NOT NULL, 
+	series VARCHAR(40) NOT NULL, 
+	month VARCHAR(7) NOT NULL, 
+	method VARCHAR(20) NOT NULL, 
+	forecast DOUBLE NOT NULL, 
+	actual DOUBLE NOT NULL, 
+	error DOUBLE NOT NULL, 
+	observed_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_forecast_actual UNIQUE (model_id, series, month, method, actual), 
+	FOREIGN KEY(model_id) REFERENCES models (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS forecasts (
 	model_id VARCHAR(64) NOT NULL, 
 	region VARCHAR(100) NOT NULL, 
 	month VARCHAR(7) NOT NULL, 
-	home FLOAT NOT NULL, 
-	rent FLOAT NOT NULL, 
-	stock FLOAT NOT NULL, 
+	home DOUBLE NOT NULL, 
+	rent DOUBLE NOT NULL, 
+	stock DOUBLE NOT NULL, 
 	PRIMARY KEY (model_id, region, month), 
 	FOREIGN KEY(model_id) REFERENCES models (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS held_revisions (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	source VARCHAR(40) NOT NULL, 
+	region VARCHAR(100) NOT NULL, 
+	month VARCHAR(7) NOT NULL, 
+	old_value DOUBLE NOT NULL, 
+	new_value DOUBLE NOT NULL, 
+	detected_at DATETIME NOT NULL, 
+	status VARCHAR(10) NOT NULL, 
+	decided_at DATETIME, 
+	decided_by VARCHAR(64), 
+	PRIMARY KEY (id), 
+	CONSTRAINT valid_held_status CHECK (status IN ('pending','accepted','rejected')), 
+	FOREIGN KEY(source) REFERENCES sources (`key`), 
+	FOREIGN KEY(decided_by) REFERENCES admins (username) ON DELETE SET NULL
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS maintenance_notices (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	starts_at DATETIME NOT NULL, 
+	ends_at DATETIME NOT NULL, 
+	message VARCHAR(500) NOT NULL, 
+	created_at DATETIME NOT NULL, 
+	created_by VARCHAR(64), 
+	cancelled_at DATETIME, 
+	PRIMARY KEY (id), 
+	CONSTRAINT valid_notice_window CHECK (ends_at > starts_at), 
+	FOREIGN KEY(created_by) REFERENCES admins (username) ON DELETE SET NULL
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS observations (
 	source VARCHAR(40) NOT NULL, 
 	region VARCHAR(100) NOT NULL, 
 	month VARCHAR(7) NOT NULL, 
-	value FLOAT NOT NULL, 
+	value DOUBLE NOT NULL, 
 	PRIMARY KEY (source, region, month), 
 	FOREIGN KEY(source) REFERENCES sources (`key`)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS recovery_codes (
+	code_hash VARCHAR(64) NOT NULL, 
+	username VARCHAR(64) NOT NULL, 
+	created_at DATETIME NOT NULL, 
+	used_at DATETIME, 
+	PRIMARY KEY (code_hash), 
+	FOREIGN KEY(username) REFERENCES admins (username) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS series_forecasts (
+	model_id VARCHAR(64) NOT NULL, 
+	series VARCHAR(40) NOT NULL, 
+	region VARCHAR(100) NOT NULL, 
+	month VARCHAR(7) NOT NULL, 
+	generated_at DATETIME NOT NULL, 
+	as_of VARCHAR(7) NOT NULL, 
+	method VARCHAR(20) NOT NULL, 
+	value DOUBLE NOT NULL, 
+	low DOUBLE NOT NULL, 
+	high DOUBLE NOT NULL, 
+	PRIMARY KEY (model_id, series, region, month, method), 
+	FOREIGN KEY(model_id) REFERENCES models (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+

@@ -1,0 +1,66 @@
+# /marketmirror/operations/pipeline.py
+"""Data update and model workflow (Table 11): refresh -> prepare -> train candidate -> test.
+
+Each step runs under one lock so administrator and scheduled jobs never overlap.
+"""
+import re
+from datetime import datetime, timezone
+from filelock import FileLock
+from marketmirror.core.config import ROOT
+from marketmirror.data.maintenance import refresh
+from marketmirror.database import read
+
+LOCK = ROOT / 'runtime' / 'model-pipeline.lock'
+
+
+def lock():
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    return FileLock(str(LOCK), timeout=0)
+
+
+def update_data(repo, progress=print, stop_requested=None):
+    """FR-DATA-01..06: download, check, back up and load; then publish prepared market data."""
+    from marketmirror.data.prepared_market import prepare
+    with lock():
+        progress('Data update started: ' + datetime.now(timezone.utc).isoformat())
+        refresh(repo, progress=progress, stop_requested=stop_requested)
+        if stop_requested and stop_requested():
+            progress('Data update stopped safely; verified data retained')
+            return
+        prepare(repo, progress=progress, stop_requested=stop_requested)
+        progress('Data update finished')
+
+
+def publish(repo, progress=print):
+    """Republish prepared data, for example after a model approval or a held revision decision."""
+    from marketmirror.data.prepared_market import prepare
+    with lock():
+        prepare(repo, progress=progress)
+
+
+def train(repo, epochs=None, progress=print, stop_requested=None):
+    """Train a new candidate on a copy of the verified data (FR-ADM-03, NFR-MOD-05) with the saved training settings."""
+    from marketmirror.forecasting.five_series import train_candidate
+    from marketmirror.forecasting.training_settings import load_saved
+    settings, saved_epochs = load_saved(repo)
+    epochs = epochs or saved_epochs
+    with lock():
+        progress('Training started: ' + datetime.now(timezone.utc).isoformat() + f' ({epochs} epochs)')
+        version = train_candidate(repo, epochs, settings=settings, progress=progress, stop_requested=stop_requested)
+        progress('Training finished: candidate ' + version)
+        return version
+
+
+def test(repo, version, progress=print):
+    """Independent testing of a saved candidate against Table 10 (FR-ADM-01)."""
+    from marketmirror.forecasting.five_series import test_candidate
+    if not re.fullmatch(r'[0-9a-f]{32}', str(version)):
+        raise ValueError('Invalid model version')
+    row = next((m for m in repo.rows(read.model_rows()) if m['id'] == version and m['state'] == 'candidate'), None)
+    if row is None or row['metadata_json'].get('protocol') != 'five-v1':
+        raise ValueError('Choose a saved candidate to test')
+    with lock():
+        progress('Model testing started: ' + version)
+        meta = test_candidate(repo, row, progress)
+        progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible'))
+        return meta

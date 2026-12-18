@@ -1,0 +1,179 @@
+# /marketmirror/admin/pages/signin.py
+"""Administrative Authentication: SIGN IN with username and password, then VERIFY an authenticator
+code or USE RECOVERY CODE. CANCEL returns to Market Mirror. A new or reset account signs in with its
+temporary password and completes FIRST SIGN-IN SETUP (own password, authenticator, recovery codes).
+Also SIGN OUT and the server guides."""
+import secrets
+import time
+from html import escape
+from fastapi import HTTPException, Request
+from fastapi.responses import RedirectResponse
+from marketmirror.security import auth, enrollment
+from marketmirror.admin import ui
+from marketmirror.admin.context import COOKIE
+
+PENDING = 'mm_admin_pending'
+PENDING_SECONDS = 300
+DOCS = ('Authenticator.txt', 'Email.txt', 'ServerSetup.txt', 'Installation.txt')
+
+
+def register(router, ctx):
+    pending = {}  # token -> (username, expires, attempts, setup key or None); the password is never kept
+
+    def signin_page(body, status=200):
+        return ctx.page('Administrator sign in', f'<section class="card narrow">{body}</section>', status=status)
+
+    def password_form(note=''):
+        return signin_page(('<div class="card-head"><h1>Administrator sign in</h1><p>Step 1 of 2: enter your username and password.</p></div>'
+                            f'{note}<form method="post" action="/admin/login" class="stack">'
+                            + ui.field('Username', '<input name="username" autocomplete="username" required>')
+                            + ui.field('Password', '<input name="password" type="password" autocomplete="current-password" required>')
+                            + ui.actions('<button class="btn btn-primary">Sign in</button>', f'<a class="btn btn-secondary" href="{escape(ui.public_site())}">Cancel</a>') + '</form>'),
+                           status=401 if note else 200)
+
+    def code_form(recovery=False, note=''):
+        label = 'One-time recovery code' if recovery else 'Authenticator code'
+        pattern = '[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}' if recovery else '[0-9]{6}'
+        other = ('<a href="/admin/login/verify">Use authenticator code</a>' if recovery else '<a href="/admin/login/verify?recovery=1">Use recovery code</a>')
+        return signin_page(('<div class="card-head"><h1>Administrator sign in</h1>'
+                            f'<p>Step 2 of 2: enter the {"recovery code you saved" if recovery else "6-digit code from your authenticator app"}.</p></div>'
+                            f'{note}<form method="post" action="/admin/login/verify" class="stack">'
+                            + ui.field(label, f'<input name="code" autocomplete="one-time-code" inputmode="{"text" if recovery else "numeric"}" pattern="{pattern}" maxlength="14" required autofocus>')
+                            + ui.actions('<button class="btn btn-primary">Verify</button>', '<a class="btn btn-secondary" href="/admin/login/cancel">Cancel</a>')
+                            + f'<p class="note">{other}</p></form>'), status=401 if note else 200)
+
+    def pending_user(request):
+        token = request.cookies.get(PENDING, '')
+        entry = pending.get(token)
+        if not entry or entry[1] < time.monotonic():
+            pending.pop(token, None)
+            return None, token
+        return entry, token
+
+    @router.get('/admin/login')
+    def signin(request: Request):
+        if ctx.session(request):
+            return RedirectResponse('/admin', 303)
+        return password_form()
+
+    @router.post('/admin/login')
+    async def login(request: Request):
+        data = await ctx.fields(request)
+        username = data.get('username', '')
+        if 'code' in data:  # both steps in one request (scripts and older bookmarks)
+            token = auth.login(request.app.state.repo, username, data.get('password', ''), data.get('code', ''))
+            if not token:
+                return password_form(ui.message('Sign-in failed, or the account is locked for 15 minutes after 5 failed attempts.', 'error'))
+            return signed_in(request, token)
+        repo = request.app.state.repo
+        if not auth.password_step(repo, username, data.get('password', '')):
+            return password_form(ui.message('The username or password was not accepted. After 5 failed attempts, sign-in is locked for 15 minutes.', 'error'))
+        # Checked after the password so the message never reveals which usernames exist.
+        with repo.engine.connect() as c:
+            status = enrollment.state(c, username)
+        if status == 'expired':
+            return password_form(ui.message('Your temporary password has expired. Ask another administrator to reset your sign-in.', 'error'))
+        token = secrets.token_urlsafe(24)
+        pending[token] = (username, time.monotonic() + PENDING_SECONDS * (3 if status == 'setup' else 1), 0, enrollment.new_secret() if status == 'setup' else None)
+        response = RedirectResponse('/admin/login/setup' if status == 'setup' else '/admin/login/verify', 303)
+        response.set_cookie(PENDING, token, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=PENDING_SECONDS * 3, path='/admin/login')
+        return response
+
+    def setup_form(entry, note=''):
+        username, key = entry[0], entry[3]
+        grouped = ' '.join(key[i:i + 4] for i in range(0, len(key), 4))
+        link = enrollment.setup_link(username, key)
+        return signin_page(('<div class="card-head"><h1>First sign-in setup</h1>'
+                            f'<p>Welcome, {escape(username)}. Choose your own password and set up your authenticator. This replaces your temporary password.</p></div>'
+                            f'{note}<form method="post" action="/admin/login/setup" class="stack">'
+                            '<h2>1. Choose your password</h2><div class="fields two">'
+                            + ui.field(f'New password (at least {auth.MINIMUM_PASSWORD} characters)', f'<input name="new" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>')
+                            + ui.field('Type it again', f'<input name="confirm" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>') + '</div>'
+                            '<h2>2. Add Market Mirror to your authenticator app</h2>'
+                            '<p>In Microsoft Authenticator, Google Authenticator or a similar app, add an account and choose to enter a setup key. On this phone you can use the link instead.</p>'
+                            f'<dl class="facts"><dt>Account name</dt><dd>Market Mirror: {escape(username)}</dd><dt>Setup key</dt><dd><code id="setupKey">{escape(grouped)}</code></dd><dt>Type</dt><dd>Time based</dd></dl>'
+                            + ui.actions('<button class="btn btn-secondary" type="button" data-copy="setupKey">Copy key</button>', f'<a class="btn btn-secondary" href="{escape(link)}">Open in authenticator app</a>')
+                            + '<h2>3. Confirm with a code</h2>'
+                            + ui.field('6-digit code from the app', '<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>')
+                            + ui.actions('<button class="btn btn-primary">Finish setup</button>', '<a class="btn btn-secondary" href="/admin/login/cancel">Cancel</a>') + '</form>'),
+                           status=422 if note else 200)
+
+    @router.get('/admin/login/setup')
+    def setup_page(request: Request):
+        entry, _ = pending_user(request)
+        if not entry or not entry[3]:
+            return RedirectResponse('/admin/login', 303)
+        return setup_form(entry)
+
+    @router.post('/admin/login/setup')
+    async def setup(request: Request):
+        data = await ctx.fields(request)
+        entry, token = pending_user(request)
+        if not entry or not entry[3]:
+            return password_form(ui.message('The setup step timed out. Sign in with your temporary password again.', 'error'))
+        try:
+            session, codes = enrollment.complete(request.app.state.repo, entry[0], data.get('new', ''), data.get('confirm', ''), entry[3], data.get('code', ''))
+        except ValueError as error:
+            return setup_form(entry, ui.message(str(error), 'error'))
+        pending.pop(token, None)
+        response = signin_page('<div class="card-head"><h1>Setup complete</h1><p>Save these one-time recovery codes now. Each works once if you lose your phone. They will not be shown again.</p></div>'
+                               '<ul class="codes">' + ''.join(f'<li><code>{escape(code)}</code></li>' for code in codes) + '</ul>'
+                               + f'<pre id="codes" class="visually-hidden">{escape(chr(10).join(codes))}</pre>'
+                               + ui.actions('<button class="btn btn-secondary" type="button" data-copy="codes">Copy codes</button>', '<a class="btn btn-primary" href="/admin">Continue to dashboard</a>'))
+        response.set_cookie(COOKIE, session, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=28800)
+        response.delete_cookie(PENDING, path='/admin/login')
+        return response
+
+    @router.get('/admin/login/verify')
+    def verify_page(request: Request, recovery: str = ''):
+        entry, _ = pending_user(request)
+        if not entry or entry[3]:
+            return RedirectResponse('/admin/login', 303)
+        return code_form(recovery == '1')
+
+    @router.post('/admin/login/verify')
+    async def verify(request: Request):
+        data = await ctx.fields(request)
+        entry, token = pending_user(request)
+        if not entry or entry[3]:
+            return password_form(ui.message('The sign-in step timed out. Enter your password again.', 'error'))
+        session = auth.code_step(request.app.state.repo, entry[0], data.get('code', ''))
+        if not session:
+            attempts = entry[2] + 1
+            if attempts >= 3:
+                pending.pop(token, None)
+                return password_form(ui.message('The code was not accepted 3 times. Enter your password again.', 'error'))
+            pending[token] = (entry[0], entry[1], attempts, None)
+            recovery = '-' in data.get('code', '') or len(data.get('code', '')) > 6
+            return code_form(recovery, ui.message('The code was not accepted. Wait for a new code and try again.', 'error'))
+        pending.pop(token, None)
+        return signed_in(request, session)
+
+    @router.get('/admin/login/cancel')
+    def cancel(request: Request):
+        pending.pop(request.cookies.get(PENDING, ''), None)
+        response = RedirectResponse(ui.public_site(), 303)
+        response.delete_cookie(PENDING, path='/admin/login')
+        return response
+
+    def signed_in(request, token):
+        response = RedirectResponse('/admin', 303)
+        response.set_cookie(COOKIE, token, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=28800)
+        response.delete_cookie(PENDING, path='/admin/login')
+        return response
+
+    @router.post('/admin/logout')
+    async def logout(request: Request):
+        await ctx.protected(request)
+        auth.logout(request.app.state.repo, request.cookies.get(COOKIE))
+        response = RedirectResponse('/admin/login', 303)
+        response.delete_cookie(COOKIE)
+        return response
+
+    @router.get('/admin/instructions/{name}')
+    def instructions(name: str, request: Request):
+        row = ctx.require(request)
+        path = ctx.root / 'docs' / name
+        if name not in DOCS or not path.is_file():
+            raise HTTPException(404, 'Instructions not found')
+        return ctx.page(name, ui.heading(name) + ui.card(name, ui.output('guide', path.read_text(encoding='utf-8'), name)), row, active='settings')

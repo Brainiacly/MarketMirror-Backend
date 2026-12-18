@@ -1,1 +1,4 @@
-__version__ = "0.1.0-week1"
+# /marketmirror/__init__.py
+"""Market Mirror application package."""
+
+

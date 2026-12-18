@@ -1,41 +1,52 @@
-# Market Mirror: backend, Week 1
+# Market Mirror — backend
 
-A FastAPI application that starts, connects to MySQL, creates the Week 1 tables and records a startup event. `/api/health` works. Every other endpoint validates its input and answers 501 with the week that delivers it.
+Educational buy-a-home versus rent-and-invest simulator (CSC 687 capstone). This repository holds the private API, the administrator site and the data and model jobs. The public website is the separate `frontend` repository.
 
-## Layout
+Built with Python and FastAPI, MySQL 8.4 through SQLAlchemy Core, PyTorch (one LSTM with five outputs) and reportlab for PDF reports. No market data is included; the server downloads it from the public sources below.
 
-```
-start.py                     runs the server
-marketmirror/
-  app.py                     MarketMirrorApp: builds the FastAPI app and creates tables at startup
-  core/settings.py           Settings and DatabaseSettings, read from .env
-  core/roadmap.py            Roadmap: the week each feature arrives
-  database/schema.py         Schema: the eight tables
-  database/database.py       Database: connect, create tables, health check, events
-  web/public_routes.py       PublicRoutes: /api/... (same paths as the final API)
-  web/admin_routes.py        AdminRoutes: /admin/...
-  web/requests.py            request models with the final validation rules
-db/setup.sql                 creates the database and the app account
-db/schema.sql                the tables as MySQL statements (python scripts/export_schema.py)
-db/reset_to_week1.sql        drops the Week 4 tables, keeps admins and the MySQL accounts
-db/reset_to_week1_full.sql   drops every Week 4 table, admins included
-scripts/reduce_env.py        backs up .env and keeps only the Week 1 settings
-scripts/deploy_week1.sh      replaces the running Week 4 server with Week 1
-tests/                       startup, tables, health, Week N answers and the .env reducer
-```
+## What it does
 
-## Tables
+- **Public API** for the Compare page: filled-in values, the cash check, the comparison, the PDF report, the survey answer, problem reports and the status page.
+- **Administrator site** (`/admin`, private server only; sign in with the password, then an authenticator or recovery code): Dashboard, Data management, Model management, System tests, Backup & recovery, Alerts & logs, and Settings & security.
+- **Monthly worker**: downloads new data, prepares it, and trains a new candidate model only when the data changed. A candidate is used only after an administrator tests and approves it.
 
-`admins`, `sources`, `observations`, `models`, `forecasts`, `surveys`, `notifications`, `events`. Their columns match the final schema, so later weeks only add tables (sessions, recovery codes, held revisions, series forecasts, evaluations, test runs, maintenance notices, settings).
+## Data sources (Table 15)
 
-## Run
+Zillow home values (lower, middle and upper price levels) and rent; Freddie Mac 30- and 15-year mortgage rates and BLS CPI through FRED; Robert Shiller's stock returns; FHFA house price index for earlier home values. Missing months are filled only by the three report methods, and every value is labeled Historical, Estimated or Forecast:
 
-```
-mysql -u root -p < db/setup.sql
-copy .env.example .env
-pip install -r requirements.txt
-python start.py
-pytest
-```
+1. linear interpolation up to the gap limit set in Admin → Settings;
+2. the FHFA index scaled to Zillow dollars for earlier home values;
+3. rent from the average rent-to-home-value ratio for earlier rent.
 
-`MM_DEPLOYMENT=production` uses the `MM_DB_` deployment database; `MM_DEPLOYMENT=development` uses the `MM_DEV_DB_` database on your computer. `MM_DATABASE_URL` overrides both, for example `sqlite:///runtime/week1.db` on a machine without MySQL.
+## Forecast acceptance (Table 10)
+
+A series uses the LSTM only if, on held-out data, it beats the carry-forward baseline and is within the limits: 12-month-ahead MAPE of 5% for home values and 6% for rent, and a monthly MAE of 4 percentage points for stock returns. Otherwise the baseline is used if it meets the same limit. Forecasts reach at most 15 months for every 12 months of continuous history, up to 120 months.
+
+## Code layout
+
+- `marketmirror/core` settings and dates · `database` schema, queries, repository · `data` downloads, checks, estimates, prepared data
+- `forecasting` the LSTM model and its tests · `finance` the buy-versus-rent calculation · `web` the public API and PDF report
+- `security` sign-in and codes · `admin` the administrator site (one module per section in `admin/pages`) · `operations` schedule, jobs, backups, notices, email
+- `admin_ui` the administrator page frame, stylesheet and script · `tests` grouped the same way, with browser tests in `tests/pages`
+
+## Install and run
+
+See `docs/INSTALL.md` and `docs/Installation.txt`. Server setup is in `docs/ServerSetup.txt`, authenticator setup in `docs/Authenticator.txt` and optional email in `docs/Email.txt`.
+
+- New database: run `db/01_build.sql` as a MySQL administrator.
+- Existing database: keep `.env`, take a private backup, and start normally. Startup checks and upgrades the known Week 1 schema automatically. `scripts/fix_db.py` is a separate optional legacy-data cleanup, not an upgrade requirement.
+- After a schema change: `python scripts/generate_sql.py`.
+
+## Tests
+
+From this folder: `python -m pytest -m "not mysql and not browser"` and `node --test tests/js/*.test.mjs`. Browser tests need `MM_FRONTEND_ROOT` set to the frontend checkout. `start.py` runs the critical tests before every start.
+
+## Privacy
+
+Comparisons are not stored. PDF and spreadsheet files are made in memory. A survey answer is stored with its time only. The tool is educational: it does not recommend a loan, decide eligibility or promise returns.
+
+Never commit `.env`, credentials, `runtime/`, database dumps, model files or PowerShell launchers.
+
+## Final release handoff
+
+For the Week 1 visual layout with full functionality, use `docs/TEAM-HANDOFF.md` as the current installation, database upgrade, authenticator and deployment guide. It supersedes earlier migration instructions that refer to missing PowerShell launchers or shared authenticator accounts.

@@ -61,8 +61,10 @@ def stored_secret(c, username):
 
 
 def secret(c, username):
-    """An older account's key in .env still works; accounts set up in the admin site use the stored key."""
-    return totp.secret_for(username) or stored_secret(c, username)
+    """The key saved at First Sign-In Setup always wins. An older key in .env (MM_ADMIN_TOTP_SECRET) is used
+    only by an account that has never been set up in the admin site; otherwise a new authenticator would be
+    ignored and its codes rejected."""
+    return stored_secret(c, username) or totp.secret_for(username)
 
 
 def has_authenticator(c, username):

@@ -78,3 +78,28 @@ def test_cleanup_keeps_administrator_sign_in_settings():
         for key in ('mfa:jeremy', 'account:clint', 'totp:jeremy', 'training_settings', 'old_week1_setting'):
             c.execute(schema.automation_settings.insert().values(key=key, payload={}))
         assert fix_db.retired_settings(c) == ['old_week1_setting']
+
+
+def test_authenticator_saved_at_setup_wins_over_env_key(monkeypatch):
+    """With MM_ADMIN_TOTP_SECRET still in .env, the authenticator added at First Sign-In Setup is the one that works."""
+    from marketmirror.security import auth, enrollment, totp
+    repo = Repository(create_engine('sqlite://', poolclass=StaticPool))
+    repo.initialize()
+    old = 'I5JHGDYWLMMFCE7LRWUQW24WTRHSUTIH'
+    monkeypatch.setenv('MM_ADMIN_TOTP_SECRET', old)
+    auth.bootstrap(repo, 'ExamplePassword12!')
+    enrollment.reset(repo, 'admin', 'someone-else')
+    with repo.engine.connect() as c:
+        assert enrollment.state(c, 'admin') == 'setup'
+    new = enrollment.new_secret()
+    enrollment.complete(repo, 'admin', 'Brand-New-12', 'Brand-New-12', new, totp.code_at(new, totp.counter_now()), saved=True)
+    with repo.engine.connect() as c:
+        assert enrollment.secret(c, 'admin') == new and enrollment.state(c, 'admin') == 'active'
+    # A restart runs the cleanup; the account stays set up and the new password and code sign in.
+    import importlib.util, pathlib
+    spec = importlib.util.spec_from_file_location('fix_db', pathlib.Path(__file__).resolve().parents[2] / 'scripts' / 'fix_db.py')
+    fix_db = importlib.util.module_from_spec(spec); spec.loader.exec_module(fix_db)
+    fix_db.apply(repo, progress=lambda _: None, publish=False)
+    with repo.engine.connect() as c:
+        assert enrollment.state(c, 'admin') == 'active'
+    assert auth.login(repo, 'admin', 'Brand-New-12', totp.code_at(new, totp.counter_now() + 1))

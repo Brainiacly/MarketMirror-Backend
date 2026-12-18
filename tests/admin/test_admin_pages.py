@@ -131,6 +131,8 @@ def test_add_administrator_first_sign_in_reset_and_remove(repo, client):
         page = new.get('/admin/login/setup').text
         key = setup_key(page)
         assert 'otpauth://totp/Market%20Mirror%3Aclint?secret=' + key in page
+        # Both the QR code and the typed setup key are offered.
+        assert '<figure class="qr"' in page and '<svg' in page and 'id="setupKey"' in page
         good = totp.code_at(key, totp.counter_now())
         bad = new.post('/admin/login/setup', data={'new': 'Clint-Own-Password-1', 'confirm': 'different-password-1', 'code': good})
         assert bad.status_code == 422 and 'do not match' in bad.text and setup_key(bad.text) == key

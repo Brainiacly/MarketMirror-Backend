@@ -18,6 +18,17 @@ PENDING_SECONDS = 300
 DOCS = ('Authenticator.txt', 'Email.txt', 'ServerSetup.txt', 'Installation.txt')
 
 
+def qr_svg(link):
+    """Inline QR code for the authenticator setup link; the setup key is always shown as well."""
+    try:
+        import segno
+    except ImportError:  # segno missing: the key and the link still work
+        return ''
+    svg = segno.make(link, error='m').svg_inline(scale=5, border=2, dark='#102d44', light='#ffffff')
+    return f'<figure class="qr" role="img" aria-label="QR code to add Market Mirror to an authenticator app">{svg}<figcaption>Scan with your authenticator app</figcaption></figure>'
+
+
+
 def register(router, ctx):
     pending = {}  # token -> (username, expires, attempts, setup key or None, recovery codes or None); the password is never kept
 
@@ -95,7 +106,8 @@ def register(router, ctx):
                             + ui.field('New password', f'<input name="new" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>')
                             + ui.field('Type it again', f'<input name="confirm" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>') + '</div>'
                             '<h2>2. Add Market Mirror to your authenticator app</h2>'
-                            '<p>In Microsoft Authenticator, Google Authenticator or a similar app, add an account and choose to enter a setup key. On a phone you can use Open in authenticator app instead.</p>'
+                            '<p>In Microsoft Authenticator, Google Authenticator or a similar app, add an account and scan the QR code, or choose to enter a setup key and type the key below. On a phone you can use Open in authenticator app instead.</p>'
+                            + qr_svg(link) +
                             f'<dl class="facts"><dt>Account name</dt><dd>Market Mirror: {escape(username)}</dd><dt>Setup key</dt><dd><code id="setupKey">{escape(grouped)}</code></dd><dt>Type</dt><dd>Time based</dd></dl>'
                             + ui.actions('<button class="btn btn-secondary" type="button" data-copy="setupKey">Copy key</button>', f'<a class="btn btn-secondary" href="{escape(link)}">Open in authenticator app</a>')
                             + '<h2>3. Confirm with a code</h2>'

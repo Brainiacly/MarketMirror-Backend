@@ -96,12 +96,18 @@ def browser_page(engine):
         finally:b.close()
 
 def open_compare(page,site):
-    page.goto(site+'compare.html');page.get_by_text('Ready. Enter your details and select Compare.',exact=True).wait_for(timeout=15000)
+    page.goto(site+'compare.html')
+    page.locator('#status').filter(has_not_text='Loading market data').wait_for(timeout=15000)
+    if page.locator('#editDetails').is_visible(): page.locator('#editDetails').click()
+    if page.locator('#backDetails').is_visible(): page.locator('#backDetails').click()
+    page.locator('#assumptionsToggle').wait_for()
     page.locator('#startYear').select_option('2020');page.locator('#periodYears').select_option('2')
     page.get_by_text('System values are for January 2020',exact=False).wait_for(state='attached')
 
 def run_comparison(page):
+    if page.locator('#assumptionsToggle').is_visible(): page.locator('#assumptionsToggle').click()
     page.locator('#calculate').click()
+    page.wait_for_function("() => document.querySelector('#confirmDialog').open || !document.querySelector('#summary').hidden", timeout=15000)
     if page.locator('#confirmDialog[open]').count():page.locator('#confirmOk').click()
     page.get_by_text('Comparison complete. Your results are below.').wait_for(timeout=15000);assert page.locator('#summary').is_visible()
 

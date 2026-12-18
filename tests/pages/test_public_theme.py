@@ -7,6 +7,7 @@ def test_theme_variables_resolve(exported):
     root = exported / 'css'
     entry = (root / 'main.css').read_text(encoding='utf8')
     imports = re.findall(r'@import url\("([^"\n]+)"\);', entry)
+    imports = [path.split('?', 1)[0] for path in imports]  # URLs may include a cache-busting version
     assert imports and all((root / path).is_file() for path in imports)
     css = {name: (root / name).read_text(encoding='utf8') for name in imports}
     every = '\n'.join(css.values())

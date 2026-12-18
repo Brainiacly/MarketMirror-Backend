@@ -80,7 +80,7 @@ def test_browser_results(browser_sites, engine):
         # Scenario retention: pin, calculate a second scenario, then compare them.
         page.locator('#pinScenario').click(); assert page.locator('#scenarioSwitch').is_visible() and page.locator('#show-2').is_disabled()
         page.locator('a:has-text("Back to compare")').first.click(); page.wait_for_url('**/compare.html')
-        page.locator('#summary').wait_for(); page.locator('#periodYears').select_option('1'); run_comparison(page)
+        page.locator('#summary').wait_for(); page.locator('#editDetails').click(); page.locator('#periodYears').select_option('1'); run_comparison(page)
         page.locator('#viewDetails').click(); page.locator('#headline').wait_for()
         assert page.locator('#show-2').get_attribute('aria-selected') == 'true'
         page.locator('#show-1').click(); assert page.locator('#pinnedBadge').is_visible()

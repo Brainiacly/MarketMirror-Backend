@@ -134,9 +134,14 @@ def test_add_administrator_first_sign_in_reset_and_remove(repo, client):
         good = totp.code_at(key, totp.counter_now())
         bad = new.post('/admin/login/setup', data={'new': 'Clint-Own-Password-1', 'confirm': 'different-password-1', 'code': good})
         assert bad.status_code == 422 and 'do not match' in bad.text and setup_key(bad.text) == key
-        assert 'not the temporary one' in new.post('/admin/login/setup', data={'new': temporary, 'confirm': temporary, 'code': good}).text
-        done = new.post('/admin/login/setup', data={'new': 'Clint-Own-Password-1', 'confirm': 'Clint-Own-Password-1', 'code': totp.code_at(key, totp.counter_now())})
-        assert done.status_code == 200 and 'Setup complete' in done.text and done.text.count('<li><code>') == 10
+        assert 'not the temporary one' in new.post('/admin/login/setup', data={'new': temporary, 'confirm': temporary, 'code': good, 'saved': '1'}).text
+        # Figure 42: the ten recovery codes are step 4 of the setup page and must be marked saved.
+        assert page.count('<li><code>') == 10 and 'I saved my recovery codes' in page
+        codes = re.findall(r'<li><code>([^<]+)</code>', page)
+        unsaved = new.post('/admin/login/setup', data={'new': 'Clint-Own-Password-1', 'confirm': 'Clint-Own-Password-1', 'code': good})
+        assert unsaved.status_code == 422 and 'Save your recovery codes' in unsaved.text and re.findall(r'<li><code>([^<]+)</code>', unsaved.text) == codes
+        done = new.post('/admin/login/setup', data={'new': 'Clint-Own-12', 'confirm': 'Clint-Own-12', 'code': totp.code_at(key, totp.counter_now()), 'saved': '1'}, follow_redirects=False)
+        assert done.status_code == 303 and done.headers['location'] == '/admin'
         assert new.get('/admin').status_code == 200
     # The key is stored encrypted, never in plain text, and normal two-step sign-in now works.
     with repo.engine.connect() as c:
@@ -144,7 +149,9 @@ def test_add_administrator_first_sign_in_reset_and_remove(repo, client):
         assert key not in str(stored) and enrollment.secret(c, 'clint') == key and enrollment.state(c, 'clint') == 'active'
     with TestClient(client.app) as again:
         assert again.post('/admin/login', data={'username': 'clint', 'password': temporary}).status_code == 401
-        assert again.post('/admin/login', data={'username': 'clint', 'password': 'Clint-Own-Password-1'}, follow_redirects=False).headers['location'] == '/admin/login/verify'
+        assert again.post('/admin/login', data={'username': 'clint', 'password': 'Clint-Own-12'}, follow_redirects=False).headers['location'] == '/admin/login/verify'
+        # A recovery code shown on the setup page signs in once.
+        assert again.post('/admin/login/verify', data={'code': codes[0]}, follow_redirects=False).headers['location'] == '/admin'
     assert 'Active' in client.get('/admin/accounts').text
     # Reset for a lost phone: new temporary password, old key and recovery codes gone.
     reset = client.post('/admin/settings/accounts/reset', data={'token': t, 'username': 'clint', 'password': PASSWORD, 'code': fresh_code()})
@@ -296,7 +303,7 @@ def test_system_tests(repo, client, processes):
     first = repo.rows(select(schema.test_runs))[0]['id']
     assert 'PASS all' in client.get(f'/admin/tests/{first}').text
     assert client.get('/admin/tests/9999').status_code == 404
-    assert client.post('/admin/tests/run', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/tests#run'
+    assert client.post('/admin/tests/run', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/tests#tests-run'
     assert 'The full test suite is running' in client.get('/admin/tests').text
     assert client.post('/admin/tests/run', data={'token': token}).status_code == 409
     (client.app.state.admin.reports / 'python-summary.txt').write_text('100% coverage')

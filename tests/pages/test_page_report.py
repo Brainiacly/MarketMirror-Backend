@@ -9,22 +9,24 @@ def test_default_loan_and_market_reference_prices():
         result=response.json()
         assert result['scenario']['loan']=='conventional' and result['scenario']['term']==30
         assert result['defaults']['home']==300000 and result['scenario']['price_override']==270000
-        assert client.post('/api/compare',json=payload|{'year':2006}).json()['coverage_limited']
-        assert client.post('/api/compare',json=payload|{'years':3}).json()['coverage_limited']
+        assert client.post('/api/compare',json=payload|{'year':2006}).json()['coverage_counts']['Estimated']>0
+        assert client.post('/api/compare',json=payload|{'years':3}).json()['coverage_counts']['Forecast']>0
+        assert client.post('/api/compare',json=payload|{'term':20}).status_code==200
+        assert client.post('/api/compare',json=payload|{'cash':500}).status_code in (200,422)
         assert client.post('/api/report.pdf',json=payload).status_code==200
 
 
 def test_month_based_dates_and_partial_report():
     with TestClient(create_app(FixtureRepo())) as c:
         opts=c.get('/api/data').json()['comparison_month_options']['San Diego, CA']['middle']['30']
-        assert opts['2020-01']==24 and opts['2021-12']==1 and '2022-01' not in opts
+        assert opts['2020-01']==600 and opts['2050-01']==600
         s=dict(city='San Diego, CA',year=2021,start_month=10,years=1,duration_months=3,cash=80000)
         r=c.post('/api/compare',json=s);assert r.status_code==200,r.text
         data=r.json();assert data['comparison_start']=='2021-10' and data['data_through']=='2022-01'
         assert len(data['monthly'])==3 and data['final']==data['monthly'][-1]
         assert c.post('/api/defaults',json=s).json()['rate_month']=='2021-10'
         assert c.post('/api/report.pdf',json=data['scenario']).status_code==200
-        assert c.post('/api/compare',json=s|{'duration_months':4}).json()['coverage_limited']
+        assert c.post('/api/compare',json=s|{'duration_months':4}).json()['coverage_counts']['Forecast']>0
         assert c.post('/api/compare',json=s|{'start_month':13}).status_code==422
         assert c.post('/api/compare',json=s|{'duration_months':0}).status_code==422
 

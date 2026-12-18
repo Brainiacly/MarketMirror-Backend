@@ -3,7 +3,7 @@
 
 An administrator adds an account with a username; Market Mirror creates a temporary password that is
 shown once. At first sign-in the new administrator chooses their own password and sets up their
-authenticator on the setup page, then receives their one-time recovery codes. Resetting an account
+authenticator on the setup page, and saves the ten one-time recovery codes shown there. Resetting an account
 does the same for a lost phone or forgotten password. Nothing is done through PowerShell.
 
 Authenticator keys are stored encrypted. The encryption key (MM_AUTH_KEY) lives only in the server's
@@ -145,13 +145,14 @@ def remove(repo, username, by):
     repo.event('security', f'Administrator account {username} removed by {by}')
 
 
-def complete(repo, username, new_password, confirm, key, code):
+def complete(repo, username, new_password, confirm, key, code, codes=None, saved=True):
     """First sign-in: new password, authenticator verified with a current code, recovery codes created.
     Returns (session token, recovery codes)."""
     if new_password != confirm: raise ValueError('The two passwords do not match.')
     auth.validate_password(new_password)
     counter = totp.match(key, code)
     if counter is None: raise ValueError('The code was not accepted. Check that the key was entered correctly and use the newest code.')
+    if not saved: raise ValueError('Save your recovery codes, then select I saved my recovery codes.')
     with repo.engine.begin() as c:
         if not c.execute(select(admins.c.username).where(admins.c.username == username).with_for_update()).first():
             raise ValueError('This account no longer exists.')
@@ -162,7 +163,7 @@ def complete(repo, username, new_password, confirm, key, code):
         _put(c, 'mfa:' + username, {'secret': encryption_key().encrypt(key.encode()).decode()})
         _put(c, 'totp:' + username, {'counter': counter})
         _drop(c, 'account:' + username)
-        codes = recovery_codes.create(c, username)
+        codes = recovery_codes.create(c, username, codes=codes)
         token = auth.create_session(c, username)
     repo.event('security', f'Administrator {username} completed first sign-in setup')
     return token, codes

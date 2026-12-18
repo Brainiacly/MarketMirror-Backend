@@ -11,6 +11,7 @@ from marketmirror.operations import automation
 from marketmirror.data import gap_policy
 from marketmirror.core.display_dates import display_dates
 from marketmirror.admin import ui
+from marketmirror.security import auth
 from marketmirror.admin.context import COOKIE
 from marketmirror.admin.pages.signin import DOCS
 
@@ -90,7 +91,7 @@ def register(router, ctx):
                         'codes', note=f'{left} unused codes remain. Each code works once if the authenticator device is lost. Sign-in always needs the password and a code; see <a href="/admin/instructions/Authenticator.txt">Authenticator.txt</a>.')
         body += ui.card('Your password', ui.form('settings/password', t, 'Change password', '<div class="fields two">'
                         + ui.field('Current password', '<input name="old" type="password" autocomplete="current-password" required>')
-                        + ui.field('New password (at least 15 characters)', '<input name="new" type="password" autocomplete="new-password" minlength="15" maxlength="256" required>') + '</div>', 'secondary',
+                        + ui.field(f'New password (at least {auth.MINIMUM_PASSWORD} characters)', f'<input name="new" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>') + '</div>', 'secondary',
                         confirm=('Change your password?', 'Every session, including this one, is signed out.', 'Change password', False)), 'password')
         return ctx.page('Accounts', body, row, active='accounts')
 

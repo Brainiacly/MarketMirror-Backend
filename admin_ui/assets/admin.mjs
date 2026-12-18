@@ -64,21 +64,22 @@ export function initCopy(doc, clipboard) {
   });
 }
 
-// Keep the operation output up to date while a data or model job runs.
-export function watchJob(doc, fetcher = fetch, schedule = setTimeout, interval = 5000) {
-  const panel = doc.getElementById('job');
+// Keep a running job's output up to date: the data or model job (#job) and the system tests (#tests-run).
+// When it finishes, the page reloads so every status on it (candidates, previous runs) shows the result.
+export function watchJob(doc, fetcher = fetch, schedule = setTimeout, interval = 5000, panelId = 'job',
+                         reload = () => globalThis.location?.reload()) {
+  const panel = doc.getElementById(panelId);
   if (!panel || panel.dataset.running !== 'true') return false;
-  const label = doc.getElementById('job-label');
-  const log = doc.getElementById('job-log');
+  const label = doc.getElementById(panel.dataset.label || 'job-label');
+  const log = doc.getElementById(panel.dataset.log || 'job-log');
   const tick = async () => {
     try {
       const response = await fetcher(panel.dataset.jobUrl, {credentials: 'same-origin', cache: 'no-store'});
       if (!response.ok) return;
       const status = await response.json();
-      label.textContent = status.label;
-      log.textContent = status.log;
-      log.scrollTop = log.scrollHeight;
-      if (!status.running) { panel.dataset.running = 'false'; return; }
+      if (label) label.textContent = status.label;
+      if (log) { log.textContent = status.log; log.scrollTop = log.scrollHeight; }
+      if (!status.running) { panel.dataset.running = 'false'; reload(); return; }
     } catch { /* keep the last status visible if the connection drops */ }
     schedule(tick, interval);
   };
@@ -91,4 +92,5 @@ if (typeof document !== 'undefined') {
   initConfirm(document);
   initCopy(document, globalThis.navigator?.clipboard);
   watchJob(document);
+  watchJob(document, fetch, setTimeout, 5000, 'tests-run');
 }

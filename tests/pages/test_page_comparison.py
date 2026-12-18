@@ -8,13 +8,13 @@ def test_api():
         for route in ('/', '/learn', '/help', '/model', '/status', '/calculations', '/data/view', '/problem', '/static/app.mjs', '/static/ui.mjs', '/static/core.mjs'):
             assert c.get(route).status_code == 404
         assert c.get('/api/health').json()['status']=='ok'
-        assert c.get('/api/data').json()['coverage']['San Diego, CA'][0]=='2020-01'
+        assert c.get('/api/data').json()['coverage']['San Diego, CA'][0]=='1950-01'
         assert c.post('/api/defaults',json=s).json()['home']==300000
         r=c.post('/api/compare',json=s); assert r.status_code==200, r.text;assert len(r.json()['yearly'])==2;assert len(r.json()['monthly'])==24
-        for patch in [dict(cash=-1),dict(cash=0),dict(city='invalid'),dict(year=1800),dict(years=0),dict(loan='foo'),dict(term=20),dict(unknown=True)]:assert c.post('/api/compare',json=s|patch).status_code==422
+        for patch in [dict(cash=-1),dict(cash=0),dict(city='invalid'),dict(year=1800),dict(years=0),dict(loan='foo'),dict(term=7),dict(unknown=True)]:assert c.post('/api/compare',json=s|patch).status_code==422
         # Coverage Limitation (Figure 21): a period past the data returns the available range, not an error.
-        for patch in [dict(year=2022),dict(years=3)]:limited=c.post('/api/compare',json=s|patch).json();assert limited['coverage_limited'] and limited['data_start']=='2020-01'
-        assert c.post('/api/defaults',json=s|dict(year=2000)).status_code==422
+        for patch in [dict(year=2022),dict(years=3)]:extended=c.post('/api/compare',json=s|patch).json();assert 'coverage_limited' not in extended and extended['coverage_counts']['Forecast']>0
+        assert c.post('/api/defaults',json=s|dict(year=2000)).status_code==200 and c.post('/api/defaults',json=s|dict(year=1900)).status_code==422
         assert c.post('/api/feedback',json={'answer':'yes'}).status_code==201
         assert c.post('/api/feedback',json={'answer':'yes','email':'x'}).status_code==422
     assert repo.answers==['yes']
@@ -33,8 +33,10 @@ def test_future_start_and_forecast_horizon():
     repo.store_forecast([dict(model_id='live',region='San Diego, CA',month=str(m),home=310000,rent=1600,stock=.005) for m in pd.period_range('2026-10',periods=121,freq='M')])
     with TestClient(create_app(repo)) as c:
         s=dict(city='San Diego, CA',year=2027,years=10,cash=80000)
-        assert c.post('/api/defaults',json=s).status_code==422
-        assert c.post('/api/compare',json=s).json()['coverage_limited']
+        # Starts after the data use forecasts; there is no limit on data.
+        assert c.post('/api/defaults',json=s).status_code==200
+        result=c.post('/api/compare',json=s).json()
+        assert 'coverage_limited' not in result and result['coverage_counts']['Forecast']==121
     repo.engine.dispose()
 
 
@@ -82,7 +84,7 @@ def test_comparison_options_respect_interior_gap_and_loan_origination():
     assert limits['2015']==12 and '2020' not in limits
     with TestClient(create_app(FixtureRepo())) as client:
         options=client.get('/api/data').json()['comparison_options']['San Diego, CA']
-        assert options['lower']['15']=={'2020':2,'2021':1}
+        assert options['lower']['15']['1950']==50 and options['lower']['15']['2020']==50
 
 
 

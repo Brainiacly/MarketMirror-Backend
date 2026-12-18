@@ -26,12 +26,17 @@ def looks_like(code):
     return isinstance(code, str) and bool(PATTERN.fullmatch(code.strip()))
 
 
-def create(c, username, count=COUNT):
-    """Replace every code for this administrator; caller holds the administrator lock."""
+def generate(count=COUNT):
     codes = []
     for _ in range(count):
         raw = ''.join(secrets.choice(ALPHABET) for _ in range(12))
         codes.append(f'{raw[:4]}-{raw[4:8]}-{raw[8:]}')
+    return codes
+
+
+def create(c, username, count=COUNT, codes=None):
+    """Replace every code for this administrator; caller holds the administrator lock."""
+    codes = list(codes) if codes else generate(count)
     c.execute(delete(recovery_codes).where(recovery_codes.c.username == username))
     c.execute(insert(recovery_codes), [dict(code_hash=digest(username, code), username=username, created_at=now()) for code in codes])
     return codes

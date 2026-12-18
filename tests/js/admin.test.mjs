@@ -35,12 +35,14 @@ test('job panel polls until the job finishes', async () => {
   ];
   const urls = [];
   const fetcher = async (url, options) => { urls.push([url, options.cache]); return replies.shift(); };
-  assert.equal(watchJob(doc, fetcher, q.schedule, 10), true);
+  let reloads = 0;
+  const reload = () => { reloads += 1; };
+  assert.equal(watchJob(doc, fetcher, q.schedule, 10, 'job', reload), true);
   assert.equal(q.waiting[0][1], 10);
   await q.next();
   assert.equal(q.waiting.length, 0);
   q.schedule(async () => {}, 0); q.waiting.shift();
-  watchJob(doc, fetcher, q.schedule, 10);
+  watchJob(doc, fetcher, q.schedule, 10, 'job', reload);
   await q.next();
   assert.equal(doc.nodes['job-label'].textContent, 'Data update is running');
   assert.equal(doc.nodes['job-log'].scrollTop, 90);
@@ -48,7 +50,22 @@ test('job panel polls until the job finishes', async () => {
   assert.equal(doc.nodes['job-label'].textContent, 'Data update finished');
   assert.equal(doc.nodes.job.dataset.running, 'false');
   assert.equal(q.waiting.length, 0);
+  assert.equal(reloads, 1, 'the page reloads once so its statuses show the result');
   assert.deepEqual(urls[0], ['/admin/job', 'no-store']);
+});
+
+test('system tests panel uses its own label and output', async () => {
+  const {watchJob} = await import('../../admin_ui/assets/admin.mjs');
+  const nodes = {'tests-run': {dataset: {running: 'true', jobUrl: '/admin/tests/status', label: 'test-label', log: 'test-output'}},
+                 'test-label': {textContent: ''}, 'test-output': {textContent: '', scrollTop: 0, scrollHeight: 5}};
+  const q = queue();
+  let reloads = 0;
+  watchJob({getElementById: id => nodes[id]}, async () => ({ok: true, json: async () => ({running: false, label: 'Tests passed', log: 'done'})}),
+           q.schedule, 5, 'tests-run', () => { reloads += 1; });
+  await q.next();
+  assert.equal(nodes['test-label'].textContent, 'Tests passed');
+  assert.equal(nodes['test-output'].textContent, 'done');
+  assert.equal(reloads, 1);
 });
 
 test('job panel keeps the last status when the connection drops', async () => {

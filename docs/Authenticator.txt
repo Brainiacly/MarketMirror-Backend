@@ -19,12 +19,13 @@ ADD AN ADMINISTRATOR
 FIRST SIGN-IN (THE NEW ADMINISTRATOR)
 1. Open Admin sign in from the footer of the site and sign in with the username and temporary password.
 2. The First sign-in setup page opens:
-   - Choose your own password (at least 15 characters).
+   - Choose your own password (at least 12 characters).
    - In the authenticator app, add an account and enter the setup key shown (or use the link on
      the phone). The account is named Market Mirror: your username.
-   - Enter the six-digit code from the app and select Finish setup.
-3. Save the ten one-time recovery codes that appear. Each works once if the phone is lost.
-   They are not shown again. Then select Continue to dashboard.
+   - Enter the six-digit code from the app.
+   - Save the ten one-time recovery codes shown on the page (Copy codes). Each works once if
+     the phone is lost. They are not shown again. Tick I saved my recovery codes.
+3. Select Save new password and authenticator. The Admin Dashboard opens.
 From then on, sign-in is the password and a code from the app.
 
 LOST PHONE OR FORGOTTEN PASSWORD

@@ -1,7 +1,8 @@
 # /marketmirror/admin/pages/tests.py
-"""TESTS AND LOGS (Figure 22): RUN ALL TESTS with its output, test categories, previous runs and the details of a
+"""TESTS AND LOGS (Figure 22): system tests of the program (model accuracy tests are on Models). RUN ALL TESTS with its output, test categories, previous runs and the details of a
 selected run, and the readable, copyable operational logs (COPY OUTPUT)."""
 from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
 from marketmirror.admin import ui
 from marketmirror.admin.context import LOGS
 
@@ -24,10 +25,14 @@ def register(router, ctx):
         categories = ui.table(['Category', 'When it runs'], [['Critical tests', 'Every time the server starts; the server does not start if one fails.'],
                                                             ['Full suite', 'Weekly, at the time set in Settings, or when you select Run all tests.'],
                                                             ['Coverage', 'Measured during full runs; see the summary below.']], 'Test categories')
-        body = ui.heading('Tests and logs', 'Run the automated tests and review the logs.')
-        run = ui.message('The full test suite is running. Results appear below when it finishes.', 'info') if busy else \
-            ui.actions(ui.form('tests/run', row['csrf'], 'Run all tests', confirm=('Run all tests?', 'The full suite takes several minutes. The site stays available while it runs.', 'Run all tests', False)))
-        body += ui.card('Run tests', run + ui.output('test-output', ctx.tail('manual-tests', 12000), 'Latest test run output'), 'run')
+        body = ui.heading('Tests and logs', 'System tests check that the Market Mirror program itself works: pages, calculations, data checks and security. '
+                          'They do not measure forecast accuracy; model tests are on <a href="/admin/models#candidates">Models, step 3</a>.')
+        status = tests_status()
+        run = '' if busy else ui.actions(ui.form('tests/run', row['csrf'], 'Run all tests', confirm=('Run all tests?', 'The full suite takes several minutes. The site stays available while it runs.', 'Run all tests', False)))
+        tag = ui.status_tag('Running', 'warn') if busy else (ui.status_tag('Last run passed', 'ok') if status['passed'] else ui.status_tag('Last run failed', 'bad') if status['passed'] is False else ui.status_tag('Not run yet'))
+        body += (f'<section class="card" id="tests-run" data-job-url="/admin/tests/status" data-running="{str(busy).lower()}" data-label="test-label" data-log="test-output">'
+                 f'<div class="card-head"><h2>Run system tests {tag}</h2><p id="test-label" role="status" aria-live="polite">{ui.escape(status["label"])}</p></div>'
+                 + run + ui.output('test-output', status['log'], 'Latest test run output') + '</section>')
         body += ui.card('Test categories', categories)
         rows = [[f'<a href="/admin/tests/{int(r["id"])}">{ui.escape(KINDS.get(r["kind"], r["kind"]))}</a>', ui.when(r['started_at']), ui.when(r['finished_at']), result(r)] for r in runs]
         body += ui.card('Previous runs', ui.table(['Run', 'Started', 'Finished', 'Result'], rows, 'Previous test runs') if rows else '<p>No test runs recorded yet.</p>',
@@ -39,6 +44,23 @@ def register(router, ctx):
             f'<a href="/admin/tests?log={key}#logs"{" aria-current=\"true\"" if key == log else ""}>{label}</a>' for key, (_, label) in LOGS.items()) + '</div>'
         body += ui.card('Logs', picker + ui.output('log', ctx.tail(log, 200000), LOGS[log][1]), 'logs')
         return ctx.page('Tests and logs', body, row, active='tests')
+
+    def tests_status():
+        job = ctx.running('tests')
+        if job:
+            import time
+            return {'running': True, 'passed': None, 'log': ctx.tail('manual-tests', 12000),
+                    'label': f"The full test suite is running ({int(time.monotonic() - job['started'])} seconds so far). This page updates when it finishes."}
+        last = ctx.jobs.get('tests')
+        passed = None if not last else last['process'].returncode == 0
+        label = 'No tests have been started from this page since the server started.' if not last else \
+            ('The last run passed. Its results are listed under Previous runs.' if passed else 'The last run failed. See the output below and the run under Previous runs.')
+        return {'running': False, 'passed': passed, 'label': label, 'log': ctx.tail('manual-tests', 12000)}
+
+    @router.get('/admin/tests/status')
+    def tests_status_json(request: Request):
+        ctx.require(request)
+        return JSONResponse(tests_status(), headers={'Cache-Control': 'no-store'})
 
     @router.get('/admin/tests/{ident}')
     def test_run(ident: int, request: Request):
@@ -58,4 +80,4 @@ def register(router, ctx):
     async def tests_run(request: Request):
         await ctx.protected(request)
         ctx.start_tests()
-        return ctx.back('/admin/tests#run')
+        return ctx.back('/admin/tests#tests-run')

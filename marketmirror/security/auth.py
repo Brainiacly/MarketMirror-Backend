@@ -102,7 +102,7 @@ def logout(repo,token):
     with repo.engine.begin() as c: c.execute(delete(admin_sessions).where(admin_sessions.c.token_hash==token_hash(token)))
 
 
-MINIMUM_PASSWORD=15
+MINIMUM_PASSWORD=12  # password plus required authenticator code (NFR-SEC-05)
 USERNAME=__import__('re').compile(r'^[a-z][a-z0-9_]{2,31}$')
 
 

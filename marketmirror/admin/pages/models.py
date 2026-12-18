@@ -1,7 +1,8 @@
 # /marketmirror/admin/pages/models.py
-"""MODEL MANAGEMENT: the approved model and the method used for each series, candidates with their evaluation
-(REVIEW CANDIDATE, NOT ELIGIBLE), APPROVE MODEL / REJECT MODEL after confirmation, TRAINING SETTINGS with
-SAVE SETTINGS, TRAIN MODEL with its output, and MODEL HISTORY."""
+"""MODEL MANAGEMENT in the order it is used, each step with its own status: 1 DOWNLOAD THE DATA (verified data,
+link to Data updates), 2 TRAIN A NEW MODEL (TRAINING SETTINGS, SAVE SETTINGS, TRAIN MODEL with its output), 3 TEST THE
+MODEL AND APPROVE IT (RUN MODEL TESTS, REVIEW CANDIDATE, NOT ELIGIBLE, APPROVE MODEL / REJECT MODEL after confirmation),
+4 APPROVED MODEL in use with the method for each series, 5 MODEL HISTORY. Program tests are on Tests and logs."""
 import re
 from fastapi import HTTPException, Request
 from filelock import FileLock, Timeout
@@ -61,29 +62,62 @@ def register(router, ctx):
         row = ctx.require(request)
         repo = request.app.state.repo
         t = row['csrf']
-        from marketmirror.forecasting.training_settings import load_saved, FIELDS
+        from marketmirror.forecasting.training_settings import load_saved, FIELDS, EPOCHS, TrainingSettings
         models = sorted(repo.rows(read.model_rows()), key=lambda m: m['metadata_json'].get('trained_at', ''), reverse=True)
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
         approved = [m for m in models if m['state'] == 'approved']
         candidates = [m for m in models if m['state'] == 'candidate']
         body = ui.heading('Models', 'A series uses the LSTM only when its tested error is below the baseline and within the limit: '
                           '5% for home values and 6% for rent 12 months ahead, and 4 percentage points for monthly stock returns (Table 10). '
-                          'A candidate is used only after its tests pass and you approve it.')
-        body += '<h2 class="section-title">Approved model</h2>' + (''.join(model_card(m, t, locked) for m in approved) or ui.message('No model is approved yet. Train a model, test it and approve it.', 'warn'))
-        body += '<h2 class="section-title">Candidates</h2>' + (''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Select Train model to create one.</p>')
+                          'A candidate is used only after its tests pass and you approve it. Work through the steps in order: download, train, test, approve.')
+        # 1. Download: the verified data the model learns from (Data updates downloads it)
+        from marketmirror.data.prepared_market import published
+        verified = published(repo).get('verified', {})
+        latest = [max(verified[k]) for k in ('home', 'rent', 'stock') if verified.get(k)]
+        data_status = (f'Data through {ui.when(min(latest))}', 'ok') if len(latest) == 3 else ('No data yet', 'warn')
+        body += ui.card('1. Download the data', f'<p>Home values, rent and stock returns are downloaded and checked on Data updates, monthly or when you select Update data. '
+                        f'Training uses only verified values.</p>' + ui.actions('<a class="btn btn-secondary" href="/admin/data">Open Data updates</a>'),
+                        'data', status=data_status)
+        # 2. Train: settings and the Train model button, with the job output right below
         settings, epochs = load_saved(repo)
         values = {'epochs': epochs, **{k: getattr(settings, k) for k in ('learning_rate', 'hidden', 'layers', 'lookback', 'patience')}}
+        defaults = {'epochs': EPOCHS, **{k: getattr(TrainingSettings(), k) for k in ('learning_rate', 'hidden', 'layers', 'lookback', 'patience')}}
         controls = '<div class="fields three">' + ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in FIELDS) + '</div>'
-        body += ui.card('Training settings', ui.form('models/settings', t, 'Save settings', controls),
-                        note='Used the next time a model is trained, by you or by the monthly schedule. The defaults suit most data.')
-        body += ui.card('Train a new model', ui.actions(ui.form('job/train', t, 'Train model', disabled_reason=locked)),
-                        note='Training uses a copy of the verified data and never uses estimated values. It can take several minutes; progress appears below.')
+        job = ctx.running()
+        training = bool(job) and 'train' in str(job.get('label', '')).lower()
+        train_status = ('Training now', 'warn') if training else (('Waiting for another job', 'warn') if locked else ('Ready to train', 'ok'))
+        body += ui.card('2. Train a new model',
+                        '<h3>Training settings ' + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</h3>'
+                        + ui.form('models/settings', t, 'Save settings', controls, 'secondary')
+                        + '<h3>Start training</h3>' + ui.actions(ui.form('job/train', t, 'Train model', disabled_reason=locked)), 'train',
+                        note='Settings are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
+                             'Training uses a copy of the verified data and never uses estimated values. It can take several minutes; progress appears below.',
+                        status=train_status)
         body += ctx.job_panel(row)
+        # 3. Test and approve candidates
+        states = [candidate_state(m['metadata_json']) for m in candidates]
+        if not candidates:
+            review_status = ('No candidates', 'neutral')
+        elif any(label == 'Ready to approve' for label, _ in states):
+            review_status = ('Ready to approve', 'ok')
+        elif any(label == 'Waiting for tests' for label, _ in states):
+            review_status = ('Waiting for tests', 'warn')
+        else:
+            review_status = ('Not eligible', 'bad')
+        body += ui.card('3. Test the model and approve it', ''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Select Train model in step 2 to create one.</p>',
+                        'candidates', note='Model tests are here, not on Tests and logs: Run model tests measures each candidate\'s forecast error against the baseline '
+                        'and the Table 10 limits. Then approve or reject the candidate.', status=review_status)
+        # 4. Approved model in use
+        body += ui.card('4. Approved model', ''.join(model_card(m, t, locked) for m in approved) or '<p>No model is approved yet. Train a model, test it and approve it.</p>',
+                        'approved', note='Forecasts use this model. Each series shows the method it uses (Table 10).',
+                        status=('In use', 'ok') if approved else ('None approved', 'warn'))
+        # 5. Model history
         history = [[ui.escape(m['id'][:8]), ui.status_tag(*(candidate_state(m['metadata_json']) if m['state'] == 'candidate' else STATES.get(m['state'], (m['state'], 'neutral')))),
                     ui.when(m['metadata_json'].get('trained_at')), 'Yes' if m['metadata_json'].get('admin_tested') else 'No',
                     'Yes' if m['metadata_json'].get('eligible') else 'No'] for m in models]
-        body += ui.card('Model history', ui.table(['Version', 'Status', 'Trained', 'Tested', 'Passed Table 10'], history, 'Model history') if history else '<p>No models yet.</p>',
-                        'history', note='Previous approved versions can be restored from Backup and restore.')
+        body += ui.card('5. Model history', ui.table(['Version', 'Status', 'Trained', 'Tested', 'Passed Table 10'], history, 'Model history') if history else '<p>No models yet.</p>',
+                        'history', note='Previous approved versions can be restored from Backup and restore.',
+                        status=(f'{len(models)} version{"s" if len(models) != 1 else ""}', 'neutral'))
         return ctx.page('Models', body, row, active='models')
 
     @router.post('/admin/models/settings')

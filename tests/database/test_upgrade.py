@@ -65,3 +65,16 @@ def test_week1_database_is_upgraded_once_and_keeps_records():
         reset_test_schema(repo)
         repo.initialize()
         repo.engine.dispose()
+
+
+def test_cleanup_keeps_administrator_sign_in_settings():
+    """A restart must never make an administrator set up their password and authenticator again."""
+    import importlib.util, pathlib
+    spec = importlib.util.spec_from_file_location('fix_db', pathlib.Path(__file__).resolve().parents[2] / 'scripts' / 'fix_db.py')
+    fix_db = importlib.util.module_from_spec(spec); spec.loader.exec_module(fix_db)
+    repo = Repository(create_engine('sqlite://', poolclass=StaticPool))
+    repo.initialize()
+    with repo.engine.begin() as c:
+        for key in ('mfa:jeremy', 'account:clint', 'totp:jeremy', 'training_settings', 'old_week1_setting'):
+            c.execute(schema.automation_settings.insert().values(key=key, payload={}))
+        assert fix_db.retired_settings(c) == ['old_week1_setting']

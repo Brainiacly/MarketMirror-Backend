@@ -240,4 +240,5 @@ def test_cash_check_endpoint():
         body = {'city': 'San Diego, CA', 'year': 2020, 'cash': 5000, 'years': 1}
         result = c.post('/api/cash-check', json=body).json()
         assert result['warning'] and result['blocked']
-        assert c.post('/api/cash-check', json=body | {'year': 1990}).status_code == 422
+        # Years before the data are estimated, so the check still runs (no limit on data).
+        assert c.post('/api/cash-check', json=body | {'year': 1990}).status_code == 200

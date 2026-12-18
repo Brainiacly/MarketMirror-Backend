@@ -4,7 +4,6 @@ import pandas as pd
 from marketmirror.database import read
 from marketmirror.finance.simulation import simulate
 from marketmirror.data.providers import CITIES
-from marketmirror.forecasting.forecast_policy import publication_policy, allowed_projection
 
 TARGETS=('home','rent','stock')
 SOURCE_KEYS=('home','home_lower','home_upper','rent','rate30','rate15','cpi','stock','fhfa')
@@ -15,7 +14,9 @@ def keymap(city,term,price_tier):
 def market(repo,city,term,price_tier='middle'):
     return {k:{r['month']:r['value'] for r in repo.rows(read.series(),dict(key=s,region=region))} for k,(s,region) in keymap(city,term,price_tier).items()}
 
-def context(repo,city,term,price_tier='middle'):
+_CACHE={}
+
+def _published_context(repo,city,term,price_tier):
     from marketmirror.data.prepared_market import published
     p=published(repo)
     keys=keymap(city,term,price_tier)
@@ -25,12 +26,44 @@ def context(repo,city,term,price_tier='middle'):
     data={k:p['verified'].get(s,{}) for k,(s,_) in keys.items()}
     gaps={k:p['estimates'].get(s,{}).copy() for k,(s,_) in keys.items()}
     forecasts={}
-    policy=publication_policy(p['verified'])
     for k,(s,_) in keys.items():
+        last=max(data[k],default='')
+        # Every published forecast month is used; there is no limit on how far a comparison may run.
         for m,e in p['forecasts'].get(s,{}).items():
-            if allowed_projection(policy,s,m) and m not in data[k] and m not in gaps[k]:forecasts.setdefault(m,{})[k]=e['value'];forecasts[m][k+'_info']=e
+            if m>last and m not in gaps[k]:forecasts.setdefault(m,{})[k]=e['value'];forecasts[m][k+'_info']=e
     model={'id':p['model_id']} if p.get('model_id') else None
     return data,gaps,forecasts,model,p
+
+def context(repo,city,term,price_tier='middle'):
+    """Market values for every month from 1950 to 2100: verified data, Table 15 estimates, approved
+    forecasts, estimates before the data and forecasts extended past the published forecast (extend.py)."""
+    from marketmirror.finance import extend
+    from marketmirror.data.prepared_market import published
+    term=int(term);p=published(repo)
+    key=(p.get('version') if p else None,city,term,price_tier)
+    if p and key in _CACHE:return _CACHE[key]
+    base=15 if term==15 else 30
+    data,gaps,forecasts,model,p=_published_context(repo,city,base,price_tier)
+    extend.extend(data,gaps,forecasts)
+    if term not in (15,30):
+        other=_published_context(repo,city,15,price_tier)
+        extend.extend(*other[:3])
+        rate15={m:v for m,v in extend._known(*other[:3],'rate').items()}
+        rate30=extend._known(data,gaps,forecasts,'rate')
+        data['rate']={};gaps['rate']=extend.term_rate(rate15,rate30,term)
+        for row in forecasts.values():row.pop('rate',None);row.pop('rate_info',None)
+    result=(data,gaps,forecasts,model,p)
+    if p:
+        if len(_CACHE)>64:_CACHE.clear()
+        _CACHE[key]=result
+    return result
+
+def verified_range(repo,city=None):
+    """First and last month where home values, rent and stock returns all have verified data."""
+    data=_published_context(repo,city or CITIES[0],30,'middle')[0]
+    sets=[set(data[k]) for k in TARGETS]
+    if not all(sets):return {'verified_start':None,'verified_end':None}
+    return {'verified_start':max(min(x) for x in sets),'verified_end':min(max(x) for x in sets)}
 
 def coverage(repo):
     out={}
@@ -65,7 +98,7 @@ def comparison_year_limits(data,gaps,forecasts):
     return annual_limits(comparison_month_limits(data,gaps,forecasts))
 
 def comparison_month_options(repo):
-    return {city:{tier:{str(term):comparison_month_limits(*context(repo,city,term,tier)[:3]) for term in (15,30)} for tier in ('middle','lower','upper')} for city in CITIES}
+    return {city:{tier:{str(term):comparison_month_limits(*context(repo,city,term,tier)[:3]) for term in (15,30)} for tier in ('middle','lower','upper')} for city in CITIES}  # every term shares these months
 
 def comparison_options(repo,monthly=None):
     monthly=comparison_month_options(repo) if monthly is None else monthly

@@ -374,7 +374,7 @@ ul.codes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  padding: 0;
+  padding: 10px 14px;
   list-style: none;
   font-size: 1.05rem;
 }
@@ -424,4 +424,49 @@ dialog::backdrop {
   background: #f5f8fb;
   border: 1px solid var(--line);
   border-radius: 8px;
+}
+
+/* Sign-in and First Sign-In Setup (Figure 42): labels on one line, facts in two columns, equal buttons. */
+.fields.two {
+  align-items: end;
+}
+
+dl.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  padding: 10px 14px;
+  background: #f5f8fb;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+dl.facts dt {
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.narrow dl.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.narrow .actions .btn {
+  flex: 1 1 auto;
+}
+
+.narrow .hint {
+  margin: -6px 0 0;
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+.narrow .check {
+  font-weight: 650;
+}
+
+#setupKey {
+  font-size: .95rem;
+  letter-spacing: .02em;
 }

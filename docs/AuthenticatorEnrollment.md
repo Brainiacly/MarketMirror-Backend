@@ -75,7 +75,7 @@ The development-only 5252 code cannot authorize enrollment or revocation.
 
 ## Password policy
 
-Default minimum: 15 characters; adjustable minimum 15–128; maximum 256. Optional
+Default minimum: 12 characters, because sign-in always also needs an authenticator code (NIST SP 800-63B); adjustable minimum 12–128; maximum 256. Optional
 uppercase, lowercase, number and special-character requirements are checked on
 the backend. Existing password is not changed automatically. Basic predictable
 password checks are applied. Existing five-attempt lockout behavior is retained.

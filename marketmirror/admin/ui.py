@@ -48,8 +48,10 @@ def heading(title, intro=''):
     return f'<div class="page-head"><h1>{escape(title)}</h1>{f"<p>{intro}</p>" if intro else ""}</div>'
 
 
-def card(title, body, ident='', note=''):
-    return (f'<section class="card"{f" id=\"{ident}\"" if ident else ""}><div class="card-head"><h2>{escape(title)}</h2>'
+def card(title, body, ident='', note='', status=None):
+    """status=(label, kind) puts a status tag beside the title."""
+    tag = f' {status_tag(*status)}' if status else ''
+    return (f'<section class="card"{f" id=\"{ident}\"" if ident else ""}><div class="card-head"><h2>{escape(title)}{tag}</h2>'
             f'{f"<p>{note}</p>" if note else ""}</div>{body}</section>')
 
 

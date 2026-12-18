@@ -47,22 +47,23 @@ def test_publication_reused_and_actual_priority(tmp_path,monkeypatch):
     assert all(r['rent']==pytest.approx(r['renter_opening']+r['renter_gain']+r['renter_contribution']) for r in a['monthly'])
     assert a['defaults']['rent']==data['rent']['2019-01'] and not a['estimates']
     assert a['monthly'][-1]['month_data_type']=='Forecast' and repo.snapshot()==original
-    # Forecasts reach 10 years past the last verified month (2019-12), the report's forecast limit.
-    assert max(service.approved_forecasts(repo,ge.CITY)[1])=='2029-12'
+    # The published LSTM forecast reaches 2029-12; comparisons continue its trend to 2100 (finance/extend.py).
+    extended=service.approved_forecasts(repo,ge.CITY)[1]
+    assert max(extended)=='2100-12' and 'trend' in extended['2100-12']['home_info']['method']
     # Use real publication routing with an in-memory DB on the same thread via service.
     options=service.comparison_month_options(repo)[ge.CITY]['middle']['30']
-    assert options['2021-01']==107 and options['2029-11']==1 and '2029-12' not in options
+    assert options['2021-01']==600 and options['1950-01']==600
     future=service.compare(repo,Scenario(city=ge.CITY,year=2021,start_month=1,years=1,duration_months=11,cash=100000))
     assert future['comparison_months']==11 and future['data_through']=='2021-12'
     assert future['final']==future['monthly'][-1] and future['coverage_counts']['Forecast']==12
     mixed=service.compare(repo,Scenario(city=ge.CITY,year=2019,start_month=10,years=1,duration_months=6,cash=100000))
     assert mixed['coverage_counts']['Historical']==3 and mixed['coverage_counts']['Forecast']==4
     assert mixed['data_through']=='2020-04'
-    with pytest.raises(ValueError,match='supports at most'):
-        service.compare(repo,Scenario(city=ge.CITY,year=2029,start_month=1,years=1,duration_months=12,cash=100000))
-
-    with pytest.raises(ValueError,match='supports at most'):
-        service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))
+    late=service.compare(repo,Scenario(city=ge.CITY,year=2029,start_month=1,years=1,duration_months=12,cash=100000))
+    assert late['coverage_counts']['Forecast']==13
+    early=service.compare(repo,Scenario(city=ge.CITY,year=1990,years=2,cash=100000))
+    assert early['coverage_counts']['Estimated']==25 and early['estimates'][0]['method'].startswith('Estimated backward')
+    assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))['monthly'])==600
     repo.engine.dispose()
 
 
@@ -88,8 +89,7 @@ def test_full_ten_year_projection_from_frozen_model(tmp_path,monkeypatch):
     assert all(len(result['forecasts'][k])==120 for k in (*pm.five.TARGETS,'rate15','rate30','cpi'))
     assert result['forecasts']['stock']['2021-12']['value']==pytest.approx(.005)
     assert pm.published(repo)['version']==result['version'];assert len(repo.rows(read.model_rows()))==1
-    with pytest.raises(ValueError,match='supports at most'):
-        service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))
+    assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))['monthly'])==600
     assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=2,cash=100000))['monthly'])==24
     repo.engine.dispose()
 

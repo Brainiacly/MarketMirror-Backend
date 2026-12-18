@@ -30,6 +30,7 @@ from sqlalchemy import inspect, text
 RETIRED_SOURCES = ('gas', 'dollar', 'treasury10', 'rent_cpi')
 UNUSED_TABLES = ('expense_rates', 'verification_codes')
 OPTIONAL_TABLE = 'problem_reports'   # dropped only when empty; problems are now admin alerts
+KEEP_PREFIXES = ('market_', 'totp:', 'mfa:', 'account:')
 KEEP_SETTINGS = ('policy', 'state', 'weekly_tests', 'email_alerts', 'historical_gap_limits', 'prepared_market_active', 'training_settings')
 QUARTER_MONTHS = ('01', '04', '07', '10')
 
@@ -70,7 +71,8 @@ def plan(engine):
 
 def retired_settings(c):
     keys = [row[0] for row in c.execute(text(f'SELECT {keyname(c)} FROM automation_settings'))]
-    return [k for k in keys if k not in KEEP_SETTINGS and not k.startswith(('market_', 'totp:'))]
+    # Account keys (mfa:, account:, totp:) hold each administrator's authenticator and setup state: never removed.
+    return [k for k in keys if k not in KEEP_SETTINGS and not k.startswith(KEEP_PREFIXES)]
 
 
 def apply(repo, progress=print, publish=True):

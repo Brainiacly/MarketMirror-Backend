@@ -18,12 +18,12 @@ from marketmirror.admin.router import admin_router
 
 class Scenario(BaseModel):
     model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
-    city:Literal['San Diego, CA']; year:int=Field(ge=1900,le=2100); cash:float=Field(ge=0,le=100_000_000); years:int=Field(ge=1,le=50)
+    city:Literal['San Diego, CA']; year:int=Field(ge=1900,le=2100); cash:float=Field(gt=0); years:int=Field(ge=1,le=50)
     start_month:int=Field(default=1,ge=1,le=12)
     duration_months:int|None=Field(default=None,ge=1,le=600)
     years_in_home:int|None=Field(default=None,ge=1,le=50)
     price_tier:Literal['lower','middle','upper']='middle'
-    loan:Literal['conventional','fha','va']='conventional'; term:Literal[15,30]=30
+    loan:Literal['conventional','fha','va']='conventional'; term:Literal[5,10,15,20,25,30]=30
     closing:float|None=Field(default=None,ge=0,le=.2); selling:float|None=Field(default=None,ge=0,le=.2); tax:float|None=Field(default=None,ge=0,le=.1); maintenance:float|None=Field(default=None,ge=0,le=.1)
     insurance:float|None=Field(default=None,ge=0,le=100000); renter_insurance:float|None=Field(default=None,ge=0,le=100000)
     price_override:float|None=Field(default=None,gt=0,le=100_000_000); rent_override:float|None=Field(default=None,gt=0,le=100000); rate_override:float|None=Field(default=None,ge=0,le=30)
@@ -110,10 +110,10 @@ def create_app(repo=None):
     def data():
         monthly=service.comparison_month_options(app.state.repo)
         from marketmirror.operations.notices import upcoming
-        # data_start, data_end and years drive the Comparison Inputs screen (Figure 21): every starting
-        # year with at least one full year of data, and the longest period each year supports.
+        # data_start, data_end and years drive the Comparison Inputs screen: every starting year from 1950,
+        # with estimates before the verified data and forecasts after it (finance/extend.py).
         span=service.availability(monthly)
-        return dict(maintenance=upcoming(app.state.repo),cities=list(service.CITIES),data_start=span['data_start'],data_end=span['data_end'],years=span['years'],
+        return dict(maintenance=upcoming(app.state.repo),cities=list(service.CITIES),data_start=span['data_start'],data_end=span['data_end'],years=span['years'],**service.verified_range(app.state.repo),
                     coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,
                     sources=[source for source in app.state.repo.rows(read.source_rows()) if source['key'] in service.SOURCE_KEYS])
     @app.post('/api/defaults')

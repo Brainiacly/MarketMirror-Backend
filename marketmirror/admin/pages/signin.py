@@ -1,14 +1,15 @@
 # /marketmirror/admin/pages/signin.py
 """Administrative Authentication: SIGN IN with username and password, then VERIFY an authenticator
 code or USE RECOVERY CODE. CANCEL returns to Market Mirror. A new or reset account signs in with its
-temporary password and completes FIRST SIGN-IN SETUP (own password, authenticator, recovery codes).
+temporary password and completes FIRST SIGN-IN SETUP (own password, authenticator, ten recovery codes);
+SAVE NEW PASSWORD AND AUTHENTICATOR opens the dashboard (Figure 42).
 Also SIGN OUT and the server guides."""
 import secrets
 import time
 from html import escape
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
-from marketmirror.security import auth, enrollment
+from marketmirror.security import auth, enrollment, recovery_codes
 from marketmirror.admin import ui
 from marketmirror.admin.context import COOKIE
 
@@ -18,7 +19,7 @@ DOCS = ('Authenticator.txt', 'Email.txt', 'ServerSetup.txt', 'Installation.txt')
 
 
 def register(router, ctx):
-    pending = {}  # token -> (username, expires, attempts, setup key or None); the password is never kept
+    pending = {}  # token -> (username, expires, attempts, setup key or None, recovery codes or None); the password is never kept
 
     def signin_page(body, status=200, title='Administrator sign-in'):
         return ctx.page(title, f'<section class="card narrow">{body}</section>', status=status)
@@ -74,27 +75,37 @@ def register(router, ctx):
         if status == 'expired':
             return password_form(ui.message('Your temporary password has expired. Ask another administrator to reset your sign-in.', 'error'))
         token = secrets.token_urlsafe(24)
-        pending[token] = (username, time.monotonic() + PENDING_SECONDS * (3 if status == 'setup' else 1), 0, enrollment.new_secret() if status == 'setup' else None)
+        setup = status == 'setup'
+        pending[token] = (username, time.monotonic() + PENDING_SECONDS * (3 if setup else 1), 0,
+                          enrollment.new_secret() if setup else None, recovery_codes.generate() if setup else None)
         response = RedirectResponse('/admin/login/setup' if status == 'setup' else '/admin/login/verify', 303)
         response.set_cookie(PENDING, token, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=PENDING_SECONDS * 3, path='/admin/login')
         return response
 
     def setup_form(entry, note=''):
-        username, key = entry[0], entry[3]
+        """Figure 42: four steps on one page; Save new password and authenticator opens the dashboard."""
+        username, key, codes = entry[0], entry[3], entry[4]
         grouped = ' '.join(key[i:i + 4] for i in range(0, len(key), 4))
         link = enrollment.setup_link(username, key)
         return signin_page(('<div class="card-head"><h1>First sign-in setup</h1>'
                             f'<p>Welcome, {escape(username)}. Choose your own password and set up your authenticator. This replaces your temporary password.</p></div>'
-                            f'{note}<form method="post" action="/admin/login/setup" class="stack">'
-                            '<h2>1. Choose your password</h2><div class="fields two">'
-                            + ui.field(f'New password (at least {auth.MINIMUM_PASSWORD} characters)', f'<input name="new" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>')
+                            f'{note}<form method="post" action="/admin/login/setup" class="stack setup">'
+                            '<h2>1. Choose your password</h2>'
+                            f'<p class="hint">Use at least {auth.MINIMUM_PASSWORD} characters.</p><div class="fields two">'
+                            + ui.field('New password', f'<input name="new" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>')
                             + ui.field('Type it again', f'<input name="confirm" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>') + '</div>'
                             '<h2>2. Add Market Mirror to your authenticator app</h2>'
-                            '<p>In Microsoft Authenticator, Google Authenticator or a similar app, add an account and choose to enter a setup key. On this phone you can use the link instead.</p>'
+                            '<p>In Microsoft Authenticator, Google Authenticator or a similar app, add an account and choose to enter a setup key. On a phone you can use Open in authenticator app instead.</p>'
                             f'<dl class="facts"><dt>Account name</dt><dd>Market Mirror: {escape(username)}</dd><dt>Setup key</dt><dd><code id="setupKey">{escape(grouped)}</code></dd><dt>Type</dt><dd>Time based</dd></dl>'
                             + ui.actions('<button class="btn btn-secondary" type="button" data-copy="setupKey">Copy key</button>', f'<a class="btn btn-secondary" href="{escape(link)}">Open in authenticator app</a>')
                             + '<h2>3. Confirm with a code</h2>'
                             + ui.field('6-digit code from the app', '<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>')
+                            + '<h2>4. Save your recovery codes</h2>'
+                            '<p>Each code works once if you lose your phone. Store them somewhere safe; they are not shown again.</p>'
+                            '<ul class="codes">' + ''.join(f'<li><code>{escape(code)}</code></li>' for code in codes) + '</ul>'
+                            + f'<pre id="codes" class="visually-hidden">{escape(chr(10).join(codes))}</pre>'
+                            + ui.actions('<button class="btn btn-secondary" type="button" data-copy="codes">Copy codes</button>')
+                            + '<label class="check"><input type="checkbox" name="saved" value="1" required> I saved my recovery codes</label>'
                             + ui.actions('<button class="btn btn-primary">Save new password and authenticator</button>', '<a class="btn btn-secondary" href="/admin/login/cancel">Cancel</a>') + '</form>'),
                            status=422 if note else 200, title='First sign-in setup')
 
@@ -112,14 +123,12 @@ def register(router, ctx):
         if not entry or not entry[3]:
             return password_form(ui.message('The setup step timed out. Sign in with your temporary password again.', 'error'))
         try:
-            session, codes = enrollment.complete(request.app.state.repo, entry[0], data.get('new', ''), data.get('confirm', ''), entry[3], data.get('code', ''))
+            session, _ = enrollment.complete(request.app.state.repo, entry[0], data.get('new', ''), data.get('confirm', ''), entry[3], data.get('code', ''),
+                                             entry[4], saved=data.get('saved') == '1')
         except ValueError as error:
             return setup_form(entry, ui.message(str(error), 'error'))
         pending.pop(token, None)
-        response = signin_page('<div class="card-head"><h1>Setup complete</h1><p>Save these one-time recovery codes now. Each works once if you lose your phone. They will not be shown again.</p></div>'
-                               '<ul class="codes">' + ''.join(f'<li><code>{escape(code)}</code></li>' for code in codes) + '</ul>'
-                               + f'<pre id="codes" class="visually-hidden">{escape(chr(10).join(codes))}</pre>'
-                               + ui.actions('<button class="btn btn-secondary" type="button" data-copy="codes">Copy codes</button>', '<a class="btn btn-primary" href="/admin">Continue to dashboard</a>'), title='Setup complete')
+        response = RedirectResponse('/admin', 303)
         response.set_cookie(COOKIE, session, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=28800)
         response.delete_cookie(PENDING, path='/admin/login')
         return response

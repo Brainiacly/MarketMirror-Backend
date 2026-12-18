@@ -52,7 +52,13 @@ Thumbs.db
 
 # Never commit arbitrary SQL dumps; only the tracked schema scripts.
 *.sql
+!db/schema.sql
+!db/bootstrap.sql
+!db/recreate.sql
 
+# SQL compatibility copies checked against the canonical schema.
+!marketmirror/sql/schema.sql
+!marketmirror/sql/bootstrap.sql
 
 # Local account notes and lock files
 Note account.txt
@@ -60,7 +66,3 @@ Note account.txt
 
 # Local test output
 .pytest-temp-*/
-
-# Canonical release SQL (no dumps or secret-bearing seed files).
-!db/01_build.sql
-deploy.env

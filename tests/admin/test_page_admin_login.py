@@ -43,7 +43,7 @@ from page_fixture import page_repo,page_client,browser_sites,browser_page
 import pytest
 
 def test_private_login_header(page_client):
-    r=page_client.get('/admin/login');assert r.status_code==200 and 'class="top"' in r.text and 'name="password"' in r.text and '/static/market-mirror.svg' in r.text
+    r=page_client.get('/admin/login');assert r.status_code==200 and 'class="top"' in r.text and 'name="password"' in r.text and '/static/brand.png' in r.text
 
 @pytest.mark.browser
 @pytest.mark.parametrize('engine',['chromium','firefox','webkit'])

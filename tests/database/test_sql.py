@@ -22,16 +22,19 @@ def test_install_sql_matches_sqlalchemy():
     """Both bootstrap databases must have precisely the SQLAlchemy table definitions."""
     from pathlib import Path
     root=Path(__file__).resolve().parents[2]/'db'
+    for filename in ('bootstrap.sql','schema.sql'):
+        legacy=root.parent/'marketmirror'/'database'/filename
+        assert (root/filename).read_text().splitlines()[1:]==legacy.read_text().splitlines()[1:]
     import re
     def normalized(s):
         # SQLAlchemy may emit equivalent table options in different orders across processes.
         s=' '.join(s.split())
         return re.sub(r'(?<=\))((?:(?:ENGINE=InnoDB|CHARSET=utf8mb4|COLLATE utf8mb4_0900_ai_ci) ?){3})',lambda m:' '.join(sorted(re.findall(r'ENGINE=InnoDB|CHARSET=utf8mb4|COLLATE utf8mb4_0900_ai_ci',m[1]))),s)
     ddl=' '.join(normalized(str(CreateTable(t,if_not_exists=True).compile(dialect=dialect())))+';' for t in schema.metadata.sorted_tables)
-    bootstrap=normalized('\n'.join(line for line in (root/'01_build.sql').read_text().splitlines() if not line.startswith('--')))
-    assert 'USE marketmirror; '+ddl+' USE marketmirror_test; '+ddl+' USE marketmirror;' in bootstrap
-    assert 'SQL SECURITY INVOKER VIEW mm_source_coverage' in bootstrap
-    assert 'CREATE PROCEDURE mm_check_data_coverage' in bootstrap
+    standalone=normalized('\n'.join(line for line in (root/'schema.sql').read_text().splitlines() if not line.startswith('--')))
+    assert standalone==ddl
+    bootstrap=normalized('\n'.join(line for line in (root/'bootstrap.sql').read_text().splitlines() if not line.startswith('--')))
+    assert bootstrap.endswith('USE marketmirror; '+ddl+' USE marketmirror_test; '+ddl)
     assert bootstrap.count('IDENTIFIED BY RANDOM PASSWORD')==2
     assert 'GRANT ALL PRIVILEGES ON marketmirror_test.*' in bootstrap
     assert 'GRANT ALL PRIVILEGES ON marketmirror.*' not in bootstrap

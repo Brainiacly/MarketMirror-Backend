@@ -42,7 +42,7 @@ def create_app(repo=None):
         if repo is None:
             app.state.repo=Repository.connect(database_url())
             if not live_preview():
-                app.state.repo.upgrade_on_startup()
+                app.state.repo.initialize()
                 bootstrap(app.state.repo,os.getenv("MM_ADMIN_PASSWORD",""))
         else: app.state.repo=repo
         yield
@@ -89,7 +89,7 @@ def create_app(repo=None):
         if exc.status_code==401 and request.method=='GET':return RedirectResponse('/admin/login',303)
         back=request.headers.get('referer') or '/admin'
         if not back.startswith(str(request.base_url)):back='/admin'
-        body=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not completed | Market Mirror Admin</title><link rel="stylesheet" href="/static/admin.css?v=5"></head><body><main><section class="panel error"><h1>Not completed</h1><p>{escape(str(exc.detail))}</p><p><a href="{escape(back)}">Go back</a></p></section></main></body></html>'
+        body=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not completed | Market Mirror Admin</title><link rel="stylesheet" href="/static/style.css?v=3"></head><body><main><section class="panel error"><h1>Not completed</h1><p>{escape(str(exc.detail))}</p><p><a href="{escape(back)}">Go back</a></p></section></main></body></html>'
         return HTMLResponse(body,status_code=exc.status_code,headers={'Cache-Control':'no-store'})
     mimetypes.add_type('text/javascript', '.mjs', strict=True)
     mimetypes.add_type('text/javascript', '.js', strict=True)
@@ -110,7 +110,12 @@ def create_app(repo=None):
     def data():
         monthly=service.comparison_month_options(app.state.repo)
         from marketmirror.operations.notices import upcoming
-        return dict(maintenance=upcoming(app.state.repo),coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,sources=[source for source in app.state.repo.rows(read.source_rows()) if source['key'] in service.SOURCE_KEYS])
+        # data_start, data_end and years drive the Comparison Inputs screen (Figure 21): every starting
+        # year with at least one full year of data, and the longest period each year supports.
+        span=service.availability(monthly)
+        return dict(maintenance=upcoming(app.state.repo),cities=list(service.CITIES),data_start=span['data_start'],data_end=span['data_end'],years=span['years'],
+                    coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,
+                    sources=[source for source in app.state.repo.rows(read.source_rows()) if source['key'] in service.SOURCE_KEYS])
     @app.post('/api/defaults')
     def defaults(s:Scenario):
         try: return service.defaults(app.state.repo,s.city,s.year,s.term,s.price_tier,s.start_month)
@@ -123,6 +128,10 @@ def create_app(repo=None):
     @app.post('/api/compare')
     def compare(s:Scenario):
         try:
+            # Coverage Limitation (Figure 21): a period past the available data is answered with the
+            # range that is available, so the Review Assumptions screen can explain it.
+            limited=service.coverage_limit(app.state.repo,s)
+            if limited:return limited
             return service.compare(app.state.repo,s)
         except ValueError as e: raise HTTPException(422,str(e)) from e
     @app.post('/api/report.pdf')

@@ -3,9 +3,9 @@ MARKET MIRROR - SERVER SETUP
 The administrator site and API run on the private Ubuntu server. The public website is served by GitHub Pages.
 
 1. Complete Installation.txt on the server.
-2. Install Python 3.13, Node 22, MySQL 8.4 and mysql/mysqldump. Use separate least-privilege accounts for the application and test databases (db/01_build.sql creates them).
+2. Install Python 3.13, Node 22, MySQL 8.4 and mysql/mysqldump. Use separate least-privilege accounts for the application and test databases (db/bootstrap.sql creates them).
 3. Keep .env private. Never upload it to GitHub.
 4. Keep Uvicorn bound to 127.0.0.1 behind an HTTPS reverse proxy with a valid certificate (TLS 1.2 or later). Allow only the public site's origin for API calls. Do not open port 8000 or the database port to the internet.
-5. Set up the authenticator (Authenticator.txt), create recovery codes in Admin > Settings & security and keep them offline, then set MM_DEPLOYMENT=production.
-6. Optional: email alerts (Email.txt). Set the monthly refresh day and weekly test time in Admin > Settings & security (UTC).
-7. Check Admin > Backup & recovery lists recent backups, and test a restore before going live.
+5. Set up the authenticator (Authenticator.txt), create recovery codes in Admin > Accounts and keep them offline, then set MM_DEPLOYMENT=production.
+6. Optional: email alerts (Email.txt). Set the monthly refresh day and weekly test time in Admin > Settings (UTC).
+7. Check Admin > Backup and restore lists recent backups, and test a restore before going live.

@@ -66,7 +66,7 @@ def register(router, ctx):
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
         approved = [m for m in models if m['state'] == 'approved']
         candidates = [m for m in models if m['state'] == 'candidate']
-        body = ui.heading('Model management', 'A series uses the LSTM only when its tested error is below the baseline and within the limit: '
+        body = ui.heading('Models', 'A series uses the LSTM only when its tested error is below the baseline and within the limit: '
                           '5% for home values and 6% for rent 12 months ahead, and 4 percentage points for monthly stock returns (Table 10). '
                           'A candidate is used only after its tests pass and you approve it.')
         body += '<h2 class="section-title">Approved model</h2>' + (''.join(model_card(m, t, locked) for m in approved) or ui.message('No model is approved yet. Train a model, test it and approve it.', 'warn'))
@@ -83,8 +83,8 @@ def register(router, ctx):
                     ui.when(m['metadata_json'].get('trained_at')), 'Yes' if m['metadata_json'].get('admin_tested') else 'No',
                     'Yes' if m['metadata_json'].get('eligible') else 'No'] for m in models]
         body += ui.card('Model history', ui.table(['Version', 'Status', 'Trained', 'Tested', 'Passed Table 10'], history, 'Model history') if history else '<p>No models yet.</p>',
-                        'history', note='Previous approved versions can be restored from Backup &amp; recovery.')
-        return ctx.page('Model management', body, row, active='models')
+                        'history', note='Previous approved versions can be restored from Backup and restore.')
+        return ctx.page('Models', body, row, active='models')
 
     @router.post('/admin/models/settings')
     async def save_settings(request: Request):

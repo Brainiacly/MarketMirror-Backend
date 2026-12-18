@@ -71,6 +71,26 @@ def comparison_options(repo,monthly=None):
     monthly=comparison_month_options(repo) if monthly is None else monthly
     return {city:{tier:{term:annual_limits(limits) for term,limits in terms.items()} for tier,terms in tiers.items()} for city,tiers in monthly.items()}
 
+def availability(monthly,city=None,price_tier='middle',term='30'):
+    """First and last month a comparison can use, and the starting years with their longest period in years."""
+    city=city or CITIES[0]
+    limits=monthly.get(city,{}).get(price_tier,{}).get(str(term),{})
+    if not limits:return {'data_start':None,'data_end':None,'years':{}}
+    end=max(pd.Period(m,'M')+n for m,n in limits.items())
+    return {'data_start':min(limits),'data_end':str(end),'years':annual_limits(limits)}
+
+def coverage_limit(repo,scenario):
+    """None when the requested period fits the data; otherwise the Coverage Limitation details."""
+    data,gaps,forecasts,_,_=context(repo,scenario.city,scenario.term,scenario.price_tier)
+    limits=comparison_month_limits(data,gaps,forecasts)
+    requested=scenario.duration_months if scenario.duration_months is not None else scenario.years*12
+    duration=min(requested,scenario.years_in_home*12 if scenario.years_in_home is not None else requested)
+    start=pd.Period(f'{scenario.year:04d}-{scenario.start_month:02d}','M')
+    if duration<=limits.get(str(start),0):return None
+    span=availability({scenario.city:{scenario.price_tier:{str(scenario.term):limits}}},scenario.city,scenario.price_tier,scenario.term)
+    return {'coverage_limited':True,'data_start':span['data_start'],'data_end':span['data_end'],'needed_from':str(start),'needed_through':str(start+duration),
+            'longest_months':limits.get(str(start),0)}
+
 def approved_forecasts(repo,city,price_tier='middle'):
     _,_,f,model,_=context(repo,city,30,price_tier);return model,f
 

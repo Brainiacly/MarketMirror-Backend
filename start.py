@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def preflight():
-    """Check both connections before running expensive tests. Upgrade known schemas safely with configured credentials, then verify integrity."""
+    """Check both connections before running expensive tests. Upgrade the database structure if needed, then verify integrity."""
     for tool in ('mysql', 'mysqldump'):
         if not shutil.which(tool):
             raise RuntimeError(f'{tool} not found on PATH; add the MySQL Server bin directory')
@@ -33,13 +33,13 @@ def preflight():
                 raise RuntimeError(f'{label}: foreign-key enforcement disabled')
             if not test:
                 if not live_preview():
-                    repo.upgrade_on_startup()
+                    # Bring the database to the current structure (Week 1, older full or empty) before anything else.
+                    from marketmirror.database import upgrade
+                    from marketmirror.operations import backup_tools
+                    upgrade.upgrade(repo, backup=backup_tools.backup)
                     repo.verify_integrity()
                 else:
-                    print('Read-only live preview: application schema upgrade intentionally skipped; no production writes.', flush=True)
                     repo.rows(read.source_rows())
-            else:
-                repo.upgrade_on_startup(test=True)
         finally:
             repo.engine.dispose()
         print(f'PASS   {label} | {time.monotonic()-started:.2f}s', flush=True)

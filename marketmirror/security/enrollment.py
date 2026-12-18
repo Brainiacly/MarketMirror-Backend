@@ -9,7 +9,7 @@ does the same for a lost phone or forgotten password. Nothing is done through Po
 Authenticator keys are stored encrypted. The encryption key (MM_AUTH_KEY) lives only in the server's
 .env file (NFR-SEC-02), so a database copy alone cannot produce sign-in codes.
 """
-import base64, os, re, secrets
+import base64, os, secrets
 from datetime import timedelta
 from urllib.parse import quote
 from cryptography.fernet import Fernet, InvalidToken
@@ -31,8 +31,7 @@ def encryption_key():
         path = config.ROOT / '.env'
         try:
             text = path.read_text(encoding='utf-8-sig') if path.is_file() else ''
-            text = re.sub(r'(?m)^\s*MM_AUTH_KEY\s*=.*$', '', text).rstrip()
-            path.write_text(text + f'\nMM_AUTH_KEY={key}\n', encoding='utf-8')
+            path.write_text(text.rstrip() + f'\nMM_AUTH_KEY={key}\n', encoding='utf-8')
             os.chmod(path, 0o600)
         except OSError as error:
             raise RuntimeError('Add MM_AUTH_KEY to the server .env file (ServerSetup.txt).') from error

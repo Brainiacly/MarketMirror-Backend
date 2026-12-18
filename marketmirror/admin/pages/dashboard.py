@@ -1,6 +1,7 @@
 # /marketmirror/admin/pages/dashboard.py
-"""DASHBOARD: system conditions, current operation, data, the approved model, maintenance, tests and alerts.
-Also the job controls shared by Data management and Model management."""
+"""ADMIN DASHBOARD (Figure 22): one card per window with its current condition, the two background jobs
+(UPDATE DATA, TRAIN MODEL) and their live output. Also the job controls shared by Data updates and Models."""
+from datetime import datetime
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from marketmirror.operations import automation
@@ -31,17 +32,25 @@ def register(router, ctx):
         upcoming = notices.upcoming(repo)
         test_text, test_kind = ('No runs yet', 'neutral') if not last_test else ('Running', 'neutral') if last_test['passed'] is None else \
             ('Passed', 'ok') if last_test['passed'] else ('Failed', 'bad')
+        from marketmirror.operations import backup_tools
+        from marketmirror.security import enrollment
+        backups = backup_tools.available_backups()
+        accounts = len(list(enrollment.overview(repo)))
+        settings = automation.policy(repo)
+        model_text = (ui.escape(active['id'][:8]) if active else 'None approved') + (f' · {len(waiting)} to review' if waiting else '')
         cards = [
-            ('Approved model', ui.escape(active['id'][:8]) if active else 'None approved', 'ok' if active else 'warn', '/admin/models'),
-            ('Candidates to review', str(len(waiting)), 'warn' if waiting else 'neutral', '/admin/models'),
-            ('Open alerts', str(alerts), 'bad' if alerts else 'ok', '/admin/alerts'),
-            ('Held data revisions', str(held), 'warn' if held else 'ok', '/admin/data'),
-            ('Published data', ui.when(prepared.get('created_at'), True), 'neutral', '/admin/data'),
-            ('Last scheduled check', ui.when(state.get('checked_at'), True), 'neutral', '/admin/data'),
-            ('Latest system tests', test_text, test_kind, '/admin/tests'),
-            ('Scheduled maintenance', f'{len(upcoming)} planned' if upcoming else 'None', 'neutral', '/admin/settings#notices'),
+            ('Data updates', ui.when(prepared.get('created_at'), True) if prepared.get('created_at') else 'Not yet', 'neutral', '/admin/data'),
+            ('Held revisions', f'{held} waiting', 'warn' if held else 'ok', '/admin/held'),
+            ('Models', model_text, 'ok' if active and not waiting else 'warn', '/admin/models'),
+            ('Tests and logs', test_text, test_kind, '/admin/tests'),
+            ('Alerts', f'{alerts} open', 'bad' if alerts else 'ok', '/admin/alerts'),
+            ('Settings', f"Monthly update on day {settings['month_day']}" if settings['download'] else 'Monthly update off', 'neutral', '/admin/settings'),
+            ('Accounts', f'{accounts} administrator' + ('s' if accounts != 1 else ''), 'neutral', '/admin/accounts'),
+            ('Backup and restore', ui.when(datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(), True) if backups else 'No backups yet', 'neutral', '/admin/backups'),
         ]
-        body = ui.heading('Dashboard', 'System conditions at a glance. Select a card to open its section.')
+        if upcoming:
+            cards.append(('Scheduled maintenance', f'{len(upcoming)} planned', 'neutral', '/admin/settings#notices'))
+        body = ui.heading('Dashboard', 'Select a window to open it.')
         body += '<div class="cards">' + ''.join(f'<a class="stat {kind}" href="{href}"><span class="stat-label">{label}</span><strong>{value}</strong></a>'
                                               for label, value, kind, href in cards) + '</div>'
         t = row['csrf']
@@ -53,6 +62,10 @@ def register(router, ctx):
                  'Train model creates a candidate; the approved model stays in use until you review and approve it.')
         body += ctx.job_panel(row)
         return ctx.page('Dashboard', body, row, active='dashboard')
+
+    # Addresses used before the sections matched Figure 22.
+    for old, new in (('/admin/recovery', '/admin/backups'),):
+        router.add_api_route(old, (lambda target: lambda: RedirectResponse(target, 308))(new), methods=['GET'], include_in_schema=False)
 
     @router.get('/admin/job')
     def job(request: Request):

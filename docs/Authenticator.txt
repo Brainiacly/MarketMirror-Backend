@@ -10,7 +10,7 @@ A phone with a time-based authenticator app, such as Microsoft Authenticator or 
 Authenticator. The server clock must be correct (it is synchronized automatically on Ubuntu).
 
 ADD AN ADMINISTRATOR
-1. Sign in and open Settings & security > Account security: administrator accounts.
+1. Sign in and open Accounts > Administrator accounts.
 2. Enter the new username (3-32 lowercase letters, digits or underscores), then your own password
    and a current code to confirm it is you. Select Add administrator.
 3. Market Mirror shows the username and a temporary password once. Give both to the new
@@ -28,10 +28,10 @@ FIRST SIGN-IN (THE NEW ADMINISTRATOR)
 From then on, sign-in is the password and a code from the app.
 
 LOST PHONE OR FORGOTTEN PASSWORD
-Another administrator opens Settings & security, selects Reset sign-in for that account and
+Another administrator opens Accounts, selects Reset sign-in for that account and
 confirms with their own password and code. The person gets a new temporary password and repeats
 FIRST SIGN-IN. Their old phone, password and recovery codes stop working. If you still have a
-recovery code, you can sign in with it and create new codes under Account security: recovery codes.
+recovery code, you can sign in with it and create new codes under Accounts > Recovery codes.
 You cannot reset or remove your own account, and the last account cannot be removed.
 
 HANDOVER
@@ -46,10 +46,8 @@ first time Market Mirror starts. Keep .env out of GitHub and include it in the s
 because without it no stored authenticator key can be read. Recovery codes are stored only as hashes.
 
 FIRST ACCOUNT ON A NEW SERVER
-For a fresh local database, use python -m scripts.init_local_admin from backend before starting
-the app (see TEAM-HANDOFF.md). It creates the temporary admin account and prints its credentials
-once. The existing production admin must not be reinitialized. The legacy MM_ADMIN_PASSWORD
-bootstrap remains available for a fresh server only.
+The first account, admin, is created from MM_ADMIN_PASSWORD in .env. Its first sign-in opens the
+same First sign-in setup page, where a new password and authenticator are set.
 
 OLDER SETUP
 Accounts whose key was saved in .env by the earlier scripts (MM_ADMIN_TOTP_SECRET...) keep working.

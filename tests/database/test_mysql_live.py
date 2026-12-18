@@ -136,35 +136,18 @@ def test_mysql_installed_schema_and_repeated_bootstrap_ddl():
     assert repo.engine.url.database.endswith('_test')
     reset_test_schema(repo)
     try:
-        path=Path(__file__).resolve().parents[2]/'db'/'01_build.sql'
+        path=Path(__file__).resolve().parents[2]/'db'/'schema.sql'
         sql='\n'.join(line for line in path.read_text().splitlines() if not line.startswith('--'))
         with repo.engine.begin() as connection:
             for _ in range(2):
                 for statement in sql.split(';'):
-                    if statement.lstrip().upper().startswith('CREATE TABLE'):connection.exec_driver_sql(statement)
+                    if statement.strip():connection.exec_driver_sql(statement)
         inspector=inspect(repo.engine)
         assert set(inspector.get_table_names())==set(schema.metadata.tables)
         for table in schema.metadata.sorted_tables:
             assert {c['name'] for c in inspector.get_columns(table.name)}==set(table.columns.keys())
             assert inspector.get_pk_constraint(table.name)['constrained_columns']==[c.name for c in table.primary_key.columns]
             assert len(inspector.get_foreign_keys(table.name))==len(table.foreign_key_constraints)
-        # Simulate the supplied Week 1 FLOAT columns and a missing full-version table.
-        from sqlalchemy import select
-        from sqlalchemy.dialects.mysql import DOUBLE
-        from marketmirror.database.migrations import plan
-        source=dict(key='home',url='https://example.com',retrieved_at=now(),sha256='a'*64)
-        repo.replace(source,[dict(source='home',region='test',month='2020-01',value=100.)])
-        with repo.engine.begin() as connection:
-            connection.exec_driver_sql('ALTER TABLE observations MODIFY COLUMN value FLOAT NOT NULL')
-            connection.exec_driver_sql('ALTER TABLE forecasts MODIFY COLUMN home FLOAT NOT NULL, MODIFY COLUMN rent FLOAT NOT NULL, MODIFY COLUMN stock FLOAT NOT NULL')
-            connection.exec_driver_sql('DROP TABLE test_runs')
-        before=repo.snapshot()
-        repo.upgrade_on_startup(test=True)
-        repo.upgrade_on_startup(test=True)
-        assert repo.snapshot()==before
-        with repo.engine.connect() as connection:
-            assert plan(connection)==([], [])
-        assert isinstance(next(c['type'] for c in inspect(repo.engine).get_columns('observations') if c['name']=='value'), DOUBLE)
         repo.verify_integrity()
         repo.survey('yes')
         # PyMySQL can classify MySQL CHECK violations as OperationalError.

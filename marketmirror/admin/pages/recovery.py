@@ -11,7 +11,7 @@ from marketmirror.admin.pages.models import accuracy
 
 
 def register(router, ctx):
-    @router.get('/admin/recovery')
+    @router.get('/admin/backups')
     def recovery_page(request: Request):
         row = ctx.require(request)
         t = row['csrf']
@@ -19,7 +19,7 @@ def register(router, ctx):
         from marketmirror.forecasting.five_series import BASELINE_POLICY
         backups = backup_tools.available_backups()[:30]
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
-        body = ui.heading('Backup & recovery', 'The database is backed up before every data load and kept for 90 days.')
+        body = ui.heading('Backup and restore', 'The database is backed up before every data load and kept for 90 days.')
         listing = ui.table(['Backup', 'Created', 'Size'], [[ui.escape(b.name), ui.when(datetime.fromtimestamp(b.stat().st_mtime).isoformat()),
                                                           f'{b.stat().st_size / 1e6:.1f} MB'] for b in backups], 'Database backups') if backups else '<p>No backups yet.</p>'
         body += ui.card('Database backups', listing + ui.actions(ui.form('recovery/backup', t, 'Create backup', style='secondary', disabled_reason=locked)), 'backups')
@@ -43,7 +43,7 @@ def register(router, ctx):
                                             disabled_reason=locked)) + '</article>')
         body += ui.card('Previous approved models', models or '<p>No previous models can be restored.</p>')
         body += ctx.job_panel(row)
-        return ctx.page('Backup & recovery', body, row, active='recovery')
+        return ctx.page('Backup and restore', body, row, active='backups')
 
     def repo_models(request):
         return request.app.state.repo.rows(read.model_rows())
@@ -61,7 +61,7 @@ def register(router, ctx):
                 request.app.state.repo.event('failed', f'Backup failed: {type(exc).__name__}')
                 raise HTTPException(500, 'The backup could not be created. Check that mysqldump is installed and the database is running.') from exc
         request.app.state.repo.event('admin', f'Backup created: {getattr(path, "name", path)}')
-        return ctx.back('/admin/recovery#backups')
+        return ctx.back('/admin/backups#backups')
 
     @router.post('/admin/recovery/restore')
     async def restore(request: Request):

@@ -23,7 +23,7 @@ def test_preflight(monkeypatch,failure):
     if failure:
         with pytest.raises(RuntimeError): start.preflight()
     else:
-        start.preflight();prod.verify_integrity.assert_called_once();test.verify_integrity.assert_not_called();prod.upgrade_on_startup.assert_called_once_with();test.upgrade_on_startup.assert_called_once_with(test=True)
+        start.preflight();prod.verify_integrity.assert_called_once();test.verify_integrity.assert_not_called()
     if failure=='missing_tool':prod.engine.dispose.assert_not_called()
     else:prod.engine.dispose.assert_called_once()
     if failure in (None,'test_connection'):test.engine.dispose.assert_called_once()

@@ -9,11 +9,12 @@ from string import Template
 from fastapi.responses import HTMLResponse
 from marketmirror.core.display_dates import display_dates
 
-# Sidebar sections (UI design: Administrative Dashboard).
-SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data management', '⇅'),
-            ('models', '/admin/models', 'Model management', '◈'), ('tests', '/admin/tests', 'System tests', '✓'),
-            ('recovery', '/admin/recovery', 'Backup &amp; recovery', '⟲'), ('alerts', '/admin/alerts', 'Alerts &amp; logs', '!'),
-            ('settings', '/admin/settings', 'Settings &amp; security', '⚙'))
+# Sidebar sections: the windows of the Administrator Window Navigation Diagram (Figure 22).
+SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'),
+            ('held', '/admin/held', 'Held revisions', '∥'), ('models', '/admin/models', 'Models', '◈'),
+            ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'),
+            ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'),
+            ('backups', '/admin/backups', 'Backup and restore', '⟲'))
 
 
 def public_site():
@@ -37,8 +38,9 @@ def page(root, title, body, row=None, status=200, active=None):
                    + form('logout', row['csrf'], 'Sign out', style='secondary'))
         layout = 'with-sidebar'
     else:
-        sidebar, account, layout = '', f'<a class="btn btn-secondary" href="{escape(public_site())}">Return to Market Mirror</a>', 'no-sidebar'
-    html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout)
+        sidebar, account, layout = '', '', 'no-sidebar'
+    home = '/admin' if row else escape(public_site())
+    html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home)
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 
 

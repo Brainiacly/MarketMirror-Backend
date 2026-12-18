@@ -17,7 +17,7 @@ What it does (safe to run more than once):
   8. Reports any approved model in an older format, which must be replaced by training a new model.
 
 It uses the database account in .env. That account needs DELETE, CREATE and DROP on the
-database (granted by db/01_build.sql). Nothing is downloaded and no model is trained.
+database (granted by db/bootstrap.sql). Nothing is downloaded and no model is trained.
 """
 import argparse
 import sys
@@ -70,10 +70,10 @@ def plan(engine):
 
 def retired_settings(c):
     keys = [row[0] for row in c.execute(text(f'SELECT {keyname(c)} FROM automation_settings'))]
-    return [k for k in keys if k not in KEEP_SETTINGS and not k.startswith(('market_', 'totp:', 'mfa:', 'account:'))]
+    return [k for k in keys if k not in KEEP_SETTINGS and not k.startswith(('market_', 'totp:'))]
 
 
-def apply(repo, progress=print):
+def apply(repo, progress=print, publish=True):
     from marketmirror.data import gap_policy
     from marketmirror.data import prepared_market
     engine = repo.engine
@@ -120,6 +120,9 @@ def apply(repo, progress=print):
         value = gap_policy.GapPolicy().consecutive
     automation.save(repo, gap_policy.KEY, {'consecutive': value})
     progress(f'Gap limit set to {value} consecutive months.')
+    if not publish:
+        repo.event('loaded', 'Database aligned with the reduced application (no market data yet to publish)')
+        return None
     # Publish again so the site uses only in-scope data, then remove older published versions.
     payload = prepared_market.prepare(repo, progress=progress)
     with engine.begin() as c:

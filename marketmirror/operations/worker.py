@@ -10,6 +10,7 @@ from urllib.error import URLError
 from filelock import Timeout
 from marketmirror.core.config import database_url, ROOT
 from marketmirror.database.repository import Repository
+from marketmirror.database import read
 from marketmirror.operations import automation
 from marketmirror.operations import pipeline
 from marketmirror.forecasting.five_series import TARGETS
@@ -28,6 +29,9 @@ def tick(repo, ready_at, progress):
     settings = automation.policy(repo)
     state = automation.load(repo, 'state')
     due = automation.due_at(settings, state, ready_at)
+    # A new or emptied database has no market data: load it right after startup instead of waiting for the monthly day.
+    if settings['download'] and not repo.rows(read.source_rows()):
+        due = ready_at + automation.EMPTY_DATABASE_DELAY
     if due is None or automation.utcnow() < due:
         return False
     before = automation.fingerprint(repo, TARGETS)

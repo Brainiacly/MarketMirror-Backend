@@ -11,7 +11,9 @@ def test_api():
         assert c.get('/api/data').json()['coverage']['San Diego, CA'][0]=='2020-01'
         assert c.post('/api/defaults',json=s).json()['home']==300000
         r=c.post('/api/compare',json=s); assert r.status_code==200, r.text;assert len(r.json()['yearly'])==2;assert len(r.json()['monthly'])==24
-        for patch in [dict(cash=-1),dict(cash=0),dict(city='invalid'),dict(year=1800),dict(years=0),dict(loan='foo'),dict(term=20),dict(unknown=True),dict(year=2022),dict(years=3)]:assert c.post('/api/compare',json=s|patch).status_code==422
+        for patch in [dict(cash=-1),dict(cash=0),dict(city='invalid'),dict(year=1800),dict(years=0),dict(loan='foo'),dict(term=20),dict(unknown=True)]:assert c.post('/api/compare',json=s|patch).status_code==422
+        # Coverage Limitation (Figure 21): a period past the data returns the available range, not an error.
+        for patch in [dict(year=2022),dict(years=3)]:limited=c.post('/api/compare',json=s|patch).json();assert limited['coverage_limited'] and limited['data_start']=='2020-01'
         assert c.post('/api/defaults',json=s|dict(year=2000)).status_code==422
         assert c.post('/api/feedback',json={'answer':'yes'}).status_code==201
         assert c.post('/api/feedback',json={'answer':'yes','email':'x'}).status_code==422
@@ -32,7 +34,7 @@ def test_future_start_and_forecast_horizon():
     with TestClient(create_app(repo)) as c:
         s=dict(city='San Diego, CA',year=2027,years=10,cash=80000)
         assert c.post('/api/defaults',json=s).status_code==422
-        assert c.post('/api/compare',json=s).status_code==422
+        assert c.post('/api/compare',json=s).json()['coverage_limited']
     repo.engine.dispose()
 
 
@@ -90,11 +92,11 @@ import pytest
 
 
 def test_exported_comparison_contract(exported):
-    check_page(exported, 'compare.html')
+    check_page(exported, 'index.html')
 
 
 def test_compare_page_inventory(exported):
-    parser = Document(); parser.feed((exported / 'compare.html').read_text(encoding='utf-8'))
+    parser = Document(); parser.feed((exported / 'index.html').read_text(encoding='utf-8'))
     names = {a['name'] for tag, a in parser.tags if tag in ('input', 'select') and 'name' in a}
     assert names == {'city', 'cash', 'loan', 'term', 'price_tier', 'years_in_home', 'price_override', 'rate_override',
                      'rent_override', 'closing', 'selling', 'tax', 'maintenance', 'insurance', 'renter_insurance'}
@@ -102,9 +104,9 @@ def test_compare_page_inventory(exported):
     assert {'startYear', 'periodYears', 'calculate', 'retry', 'resetAll', 'summary', 'pinScenario', 'viewDetails', 'disclaimer', 'dismissDisclaimer', 'assumptionsToggle', 'assumptions', 'categoryTabs'} <= ids
     resets = [a['data-reset'] for t, a in parser.tags if 'data-reset' in a]
     assert len(resets) == 9 and all(f'src-{n}' in ids for n in resets)
-    html = (exported / 'compare.html').read_text(encoding='utf-8')
-    # Workflow: your details, then review assumptions, then the results summary.
-    assert html.index('id="requiredHeading"') < html.index('id="assumptionsToggle"') < html.index('id="assumptionsHeading"') < html.index('id="calculate"') < html.index('id="summary"')
+    html = (exported / 'index.html').read_text(encoding='utf-8')
+    # F-pattern: your details with Compare and Assumptions first, the assumptions (hidden) next, then the results summary.
+    assert html.index('id="requiredHeading"') < html.index('id="calculate"') < html.index('id="assumptionsToggle"') < html.index('id="assumptionsHeading"') < html.index('id="summary"')
     assert '<section class="card" id="assumptions" aria-labelledby="assumptionsHeading" hidden>' in html
     assert html.index('class="page-title"') < html.index('id="disclaimer"') < html.index('</header>')
     for group in ('Property', 'Financing', 'Purchase costs', 'Ownership costs', 'Renting costs', 'Selling and investing'):
@@ -127,16 +129,13 @@ def test_browser_comparison(browser_sites, engine):
         assert page.locator('#infoTitle').inner_text() == 'Total available cash'; page.locator('#infoDialog [data-close]').click()
         # Validation appears next to the field and keeps other values.
         cash = page.locator('input[name=cash]'); cash.fill('abc')
-        page.locator('#assumptionsToggle').click(); page.get_by_text('Enter a dollar amount, such as 80,000.').wait_for()
+        page.locator('#calculate').click(); page.get_by_text('Enter a dollar amount, such as 80,000.').wait_for()
         assert cash.get_attribute('aria-invalid') == 'true'
         cash.fill('123456.78'); page.locator('#periodYears').focus(); assert cash.input_value() == '123,456.78'
         # Assumptions stay hidden until asked for and show one category at a time.
         assert not page.locator('#assumptions').is_visible()
         page.locator('#assumptionsToggle').click(); assert page.locator('#assumptions').is_visible()
         assert page.locator('#assumptionsToggle').get_attribute('aria-expanded') == 'true'
-        assert page.locator('#requiredDetails').is_hidden() and page.locator('#summary').is_hidden()
-        assert page.locator('#step-assumptions').get_attribute('aria-current') == 'step'
-        assert page.locator('#calculate').is_visible()
         assert page.locator('#cat-property').is_visible() and not page.locator('#cat-financing').is_visible()
         # System values versus user values, Reset field and Reset all with confirmation.
         price = page.locator('input[name=price_override]')
@@ -149,7 +148,6 @@ def test_browser_comparison(browser_sites, engine):
         assert price.input_value() == '300,000' and cash.input_value() == '80,000'
         # Loan notes explain restrictions; unsupported periods are not offered.
         page.locator('#tab-financing').click(); page.locator('select[name=loan]').select_option('va'); assert 'Eligibility is not checked' in page.locator('#msg-loan').inner_text()
-        page.locator('#backDetails').click()
         page.locator('#startYear').select_option('2021')
         assert page.locator('#periodYears').input_value() == '1' and 'Changed to 1 year' in page.locator('#msg-period').inner_text()
         assert page.locator('#startYear').locator('option').last.inner_text() == '2021'
@@ -158,10 +156,7 @@ def test_browser_comparison(browser_sites, engine):
         assert page.locator('[data-results-link]').is_visible() and page.locator('#metrics .metric').count() == 3
         assert 'not a recommendation' in page.locator('#explanation').inner_text()
         page.locator('#pinScenario').click(); assert page.locator('#pinnedBadge').is_visible()
-        assert page.locator('#requiredDetails').is_hidden() and page.locator('#assumptions').is_hidden()
-        assert page.locator('#step-results').get_attribute('aria-current') == 'step'
-        page.locator('#editAssumptions').click(); page.locator('#tab-ownership').click(); page.locator('input[name=tax]').fill('2'); assert page.locator('#summary').is_hidden()
-        assert page.evaluate("JSON.parse(sessionStorage.getItem('marketmirror.session.v5')).resultStale")
+        (page.locator('#assumptions').is_visible() or page.locator('#assumptionsToggle').click()); page.locator('#tab-ownership').click(); page.locator('input[name=tax]').fill('2'); assert page.locator('#stale').is_visible()
         page.route('**/api/compare', lambda route: route.abort()); page.locator('#calculate').click()
         page.get_by_text('Your inputs are still here.', exact=False).wait_for(); assert page.locator('#retry').is_visible()
         assert page.locator('input[name=tax]').input_value() == '2'

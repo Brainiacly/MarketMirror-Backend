@@ -9,10 +9,10 @@ def merge(root=ROOT):
     before=env.read_text(encoding='utf-8-sig')
     keys=set(re.findall(r'^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=',before,re.M))
     new=[]
-    for line in (root/'.env.example').read_text().splitlines():
+    for line in (root/'.env.update.example').read_text().splitlines():
         if re.match(r'^[A-Z_]+=',line) and line.split('=',1)[0] not in keys:new.append(line)
     if new:
-        with env.open('a',encoding='utf-8') as f:f.write('\n# Release defaults\n'+'\n'.join(new)+'\n')
+        with env.open('a',encoding='utf-8') as f:f.write('\n# Prototype update defaults\n'+'\n'.join(new)+'\n')
     print(f'Configuration checked; {len(new)} missing settings added. Existing credentials preserved.')
 if __name__=='__main__':merge()
 

@@ -69,7 +69,7 @@ def test_authenticator_cannot_be_turned_off(monkeypatch):
     r=make_repo();auth.bootstrap(r,'ExamplePassword12!')
     monkeypatch.setenv('MM_ADMIN_TOTP_ENABLED','false');monkeypatch.setenv('MM_ADMIN_TOTP_SECRET','')
     with TestClient(create_app(r)) as c:
-        assert 'Step 1 of 2' in c.get('/admin/login').text
+        assert 'Administrator sign-in' in c.get('/admin/login').text
         # Without an authenticator the password only opens FIRST SIGN-IN SETUP, never the dashboard.
         setup=c.post('/admin/login',data={'username':'admin','password':'ExamplePassword12!'},follow_redirects=False)
         assert setup.headers['location']=='/admin/login/setup' and c.cookies.get('mm_admin') is None

@@ -7,7 +7,7 @@ Built with Python and FastAPI, MySQL 8.4 through SQLAlchemy Core, PyTorch (one L
 ## What it does
 
 - **Public API** for the Compare page: filled-in values, the cash check, the comparison, the PDF report, the survey answer, problem reports and the status page.
-- **Administrator site** (`/admin`, private server only; sign in with the password, then an authenticator or recovery code): Dashboard, Data management, Model management, System tests, Backup & recovery, Alerts & logs, and Settings & security.
+- **Administrator site** (`/admin`, private server only; sign in with the password, then an authenticator or recovery code): the nine windows of Figure 22: Dashboard, Data updates, Held revisions, Models, Tests and logs, Alerts, Settings, Accounts, and Backup and restore.
 - **Monthly worker**: downloads new data, prepares it, and trains a new candidate model only when the data changed. A candidate is used only after an administrator tests and approves it.
 
 ## Data sources (Table 15)
@@ -33,13 +33,13 @@ A series uses the LSTM only if, on held-out data, it beats the carry-forward bas
 
 See `docs/INSTALL.md` and `docs/Installation.txt`. Server setup is in `docs/ServerSetup.txt`, authenticator setup in `docs/Authenticator.txt` and optional email in `docs/Email.txt`.
 
-- New database: run `db/01_build.sql` as a MySQL administrator.
-- Existing database: keep `.env`, take a private backup, and start normally. Startup checks and upgrades the known Week 1 schema automatically. `scripts/fix_db.py` is a separate optional legacy-data cleanup, not an upgrade requirement.
+- New database: run `db/bootstrap.sql` as a MySQL administrator (`db/schema.sql` lists the tables).
+- Existing database: stop the application and run `python scripts/fix_db.py --dry-run`, then `python scripts/fix_db.py`.
 - After a schema change: `python scripts/generate_sql.py`.
 
 ## Tests
 
-From this folder: `python -m pytest -m "not mysql and not browser"` and `node --test tests/js/*.test.mjs`. Browser tests need `MM_FRONTEND_ROOT` set to the frontend checkout. `start.py` runs the critical tests before every start.
+From this folder: `python -m pytest -m "not mysql and not browser"` and `npm test`. Browser tests need `MM_FRONTEND_ROOT` set to the frontend checkout. `start.py` runs the critical tests before every start.
 
 ## Privacy
 
@@ -47,6 +47,11 @@ Comparisons are not stored. PDF and spreadsheet files are made in memory. A surv
 
 Never commit `.env`, credentials, `runtime/`, database dumps, model files or PowerShell launchers.
 
-## Final release handoff
+## Database upgrades at startup
 
-For the Week 1 visual layout with full functionality, use `docs/TEAM-HANDOFF.md` as the current installation, database upgrade, authenticator and deployment guide. It supersedes earlier migration instructions that refer to missing PowerShell launchers or shared authenticator accounts.
+`start.py` brings the database to the current structure before the startup tests (`marketmirror/database/upgrade.py`).
+It handles a new empty database, the Week 1 database and older full databases: it creates missing tables, widens the
+Week 1 FLOAT columns to DOUBLE, and applies the cleanup in `scripts/fix_db.py` when needed. It makes a verified backup
+in `runtime/backups` first whenever an existing database changes, and does nothing when the database is current.
+Administrator accounts and approved models are never changed. An empty database is filled by the data worker about a
+minute after startup; a new model still has to be trained, tested and approved in Models.

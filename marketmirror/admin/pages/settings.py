@@ -1,6 +1,9 @@
 # /marketmirror/admin/pages/settings.py
-"""SETTINGS & SECURITY: scheduling, missing-data limit, notifications, maintenance notices, and account security
-(recovery codes, password, guides). SAVE SETTINGS validates before applying; Cancel discards unsaved changes."""
+"""SETTINGS and ACCOUNTS (Figure 22).
+
+Settings: update and test schedule, missing-information limit, email notifications, maintenance notices and server guides.
+SAVE SETTINGS validates before applying; Cancel discards unsaved changes.
+Accounts: administrator accounts (ADD ADMINISTRATOR, RESET SIGN-IN, REMOVE ACCOUNT), recovery codes and your password."""
 import os
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -29,7 +32,7 @@ def register(router, ctx):
         from marketmirror.operations import notices
         from marketmirror.security import recovery_codes
         p = automation.policy(repo)
-        body = ui.heading('Settings & security', 'Changes are checked before they are saved. Cancel restores the saved values.')
+        body = ui.heading('Settings', 'Changes are checked before they are saved. Cancel restores the saved values.')
         schedule = (ui.check('download', 'Download and check data each month', p['download']) + ui.check('train', 'Train a new candidate after new data loads', p['train'])
                     + '<div class="fields four">' + ui.field('Monthly update day (1–28)', ui.number('month_day', 1, 28, p['month_day']))
                     + ui.field('Update hour (UTC, 0–23)', ui.number('refresh_hour', 0, 23, p['refresh_hour']))
@@ -42,7 +45,7 @@ def register(router, ctx):
         e = email_settings(repo)
         body += ui.card('Notifications', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send alerts by email', e['enabled'] and e['alerts']))
                         + ui.actions(ui.form('settings/test-email', t, 'Send test email', style='secondary')),
-                        'email', note='Alerts always appear in Alerts &amp; logs. Email is optional and never used for sign-in. See <a href="/admin/instructions/Email.txt">Email.txt</a>.')
+                        'email', note='Alerts always appear in Alerts. Email is optional and never used for sign-in. See <a href="/admin/instructions/Email.txt">Email.txt</a>.')
         upcoming = notices.upcoming(repo)
         listing = ui.table(['Starts', 'Ends', 'Message', 'Action'], [[ui.escape(display_dates(n['starts_at'])), ui.escape(display_dates(n['ends_at'])), ui.escape(n['message']),
                            ui.form('settings/notice-cancel', t, 'Cancel notice', ui.hidden(id=int(n['id'])), 'danger', confirm=('Cancel this notice?', 'Users will no longer see it.', 'Cancel notice', True))]
@@ -52,6 +55,16 @@ def register(router, ctx):
                   + ui.field('Message shown to users', '<input name="message" maxlength="500" required value="Market Mirror will be briefly unavailable for scheduled maintenance.">'))
         body += ui.card('Maintenance notices', listing + ui.form('settings/notice', t, 'Schedule notice', create), 'notices',
                         note='Users see a notice on the site from when it is scheduled until the window ends. Schedule it at least three days ahead.')
+        body += ui.card('Server guides', '<ul class="links">' + ''.join(f'<li><a href="/admin/instructions/{d}">{d}</a></li>' for d in DOCS) + '</ul>')
+        return ctx.page('Settings', body, row, active='settings')
+
+    @router.get('/admin/accounts')
+    def accounts_page(request: Request):
+        row = ctx.require(request)
+        repo = request.app.state.repo
+        t = row['csrf']
+        from marketmirror.security import recovery_codes
+        body = ui.heading('Accounts', 'Each change needs your password and a current authenticator code.')
         left = recovery_codes.remaining(repo, row['username'])
         from marketmirror.security import enrollment
         labels = {'active': 'Active', 'setup': 'First sign-in pending', 'expired': 'Temporary password expired'}
@@ -69,18 +82,17 @@ def register(router, ctx):
         add = ui.form('settings/accounts/add', t, 'Add administrator', ui.field('Username (3–32 lowercase letters, digits or underscores)',
                       '<input name="username" pattern="[a-z][a-z0-9_]{2,31}" maxlength="32" autocomplete="off" required>') + ui.security_fields(), 'primary',
                       confirm=('Add an administrator?', 'Market Mirror creates a temporary password and shows it once. Give the username and temporary password to the new administrator in person.', 'Add administrator', False))
-        body += ui.card('Account security: administrator accounts', ui.table(['Username', 'Status', 'Actions'], rows, 'Administrator accounts') + add, 'accounts',
+        body += ui.card('Administrator accounts', ui.table(['Username', 'Status', 'Actions'], rows, 'Administrator accounts') + add, 'accounts',
                         note=f'Each administrator has their own password, authenticator and recovery codes. A new or reset account signs in with a temporary password '
                              f'(valid {enrollment.TEMPORARY_HOURS} hours) and then sets up their own password and authenticator. Use Reset sign-in for a lost phone or forgotten password.')
-        body += ui.card('Account security: recovery codes', ui.form('settings/recovery-codes', t, 'Create recovery codes', ui.security_fields(), 'secondary',
+        body += ui.card('Recovery codes', ui.form('settings/recovery-codes', t, 'Create recovery codes', ui.security_fields(), 'secondary',
                         confirm=('Create new recovery codes?', 'All unused codes stop working. The new codes are shown once.', 'Create recovery codes', True)),
                         'codes', note=f'{left} unused codes remain. Each code works once if the authenticator device is lost. Sign-in always needs the password and a code; see <a href="/admin/instructions/Authenticator.txt">Authenticator.txt</a>.')
-        body += ui.card('Account security: password', ui.form('settings/password', t, 'Change password', '<div class="fields two">'
+        body += ui.card('Your password', ui.form('settings/password', t, 'Change password', '<div class="fields two">'
                         + ui.field('Current password', '<input name="old" type="password" autocomplete="current-password" required>')
                         + ui.field('New password (at least 15 characters)', '<input name="new" type="password" autocomplete="new-password" minlength="15" maxlength="256" required>') + '</div>', 'secondary',
                         confirm=('Change your password?', 'Every session, including this one, is signed out.', 'Change password', False)), 'password')
-        body += ui.card('Server guides', '<ul class="links">' + ''.join(f'<li><a href="/admin/instructions/{d}">{d}</a></li>' for d in DOCS) + '</ul>')
-        return ctx.page('Settings & security', body, row, active='settings')
+        return ctx.page('Accounts', body, row, active='accounts')
 
     async def saved(request, change, message, anchor):
         _, data = await ctx.protected(request)
@@ -144,8 +156,8 @@ def register(router, ctx):
             f'<dl class="facts"><dt>Username</dt><dd><code>{ui.escape(username)}</code></dd><dt>Temporary password</dt><dd><code id="temporary">{ui.escape(password)}</code></dd></dl>'
             f'<p>Give these to {ui.escape(username)} in person or by phone, not by email. The temporary password works for 72 hours and is shown only now. '
             'At first sign-in they choose their own password, add Market Mirror to their authenticator app and save their recovery codes.</p>'
-            + ui.actions('<button class="btn btn-secondary" type="button" data-copy="temporary">Copy password</button>', '<a class="btn btn-primary" href="/admin/settings#accounts">Done</a>')))
-        return ctx.page(heading, body, row, active='settings')
+            + ui.actions('<button class="btn btn-secondary" type="button" data-copy="temporary">Copy password</button>', '<a class="btn btn-primary" href="/admin/accounts#accounts">Done</a>')))
+        return ctx.page(heading, body, row, active='accounts')
 
     async def account_change(request):
         row, data = await ctx.protected(request)
@@ -181,7 +193,7 @@ def register(router, ctx):
             enrollment.remove(repo, data.get('username', ''), row['username'])
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        return ctx.back('/admin/settings#accounts')
+        return ctx.back('/admin/accounts#accounts')
 
     @router.post('/admin/settings/recovery-codes')
     async def new_recovery_codes(request: Request):
@@ -197,9 +209,9 @@ def register(router, ctx):
         repo.event('security', 'One-time recovery codes created')
         body = ui.heading('Save these recovery codes') + ui.card('Recovery codes', '<p>Each code works once. Store them offline. They will not be shown again.</p><ul class="codes">'
                                                                  + ''.join(f'<li><code>{ui.escape(code)}</code></li>' for code in codes) + '</ul>'
-                                                                 + ui.actions('<button class="btn btn-secondary" type="button" data-copy="codes">Copy codes</button>', '<a class="btn btn-primary" href="/admin/settings#codes">Done</a>')
+                                                                 + ui.actions('<button class="btn btn-secondary" type="button" data-copy="codes">Copy codes</button>', '<a class="btn btn-primary" href="/admin/accounts#codes">Done</a>')
                                                                  + f'<pre id="codes" class="visually-hidden">{ui.escape(chr(10).join(codes))}</pre>')
-        response = ctx.page('Recovery codes', body, row, active='settings')
+        response = ctx.page('Recovery codes', body, row, active='accounts')
         response.headers['Referrer-Policy'] = 'no-referrer'
         return response
 

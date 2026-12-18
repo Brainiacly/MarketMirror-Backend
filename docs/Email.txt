@@ -1,6 +1,6 @@
 MARKET MIRROR - EMAIL ALERT SETUP
 
-Email is optional and independent of authentication. All alerts remain in Admin > Alerts & logs until cleared individually or collectively.
+Email is optional and independent of authentication. All alerts remain in Admin > Alerts until cleared individually or collectively.
 1. Choose a dedicated sender Gmail account. Enable Google's two-step verification and create an app password if the account supports it. Do not use your ordinary Gmail password. If account policy prevents app passwords, leave email off; OAuth is not implemented in this build.
 2. Stop Market Mirror. Edit the private .env, never .env.example:
    MM_EMAIL_ENABLED=false
@@ -8,7 +8,7 @@ Email is optional and independent of authentication. All alerts remain in Admin 
    MM_EMAIL_ADDRESS=your sender email address
    MM_EMAIL_APP_PASSWORD=your generated app password
    MM_ADMIN_EMAILS=your destination inbox (comma-separated for multiple)
-3. Restart. Open Admin > Settings & security > Notifications. Tick Send alerts by email, select Save settings, then Send test email. The result appears in Admin > Alerts & logs.
+3. Restart. Open Admin > Settings > Notifications. Tick Send alerts by email, select Save settings, then Send test email. The result appears in Admin > Alerts.
 4. Click Send test email and check the inbox and the alert's delivery status. If failed, check credentials, destination and outbound TCP 465 access to smtp.gmail.com.
 5. Disable ordinary email delivery whenever needed. In-app alerts remain available. Authenticator sign-in does not use email.
 

@@ -56,7 +56,7 @@ def test_backend_does_not_serve_public_pages(page_repo):
         assert client.get('/admin/login').status_code == 200
         assert client.get('/static/admin.mjs').status_code == 200
         assert client.get('/static/hero.png').headers['content-type'].startswith('image/png')
-        assert client.get('/static/admin.css').status_code == 200
+        assert client.get('/static/css/admin.css').status_code == 200 and client.get('/static/css/admin/layout.css').status_code == 200
         assert client.get('/api/health').status_code == 200
 
 # Exercise the public checkout and the comparison API across two real HTTP origins.
@@ -68,7 +68,7 @@ def test_connected_frontend_and_backend_http(browser_sites):
     site, api, _ = browser_sites
     origin = site.removesuffix('/pages/')
     opener = build_opener(ProxyHandler({}))
-    with opener.open(site + 'compare.html', timeout=10) as response:
+    with opener.open(site + 'index.html', timeout=10) as response:
         assert response.status == 200 and b'id="calculate"' in response.read()
     with opener.open(site + 'js/core/config.mjs', timeout=10) as response:
         assert api in response.read().decode()

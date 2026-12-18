@@ -26,7 +26,7 @@ def legacy_repo(problem_rows=0):
         r.replace(dict(key=key, url='https://example.com', retrieved_at=now(), sha256='a' * 64), [dict(source=key, region=region, month=m, value=100.) for m in months])
     with r.engine.begin() as c:
         c.execute(insert(schema.observation_revisions).values(source='gas', region='US', month='2020-01', old_value=1., new_value=2., recorded_at=now()))
-        for key in ('manual_training', 'admin-authenticators-v1', 'market_old', 'totp:admin', 'mfa:teammate', 'account:teammate', 'policy'):
+        for key in ('manual_training', 'admin-authenticators-v1', 'market_old', 'totp:admin', 'policy'):
             c.execute(insert(schema.automation_settings).values(key=key, payload={'x': 1}))
         c.execute(insert(schema.automation_settings).values(key=gap_policy.KEY, payload={'consecutive': 4, 'interior': 9, 'leading': 2}))
         c.execute(insert(schema.models).values(id='o' * 32, state='approved', artifact='x', metadata_json={'protocol': 'legacy'}))
@@ -52,7 +52,7 @@ def test_plan_and_apply_on_older_database():
     assert sorted(x['month'][5:] for x in rows if x['source'] == 'fhfa') == ['01', '04', '07', '10']
     assert {x['key'] for x in r.rows(select(schema.sources))} == {'home', 'fhfa'}
     keys = {x['key'] for x in r.rows(select(schema.automation_settings))}
-    assert keys == {'policy', 'totp:admin', 'mfa:teammate', 'account:teammate', gap_policy.KEY, prepared_market.ACTIVE, 'market_' + payload['version']}
+    assert keys == {'policy', 'totp:admin', gap_policy.KEY, prepared_market.ACTIVE, 'market_' + payload['version']}
     assert automation.load(r, gap_policy.KEY) == {'consecutive': 4}
     assert prepared_market.published(r)['version'] == payload['version']
     assert any('older format' in m for m in messages) and any('Dropped unused table problem_reports' in m for m in messages)

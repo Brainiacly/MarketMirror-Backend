@@ -3,7 +3,7 @@
 Copy new settings from `.env.example` into your private `.env`; preserve existing values. No live `.env` is distributed. Keep MM_DB_* for the local application database, or for the production application on Ubuntu.
 
 ## Development local
-Set MM_DEPLOYMENT=development and MM_DATABASE_TARGET=local. Two-factor sign-in is mandatory in this full release. Create and enroll a local administrator as documented in TEAM-HANDOFF.md. Do not reuse production credentials.
+Set MM_DEPLOYMENT=development and MM_DATABASE_TARGET=local. Enable MM_DEV_AUTH_ENABLED only for isolated loopback development, and set a four-digit MM_DEV_AUTH_CODE in the private .env. A valid administrator username and password are still required. Real TOTP also works when enrolled. Do not use a production account or a forwarded development login.
 
 ## Development live preview
 Set MM_DATABASE_TARGET=live. Use a dedicated database account with SELECT only on the application schema. Never grant INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, or production administrator privileges. Do not reuse production database credentials. The API supports read-only comparisons and reports; admin login, feedback, background jobs and data updates are disabled. Restore local mode for administration and training. This is a read-only preview, not a remote editing tool.

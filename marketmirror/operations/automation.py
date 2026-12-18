@@ -9,6 +9,7 @@ from marketmirror.database import read
 
 DEFAULTS = {'download': True, 'train': True, 'month_day': 20, 'refresh_hour': 0, 'test_weekday': 6, 'test_hour': 0}
 STARTUP_DELAY = timedelta(minutes=15)
+EMPTY_DATABASE_DELAY = timedelta(minutes=1)  # no market data yet: load soon after startup
 
 
 def utcnow():

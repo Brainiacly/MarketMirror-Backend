@@ -14,10 +14,6 @@ class Repository:
     @classmethod
     def connect(cls,url): return cls(create_engine(url,pool_pre_ping=True,pool_recycle=1800))
     def initialize(self): schema.metadata.create_all(self.engine)
-    def upgrade_on_startup(self, *, test=False):
-        from marketmirror.database.migrations import upgrade
-        from marketmirror.operations.backup_tools import backup
-        upgrade(self.engine, backup=None if test else backup)
     def rows(self,statement,params=None):
         with self.engine.connect() as c: return [dict(r) for r in c.execute(statement,params or {}).mappings()]
     def snapshot(self):

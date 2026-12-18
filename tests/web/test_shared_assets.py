@@ -10,7 +10,7 @@ def test_source_path_headers():
 
 
 def test_css_has_responsive_focus_and_print_contracts():
-    css=(ROOT/'admin_ui'/'assets'/'admin.css').read_text(encoding='utf-8')
+    css='\n'.join(p.read_text(encoding='utf-8') for p in sorted((ROOT/'admin_ui'/'assets'/'css').rglob('*.css')))
     assert re.search(r'@media\s*\(min-width:\s*600px\)',css) and re.search(r'@media\s*\(min-width:\s*900px\)',css)
     assert ':focus-visible' in css and 'outline:' in css
     assert css.count('{')==css.count('}')

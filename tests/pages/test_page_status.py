@@ -8,7 +8,7 @@ def test_real_lifespan_wiring(monkeypatch):
     monkeypatch.setattr('marketmirror.web.api.Repository.connect',lambda url:repo)
     monkeypatch.setattr('marketmirror.web.api.bootstrap',lambda *args:None)
     with TestClient(create_app()) as c: assert c.get('/api/health').json()=={'status':'ok'}
-    repo.upgrade_on_startup.assert_called_once();repo.engine.dispose.assert_called_once()
+    repo.initialize.assert_called_once();repo.engine.dispose.assert_called_once()
 
 
 

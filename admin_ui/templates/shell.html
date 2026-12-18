@@ -1,19 +1,18 @@
-<!-- /admin_ui/templates/shell.html -->
+<!-- /admin_ui/templates/shell.html — the administrator page frame (Figure 22). Same layout as the Week 1 prototype. -->
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>$title | Market Mirror Admin</title>
-<link rel="icon" type="image/svg+xml" href="/static/market-mirror.svg">
-<link rel="stylesheet" href="/static/admin.css?v=5">
-<script type="module" src="/static/admin.mjs?v=4"></script>
+<link rel="icon" type="image/png" href="/static/brand.png">
+<link rel="stylesheet" href="/static/css/admin.css?v=5">
+<script type="module" src="/static/admin.mjs?v=5"></script>
 </head>
 <body class="$layout">
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
-<button class="menu-button" type="button" id="menuButton" aria-expanded="false" aria-controls="sidebar">Menu</button>
-<a class="brand" href="/admin"><img src="/static/market-mirror.svg" alt="" width="40" height="40"><span>Market Mirror <small>Admin</small></span></a>
+<a class="brand" href="$home"><img src="/static/brand.png" alt="" width="40" height="40"><span>Market Mirror <small>Admin</small></span></a>
 <div class="account">$account</div>
 </header>
 <div class="frame">
@@ -23,7 +22,7 @@ $body
 </div></main>
 </div>
 <dialog id="confirmDialog" aria-labelledby="confirmTitle"><div class="dialog-body">
-<h2 id="confirmTitle">Are you sure?</h2><p id="confirmText"></p>
+<h2 id="confirmTitle">Confirm action</h2><p id="confirmText"></p>
 <div class="actions"><button class="btn btn-secondary" type="button" id="confirmCancel">Cancel</button><button class="btn btn-primary" type="button" id="confirmOk">Continue</button></div>
 </div></dialog>
 </body>

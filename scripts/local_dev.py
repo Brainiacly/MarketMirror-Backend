@@ -33,7 +33,7 @@ def public_assets(source):
         folder = source / folder_name
         if folder.is_dir():
             names.update(path.relative_to(source).as_posix() for path in folder.rglob('*') if path.suffix.lower() in suffixes and not any(part.startswith('.') for part in path.relative_to(source).parts))
-    if not {'index.html', CONFIG, 'css/main.css'} <= names:
+    if not {'index.html', CONFIG, 'css/base.css'} <= names:
         raise ValueError('Incomplete public frontend repository')
     for name in names:
         asset_path(source, name)

@@ -9,8 +9,8 @@ def test_default_loan_and_market_reference_prices():
         result=response.json()
         assert result['scenario']['loan']=='conventional' and result['scenario']['term']==30
         assert result['defaults']['home']==300000 and result['scenario']['price_override']==270000
-        assert client.post('/api/compare',json=payload|{'year':2006}).status_code==422
-        assert client.post('/api/compare',json=payload|{'years':3}).status_code==422
+        assert client.post('/api/compare',json=payload|{'year':2006}).json()['coverage_limited']
+        assert client.post('/api/compare',json=payload|{'years':3}).json()['coverage_limited']
         assert client.post('/api/report.pdf',json=payload).status_code==200
 
 
@@ -24,7 +24,7 @@ def test_month_based_dates_and_partial_report():
         assert len(data['monthly'])==3 and data['final']==data['monthly'][-1]
         assert c.post('/api/defaults',json=s).json()['rate_month']=='2021-10'
         assert c.post('/api/report.pdf',json=data['scenario']).status_code==200
-        assert c.post('/api/compare',json=s|{'duration_months':4}).status_code==422
+        assert c.post('/api/compare',json=s|{'duration_months':4}).json()['coverage_limited']
         assert c.post('/api/compare',json=s|{'start_month':13}).status_code==422
         assert c.post('/api/compare',json=s|{'duration_months':0}).status_code==422
 
@@ -79,8 +79,8 @@ def test_browser_results(browser_sites, engine):
         assert d.value.suggested_filename == 'MarketMirror-monthly.csv' and Path(d.value.path()).read_text().startswith('Month,Data type,Buying wealth')
         # Scenario retention: pin, calculate a second scenario, then compare them.
         page.locator('#pinScenario').click(); assert page.locator('#scenarioSwitch').is_visible() and page.locator('#show-2').is_disabled()
-        page.locator('a:has-text("Back to compare")').first.click(); page.wait_for_url('**/compare.html')
-        page.locator('#summary').wait_for(); page.locator('#editDetails').click(); page.locator('#periodYears').select_option('1'); run_comparison(page)
+        page.locator('a:has-text("Back to compare")').first.click(); page.wait_for_url('**/index.html')
+        page.locator('#summary').wait_for(); page.locator('#periodYears').select_option('1'); run_comparison(page)
         page.locator('#viewDetails').click(); page.locator('#headline').wait_for()
         assert page.locator('#show-2').get_attribute('aria-selected') == 'true'
         page.locator('#show-1').click(); assert page.locator('#pinnedBadge').is_visible()

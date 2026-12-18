@@ -20,11 +20,11 @@ DOCS = ('Authenticator.txt', 'Email.txt', 'ServerSetup.txt', 'Installation.txt')
 def register(router, ctx):
     pending = {}  # token -> (username, expires, attempts, setup key or None); the password is never kept
 
-    def signin_page(body, status=200):
-        return ctx.page('Administrator sign in', f'<section class="card narrow">{body}</section>', status=status)
+    def signin_page(body, status=200, title='Administrator sign-in'):
+        return ctx.page(title, f'<section class="card narrow">{body}</section>', status=status)
 
     def password_form(note=''):
-        return signin_page(('<div class="card-head"><h1>Administrator sign in</h1><p>Step 1 of 2: enter your username and password.</p></div>'
+        return signin_page(('<div class="card-head"><h1>Administrator sign-in</h1><p>Enter your username and password. A code from your authenticator app comes next.</p></div>'
                             f'{note}<form method="post" action="/admin/login" class="stack">'
                             + ui.field('Username', '<input name="username" autocomplete="username" required>')
                             + ui.field('Password', '<input name="password" type="password" autocomplete="current-password" required>')
@@ -35,12 +35,12 @@ def register(router, ctx):
         label = 'One-time recovery code' if recovery else 'Authenticator code'
         pattern = '[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}' if recovery else '[0-9]{6}'
         other = ('<a href="/admin/login/verify">Use authenticator code</a>' if recovery else '<a href="/admin/login/verify?recovery=1">Use recovery code</a>')
-        return signin_page(('<div class="card-head"><h1>Administrator sign in</h1>'
-                            f'<p>Step 2 of 2: enter the {"recovery code you saved" if recovery else "6-digit code from your authenticator app"}.</p></div>'
+        return signin_page(('<div class="card-head"><h1>Two-factor code</h1>'
+                            f'<p>Enter the {"recovery code you saved" if recovery else "6-digit code from your authenticator app"}.</p></div>'
                             f'{note}<form method="post" action="/admin/login/verify" class="stack">'
                             + ui.field(label, f'<input name="code" autocomplete="one-time-code" inputmode="{"text" if recovery else "numeric"}" pattern="{pattern}" maxlength="14" required autofocus>')
                             + ui.actions('<button class="btn btn-primary">Verify</button>', '<a class="btn btn-secondary" href="/admin/login/cancel">Cancel</a>')
-                            + f'<p class="note">{other}</p></form>'), status=401 if note else 200)
+                            + f'<p class="note">{other}</p></form>'), status=401 if note else 200, title='Two-factor code')
 
     def pending_user(request):
         token = request.cookies.get(PENDING, '')
@@ -95,8 +95,8 @@ def register(router, ctx):
                             + ui.actions('<button class="btn btn-secondary" type="button" data-copy="setupKey">Copy key</button>', f'<a class="btn btn-secondary" href="{escape(link)}">Open in authenticator app</a>')
                             + '<h2>3. Confirm with a code</h2>'
                             + ui.field('6-digit code from the app', '<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>')
-                            + ui.actions('<button class="btn btn-primary">Finish setup</button>', '<a class="btn btn-secondary" href="/admin/login/cancel">Cancel</a>') + '</form>'),
-                           status=422 if note else 200)
+                            + ui.actions('<button class="btn btn-primary">Save new password and authenticator</button>', '<a class="btn btn-secondary" href="/admin/login/cancel">Cancel</a>') + '</form>'),
+                           status=422 if note else 200, title='First sign-in setup')
 
     @router.get('/admin/login/setup')
     def setup_page(request: Request):
@@ -119,7 +119,7 @@ def register(router, ctx):
         response = signin_page('<div class="card-head"><h1>Setup complete</h1><p>Save these one-time recovery codes now. Each works once if you lose your phone. They will not be shown again.</p></div>'
                                '<ul class="codes">' + ''.join(f'<li><code>{escape(code)}</code></li>' for code in codes) + '</ul>'
                                + f'<pre id="codes" class="visually-hidden">{escape(chr(10).join(codes))}</pre>'
-                               + ui.actions('<button class="btn btn-secondary" type="button" data-copy="codes">Copy codes</button>', '<a class="btn btn-primary" href="/admin">Continue to dashboard</a>'))
+                               + ui.actions('<button class="btn btn-secondary" type="button" data-copy="codes">Copy codes</button>', '<a class="btn btn-primary" href="/admin">Continue to dashboard</a>'), title='Setup complete')
         response.set_cookie(COOKIE, session, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=28800)
         response.delete_cookie(PENDING, path='/admin/login')
         return response

@@ -1,6 +1,8 @@
 # /marketmirror/admin/pages/data.py
-"""DATA MANAGEMENT: each source's latest download, date range, check result, estimated months and held revisions;
-UPDATE DATA with its output; REVIEW REVISION with APPROVE REVISION or REJECT REVISION after confirmation."""
+"""DATA UPDATES and HELD REVISIONS (Figure 22).
+
+Data updates: each source's latest download, date range, check result and estimated months; UPDATE DATA with its output.
+Held revisions: large changes to past values wait here; ACCEPT or REJECT after confirmation."""
 from fastapi import HTTPException, Request
 from marketmirror.data import gap_policy
 from marketmirror.database import read
@@ -26,11 +28,13 @@ def register(router, ctx):
             ident = ui.hidden(id=int(h['id']))
             what = f"{SERIES.get(h['source'], h['source'])}, {h['month']}: {h['old_value']:,.4g} → {h['new_value']:,.4g}"
             decide = ui.actions(
-                ui.form('revision-decision', t, 'Approve revision', ident + ui.hidden(decision='accept'), 'primary',
-                        confirm=('Approve this revision?', f'{what}. The revised value replaces the verified value; the old value stays in the revision history.', 'Approve revision', False)),
-                ui.form('revision-decision', t, 'Reject revision', ident + ui.hidden(decision='reject'), 'danger',
-                        confirm=('Reject this revision?', f'{what}. The verified value stays in use and the revision is discarded.', 'Reject revision', True)))
-            out.append([ui.escape(SERIES.get(h['source'], h['source'])), ui.escape(h['month']), f'{h["old_value"]:,.4g}', f'{h["new_value"]:,.4g}', ui.when(h['detected_at']), decide])
+                ui.form('revision-decision', t, 'Accept', ident + ui.hidden(decision='accept'), 'primary',
+                        confirm=('Accept this revision?', f'{what}. The new value replaces the verified value. The previous value is kept in the record.', 'Accept', False)),
+                ui.form('revision-decision', t, 'Reject', ident + ui.hidden(decision='reject'), 'danger',
+                        confirm=('Reject this revision?', f'{what}. The verified value is kept and the new value is discarded.', 'Reject', True)))
+            change = (h['new_value'] - h['old_value']) / h['old_value'] * 100 if h['old_value'] else None
+            out.append([ui.escape(SERIES.get(h['source'], h['source'])), ui.escape(h['month']), f'{h["old_value"]:,.4g}', f'{h["new_value"]:,.4g}',
+                        f'{change:+.1f}%' if change is not None else '—', decide])
         return out
 
     @router.get('/admin/data')
@@ -53,17 +57,28 @@ def register(router, ctx):
             waiting = sum(1 for h in held if h['source'] == key)
             rows.append([f'<a href="/admin/data/{key}">{ui.escape(name)}</a>', ui.when(sources[key]['retrieved_at']) if key in sources else 'Not downloaded',
                          f'{ui.when(min(values))} to {ui.when(max(values))}' if values else 'No data', result,
-                         str(len(estimates.get(key, {}))), ui.status_tag(f'{waiting} held', 'warn') if waiting else '0'])
+                         str(len(estimates.get(key, {}))), f'<a href="/admin/held">{ui.status_tag(f"{waiting} held", "warn")}</a>' if waiting else '0'])
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
-        body = ui.heading('Data management', f'Published data version: {ui.when(prepared.get("created_at"))}. {ui.escape(gap_policy.load(repo).text())}')
-        body += ui.card('Market data sources', ui.table(['Source', 'Latest download', 'Date range', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources')
-                        + ui.actions(ui.form('job/update', t, 'Update data', disabled_reason=locked)),
-                        note='Select a source for its details. Update data downloads every source, checks it, backs up the database, loads verified data and republishes it.')
+        body = ui.heading('Data updates', f'Published data version: {ui.when(prepared.get("created_at"))}. {ui.escape(gap_policy.load(repo).text())}')
+        body += ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', disabled_reason=locked)),
+                        note='Downloads and checks every source, backs up the database and republishes the data. '
+                             'Large changes to past values are held for review in <a href="/admin/held">Held revisions</a>.')
         body += ctx.job_panel(row)
-        body += ui.card('Held data revisions', ui.table(['Source', 'Month', 'Verified value', 'Revised value', 'Detected', 'Decision'], revision_rows(held, t), 'Held data revisions')
+        body += ui.card('Market data sources', ui.table(['Source', 'Latest download', 'Date range', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
+                        note='Select a source for its details.')
+        return ctx.page('Data updates', body, row, active='data')
+
+    @router.get('/admin/held')
+    def held_page(request: Request):
+        row = ctx.require(request)
+        from marketmirror.data.maintenance import pending_revisions
+        held = pending_revisions(request.app.state.repo)
+        body = ui.heading('Held revisions', 'Large changes to past values wait here until you accept or reject them. The verified value stays in use until you decide.')
+        body += ui.card('Revisions waiting for review',
+                        ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for review.', 'ok'), 'held',
-                        note='A change to a past value larger than the limit is held here, and the verified value stays in use until you decide. Run Update data afterward to publish an approved revision.')
-        return ctx.page('Data management', body, row, active='data')
+                        note='After accepting a revision, run Update data in Data updates to publish it.')
+        return ctx.page('Held revisions', body, row, active='held')
 
     @router.get('/admin/data/{key}')
     def source_page(key: str, request: Request):
@@ -87,9 +102,9 @@ def register(router, ctx):
                  ['Estimated months', str(len(estimated))]] + [[f'Estimated by {ui.escape(m)}', str(n)] for m, n in sorted(methods.items())]
         held = [h for h in pending_revisions(repo) if h['source'] == key]
         history = [e for e in latest_events(repo) if key in e['message'].split(':')[0].split()][:20]
-        body = ui.heading(SERIES[key], '<a href="/admin/data">Back to Data management</a>')
+        body = ui.heading(SERIES[key], '<a href="/admin/data">Back to Data updates</a>')
         body += ui.card('Details', ui.table(['Item', 'Value'], facts, 'Source details'))
-        body += ui.card('Held revisions', ui.table(['Source', 'Month', 'Verified value', 'Revised value', 'Detected', 'Decision'], revision_rows(held, row['csrf']), 'Held revisions')
+        body += ui.card('Held revisions', ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for this source.', 'ok'))
         body += ui.card('Recent results', ui.table(['Time', 'Result', 'Details'], [[ui.when(e['created_at']), ui.status_tag(*RESULTS[e['status']]), ui.escape(e['message'])] for e in history], 'Recent results')
                         if history else '<p>No results recorded yet.</p>')
@@ -103,4 +118,4 @@ def register(router, ctx):
             decide(request.app.state.repo, int(data.get('id', '0')), data.get('decision') == 'accept', row['username'])
         except (ValueError, TypeError) as exc:
             raise HTTPException(422, str(exc)) from exc
-        return ctx.back(ctx.same_site(request, '/admin/data') + '#held')
+        return ctx.back(ctx.same_site(request, '/admin/held') + '#held')

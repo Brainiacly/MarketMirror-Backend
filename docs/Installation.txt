@@ -1,3 +1,21 @@
-MARKET MIRROR - INSTALLATION AND UPDATES
+MARKET MIRROR - UPDATING AN EXISTING INSTALLATION
 
-See TEAM-HANDOFF.md for full setup. Fresh local installation: run db/01_build.sql once as DBA, configure .env privately, then python -m scripts.init_local_admin and python -m scripts.local_dev. Existing installation: keep .env and runtime; take a private backup, then start normally. Startup automatically upgrades known legacy schemas using the configured database credentials. No manual upgrade SQL. Do not run old reset or rebuild scripts on a populated database.
+1. STOP the application and the worker (Ctrl+C, or stop the service on the server). Leave MySQL running.
+2. BACK UP the project folder and the database. Keep .env, runtime/raw, runtime/models and runtime/backups.
+3. UPDATE THE FILES. Copy the new backend and frontend files over the old ones. Then, from the market-mirror folder, run:
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\cleanup-old-files.ps1
+   It lists the files that were removed from the application and deletes them after you confirm.
+4. FIX THE DATABASE. From the backend folder:
+      .venv\Scripts\python.exe scripts\fix_db.py --dry-run
+      .venv\Scripts\python.exe scripts\fix_db.py
+   It makes a backup first, adds missing tables, removes data sources and settings that are no longer used, and publishes the market data again.
+5. CHECK .env. Two-factor sign-in is required in every build. Remove any MM_DEV_AUTH_* or MM_ADMIN_TOTP_ENABLED lines; they have no effect.
+   MM_AUTH_KEY is added automatically at the next start; it encrypts authenticator keys, so keep it with your secure .env backup.
+6. START the application as usual. Startup runs the critical tests and stops if any fail. Read runtime/quality/startup-summary.txt if it stops.
+7. SIGN IN at /admin/login with your password and authenticator code (or a recovery code).
+   Add the other administrators in Accounts > Administrator accounts (Authenticator.txt).
+8. DATA AND MODEL:
+   - Dashboard: Update data. Wait for it to finish.
+   - Models: Train model. Wait for training to finish.
+   - Models: Run model tests on the new candidate, then Approve model if it is ready.
+9. TESTS: Tests and logs > Run all tests. Full tests also run weekly on the schedule in Settings.

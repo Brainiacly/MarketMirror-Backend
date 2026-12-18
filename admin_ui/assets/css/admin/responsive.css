@@ -1,0 +1,83 @@
+/* /admin_ui/assets/css/admin/responsive.css — administrator site styles, shared with the Week 1 prototype. */
+@media (min-width: 600px) {
+  .content {
+    padding: 24px 24px 48px;
+  }
+
+  .card {
+    padding: 24px;
+  }
+
+  .cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .btn {
+    width: auto;
+    min-width: 12rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  form > .btn {
+    justify-self: start;
+  }
+
+  .fields.two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fields.three,
+  .fields.four {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .account .who {
+    display: inline;
+  }
+}
+
+@media (min-width: 900px) {
+  .with-sidebar .frame {
+    grid-template-columns: 250px 1fr;
+  }
+
+  .with-sidebar.collapsed .frame {
+    grid-template-columns: 64px 1fr;
+  }
+
+  .sidebar .label {
+    display: inline;
+  }
+
+  .sidebar a {
+    justify-content: flex-start;
+    padding: 0 12px;
+  }
+
+  .sidebar-toggle {
+    display: flex;
+  }
+
+  .collapsed .sidebar .label {
+    display: none;
+  }
+
+  .collapsed .sidebar a,
+  .collapsed .sidebar-toggle {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .fields.three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .fields.four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

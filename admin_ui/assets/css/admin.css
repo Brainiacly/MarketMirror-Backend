@@ -1,0 +1,6 @@
+/* /admin_ui/assets/css/admin.css — administrator site styles, shared with the Week 1 prototype. */
+@import url("base/variables.css");
+@import url("admin/base.css");
+@import url("admin/layout.css");
+@import url("admin/components.css");
+@import url("admin/responsive.css");

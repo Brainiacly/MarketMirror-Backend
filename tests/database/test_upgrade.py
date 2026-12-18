@@ -1,0 +1,67 @@
+# /tests/database/test_upgrade.py
+"""The startup upgrade brings a Week 1, older or empty database to the current structure without losing records."""
+import os
+import pytest
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.pool import StaticPool
+from marketmirror.database import schema, upgrade
+from marketmirror.database.repository import Repository
+
+WEEK1 = (
+    "CREATE TABLE sources (`key` VARCHAR(40) PRIMARY KEY, url VARCHAR(1024) NOT NULL, retrieved_at DATETIME NOT NULL, sha256 VARCHAR(64) NOT NULL)",
+    "CREATE TABLE observations (source VARCHAR(40) NOT NULL, region VARCHAR(100) NOT NULL, month VARCHAR(7) NOT NULL, value FLOAT, "
+    "PRIMARY KEY (source,region,month), FOREIGN KEY (source) REFERENCES sources(`key`))",
+    "CREATE TABLE models (id VARCHAR(64) PRIMARY KEY, state VARCHAR(20) NOT NULL, metadata_json JSON NOT NULL, artifact VARCHAR(255) NOT NULL)",
+    "CREATE TABLE forecasts (model_id VARCHAR(64) NOT NULL, region VARCHAR(100) NOT NULL, month VARCHAR(7) NOT NULL, home FLOAT NOT NULL, "
+    "rent FLOAT NOT NULL, stock FLOAT NOT NULL, PRIMARY KEY (model_id,region,month), FOREIGN KEY (model_id) REFERENCES models(id))",
+    "CREATE TABLE admins (username VARCHAR(64) PRIMARY KEY, password_hash VARCHAR(255) NOT NULL, failures INTEGER NOT NULL, locked_until DATETIME, created_at DATETIME NOT NULL)",
+    "INSERT INTO sources VALUES ('home','https://example.com/home',NOW(),REPEAT('a',64)), ('gas','https://example.com/gas',NOW(),REPEAT('b',64))",
+    "INSERT INTO observations VALUES ('home','San Diego, CA','2020-01',712345.5), ('home','San Diego, CA','2020-02',NULL), ('gas','US','2020-01',3.2)",
+    "INSERT INTO admins VALUES ('jeremy','kept-hash',0,NULL,NOW())",
+)
+
+
+def reset_test_schema(repo):
+    from marketmirror.core.config import database_url
+    if repo.engine.url != database_url(True) or not repo.engine.url.database.endswith('_test'):
+        raise RuntimeError('Refusing to reset a non-test database')
+    with repo.engine.begin() as c:
+        c.exec_driver_sql('SET FOREIGN_KEY_CHECKS=0')
+        for name in inspect(c).get_table_names():
+            c.exec_driver_sql(f'DROP TABLE `{name}`')
+        c.exec_driver_sql('SET FOREIGN_KEY_CHECKS=1')
+
+
+def test_sqlite_creates_every_table():
+    repo = Repository(create_engine('sqlite://', poolclass=StaticPool))
+    assert upgrade.upgrade(repo) == []
+    assert set(inspect(repo.engine).get_table_names()) >= {t.name for t in schema.metadata.sorted_tables}
+
+
+@pytest.mark.mysql
+def test_week1_database_is_upgraded_once_and_keeps_records():
+    if os.getenv('MM_RUN_MYSQL_TESTS') != '1':
+        pytest.skip('Needs the disposable MySQL test database')
+    from marketmirror.core.config import database_url
+    repo = Repository.connect(database_url(True))
+    try:
+        reset_test_schema(repo)
+        with repo.engine.begin() as c:
+            for sql in WEEK1:
+                c.exec_driver_sql(sql)
+        backups = []
+        steps = upgrade.upgrade(repo, backup=lambda: backups.append(1) or 'backup.sql', progress=lambda _: None)
+        assert backups == [1]
+        assert 'Widen observations.value from FLOAT to DOUBLE' in steps and 'Create missing table held_revisions' in steps
+        assert any(step.startswith('Retired-source rows in sources') for step in steps)
+        with repo.engine.connect() as c:
+            assert c.execute(text("SELECT value FROM observations")).scalars().all() == [712345.5]
+            assert c.execute(text("SELECT password_hash FROM admins WHERE username='jeremy'")).scalar() == 'kept-hash'
+            assert c.execute(text("SELECT COUNT(*) FROM sources WHERE `key`='gas'")).scalar() == 0
+        assert upgrade.plan(repo.engine) == []
+        assert upgrade.upgrade(repo, backup=lambda: pytest.fail('a current database is not backed up again'), progress=lambda _: None) == []
+        repo.verify_integrity()
+    finally:
+        reset_test_schema(repo)
+        repo.initialize()
+        repo.engine.dispose()

@@ -1,0 +1,24 @@
+/* /admin_ui/assets/css/base/variables.css — administrator site styles, shared with the Week 1 prototype. */
+:root {
+  color-scheme: light;
+  --text: #1b2938;
+  --muted: #4f6174;
+  --navy: #123e6e;
+  --blue: #175ca7;
+  --blue-dark: #0f4682;
+  --green: #137257;
+  --red: #a12424;
+  --gold: #d7ab59;
+  --line: #c3d3e3;
+  --control-line: #8193a4;
+  --surface: #fff;
+  --surface-blue: #eaf3fd;
+  --surface-green: #e8f5ee;
+  --surface-grey: #f5f8fb;
+  --surface-warn: #fff6e3;
+  --line-warn: #c98a1c;
+  --radius: 10px;
+  --control-h: 44px;
+  --gap: 16px;
+  --font: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+}

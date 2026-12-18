@@ -1,0 +1,185 @@
+/* /admin_ui/assets/css/admin/layout.css — administrator site styles, shared with the Week 1 prototype. */
+.top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 8px 16px;
+  color: #fff;
+  background: linear-gradient(105deg, #193652, #234b69 58%, #17344d);
+  border-bottom: 3px solid var(--gold);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+  text-decoration: none;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.brand img {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+}
+
+.brand small {
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #ffd98f;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.account .who {
+  display: none;
+  font-size: .85rem;
+}
+
+.account form {
+  margin: 0;
+}
+
+.top .btn-secondary {
+  color: #fff;
+  background: transparent;
+  border-color: #ffffff99;
+  min-width: 0;
+  width: auto;
+}
+
+.top-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 12px;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 8px;
+}
+
+.top-link:hover {
+  background: #ffffff1a;
+}
+
+.frame {
+  display: grid;
+  grid-template-columns: 1fr;
+  min-height: 0;
+}
+
+.with-sidebar .frame {
+  grid-template-columns: 64px 1fr;
+}
+
+.sidebar {
+  display: block;
+  background: #17344d;
+  color: #fff;
+  overflow-y: auto;
+}
+
+.sidebar .label {
+  display: none;
+}
+
+.sidebar a {
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar nav {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+}
+
+.sidebar a,
+.sidebar-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--control-h);
+  padding: 0 12px;
+  color: #fff;
+  font: 600 .95rem var(--font);
+  text-decoration: none;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+}
+
+.sidebar a:hover,
+.sidebar-toggle:hover {
+  background: #ffffff1a;
+}
+
+.sidebar a[aria-current=page] {
+  background: #ffffff26;
+  box-shadow: inset 4px 0 0 var(--gold);
+}
+
+.sidebar .icon {
+  width: 24px;
+  flex: none;
+  text-align: center;
+  font-size: 1.05rem;
+}
+
+.sidebar-toggle {
+  display: none;
+  border-bottom: 1px solid #ffffff26;
+  border-radius: 0;
+}
+
+main {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+main:focus {
+  outline: none;
+}
+
+.content {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 16px 40px;
+  display: grid;
+  gap: 20px;
+}
+
+.page-head {
+  display: grid;
+  gap: 6px;
+}
+
+.page-head h1 {
+  font-size: 1.6rem;
+}
+
+.page-head p,
+.card-head p,
+.note {
+  color: var(--muted);
+  font-size: .95rem;
+}
+
+.section-title {
+  font-size: 1.15rem;
+  color: var(--navy);
+}

@@ -36,6 +36,7 @@ def preflight():
                     repo.upgrade_on_startup()
                     repo.verify_integrity()
                 else:
+                    print('Read-only live preview: application schema upgrade intentionally skipped; no production writes.', flush=True)
                     repo.rows(read.source_rows())
             else:
                 repo.upgrade_on_startup(test=True)

@@ -185,7 +185,7 @@ def test_frame_sidebar_and_errors(repo, client):
     page = client.get('/admin').text
     for label in ('Dashboard', 'Data updates', 'Held revisions', 'Training', 'Testing', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
         assert f'<span class="label">{label}</span>' in page
-    assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span>Admin' in page
+    assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span><span class="who-name">Admin</span>' in page and '<h1 class="top-title">' in page
     assert page.count('aria-current="page"') == 1
     missing = client.get('/admin/data/unknown', headers={'referer': 'http://testserver/admin/data'})
     assert missing.status_code == 404 and 'href="http://testserver/admin/data"' in missing.text
@@ -585,3 +585,15 @@ def test_sidebar_numbers_the_workflow(client):
     for n, label in ((1, 'Data updates'), (2, 'Held revisions'), (3, 'Training'), (4, 'Testing')):
         at = page.index(f'aria-label="Step {n}">{n}</span>')
         assert at < page.index(f'<span class="label">{label}</span>', at)
+
+
+def test_fred_api_key_setting(client, monkeypatch):
+    monkeypatch.delenv('MM_FRED_API_KEY', raising=False)
+    token = sign_in(client)
+    assert 'FRED API key' in client.get('/admin/settings').text
+    assert client.post('/admin/settings/fred-key', data={'token': token, 'key': 'short'}).status_code == 422
+    assert client.post('/admin/settings/fred-key', data={'token': token, 'key': 'a' * 32}, follow_redirects=False).status_code == 303
+    from marketmirror.operations import automation
+    assert automation.load(client.app.state.repo, 'fred_api') == {'key': 'a' * 32}
+    page = client.get('/admin/settings').text
+    assert 'a' * 32 not in page and '•••• aaaa' in page

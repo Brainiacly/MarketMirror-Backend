@@ -38,9 +38,9 @@ def page(root, title, body, row=None, status=200, active=None):
                    f'<nav id="sidebarNav" aria-label="Administration">{links}</nav></aside>')
         name = str(row['username'])
         account = (f'<a class="top-link" href="{escape(public_site())}" data-keep-theme title="Open the public site; you stay signed in here">'
-                   '<span aria-hidden="true">⌂</span>&nbsp;Main site</a>'
+                   '<span aria-hidden="true">⌂</span><span class="top-link-text">&nbsp;Main site</span></a>'
                    f'<span class="who" title="Signed in"><span class="avatar" aria-hidden="true">{escape(name[:1].upper())}</span>'
-                   f'<span class="visually-hidden">Signed in as </span>{escape(name[:1].upper() + name[1:])}</span>'
+                   f'<span class="visually-hidden">Signed in as </span><span class="who-name">{escape(name[:1].upper() + name[1:])}</span></span>'
                    + form('logout', row['csrf'], 'Sign out', style='secondary'))
         layout = 'with-sidebar'
     else:
@@ -51,7 +51,15 @@ def page(root, title, body, row=None, status=200, active=None):
     jobbar = ('<div class="job-bar" id="jobBar" data-url="/admin/job" hidden><div class="job-bar-text"><span class="job-dot" aria-hidden="true"></span>'
               '<strong id="jobBarTitle">Working</strong><span id="jobBarDetail" role="status" aria-live="polite"></span>'
               '<a href="/admin/models#lab" id="jobBarLink">Watch</a></div><div class="job-bar-track"><div class="job-bar-fill" id="jobBarFill"></div></div></div>') if row else ''
-    html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar)
+    # The page title sits in the middle of the top bar (like the public site) to give the page more room.
+    import re as _re
+    found = _re.search(r'<h1[^>]*>(.*?)</h1>', body, _re.S)
+    toptitle = ''
+    if found:
+        toptitle = f'<h1 class="top-title">{found.group(1)}</h1>'
+        body = body[:found.start()] + body[found.end():]
+        body = body.replace('<div class="page-head"></div>', '')
+    html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle)
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 
 

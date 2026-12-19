@@ -31,7 +31,7 @@ RETIRED_SOURCES = ('gas', 'dollar', 'treasury10', 'rent_cpi')
 UNUSED_TABLES = ('expense_rates', 'verification_codes')
 OPTIONAL_TABLE = 'problem_reports'   # dropped only when empty; problems are now admin alerts
 KEEP_PREFIXES = ('market_', 'totp:', 'mfa:', 'account:')
-KEEP_SETTINGS = ('policy', 'state', 'weekly_tests', 'email_alerts', 'historical_gap_limits', 'prepared_market_active', 'training_settings', 'test_settings', 'site_view')
+KEEP_SETTINGS = ('policy', 'state', 'weekly_tests', 'email_alerts', 'historical_gap_limits', 'prepared_market_active', 'training_settings', 'test_settings', 'site_view', 'fred_api')
 QUARTER_MONTHS = ('01', '04', '07', '10')
 
 

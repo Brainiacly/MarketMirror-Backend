@@ -218,3 +218,18 @@ main:focus {
 .sidebar .step-num { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: .72rem; font-weight: 800; background: var(--gold); color: #17344d; }
 .sidebar .step-num.blank { background: none; }
 .sidebar-collapsed .sidebar .step-num, .collapsed .sidebar .step-num { width: 16px; height: 16px; font-size: .65rem; }
+
+/* Page title in the middle of the top bar. */
+.top .brand { flex: 1 1 0; min-width: 0; }
+.top .account { flex: 1 1 0; justify-content: flex-end; }
+.top-title { flex: 0 1 auto; margin: 0; font-size: 1.25rem; font-weight: 800; text-align: center; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 900px) { .top-title { font-size: 1rem; } .top .brand span { display: none; } }
+/* Narrow screens: icons only in the top bar so the page title fits. */
+@media (max-width: 700px) {
+  .top { gap: 8px; padding: 6px 10px; }
+  .top .account { gap: 6px; }
+  .top .top-link-text, .top .who-name { display: none; }
+  .top .account .btn { min-height: 36px; padding: 0 10px; font-size: .85rem; }
+  .top .theme-toggle { width: 36px; height: 36px; min-width: 36px; }
+  .top .brand { flex: 0 0 auto; }
+}

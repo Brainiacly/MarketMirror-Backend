@@ -15,3 +15,14 @@ def test_every_public_api_route_is_allowed_by_the_proxy():
     allowed = re.compile(pattern)
     missing = sorted(r for r in routes if not allowed.match(r))
     assert routes and not missing, f'Add these to the proxy allowlist: {missing}'
+
+
+def test_overview_carries_the_status_charts():
+    # Status draws its charts from /api/public/overview when /api/public/status cannot be reached.
+    import sys
+    sys.path.insert(0, str(ROOT / 'tests'))
+    from api_fixture import FixtureRepo, TestClient, create_app
+    with TestClient(create_app(FixtureRepo())) as client:
+        data = client.get('/api/public/overview').json()
+    assert [c['key'] for c in data['charts']] == ['home', 'rent', 'rate30', 'stock']
+    assert all('history' in c and 'forecast' in c for c in data['charts'])

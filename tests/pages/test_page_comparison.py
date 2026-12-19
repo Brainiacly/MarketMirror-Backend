@@ -195,6 +195,15 @@ def test_results_are_explained_in_plain_words():
         from marketmirror.web import report_pdf
         pdf=report_pdf.render(r)
         assert pdf.startswith(b'%PDF')
+        # ReportLab stores page text compressed (ASCII85 + Flate); unpack every stream to read it.
+        import re, zlib, base64
+        text=b''
+        for raw in re.findall(rb'stream\r?\n(.*?)endstream', pdf, re.S):
+            try: text+=zlib.decompress(base64.a85decode(raw.strip(), adobe=True))
+            except Exception:
+                try: text+=zlib.decompress(raw.strip())
+                except Exception: pass
+        assert b'In plain words' in text and b'Appendix: data used, month by month' in text and b'Source files' in text
 
 
 def test_plain_story_names_estimated_and_forecast_months():

@@ -121,6 +121,33 @@ def render(result):
     if result.get('model_version'):
         para('Forecast model version: ' + result['model_version'])
 
+    # Appendix: every month of market data the comparison used, and how each value was obtained.
+    monthly = result.get('monthly') or []
+    if monthly:
+        para('Appendix: data used, month by month', 'Heading2')
+        para('Each value is marked R (real, published in the downloaded file), E (estimated where no value was published) or '
+             'F (forecast by the model). The mortgage rate is fixed for the life of the loan at the rate of the starting month.')
+        rate = (monthly[0].get('market_provenance') or {}).get('rate') or {}
+        if rate.get('value') is not None:
+            para(f"Mortgage rate: {rate['value']:.2f}% ({rate.get('classification', 'Historical')}, as of {rate.get('as_of', monthly[0]['month'])}).")
+        mark = {'Historical': 'R', 'Estimated': 'E', 'Forecast': 'F'}
+        def cell(m, key, fmt):
+            p = (m.get('market_provenance') or {}).get(key) or {}
+            v = p.get('value')
+            return '—' if v is None else f"{fmt(v)} {mark.get(p.get('classification'), '')}".strip()
+        rows = [['Month', 'Home value', 'Rent', 'Stock return', 'CPI']]
+        for m in monthly:
+            rows.append([m['month'], cell(m, 'home', money), cell(m, 'rent', money), cell(m, 'stock', lambda v: f'{v * 100:.2f}%'), cell(m, 'cpi', lambda v: f'{v:.1f}')])
+        t = Table(rows, colWidths=[70, 110, 90, 90, 80], repeatRows=1)
+        t.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e8eef3')), ('GRID', (0, 0), (-1, -1), .25, colors.grey),
+                               ('FONTSIZE', (0, 0), (-1, -1), 7.5), ('TOPPADDING', (0, 0), (-1, -1), 1.5), ('BOTTOMPADDING', (0, 0), (-1, -1), 1.5)]))
+        story.append(t)
+        story.append(Spacer(1, 8))
+        para('Source files', 'Heading3')
+        for source in result['sources']:
+            para(f"{NAMES.get(source['key'], source['key'])}: downloaded {str(source['retrieved_at'])[:10]} from {source['url']}"
+                 + (f" (file fingerprint SHA-256 {str(source.get('sha256'))[:16]}…)" if source.get('sha256') else ''))
+
     def watermark(canvas, doc):
         canvas.saveState()
         canvas.setFillColor(colors.HexColor('#e2e2e2'))

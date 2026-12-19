@@ -688,3 +688,32 @@ def test_data_page_shows_when_the_last_check_ran(client):
                                    dict(created_at=now(), status='unchanged', message='rent: unchanged')])
     page = client.get('/admin/data').text
     assert 'Last check:</strong>' in page and '1 downloaded, checked and loaded' in page and '1 checked; no new data' in page
+
+
+def test_visitor_reports_arrive_in_the_messages_inbox(client):
+    from sqlalchemy import select, insert
+    from marketmirror.database.schema import visitor_reports, notifications
+    from marketmirror.database.repository import now
+    token = sign_in(client)
+    repo = client.app.state.repo
+    # A report received before the inbox existed (only an alert) is copied in.
+    with repo.engine.begin() as c:
+        c.execute(insert(notifications).values(created_at=now(), category='problem', message='data: The rent for March looks wrong', email_status='disabled'))
+    assert client.post('/api/problem', json={'category': 'calculation', 'message': 'The total seems off by $5'}).status_code == 201
+    page = client.get('/admin/messages').text
+    assert 'The total seems off by $5' in page and 'The rent for March looks wrong' in page and 'New (2)' in page
+    assert 'href="/admin/messages"' in client.get('/admin').text
+    reports = repo.rows(select(visitor_reports).order_by(visitor_reports.c.id))
+    assert len(reports) == 2 and {r['category'] for r in reports} == {'data', 'calculation'}
+    new = next(r for r in reports if r['category'] == 'calculation')
+    r = client.post('/admin/messages/update', data={'token': token, 'id': str(new['id']), 'status': 'resolved', 'note': 'Rounding; explained in Help.'}, follow_redirects=False)
+    assert r.status_code == 303
+    done = repo.rows(select(visitor_reports).where(visitor_reports.c.id == new['id']))[0]
+    assert done['status'] == 'resolved' and done['note'] == 'Rounding; explained in Help.' and done['updated_by']
+    assert repo.rows(select(notifications).where(notifications.c.id == done['notification_id']))[0]['acknowledged'] is not None
+    assert 'Resolved (1)' in client.get('/admin/messages').text
+    assert client.post('/admin/messages/update', data={'token': token, 'id': str(new['id']), 'status': 'odd'}).status_code == 422
+    other = next(r for r in reports if r['category'] == 'data')
+    assert client.post('/admin/messages/delete', data={'token': token, 'id': str(other['id'])}, follow_redirects=False).status_code == 303
+    page = client.get('/admin/messages').text
+    assert 'The rent for March looks wrong' not in page and 'All (1)' in page   # hidden, and not copied back from its alert

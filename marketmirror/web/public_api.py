@@ -21,11 +21,32 @@ def overview(repo):
     sources = [{'key': key, 'name': name, 'provider': provider, 'url': url,
                 'latest': max(verified.get(key, {}) or [None], key=lambda m: m or ''),
                 'downloaded': str(downloads[key]) if key in downloads else None} for key, name, _, provider, url in SERIES]
-    return {'maintenance': upcoming(repo), 'updated': prepared.get('created_at'), 'model': model, 'sources': sources}
+    return {'maintenance': upcoming(repo), 'updated': prepared.get('created_at'), 'model': model, 'sources': sources, 'charts': charts(prepared)}
 
 
 MODEL_NAMES = {'home': 'Home values (middle)', 'home_lower': 'Home values (lower)', 'home_upper': 'Home values (upper)',
                'rent': 'Rent', 'stock': 'Stock returns', 'rate30': '30-year mortgage rate', 'cpi': 'Consumer Price Index'}
+
+
+def charts(prepared):
+    """The four Status charts: real and estimated history with the approved forecast. Part of the overview too, so
+    Status still has its charts if a proxy only lets the overview through."""
+    return [chart_series(prepared, 'home'), chart_series(prepared, 'rent'), chart_series(prepared, 'rate30', 240), chart_series(prepared, 'stock', 120)]
+
+
+def chart_series(prepared, key, months=180):
+    # Real months and filled (estimated) months together, so the chart has no silent gaps; estimated months carry
+    # a third value 'estimated' and are drawn as hollow points.
+    verified, estimates, forecasts = prepared.get('verified', {}), prepared.get('estimates', {}), prepared.get('forecasts', {})
+    real = verified.get(key, {})
+    filled = {m: e.get('value') for m, e in estimates.get(key, {}).items() if isinstance(e, dict) and m not in real}
+    last = max(real) if real else None
+    history = sorted([(m, v, None) for m, v in real.items()] + [(m, v, 'estimated') for m, v in filled.items()
+                                                                 if v is not None and (last is None or m <= last)])[-months:]
+    future = sorted((m, e) for m, e in forecasts.get(key, {}).items() if not history or m > history[-1][0])[:120]
+    return {'key': key, 'history': [[m, v, kind] if kind else [m, v] for m, v, kind in history],
+            'forecast': [[m, e['value'], e.get('low'), e.get('high')] for m, e in future],
+            'method': future[0][1].get('method') if future else None}
 
 
 def model_details(row):
@@ -124,20 +145,8 @@ def status(repo):
         s['behind'] = _months_behind(s['latest'])
         s['first'] = min(verified.get(s['key'], {}) or [None], key=lambda m: m or '9')
 
-    def series(key, months=180):
-        # Real months and filled (estimated) months together, so the chart has no silent gaps; estimated months carry
-        # a third value 'estimated' and are drawn as hollow points.
-        real = verified.get(key, {})
-        filled = {m: e.get('value') for m, e in estimates.get(key, {}).items() if isinstance(e, dict) and m not in real}
-        last = max(real) if real else None
-        history = sorted([(m, v, None) for m, v in real.items()] + [(m, v, 'estimated') for m, v in filled.items()
-                                                                     if v is not None and (last is None or m <= last)])[-months:]
-        future = sorted((m, e) for m, e in forecasts.get(key, {}).items() if not history or m > history[-1][0])[:120]
-        return {'key': key, 'history': [[m, v, kind] if kind else [m, v] for m, v, kind in history],
-                'forecast': [[m, e['value'], e.get('low'), e.get('high')] for m, e in future],
-                'method': future[0][1].get('method') if future else None}
     now = datetime.now(timezone.utc)
     uptime = (now - STARTED).total_seconds() if STARTED else None
     return {'checked_at': now.isoformat(), 'server': {'online': True, 'version': _commit(), 'started_at': STARTED.isoformat() if STARTED else None, 'uptime_seconds': uptime},
             'database': database, 'updated': base['updated'], 'maintenance': base['maintenance'], 'model': base['model'], 'sources': base['sources'],
-            'charts': [series('home'), series('rent'), series('rate30', 240), series('stock', 120)]}
+            'charts': base['charts']}

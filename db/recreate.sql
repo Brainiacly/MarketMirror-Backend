@@ -172,6 +172,21 @@ CREATE TABLE IF NOT EXISTS recovery_codes (
 	FOREIGN KEY(username) REFERENCES admins (username) ON DELETE CASCADE
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS visitor_reports (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	created_at DATETIME NOT NULL, 
+	category VARCHAR(20) NOT NULL, 
+	message TEXT NOT NULL, 
+	status VARCHAR(20) NOT NULL, 
+	note TEXT, 
+	updated_at DATETIME, 
+	updated_by VARCHAR(64), 
+	notification_id INTEGER, 
+	PRIMARY KEY (id), 
+	UNIQUE (notification_id), 
+	FOREIGN KEY(notification_id) REFERENCES notifications (id) ON DELETE SET NULL
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS series_forecasts (
 	model_id VARCHAR(64) NOT NULL, 
 	series VARCHAR(40) NOT NULL, 
@@ -356,6 +371,21 @@ CREATE TABLE IF NOT EXISTS recovery_codes (
 	used_at DATETIME, 
 	PRIMARY KEY (code_hash), 
 	FOREIGN KEY(username) REFERENCES admins (username) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS visitor_reports (
+	id INTEGER NOT NULL AUTO_INCREMENT, 
+	created_at DATETIME NOT NULL, 
+	category VARCHAR(20) NOT NULL, 
+	message TEXT NOT NULL, 
+	status VARCHAR(20) NOT NULL, 
+	note TEXT, 
+	updated_at DATETIME, 
+	updated_by VARCHAR(64), 
+	notification_id INTEGER, 
+	PRIMARY KEY (id), 
+	UNIQUE (notification_id), 
+	FOREIGN KEY(notification_id) REFERENCES notifications (id) ON DELETE SET NULL
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS series_forecasts (

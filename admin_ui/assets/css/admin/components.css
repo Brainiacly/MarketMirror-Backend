@@ -581,3 +581,9 @@ main .content [id] { scroll-margin-top: 84px; }
   background: var(--surface-grey); color: var(--text); border: 1px solid var(--line); }
 .workflow-tabs .wf-step[aria-current=step] .wf-num { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 .actions .last-check { margin: 0; align-self: center; }
+
+/* Messages: one card per report, with its status, the visitor's words, and the team's status and note. */
+.message-item { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.message-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.message-text { margin: 0; padding: 10px 14px; border-left: 4px solid var(--blue); background: var(--surface-grey); white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-item textarea { width: 100%; }

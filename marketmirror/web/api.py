@@ -161,7 +161,9 @@ def create_app(repo=None):
     @app.post('/api/problem',status_code=201)
     def problem(s:Problem):
         from marketmirror.operations.notify import notify
-        notify(app.state.repo,'problem',s.category+': '+s.message,email_body='A new problem report is available in the admin Alerts section.')
+        from marketmirror.admin.pages.messages import record
+        ident=notify(app.state.repo,'problem',s.category+': '+s.message,email_body='A new problem report is waiting in Admin > Messages.')
+        record(app.state.repo,s.category,s.message,ident)
         return {'saved':True}
     @app.post('/api/feedback',status_code=201)
     def feedback(s:Feedback): app.state.repo.survey(s.answer); return {'saved':True}

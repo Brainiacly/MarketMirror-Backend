@@ -30,7 +30,12 @@ automation_settings.dialect_options['mysql']['charset']='utf8mb4'
 automation_settings.dialect_options['mysql']['collate']='utf8mb4_0900_ai_ci'
 
 # Operational records for the prototype update. Existing table contracts remain intact.
+# Reports from the public "Report a problem" form, kept with their handling status (Admin > Messages): table below.
 notifications = Table('notifications', metadata, Column('id',Integer,primary_key=True), Column('created_at',DateTime,nullable=False), Column('category',String(40),nullable=False), Column('message',Text,nullable=False), Column('email_status',String(20),nullable=False), Column('acknowledged',DateTime))
+visitor_reports = Table('visitor_reports', metadata, Column('id', Integer, primary_key=True), Column('created_at', DateTime, nullable=False),
+                        Column('category', String(20), nullable=False), Column('message', Text, nullable=False),
+                        Column('status', String(20), nullable=False, default='new'), Column('note', Text), Column('updated_at', DateTime),
+                        Column('updated_by', String(64)), Column('notification_id', Integer, ForeignKey('notifications.id', ondelete='SET NULL'), unique=True))
 observation_revisions = Table('observation_revisions',metadata,Column('id',Integer,primary_key=True),Column('source',String(40),nullable=False),Column('region',String(100),nullable=False),Column('month',String(7),nullable=False),Column('old_value',Double,nullable=False),Column('new_value',Double,nullable=False),Column('recorded_at',DateTime,nullable=False))
 for table in metadata.tables.values():
     table.dialect_options['mysql']['engine']='InnoDB'

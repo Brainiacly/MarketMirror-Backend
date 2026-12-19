@@ -17,7 +17,8 @@ def register(router, ctx):
         from sqlalchemy import select
         from marketmirror.database.schema import notifications, events
         open_alerts = repo.rows(select(notifications).where(notifications.c.acknowledged.is_(None)).order_by(notifications.c.id.desc()))
-        body = ui.heading('Alerts', 'Alerts need your attention. Clearing an alert removes it from this list only; the event records are kept.')
+        body = ui.heading('Alerts', 'Alerts need your attention. Clearing an alert removes it from this list only; the event records are kept. '
+                          'Problem reports from visitors are also kept in <a href="/admin/messages">Messages</a>, where you can track and resolve them.')
         if open_alerts:
             rows = [[ui.when(n['created_at']), ui.escape(KINDS.get(n['category'], n['category'].title())),
                      f'<details><summary>{ui.escape(n["message"][:90])}{"…" if len(n["message"]) > 90 else ""}</summary><p>{ui.escape(n["message"])}</p><p class="note">Email: {ui.escape(n["email_status"])}</p></details>',

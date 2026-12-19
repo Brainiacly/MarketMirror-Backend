@@ -15,6 +15,8 @@ SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data',
             ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'),
             ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'),
             ('backups', '/admin/backups', 'Backup and restore', '⟲'), ('learn', '/admin/learn', 'Learn', '?'))
+# The model workflow in order; these sidebar items carry their step number.
+STEPS = {'data': 1, 'held': 2, 'models': 3, 'testing': 4}
 
 
 def public_site():
@@ -29,7 +31,7 @@ HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-
 def page(root, title, body, row=None, status=200, active=None):
     template = Template((root / 'admin_ui' / 'templates' / 'shell.html').read_text(encoding='utf-8'))
     if row:
-        links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == active else ""}><span class="icon" aria-hidden="true">{icon}</span>'
+        links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == active else ""}>{f'<span class="step-num" aria-label="Step {STEPS[key]}">{STEPS[key]}</span>' if key in STEPS else '<span class="step-num blank" aria-hidden="true"></span>'}<span class="icon" aria-hidden="true">{icon}</span>'
                         f'<span class="label">{label}</span></a>' for key, href, label, icon in SECTIONS)
         sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'

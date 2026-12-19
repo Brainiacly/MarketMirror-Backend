@@ -163,30 +163,22 @@ def register(router, ctx):
                           f'{rules.limit_home:g}% for home values {rules.horizon_home} months ahead, {rules.limit_rent:g}% for rent {rules.horizon_rent} months ahead, and {rules.limit_stock:g} percentage points for stock returns {rules.horizon_stock} month{"s" if rules.horizon_stock != 1 else ""} ahead (Table 10 by default). '
                           'A candidate is used only after its tests pass and you approve it.')
         if part == 'training':
-            body = ui.heading('Training', 'Download the data, set how the model learns, and train. When training finishes the new model is tested automatically; '
+            body = ui.heading('Training', 'Set how the model learns, then train. Training uses the verified data from Data updates. When training finishes the new model is tested automatically; '
                               'review and approve it on <a href="/admin/testing">Testing</a>. <a href="/admin/learn#training">Learn how training works</a>')
         else:
             body = ui.heading('Testing', rules_text + ' <a href="/admin/learn#accuracy">Learn how testing works</a>')
         tbody = ''
-        # 1. Download: the verified data the model learns from (Data updates downloads it)
-        from marketmirror.data.prepared_market import published
-        verified = published(repo).get('verified', {})
-        latest = [max(verified[k]) for k in ('home', 'rent', 'stock') if verified.get(k)]
-        data_status = (f'Data through {ui.when(min(latest))}', 'ok') if len(latest) == 3 else ('No data yet', 'warn')
-        tbody += ui.card('1. Download the data', f'<p>Home values, rent and stock returns are downloaded and checked on Data updates, monthly or when you select Update data. '
-                        f'Training uses only verified values.</p>' + ui.actions('<a class="btn btn-secondary" href="/admin/data">Open Data updates</a>'),
-                        'data', status=data_status)
         # 2. Train: settings and the Train model button, with the job output right below
         form, values, defaults = settings_form(repo, t, parts=True)
         job = ctx.running()
         training = bool(job) and 'train' in str(job.get('label', '')).lower()
         train_status = ('Training now', 'warn') if training else (('Waiting for another job', 'warn') if locked else ('Ready to train', 'ok'))
-        tbody += ui.card('2. Training settings',
+        tbody += ui.card('1. Training settings',
                         '<h3>How the model learns ' + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</h3>'
                         + form + gaps_form(repo, t), 'train',
                         note='Training settings shape how the model learns. They are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
                              'Training uses a copy of the verified data and never uses estimated values.')
-        tbody += ui.card('3. Train a model', training_dashboard(ctx, request, row), 'lab',
+        tbody += ui.card('2. Train a model', training_dashboard(ctx, request, row), 'lab',
                         note='When training finishes, the model is tested automatically (see Testing) and this page refreshes.', status=train_status)
         # 3. Test and approve candidates
         states = [candidate_state(m['metadata_json']) for m in candidates]

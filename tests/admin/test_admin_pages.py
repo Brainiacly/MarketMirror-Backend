@@ -521,7 +521,7 @@ def test_training_and_testing_are_separate(client):
     """Training and Testing are separate pages: training settings and the training dashboard on one, test settings and the testing dashboard on the other."""
     token = sign_in(client)
     training, testing = client.get('/admin/models').text, client.get('/admin/testing').text
-    assert training.index('2. Training settings') < training.index('3. Train a model') < training.index('Training dashboard') < training.index('lossChart')
+    assert 'Download the data' not in training and training.index('1. Training settings') < training.index('2. Train a model') < training.index('Training dashboard') < training.index('lossChart')
     assert 'Test settings' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
     assert testing.index('1. Test settings') < testing.index('2. Test a model') < testing.index('Testing dashboard') < testing.index('accuracyChart') < testing.index('3. Approve or reject')
     assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Report values' in testing
@@ -577,3 +577,11 @@ def test_classic_view_setting(client):
     assert client.post('/admin/settings/view', data={'token': token, 'view': 'classic'}, follow_redirects=False).status_code == 303
     assert client.get('/api/public/view').json() == {'view': 'classic'}
     assert client.post('/admin/settings/view', data={'token': token, 'view': 'odd'}).status_code == 422
+
+
+def test_sidebar_numbers_the_workflow(client):
+    sign_in(client)
+    page = client.get('/admin').text
+    for n, label in ((1, 'Data updates'), (2, 'Held revisions'), (3, 'Training'), (4, 'Testing')):
+        at = page.index(f'aria-label="Step {n}">{n}</span>')
+        assert at < page.index(f'<span class="label">{label}</span>', at)

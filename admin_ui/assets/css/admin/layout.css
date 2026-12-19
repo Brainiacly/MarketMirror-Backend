@@ -213,3 +213,8 @@ main:focus {
 @keyframes job-pulse { 50% { opacity: .35; } }
 @keyframes job-stripes { to { background-position: 34px 0; } }
 @media (prefers-reduced-motion: reduce) { .job-dot, .job-bar.indeterminate .job-bar-fill { animation: none; } }
+
+/* Step numbers on the workflow items in the sidebar: 1 Data updates, 2 Held revisions, 3 Training, 4 Testing. */
+.sidebar .step-num { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: .72rem; font-weight: 800; background: var(--gold); color: #17344d; }
+.sidebar .step-num.blank { background: none; }
+.sidebar-collapsed .sidebar .step-num, .collapsed .sidebar .step-num { width: 16px; height: 16px; font-size: .65rem; }

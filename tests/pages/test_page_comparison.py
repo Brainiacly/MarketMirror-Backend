@@ -40,13 +40,16 @@ def test_future_start_and_forecast_horizon():
     repo.engine.dispose()
 
 
-def test_scope_rejects_budget_and_allows_overrides():
+def test_scope_allows_an_optional_budget_and_overrides():
+    # The monthly budget is optional (team decision, beyond the report's four required inputs); without it the
+    # comparison is exactly the report's equal-spending rule.
     with TestClient(create_app(FixtureRepo())) as client:
         s=dict(city='San Diego, CA',year=2020,years=1,cash=80000)
         assert client.post('/api/defaults',json=s).status_code==200
         assert client.post('/api/compare',json=s).status_code==200
         low=client.post('/api/compare',json=s|{'monthly_budget':100})
-        assert low.status_code==422
+        assert low.status_code==200 and low.json()['monthly'][0]['shared_spending']==100 and 'Monthly budget' in ' '.join(low.json()['notice'] if isinstance(low.json()['notice'],list) else [low.json()['notice']])
+        assert client.post('/api/compare',json=s|{'monthly_budget':0}).status_code==422
         assert client.post('/api/compare',json=s|{'down_payment_override':30000}).status_code==422
         good=client.post('/api/compare',json=s|{'price_override':250000,'rent_override':1800,'rate_override':4})
         assert good.status_code==200,good.text

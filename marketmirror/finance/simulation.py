@@ -6,7 +6,7 @@ from marketmirror.finance.loans import strategy, payment, schedule as loan_sched
 def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
              selling=.06, tax=.012, maintenance=.01, insurance=1800,
              renter_insurance=240, price_override=None, rent_override=None,
-             rate_override=None, years_in_home=None):
+             rate_override=None, years_in_home=None, monthly_budget=None):
     # The starting observation sets the reference values for every later month.
     if len(rows) < 2:
         raise ValueError('At least one month plus the starting observation is required')
@@ -81,13 +81,21 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
         rent_spend += rent_cost
         interest_total += interest
 
-        # Whichever path costs less this month invests the difference to keep spending equal.
-        shared_spending = max(owner_cost, rent_cost)
-        owner_contribution = max(0, rent_cost - owner_cost)
-        renter_contribution = max(0, owner_cost - rent_cost)
+        if monthly_budget is None:
+            # Whichever path costs less this month invests the difference to keep spending equal.
+            shared_spending = max(owner_cost, rent_cost)
+            owner_contribution = max(0, rent_cost - owner_cost)
+            renter_contribution = max(0, owner_cost - rent_cost)
+        else:
+            # Monthly budget (optional): both paths have the same budget for housing and investing, rising with
+            # inflation each year. What housing leaves is invested; if housing costs more, the shortfall comes out of
+            # that path's investments, which can go below zero (money owed earns no returns).
+            shared_spending = monthly_budget * inflation_scale
+            owner_contribution = shared_spending - owner_cost
+            renter_contribution = shared_spending - rent_cost
         buyer_opening, renter_opening = buyer, renter
         buyer_gain = buyer_opening * row['stock'] if buyer_opening > 0 else 0.
-        renter_gain = renter_opening * row['stock']
+        renter_gain = renter_opening * row['stock'] if renter_opening > 0 else 0.
         buyer = buyer_opening + buyer_gain + owner_contribution
         renter = renter_opening + renter_gain + renter_contribution
         if not all(isfinite(value) for value in (buyer, renter, balance)):
@@ -115,7 +123,25 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
         if month_number % 12 == 0 or month_number == len(rows) - 1:
             yearly.append(snapshot.copy())
 
+    months = max(1, len(monthly_rows))
+    buyer_start = cash - closing_cost - down
+    added_buyer = sum(m['owner_contribution'] for m in monthly_rows)
+    added_renter = sum(m['renter_contribution'] for m in monthly_rows)
+    # The monthly picture: average housing costs, average amounts invested, and how much of each path's
+    # investments is money put in versus market growth.
+    picture = dict(
+        months=len(monthly_rows), budget=monthly_budget,
+        average_owner_cost=buy_spend / months, average_rent_cost=rent_spend / months,
+        average_owner_invested=added_buyer / months, average_renter_invested=added_renter / months,
+        first_owner_cost=monthly_rows[0]['owner_cost'] if monthly_rows else 0, first_rent_cost=monthly_rows[0]['rent_cost'] if monthly_rows else 0,
+        last_owner_cost=monthly_rows[-1]['owner_cost'] if monthly_rows else 0, last_rent_cost=monthly_rows[-1]['rent_cost'] if monthly_rows else 0,
+        buyer_start=buyer_start, buyer_added=added_buyer, buyer_growth=sum(m['buyer_gain'] for m in monthly_rows),
+        renter_start=cash, renter_added=added_renter, renter_growth=sum(m['renter_gain'] for m in monthly_rows),
+        short_months_buyer=sum(1 for m in monthly_rows if m['owner_contribution'] < 0),
+        short_months_renter=sum(1 for m in monthly_rows if m['renter_contribution'] < 0),
+    )
     return dict(
+        monthly_picture=picture,
         initial_renter_investment=cash, initial_buyer_investment=cash - closing_cost - down,
         initial_shortfall=initial_shortfall, requested_down_payment=requested, years_in_home=years_in_home,
         underfunded=bool(initial_shortfall), monthly=monthly_rows, yearly=yearly, final=yearly[-1],

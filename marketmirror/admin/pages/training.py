@@ -181,7 +181,7 @@ def register(router, ctx):
     @router.get('/admin/training')
     def training_center(request: Request):
         # Models and the training center are one page now.
-        return RedirectResponse('/admin/models' + (f"?model={request.query_params['model']}" if re.fullmatch(r'[0-9a-f]{32}', request.query_params.get('model', '')) else '') + '#lab', 308)
+        return RedirectResponse('/admin/models' + (f"?model={request.query_params['model']}" if re.fullmatch(r'[0-9a-f]{32}', request.query_params.get('model', '')) else '') + '#train-model', 308)
 
     @router.get('/admin/training/data')
     def training_data(request: Request):

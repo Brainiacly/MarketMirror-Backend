@@ -50,7 +50,7 @@ def page(root, title, body, row=None, status=200, active=None):
     # Every signed-in page shows a progress bar under the top bar while a data, training or test job runs.
     jobbar = ('<div class="job-bar" id="jobBar" data-url="/admin/job" hidden><div class="job-bar-text"><span class="job-dot" aria-hidden="true"></span>'
               '<strong id="jobBarTitle">Working</strong><span id="jobBarDetail" role="status" aria-live="polite"></span>'
-              '<a href="/admin/models#lab" id="jobBarLink">Watch</a></div><div class="job-bar-track"><div class="job-bar-fill" id="jobBarFill"></div></div></div>') if row else ''
+              '<a href="/admin/models#train-model" id="jobBarLink">Watch</a></div><div class="job-bar-track"><div class="job-bar-fill" id="jobBarFill"></div></div></div>') if row else ''
     # The page title sits in the middle of the top bar (like the public site) to give the page more room.
     import re as _re
     found = _re.search(r'<h1[^>]*>(.*?)</h1>', body, _re.S)

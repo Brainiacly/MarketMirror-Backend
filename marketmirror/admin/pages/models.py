@@ -157,7 +157,7 @@ def register(router, ctx):
         auto = str(data.get('auto_test', 'true')).lower() in ('1', 'true', 'on', 'yes')
         automation.save(request.app.state.repo, 'training_flow', {'auto_test': auto})
         request.app.state.repo.event('settings', 'Automatic testing after training ' + ('on' if auto else 'off'))
-        return ctx.back(ctx.same_site(request, '/admin/models') + '#lab')
+        return ctx.back(ctx.same_site(request, '/admin/models') + '#train-model')
 
     def model_pages(request, part):
         """Training (download, train, history) and Testing (test settings and dashboard, approve, model in use) are separate pages."""
@@ -199,7 +199,7 @@ def register(router, ctx):
         flow = ui.form('models/flow', t, 'Save', '<div class="fields two">' + ui.field('When training finishes', '<select name="auto_test">'
                        f'<option value="true"{" selected" if auto_test else ""}>Test the new model automatically</option>'
                        f'<option value="false"{"" if auto_test else " selected"}>Stop; I will test it on the Testing page</option></select>') + '</div>', 'secondary')
-        tbody += ui.card('2. Train a model', flow + training_dashboard(ctx, request, row), 'lab',
+        tbody += ui.card('2. Train a model', flow + training_dashboard(ctx, request, row), 'train-model',
                         note=('When training finishes, the new model is tested automatically: the bar at the top switches to "Testing model …" and follows its five steps.'
                               if auto_test else 'When training finishes, the new model waits on the Testing page until you test it.'), status=train_status)
         # 3. Test and approve candidates
@@ -215,7 +215,7 @@ def register(router, ctx):
         testing = bool(job) and 'test' in str(job.get('label', '')).lower() and 'training' not in str(job.get('label', '')).lower()
         xbody = ui.card('1. Test settings', test_form, 'test-settings',
                         note='Test settings decide whether a model is good enough to use; they do not change how it learns. After you change one, select Test selected model to judge a model by the new rules.')
-        xbody += ui.card('2. Test a model', testing_dashboard(ctx, request, row), 'testLab',
+        xbody += ui.card('2. Test a model', testing_dashboard(ctx, request, row), 'test-model',
                          note='Each new model is tested automatically when training finishes. Model tests are here, not on Tests and logs. This page refreshes when a test finishes.',
                          status=('Testing now', 'warn') if testing else None)
         xbody += ui.card('3. Approve or reject', ''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Train a model on <a href="/admin/models">Training</a> to create one.</p>',

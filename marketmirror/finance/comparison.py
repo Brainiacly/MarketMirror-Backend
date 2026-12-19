@@ -181,13 +181,17 @@ def compare(repo,scenario):
         if rate_kind=='Forecast' and m==start_month:
             used_forecasts.append(dict(month=m,series='rate',**forecasts[m]['rate_info']));row['label']='Forecast'
         rows.append(row)
-    options={k:v for k,v in scenario.model_dump().items() if k in ['closing','selling','tax','maintenance','insurance','renter_insurance','price_override','rent_override','rate_override'] and v is not None}
+    options={k:v for k,v in scenario.model_dump().items() if k in ['closing','selling','tax','maintenance','insurance','renter_insurance','price_override','rent_override','rate_override','monthly_budget'] and v is not None}
     for key,value in expense_values.items():
         if key in options:expense_provenance[key]={'label':'User-entered','source':None,'year':scenario.year,'unit':expense_provenance[key]['unit']}
         else:options[key]=value
     check=cash_check_values(repo,scenario,d,data,gaps,forecasts,options)
     if check['blocked']:raise ValueError(check['blocked'])
     result=simulate(rows,scenario.cash,scenario.loan,scenario.term,**options);sources=[source for source in repo.rows(read.source_rows()) if source['key'] in SOURCE_KEYS];delta=result['final']['buy']-result['final']['rent'];notice=[]
+    if scenario.monthly_budget is not None:
+        p=result['monthly_picture']
+        notice.append(f'Monthly budget: both paths have ${scenario.monthly_budget:,.0f} a month for housing and investing (rising with inflation each year); what housing leaves is invested.'
+                      +(f' Housing cost more than the budget in {p["short_months_buyer"]} months when buying and {p["short_months_renter"]} months when renting; those shortfalls came out of investments, so values can be negative.' if p['short_months_buyer'] or p['short_months_renter'] else ''))
     if duration<requested:notice.append(f'Requested {requested} months; comparison shortened to {duration} months ({periods[-1]}) due to selected stay.')
     counts={label:sum(row['label']==label for row in rows) for label in ('Historical','Estimated','Forecast')}
     notice.append(f'Market data used: {counts["Historical"]} historical, {counts["Estimated"]} estimated and {counts["Forecast"]} forecast months.')

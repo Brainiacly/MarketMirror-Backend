@@ -522,7 +522,15 @@ dl.facts dt {
 .drag-handle { position: static; width: 30px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); cursor: grab; font-size: 1rem; line-height: 1; }
 .drag-handle:active { cursor: grabbing; }
 .arrangeable.dragging { opacity: .5; outline: 2px dashed var(--blue); outline-offset: 4px; }
-.layout-reset { display: block; width: 100%; margin-top: 6px; text-align: right; font-size: .85rem; }
+/* Page intro: closable (×), reopened with ⓘ; reset layout is the ⟲ symbol beside it. */
+.page-head { position: relative; }
+.head-tools { position: absolute; top: 0; right: 0; display: flex; gap: 6px; }
+.head-btn { width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 1rem; line-height: 1; cursor: pointer; }
+.head-btn:hover, .head-btn[aria-expanded="true"] { color: var(--blue); border-color: var(--blue); }
+.page-intro { position: relative; margin: 0 84px 0 0; padding: 10px 40px 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.intro-close { position: absolute; top: 6px; right: 8px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer; }
+.intro-close:hover { color: var(--text); background: var(--surface-grey); }
+.page-head:has(.page-intro[hidden]) { min-height: 32px; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--blue); text-decoration: underline; cursor: pointer; font: inherit; }
 .arrangeable > .card-head { padding-right: 110px; }
 
@@ -542,3 +550,9 @@ dl.facts dt {
 .stack-keys { display: flex; flex-wrap: wrap; gap: 8px 18px; list-style: none; padding: 0; margin: 10px 0 0; font-size: .9rem; }
 .stack-keys .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: middle; border: 1px solid var(--line); }
 .model-counts { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-bottom: 12px; } .model-count { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Sections reached by a link stop below the sticky job bar, and briefly glow so it is clear where you landed. */
+main .content [id] { scroll-margin-top: 84px; }
+.flash { animation: section-flash 1.6s ease; }
+@keyframes section-flash { 0%, 40% { box-shadow: 0 0 0 3px var(--blue); } 100% { box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .flash { animation: none; } }

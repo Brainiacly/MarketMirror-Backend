@@ -94,7 +94,7 @@ export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interva
           detail.textContent = `${pct === null ? 'Starting…' : `${pct}%`} · ${mins ? `${mins} min ` : ''}${secs} s`;
           fill.style.width = pct === null ? '100%' : `${Math.max(2, pct)}%`;
           bar.classList.toggle('indeterminate', pct === null);
-          link.href = s.phase === 'data' ? '/admin/data#job' : s.phase === 'testing' ? '/admin/testing#testLab' : '/admin/models#lab';
+          link.href = s.phase === 'data' ? '/admin/data#job' : s.phase === 'testing' ? '/admin/testing#test-model' : '/admin/models#train-model';
         } else wait = interval * 4;
         wasRunning = s.running;
       }
@@ -165,9 +165,72 @@ export function initArrange(doc, storage, path = globalThis.location?.pathname |
     if (after) after.before(dragging); else content.appendChild(dragging);
   });
   const reset = doc.createElement('button');
-  reset.type = 'button'; reset.className = 'link-btn layout-reset'; reset.textContent = 'Reset page layout';
+  reset.type = 'button'; reset.className = 'head-btn layout-reset'; reset.textContent = '⟲';
+  reset.title = 'Reset page layout'; reset.setAttribute('aria-label', 'Reset page layout');
   reset.addEventListener('click', () => { try { storage?.removeItem(storeKey); } catch { /* ignore */ } globalThis.location?.reload(); });
-  content.querySelector('.page-head')?.appendChild(reset);
+  headTools(doc, storage, path).appendChild(reset);
+  return true;
+}
+
+// The page's intro message can be closed (×) and opened again with the ⓘ button; the choice is kept per page.
+function headTools(doc, storage, path) {
+  const head = doc.querySelector('main .content .page-head');
+  let tools = head?.querySelector('.head-tools');
+  if (head && !tools) {
+    tools = doc.createElement('div');
+    tools.className = 'head-tools';
+    head.appendChild(tools);
+  }
+  return tools || doc.createElement('div');
+}
+
+// Links to a section (#name) land on the same spot every time: after sections are rearranged, below the
+// sticky job bar, and also when the link points at the page already open (Watch on the same page).
+export function initAnchors(doc, loc = globalThis.location) {
+  const go = (id, smooth) => {
+    const target = id && doc.getElementById(decodeURIComponent(id));
+    if (!target) return false;
+    target.scrollIntoView({block: 'start', behavior: smooth ? 'smooth' : 'auto'});
+    target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 1600);
+    return true;
+  };
+  if (loc?.hash) requestAnimationFrame(() => go(loc.hash.slice(1), false));
+  doc.addEventListener('click', event => {
+    const link = event.target.closest?.('a[href*="#"]');
+    if (!link || !loc) return;
+    const url = new URL(link.href, loc.href);
+    if (url.origin !== loc.origin || url.pathname !== loc.pathname || !url.hash) return;
+    if (go(url.hash.slice(1), true)) { event.preventDefault(); history.replaceState(null, '', url.hash); }
+  });
+  return true;
+}
+
+export function initIntro(doc, storage, path = globalThis.location?.pathname || '') {
+  const head = doc.querySelector?.('main .content .page-head');
+  const intro = head?.querySelector(':scope > p');
+  if (!intro) return false;
+  const key = `mm-admin-intro:${path}`;
+  intro.id ||= 'pageIntro';
+  intro.classList.add('page-intro');
+  const close = doc.createElement('button');
+  close.type = 'button'; close.className = 'intro-close'; close.textContent = '×';
+  close.title = 'Hide this message'; close.setAttribute('aria-label', 'Hide this message');
+  intro.appendChild(close);
+  const open = doc.createElement('button');
+  open.type = 'button'; open.className = 'head-btn intro-open'; open.textContent = 'ⓘ';
+  open.title = 'About this page'; open.setAttribute('aria-controls', intro.id);
+  const show = (visible) => {
+    intro.hidden = !visible;
+    open.setAttribute('aria-expanded', String(visible));
+    open.setAttribute('aria-label', visible ? 'Hide the page description' : 'Show the page description');
+    try { visible ? storage?.removeItem(key) : storage?.setItem(key, 'hidden'); } catch { /* storage unavailable */ }
+  };
+  close.addEventListener('click', () => { show(false); open.focus(); });
+  open.addEventListener('click', () => show(intro.hidden));
+  headTools(doc, storage, path).prepend(open);
+  let hidden = false;
+  try { hidden = storage?.getItem(key) === 'hidden'; } catch { /* ignore */ }
+  show(!hidden);
   return true;
 }
 
@@ -199,7 +262,9 @@ if (typeof document !== 'undefined') {
   initConfirm(document);
   initCopy(document, globalThis.navigator?.clipboard);
   initClear(document);
+  initIntro(document, globalThis.localStorage);
   initArrange(document, globalThis.localStorage);
+  initAnchors(document);
   watchJobBar(document);
   watchJob(document);
   watchJob(document, fetch, setTimeout, 5000, 'tests-run');

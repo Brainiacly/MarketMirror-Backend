@@ -119,3 +119,22 @@ def test_low_cash_warning_and_block():
     blocked=cash_check(15000,300000,300000,.03)
     assert blocked['blocked'] is None and 'still runs' in blocked['warning']
     assert cash_check(9000,300000,300000,.03,'va')['blocked'] is None
+
+
+def test_monthly_picture_adds_up():
+    r=simulate(rows(),100000)
+    p=r['monthly_picture'];last=r['final']
+    assert p['renter_start']+p['renter_added']+p['renter_growth']==pytest.approx(last['rent'])
+    assert p['buyer_start']+p['buyer_added']+p['buyer_growth']==pytest.approx(last['buyer_investment'])
+    assert p['average_owner_cost']==pytest.approx(r['buy_spend']/p['months']) and p['budget'] is None
+
+
+def test_monthly_budget_spends_the_same_budget_and_can_go_negative():
+    base=simulate(rows(),100000)
+    tight=simulate(rows(),100000,monthly_budget=100)
+    m=tight['monthly'][0]
+    assert m['shared_spending']==pytest.approx(100) and m['renter_contribution']==pytest.approx(100-m['rent_cost'])
+    assert m['owner_contribution']==pytest.approx(100-m['owner_cost'])
+    assert tight['final']['rent']<base['final']['rent'] and tight['monthly_picture']['short_months_renter']>0
+    roomy=simulate(rows(),100000,monthly_budget=1_000_000)
+    assert roomy['final']['rent']>base['final']['rent'] and roomy['monthly_picture']['short_months_buyer']==0

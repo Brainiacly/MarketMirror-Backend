@@ -56,7 +56,7 @@ def register(router, ctx):
         # The dashboard only shows where things stand; operations are run on their own pages. Jobs show in the bar at the top.
         body += ui.card('Go to', '<div class="quick-links">'
                         '<a class="btn btn-secondary" href="/admin/data">⇅ Update data</a>'
-                        '<a class="btn btn-secondary" href="/admin/models#lab">◈ Train a model</a>'
+                        '<a class="btn btn-secondary" href="/admin/models#train-model">◈ Train a model</a>'
                         '<a class="btn btn-secondary" href="/admin/testing">◎ Test and approve</a>'
                         '<a class="btn btn-secondary" href="/admin/tests">▤ Tests and logs</a>'
                         '<a class="btn btn-secondary" href="/admin/backups">⟲ Backups</a>'

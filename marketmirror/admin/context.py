@@ -178,10 +178,11 @@ class Context:
         if job:
             log = self.tail('jobs', 3000)
             # Only this job's part of the shared log counts (it starts at its === header); earlier jobs' lines are ignored.
-            mine = log[log.rfind('=== '):] if '=== ' in log else ''
+            # When the header has scrolled out of the tail, the whole tail is this job's.
+            mine = log[log.rfind('=== '):] if '=== ' in log else log
             title, phase = phase_of(job['label'], mine)
             return {'running': True, 'label': f"In progress: {title} ({int(time.monotonic() - job['started'])} seconds so far)", 'log': log,
-                    'title': title, 'phase': phase, 'progress': progress_of(mine) if mine else None, 'seconds': int(time.monotonic() - job['started'])}
+                    'title': title, 'phase': phase, 'progress': progress_of(mine), 'seconds': int(time.monotonic() - job['started'])}
         last = self.jobs.get('job')
         label = 'No job is running.'
         if last:

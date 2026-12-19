@@ -74,6 +74,19 @@ def render(result):
     para('Results', 'Heading2')
     table([['', 'Buying', 'Renting and investing'], ['Ending wealth', money(result['final']['buy']), money(result['final']['rent'])],
            ['Monthly mortgage payment', money(result['mortgage_payment']), ''], ['Closing costs and down payment', f"{money(result['closing_cost'])} and {money(result['down_payment'])}", '']], [170, 150, 150])
+    p = result.get('monthly_picture')
+    if p:
+        para('The monthly picture', 'Heading3')
+        para('Most of the ending wealth comes from what is invested each month, not from the starting cash. '
+             + (f"Both paths had a budget of {money(p['budget'])} a month for housing and investing, rising with inflation; what housing left was invested."
+                if p.get('budget') else 'Both paths spend the same each month; whichever costs less invests the difference.'))
+        table([['', 'Buying', 'Renting and investing'],
+               ['Average monthly housing cost', money(p['average_owner_cost']), money(p['average_rent_cost'])],
+               ['First and last month', f"{money(p['first_owner_cost'])} to {money(p['last_owner_cost'])}", f"{money(p['first_rent_cost'])} to {money(p['last_rent_cost'])}"],
+               ['Average invested each month', money(p['average_owner_invested']), money(p['average_renter_invested'])],
+               ['Starting investment', money(p['buyer_start']), money(p['renter_start'])],
+               ['Money added over time', money(p['buyer_added']), money(p['renter_added'])],
+               ['Market growth', money(p['buyer_growth']), money(p['renter_growth'])]], [170, 150, 150])
     para('Value of each path by year', 'Heading3')
     rows = [['Year (month)', 'Buying', 'Renting', 'Figures']] + [[f"{r['year']} ({r['month']})", money(r['buy']), money(r['rent']), r['label']] for r in result['yearly']]
     table(rows, [110, 110, 110, 140])

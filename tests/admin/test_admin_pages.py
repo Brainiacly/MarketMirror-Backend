@@ -446,7 +446,7 @@ def test_training_center(repo, client, processes):
     token = sign_in(client)
     model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
     # Models and the training center are one page; the old address opens it.
-    assert client.get('/admin/training', follow_redirects=False).headers['location'] == '/admin/models#lab'
+    assert client.get('/admin/training', follow_redirects=False).headers['location'] == '/admin/models#train-model'
     page = client.get('/admin/models')
     assert page.status_code == 200 and page.text.count('Advanced settings') == 1 and 'id="job"' not in page.text
     # Testing is its own page with its own dashboard.

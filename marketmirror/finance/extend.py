@@ -135,5 +135,5 @@ def term_rate(rate15, rate30, term):
         # Up to 30 years: on the line through the 15- and 30-year rates. Past 30 years the line rises at half the
         # slope, since longer loans cost a little more but no market rate exists to follow.
         v = rate15[m] + spread * (term - 15) / 15 if term <= 30 else rate30[m] + spread * (term - 30) / 30
-        out[m] = dict(value=max(.5, v), source='rate15,rate30', method=f'Estimated for a {term}-year loan from the 15- and 30-year rates')
+        out[m] = dict(value=max(.5, v), source='rate15,rate30', method=f'Calculated for a {term}-year loan from the 15- and 30-year rates')
     return out

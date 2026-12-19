@@ -102,3 +102,18 @@ def test_public_status_lights_and_charts():
     assert data['server']['uptime_seconds'] is not None
     assert [c['key'] for c in data['charts']] == ['home', 'rent', 'rate30', 'stock']
     assert {'behind', 'months', 'estimated'} <= set(data['sources'][0])
+
+
+def test_status_publishes_how_the_model_was_made_but_not_its_weights():
+    from marketmirror.web.public_api import model_details
+    row = {'id': 'a' * 32, 'metadata_json': {'features': ['home', 'rent', 'stock', 'home_lower', 'home_upper'], 'hidden': 32, 'layers': 1, 'lookback': 24,
+           'training_summary': {'weights': 5536, 'biases': 261, 'epochs_completed': 1000, 'best_epoch': 875, 'settings': {'learning_rate': .0001, 'optimizer': 'adam'},
+                                'ranges': [{'first': 1, 'last': 20, 'average': 2.7, 'alpha': .0001}, {'first': 21, 'last': 40, 'average': 1.2, 'alpha': .00015}]},
+           'methods': {'home': {'method': 'lstm', 'lstm_error': 4.4, 'baseline_error': 4.8, 'error_limit': 5, 'error_allowance': 5.5, 'horizon_months': 12}},
+           'training_data_path': 'runtime/models/x/training-data.json', 'artifact_sha256': 'secret-ish'}}
+    d = model_details(row)
+    assert d['architecture']['input_count'] == 5 and d['architecture']['hidden'] == 32 and d['architecture']['weights'] == 5536
+    assert d['training']['alpha_start'] == .0001 and d['training']['alpha_end'] == .00015 and d['training']['chosen_epoch'] == 875
+    assert d['testing']['series'][0]['method'] == 'lstm' and d['data']['estimates_used_for_training'] is False
+    text = str(d)
+    assert 'runtime/models' not in text and 'secret-ish' not in text and 'state_dict' not in text

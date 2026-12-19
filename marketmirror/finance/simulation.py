@@ -6,7 +6,7 @@ from marketmirror.finance.loans import strategy, payment, schedule as loan_sched
 def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
              selling=.06, tax=.012, maintenance=.01, insurance=1800,
              renter_insurance=240, price_override=None, rent_override=None,
-             rate_override=None, years_in_home=None, monthly_budget=None):
+             rate_override=None, years_in_home=None, monthly_budget=None, budget_growth=None):
     # The starting observation sets the reference values for every later month.
     if len(rows) < 2:
         raise ValueError('At least one month plus the starting observation is required')
@@ -52,7 +52,6 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
     yearly = []
     monthly_rows = []
     used_forecast = start.get('label') == 'Forecast'
-    used_estimate = start.get('label') == 'Estimated'
 
     for month_number, row in enumerate(rows[1:], 1):
         # Adjust annual expenses using the CPI ratio and rent index at each anniversary.
@@ -90,7 +89,9 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
             # Monthly budget (optional): both paths have the same budget for housing and investing, rising with
             # inflation each year. What housing leaves is invested; if housing costs more, the shortfall comes out of
             # that path's investments, which can go below zero (money owed earns no returns).
-            shared_spending = monthly_budget * inflation_scale
+            # The budget grows with inflation (CPI) by default, or by a set percentage each year (0 keeps it the same).
+            growth_scale = inflation_scale if budget_growth is None else (1 + budget_growth / 100) ** ((month_number - 1) // 12)
+            shared_spending = monthly_budget * growth_scale
             owner_contribution = shared_spending - owner_cost
             renter_contribution = shared_spending - rent_cost
         buyer_opening, renter_opening = buyer, renter
@@ -103,7 +104,6 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
 
         # Home value follows the market index, and net equity deducts selling costs and the loan.
         used_forecast = used_forecast or row.get('label') == 'Forecast'
-        used_estimate = used_estimate or row.get('label') == 'Estimated'
         home = price * row['home'] / start['home']
         equity = home * (1 - selling) - balance
         snapshot = dict(
@@ -114,9 +114,13 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
             equity=equity, home_equity=home - balance, selling_cost=home * selling, home=home,
             loan=balance, buyer_investment=buyer, owner_cost=owner_cost, rent_cost=rent_cost,
             owner_contribution=owner_contribution, renter_contribution=renter_contribution,
+            # Where each month's owning cost went (for the "where the money went" view).
+            interest_paid=interest if paid >= interest else paid, principal_paid=max(0, paid - interest),
+            property_tax=property_tax, upkeep_insurance=upkeep_and_insurance, mortgage_insurance=mortgage_insurance,
             shared_spending=shared_spending, wealth_difference=equity + buyer - renter,
             expense_difference=owner_cost - rent_cost,
-            label='Forecast' if used_forecast else 'Estimated' if used_estimate else 'Calculated',
+            # Forecast from the first forecast month on; Estimated only for a month whose own market data was filled.
+            label='Forecast' if used_forecast else 'Estimated' if row.get('label') == 'Estimated' else 'Calculated',
         )
         monthly_rows.append(snapshot)
         # Keep the final month in the yearly report even if the last year is incomplete.
@@ -130,7 +134,8 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
     # The monthly picture: average housing costs, average amounts invested, and how much of each path's
     # investments is money put in versus market growth.
     picture = dict(
-        months=len(monthly_rows), budget=monthly_budget,
+        months=len(monthly_rows), budget=monthly_budget, budget_growth=budget_growth,
+        last_budget=monthly_rows[-1]['shared_spending'] if monthly_rows and monthly_budget is not None else None,
         average_owner_cost=buy_spend / months, average_rent_cost=rent_spend / months,
         average_owner_invested=added_buyer / months, average_renter_invested=added_renter / months,
         first_owner_cost=monthly_rows[0]['owner_cost'] if monthly_rows else 0, first_rent_cost=monthly_rows[0]['rent_cost'] if monthly_rows else 0,

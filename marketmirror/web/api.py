@@ -28,7 +28,7 @@ class Scenario(BaseModel):
     closing:float|None=Field(default=None,ge=0,le=.2); selling:float|None=Field(default=None,ge=0,le=.2); tax:float|None=Field(default=None,ge=0,le=.1); maintenance:float|None=Field(default=None,ge=0,le=.1)
     insurance:float|None=Field(default=None,ge=0,le=100000); renter_insurance:float|None=Field(default=None,ge=0,le=100000)
     price_override:float|None=Field(default=None,gt=0,le=100_000_000); rent_override:float|None=Field(default=None,gt=0,le=100000); rate_override:float|None=Field(default=None,ge=0,le=30)
-    monthly_budget:float|None=Field(default=None,gt=0,le=10_000_000)
+    monthly_budget:float|None=Field(default=None,gt=0,le=10_000_000); budget_growth:float|None=Field(default=None,ge=-20,le=50)
 class Problem(BaseModel):
     model_config=ConfigDict(extra="forbid")
     category:Literal["general","calculation","data","accessibility"]="general"

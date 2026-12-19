@@ -174,14 +174,17 @@ def compare(repo,scenario):
             row['provenance'][key]=info
         # A mortgage is fixed at the rate applicable on the starting date, not re-priced monthly.
         rate_kind='User-entered' if scenario.rate_override is not None else target_value(data,forecasts,'rate',start_month,gaps)[1]
+        # A 5-, 10-, 20-, 25-year (etc.) rate worked out from that month's real 15- and 30-year rates is a calculation from
+        # real data, not a filled gap, so it does not mark the month Estimated.
+        if rate_kind=='Estimated' and 'from the 15- and 30-year rates' in str(gaps['rate'].get(start_month,{}).get('method','')):rate_kind='Calculated'
         row['provenance']['rate']={'classification':rate_kind,'value':scenario.rate_override if scenario.rate_override is not None else d['rate'],'as_of':start_month}
-        if rate_kind=='Estimated':row['provenance']['rate'].update(gaps['rate'][start_month])
+        if rate_kind in ('Estimated','Calculated') and start_month in gaps['rate']:row['provenance']['rate'].update(gaps['rate'][start_month]);row['provenance']['rate']['classification']=rate_kind
         if rate_kind=='Estimated' and m==start_month:
             used_estimates.append(dict(month=m,**gaps['rate'][m]));row['label']='Estimated' if row['label']!='Forecast' else 'Forecast'
         if rate_kind=='Forecast' and m==start_month:
             used_forecasts.append(dict(month=m,series='rate',**forecasts[m]['rate_info']));row['label']='Forecast'
         rows.append(row)
-    options={k:v for k,v in scenario.model_dump().items() if k in ['closing','selling','tax','maintenance','insurance','renter_insurance','price_override','rent_override','rate_override','monthly_budget'] and v is not None}
+    options={k:v for k,v in scenario.model_dump().items() if k in ['closing','selling','tax','maintenance','insurance','renter_insurance','price_override','rent_override','rate_override','monthly_budget','budget_growth'] and v is not None}
     for key,value in expense_values.items():
         if key in options:expense_provenance[key]={'label':'User-entered','source':None,'year':scenario.year,'unit':expense_provenance[key]['unit']}
         else:options[key]=value
@@ -190,7 +193,8 @@ def compare(repo,scenario):
     result=simulate(rows,scenario.cash,scenario.loan,scenario.term,**options);sources=[source for source in repo.rows(read.source_rows()) if source['key'] in SOURCE_KEYS];delta=result['final']['buy']-result['final']['rent'];notice=[]
     if scenario.monthly_budget is not None:
         p=result['monthly_picture']
-        notice.append(f'Monthly budget: both paths have ${scenario.monthly_budget:,.0f} a month for housing and investing (rising with inflation each year); what housing leaves is invested.'
+        grows='rising with inflation each year' if scenario.budget_growth is None else ('the same every year' if scenario.budget_growth==0 else f'changing {scenario.budget_growth:g}% each year')
+        notice.append(f'Monthly budget: both paths have ${scenario.monthly_budget:,.0f} a month for housing and investing ({grows}); what housing leaves is invested.'
                       +(f' Housing cost more than the budget in {p["short_months_buyer"]} months when buying and {p["short_months_renter"]} months when renting; those shortfalls came out of investments, so values can be negative.' if p['short_months_buyer'] or p['short_months_renter'] else ''))
     if duration<requested:notice.append(f'Requested {requested} months; comparison shortened to {duration} months ({periods[-1]}) due to selected stay.')
     counts={label:sum(row['label']==label for row in rows) for label in ('Historical','Estimated','Forecast')}

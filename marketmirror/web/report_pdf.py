@@ -76,13 +76,17 @@ def render(result):
            ['Monthly mortgage payment', money(result['mortgage_payment']), ''], ['Closing costs and down payment', f"{money(result['closing_cost'])} and {money(result['down_payment'])}", '']], [170, 150, 150])
     p = result.get('monthly_picture')
     if p:
-        para('The monthly picture', 'Heading3')
-        para('Most of the ending wealth comes from what is invested each month, not from the starting cash. '
-             + (f"Both paths had a budget of {money(p['budget'])} a month for housing and investing, rising with inflation; what housing left was invested."
-                if p.get('budget') else 'Both paths spend the same each month; whichever costs less invests the difference.'))
+        para('Monthly breakdown', 'Heading3')
+        para('Over long periods, the amounts invested each month matter far more than the starting cash. '
+             + ((f"Both paths had a fixed budget of {money(p['budget'])} a month for housing and investing; what housing left was invested and any shortfall came out of investments."
+                 if p.get('budget_growth') == 0 else
+                 f"Both paths started with a budget of {money(p['budget'])} a month for housing and investing, "
+                 + ('rising with inflation each year' if p.get('budget_growth') is None else f"changing {p['budget_growth']:g}% each year")
+                 + (f" ({money(p['last_budget'])} in the last month)" if p.get('last_budget') else '') + '; what housing left was invested and any shortfall came out of investments.')
+                if p.get('budget') else 'Both paths spend the same amount each month; the less expensive path invests the difference.'))
         table([['', 'Buying', 'Renting and investing'],
                ['Average monthly housing cost', money(p['average_owner_cost']), money(p['average_rent_cost'])],
-               ['First and last month', f"{money(p['first_owner_cost'])} to {money(p['last_owner_cost'])}", f"{money(p['first_rent_cost'])} to {money(p['last_rent_cost'])}"],
+               ['First and final month', f"{money(p['first_owner_cost'])} to {money(p['last_owner_cost'])}", f"{money(p['first_rent_cost'])} to {money(p['last_rent_cost'])}"],
                ['Average invested each month', money(p['average_owner_invested']), money(p['average_renter_invested'])],
                ['Starting investment', money(p['buyer_start']), money(p['renter_start'])],
                ['Money added over time', money(p['buyer_added']), money(p['renter_added'])],

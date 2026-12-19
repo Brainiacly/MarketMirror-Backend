@@ -17,10 +17,60 @@ def overview(repo):
         model = {'id': approved['id'], 'trained_at': meta.get('trained_at'),
                  'accuracy': [{'series': k, 'method': v.get('method'), 'error': v.get('lstm_error') if v.get('method') == 'lstm' else v.get('baseline_error'),
                                'limit': v.get('error_limit')} for k, v in (meta.get('methods') or {}).items() if isinstance(v, dict)]}
+        model['details'] = model_details(approved)
     sources = [{'key': key, 'name': name, 'provider': provider, 'url': url,
                 'latest': max(verified.get(key, {}) or [None], key=lambda m: m or ''),
                 'downloaded': str(downloads[key]) if key in downloads else None} for key, name, _, provider, url in SERIES]
     return {'maintenance': upcoming(repo), 'updated': prepared.get('created_at'), 'model': model, 'sources': sources}
+
+
+MODEL_NAMES = {'home': 'Home values (middle)', 'home_lower': 'Home values (lower)', 'home_upper': 'Home values (upper)',
+               'rent': 'Rent', 'stock': 'Stock returns', 'rate30': '30-year mortgage rate', 'cpi': 'Consumer Price Index'}
+
+
+def model_details(row):
+    """How the model in use was built, trained and tested, for the public Status page. Openness about the method:
+    sizes, settings, training history and test results; never the weights, file paths or secrets."""
+    meta = row.get('metadata_json') or {}
+    ts = meta.get('training_summary') or {}
+    st = ts.get('settings') or {}
+    ranges = [r for r in ts.get('ranges') or [] if isinstance(r, dict)]
+    alphas = [r.get('alpha') for r in ranges if r.get('alpha')]
+    features = list(meta.get('features') or [])
+    methods = {k: v for k, v in (meta.get('methods') or {}).items() if isinstance(v, dict)}
+    down = meta.get('downturn_evaluation') or {}
+    months = (meta.get('evaluation_policy') or {}).get('test_months') or []
+    from marketmirror.forecasting.test_settings import DEFAULTS
+    from dataclasses import asdict
+    return {
+        'version': row['id'][:8], 'trained_at': meta.get('trained_at'), 'tested_at': meta.get('tested_at'),
+        'architecture': {
+            'kind': 'LSTM (long short-term memory) neural network', 'inputs': [MODEL_NAMES.get(f, f) for f in features], 'input_count': len(features),
+            'lookback_months': meta.get('lookback', st.get('lookback')), 'layers': meta.get('layers', st.get('layers')), 'hidden': meta.get('hidden', st.get('hidden')),
+            'outputs': [MODEL_NAMES.get(f, f) for f in features], 'output_activation': st.get('output_head', meta.get('output_head')),
+            'optimizer': st.get('optimizer', 'adam'), 'weights': ts.get('weights'), 'biases': ts.get('biases'), 'precision': meta.get('precision'),
+            'initialization': ts.get('initialization')},
+        'data': {'first_month': meta.get('first_month'), 'last_month': meta.get('last_month'), 'train_through': meta.get('train_through'),
+                 'validation_through': meta.get('validation_through'),
+                 'real_months': {MODEL_NAMES.get(k, k): (v or {}).get('verified_months') for k, v in (meta.get('data_coverage') or {}).items()},
+                 'estimates_used_for_training': False},
+        'training': {'epochs': ts.get('epochs_completed', meta.get('total_epochs')), 'minimum_epochs': ts.get('minimum_epochs'), 'maximum_epochs': ts.get('maximum_epochs'),
+                     'chosen_epoch': ts.get('best_epoch', meta.get('best_epoch')), 'stop_reason': ts.get('stop_reason'), 'seconds': ts.get('duration_seconds'),
+                     'alpha_start': st.get('learning_rate', meta.get('learning_rate')), 'alpha_end': alphas[-1] if alphas else None,
+                     'alpha_low': min(alphas) if alphas else None, 'alpha_high': max(alphas) if alphas else None, 'smart_alpha': st.get('automatic'),
+                     'weight_decay': st.get('weight_decay'), 'range_size': ts.get('stable_window'), 'best_validation_loss': ts.get('best_validation_loss'),
+                     'ranges': [[r.get('first'), r.get('last'), r.get('average'), r.get('alpha')] for r in ranges][-400:]},
+        'testing': {'months': len(months), 'first': months[0] if months else None, 'last': months[-1] if months else None,
+                    'rules': meta.get('test_settings') or asdict(DEFAULTS),
+                    'series': [{'name': MODEL_NAMES.get(k, k), 'key': k, 'method': v.get('method'), 'lstm': v.get('lstm_error'), 'baseline': v.get('baseline_error'),
+                                'limit': v.get('error_limit'), 'allowance': v.get('error_allowance'), 'months_ahead': v.get('horizon_months'),
+                                'unit': 'pts' if k == 'stock' else '%'} for k, v in methods.items()],
+                    'downturn': {'first': down.get('first'), 'last': down.get('last'),
+                                 'series': [{'name': MODEL_NAMES.get(k, k), 'lstm': v.get('lstm'), 'baseline': v.get('statistical')}
+                                            for k, v in (down.get('series') or {}).items() if isinstance(v, dict)]},
+                    'forecasts_reproduced': meta.get('artifact_reproduced'), 'current_data_check': meta.get('compatibility_passed'),
+                    'passed': meta.get('eligible'), 'summary': meta.get('reason')},
+    }
 
 
 STARTED = None  # set when the API starts
@@ -75,9 +125,15 @@ def status(repo):
         s['first'] = min(verified.get(s['key'], {}) or [None], key=lambda m: m or '9')
 
     def series(key, months=180):
-        history = sorted(verified.get(key, {}).items())[-months:]
+        # Real months and filled (estimated) months together, so the chart has no silent gaps; estimated months carry
+        # a third value 'estimated' and are drawn as hollow points.
+        real = verified.get(key, {})
+        filled = {m: e.get('value') for m, e in estimates.get(key, {}).items() if isinstance(e, dict) and m not in real}
+        last = max(real) if real else None
+        history = sorted([(m, v, None) for m, v in real.items()] + [(m, v, 'estimated') for m, v in filled.items()
+                                                                     if v is not None and (last is None or m <= last)])[-months:]
         future = sorted((m, e) for m, e in forecasts.get(key, {}).items() if not history or m > history[-1][0])[:120]
-        return {'key': key, 'history': [[m, v] for m, v in history],
+        return {'key': key, 'history': [[m, v, kind] if kind else [m, v] for m, v, kind in history],
                 'forecast': [[m, e['value'], e.get('low'), e.get('high')] for m, e in future],
                 'method': future[0][1].get('method') if future else None}
     now = datetime.now(timezone.utc)

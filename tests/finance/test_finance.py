@@ -138,3 +138,28 @@ def test_monthly_budget_spends_the_same_budget_and_can_go_negative():
     assert tight['final']['rent']<base['final']['rent'] and tight['monthly_picture']['short_months_renter']>0
     roomy=simulate(rows(),100000,monthly_budget=1_000_000)
     assert roomy['final']['rent']>base['final']['rent'] and roomy['monthly_picture']['short_months_buyer']==0
+
+
+def test_budget_can_grow_by_a_set_percent_or_stay_the_same():
+    flat=simulate(rows(),100000,monthly_budget=3000,budget_growth=0)
+    up=simulate(rows(),100000,monthly_budget=3000,budget_growth=3)
+    assert all(m['shared_spending']==pytest.approx(3000) for m in flat['monthly'])
+    assert up['monthly'][12]['shared_spending']==pytest.approx(3090) and up['monthly'][0]['shared_spending']==pytest.approx(3000)
+
+
+
+def test_owning_cost_parts_add_up():
+    r=simulate(rows(24),100000)
+    for m in r['monthly']:
+        assert m['interest_paid']+m['principal_paid']+m['property_tax']+m['upkeep_insurance']+m['mortgage_insurance']==pytest.approx(m['owner_cost'])
+
+
+def test_one_estimated_month_does_not_mark_later_months_estimated():
+    rows = [dict(month=f'2020-{m:02d}', home=100 + m, rent=10, cpi=100 + m / 10, stock=.005, rate=6, label='Historical')
+            for m in range(1, 13)] + [dict(month=f'2021-{m:02d}', home=113 + m, rent=10.5, cpi=101.3 + m / 10, stock=.005,
+                                          rate=6, label='Historical') for m in range(1, 13)]
+    rows[3]['label'] = 'Estimated'
+    result = simulate(rows, 100000, 'conventional', 30)
+    labels = [m['label'] for m in result['monthly']]
+    assert labels[2] == 'Estimated'
+    assert labels[3:] == ['Calculated'] * len(labels[3:])

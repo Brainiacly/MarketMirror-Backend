@@ -183,7 +183,7 @@ def test_pending_step_expires(repo, client, monkeypatch):
 def test_frame_sidebar_and_errors(repo, client):
     sign_in(client)
     page = client.get('/admin').text
-    for label in ('Dashboard', 'Data updates', 'Held revisions', 'Models and training', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
+    for label in ('Dashboard', 'Data updates', 'Held revisions', 'Training', 'Testing', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
         assert f'<span class="label">{label}</span>' in page
     assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span>Admin' in page
     assert page.count('aria-current="page"') == 1
@@ -251,7 +251,7 @@ def test_model_management(repo, client, processes):
     model(repo, 'd' * 32, 'candidate', admin_tested=True, eligible=False)
     model(repo, 'e' * 32, 'retired', admin_tested=True, eligible=True)
     model(repo, 'f' * 32, 'rejected', protocol='legacy', reason='old')
-    page = client.get('/admin/models').text
+    page = client.get('/admin/models').text + client.get('/admin/testing').text
     for text in ('Approved — in use', 'Ready to approve', 'Waiting for tests', 'Not eligible', 'Review candidate', 'Approve model', 'Reject model', 'Run model tests',
                  'Available after the model tests pass', 'Training settings', 'Save settings', 'Train new model', 'Model history', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
         assert text in page, text
@@ -449,9 +449,13 @@ def test_training_center(repo, client, processes):
     assert client.get('/admin/training', follow_redirects=False).headers['location'] == '/admin/models#lab'
     page = client.get('/admin/models')
     assert page.status_code == 200 and page.text.count('Advanced settings') == 1 and 'id="job"' not in page.text
+    # Testing is its own page with its own dashboard.
+    testing = client.get('/admin/testing')
+    assert testing.status_code == 200 and 'Advanced settings' not in testing.text and 'lossChart' not in testing.text
+    both = page.text + testing.text
     for text in ('Training dashboard', 'Testing dashboard', 'lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model', 'Continue selected model',
-                 'Test selected model', 'Advanced settings', 'Reset to defaults', '/static/training.mjs', 'Models and training'):
-        assert text in page.text, text
+                 'Test selected model', 'Advanced settings', 'Reset to defaults', '/static/training.mjs', 'Testing'):
+        assert text in both, text
     from marketmirror.admin.pages import training
     parsed = training.parse_job_log('old\n=== Model training started x ===\nTraining five-output candidate abc\nEpoch 1/40: training loss 0.9; validation loss 1.0\n'
                                     'Epoch 2/40: training loss 0.8; validation loss 0.95\nEpoch 2: validation stopped improving; alpha 0.0001 -> 0.00015\n'
@@ -514,19 +518,20 @@ def test_admin_times_show_in_the_site_time_zone(monkeypatch):
 
 
 def test_training_and_testing_are_separate(client):
-    """Step 2 holds the training settings and the training dashboard; step 3 holds the test settings and the testing dashboard."""
+    """Training and Testing are separate pages: training settings and the training dashboard on one, test settings and the testing dashboard on the other."""
     token = sign_in(client)
-    page = client.get('/admin/models').text
-    train, test = page.index('2. Train a new model'), page.index('3. Test the model and approve it')
-    assert train < page.index('Training dashboard') < page.index('lossChart') < test
-    assert test < page.index('Test settings') < page.index('Testing dashboard') < page.index('accuracyChart')
-    assert page.count('Advanced settings') == 1 and 'Save test settings' in page and 'Report values' in page
+    training, testing = client.get('/admin/models').text, client.get('/admin/testing').text
+    assert training.index('2. Training settings') < training.index('3. Train a model') < training.index('Training dashboard') < training.index('lossChart')
+    assert 'Test settings' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
+    assert testing.index('1. Test settings') < testing.index('2. Test a model') < testing.index('Testing dashboard') < testing.index('accuracyChart') < testing.index('3. Approve or reject')
+    assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Report values' in testing
+    assert '/static/training.mjs' in testing and 'href="/admin/testing"' in training
     assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home': '7', 'limit_rent': '6', 'limit_stock': '4', 'tolerance': '5',
                        'horizon_home': '6', 'horizon_rent': '12', 'horizon_stock': '1', 'downturn_allowance': '20', 'beat_baseline': 'true'}, follow_redirects=False).status_code == 303
     from marketmirror.forecasting import test_settings
     saved = test_settings.load(client.app.state.repo)
     assert saved.limit_home == 7 and saved.horizon_home == 6 and saved.acceptance('home_lower') == (6, 7) and saved.tolerance_factor == 1.05
-    page = client.get('/admin/models').text
+    page = client.get('/admin/models').text + client.get('/admin/testing').text
     assert 'Your values saved' in page and '7% for home values 6 months ahead' in page
     assert client.post('/admin/models/test-settings', data={'token': token, 'horizon_home': '5'}).status_code == 422
     assert client.post('/admin/models/test-settings/reset', data={'token': token}, follow_redirects=False).status_code == 303

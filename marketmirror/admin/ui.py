@@ -11,7 +11,7 @@ from marketmirror.core.display_dates import display_dates
 
 # Sidebar sections: the windows of the Administrator Window Navigation Diagram (Figure 22).
 SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'),
-            ('held', '/admin/held', 'Held revisions', '∥'), ('models', '/admin/models', 'Models and training', '◈'),
+            ('held', '/admin/held', 'Held revisions', '∥'), ('models', '/admin/models', 'Training', '◈'), ('testing', '/admin/testing', 'Testing', '◎'),
             ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'),
             ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'),
             ('backups', '/admin/backups', 'Backup and restore', '⟲'), ('learn', '/admin/learn', 'Learn', '?'))

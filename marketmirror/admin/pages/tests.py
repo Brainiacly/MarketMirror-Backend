@@ -26,7 +26,7 @@ def register(router, ctx):
                                                             ['Full suite', 'Weekly, at the time set in Settings, or when you select Run all tests.'],
                                                             ['Coverage', 'Measured during full runs; see the summary below.']], 'Test categories')
         body = ui.heading('Tests and logs', 'System tests check that the Market Mirror program itself works: pages, calculations, data checks and security. '
-                          'They do not measure forecast accuracy; model tests are on <a href="/admin/models#candidates">Models, step 3</a>. <a href="/admin/learn#tests">Learn more</a>')
+                          'They do not measure forecast accuracy; model tests are on <a href="/admin/testing">Testing</a>. <a href="/admin/learn#tests">Learn more</a>')
         status = tests_status()
         run = '' if busy else ui.actions(ui.form('tests/run', row['csrf'], 'Run all tests', confirm=('Run all tests?', 'The full suite takes several minutes. The site stays available while it runs.', 'Run all tests', False)))
         tag = ui.status_tag('Running', 'warn') if busy else (ui.status_tag('Last run passed', 'ok') if status['passed'] else ui.status_tag('Last run failed', 'bad') if status['passed'] is False else ui.status_tag('Not run yet'))

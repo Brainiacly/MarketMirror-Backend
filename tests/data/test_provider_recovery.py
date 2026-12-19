@@ -36,3 +36,20 @@ def test_model_paths_portable_and_confined(tmp_path):
         with pytest.raises(ValueError):model_path(tmp_path,value)
 
 
+
+
+def test_fred_403_uses_the_api_key_when_set(monkeypatch):
+    blocked=Mock(status_code=403);error=requests.HTTPError(response=blocked);blocked.raise_for_status.side_effect=error
+    api=Mock(status_code=200);api.json.return_value={'observations':[{'date':'2026-01-01','value':'6.1'},{'date':'2026-01-08','value':'.'}]}
+    monkeypatch.setenv('MM_FRED_API_KEY','abc123')
+    with patch('marketmirror.data.providers.requests.get',side_effect=[blocked,api]) as get:
+        adapter=FredAdapter('rate30',URL);assert adapter.parse(adapter.download())[0]['value']==6.1
+    assert get.call_args.kwargs['params']['series_id']=='MORTGAGE30US' and get.call_args.kwargs['params']['api_key']=='abc123'
+
+
+def test_fred_403_without_key_tries_curl_with_the_program_name(monkeypatch):
+    monkeypatch.delenv('MM_FRED_API_KEY',raising=False)
+    blocked=Mock(status_code=403);blocked.raise_for_status.side_effect=requests.HTTPError(response=blocked)
+    with patch('marketmirror.data.providers.requests.get',return_value=blocked),patch('marketmirror.data.providers.shutil.which',return_value='/usr/bin/curl'),patch('marketmirror.data.providers.subprocess.run',return_value=Mock(stdout=RAW)) as curl:
+        adapter=FredAdapter('rate30',URL);assert adapter.parse(adapter.download())[0]['value']==6.1
+    assert '-A' in curl.call_args.args[0]

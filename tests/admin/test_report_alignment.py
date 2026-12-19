@@ -59,9 +59,11 @@ def test_weekly_full_suite_once_per_slot(monkeypatch,tmp_path):
 
 def test_actuals_preserve_error_history():
     r=make_repo();r.candidate(dict(id='v',state='approved',metadata_json={},artifact='none'))
-    with r.engine.begin() as c:c.execute(insert(schema.series_forecasts).values(model_id='v',series='home',region='San Diego, CA',month='2020-02',generated_at=now(),as_of='2020-01',method='statistical',value=100,low=90,high=110))
+    from marketmirror.database import create, read
+    with r.engine.begin() as c:create.add_series_forecasts(c,[dict(model_id='v',series='home',region='San Diego, CA',month='2020-02',generated_at=now(),as_of='2020-01',method='statistical',value=100,low=90,high=110)])
     src=dict(key='home',url='https://example.com',retrieved_at=now(),sha256='a'*64);row=dict(source='home',region='San Diego, CA',month='2020-02',value=125.)
-    r.replace(src,[row]);r.replace(src,[row]);r.replace(src,[row|{'value':100.}]);out=r.rows(select(schema.forecast_evaluations));assert len(out)==2 and {x['error'] for x in out}=={0.,abs(100/125-1)*100}
+    r.replace(src,[row]);r.replace(src,[row]);r.replace(src,[row|{'value':100.}]);out=r.rows(read.evaluation_rows());assert len(out)==2 and {round(x['error'],9) for x in out}=={0.,round(abs(100/125-1)*100,9)} and {x['forecast'] for x in out}=={100}
+    assert 'error' not in schema.forecast_evaluations.c and 'as_of' not in schema.series_forecasts.c and r.rows(select(schema.forecast_runs))[0]['as_of']=='2020-01'
     r.engine.dispose()
 
 

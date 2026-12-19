@@ -84,7 +84,7 @@ def register(router, ctx):
         body += ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Latest download', 'Date range', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
                         note='Where each series is downloaded from, how far it reaches, and how many months are estimated. Select a series for its details.')
         body += ui.card('Real and estimated months', coverage_chart(verified, estimates),
-                        note='Each bar is one series: green months are real downloaded values, amber months are filled in (estimated). The method is set under Missing data points on Models, step 2.')
+                        note='Each bar is one series: green months are real downloaded values, amber months are filled in (estimated). The method is set under Missing data points on Training, step 2.')
         return ctx.page('Data updates', body, row, active='data')
 
     @router.get('/admin/held')
@@ -102,7 +102,7 @@ def register(router, ctx):
         body += ui.card('Missing months are not revisions', coverage_chart(prepared.get('verified', {}), prepared.get('estimates', {})),
                         note='This page only holds changes to values that were already published. Months a source never reported are filled in instead '
                              '(amber above); see them on <a href="/admin/data">Data updates</a> and choose how they are filled under Missing data points on '
-                             '<a href="/admin/models#train">Models, step 2</a>.')
+                             '<a href="/admin/models#train">Training, step 2</a>.')
         return ctx.page('Held revisions', body, row, active='held')
 
     @router.get('/admin/data/{key}')

@@ -95,10 +95,12 @@ def test_cpi_missing_observations_preserved(tmp_path,monkeypatch):
     assert [r['month'] for r in repo.replace.call_args.args[1]]==['2020-01','2020-03']
     assert any('2020-02' in m for m in messages)
 
-def test_fred_uses_standard_requests_header_and_short_read_timeout():
+def test_fred_names_the_program_and_uses_a_short_read_timeout():
     response=Mock(content=b'fixture')
     with patch('marketmirror.data.providers.requests.get',return_value=response) as get:
         FredAdapter('rate30','https://fred.stlouisfed.org/graph/fredgraph.csv?id=MORTGAGE30US').download()
-    get.assert_called_once_with('https://fred.stlouisfed.org/graph/fredgraph.csv?id=MORTGAGE30US',timeout=(5,15))
+    from marketmirror.data.providers import HEADERS
+    get.assert_called_once_with('https://fred.stlouisfed.org/graph/fredgraph.csv?id=MORTGAGE30US',headers=HEADERS,timeout=(5,15))
+    assert 'MarketMirror' in HEADERS['User-Agent']
 
 

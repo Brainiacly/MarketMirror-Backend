@@ -140,6 +140,14 @@ def register(router, ctx):
 
     @router.get('/admin/models')
     def models_page(request: Request):
+        return model_pages(request, 'training')
+
+    @router.get('/admin/testing')
+    def testing_page(request: Request):
+        return model_pages(request, 'testing')
+
+    def model_pages(request, part):
+        """Training (download, train, history) and Testing (test settings and dashboard, approve, model in use) are separate pages."""
         row = ctx.require(request)
         repo = request.app.state.repo
         t = row['csrf']
@@ -151,15 +159,21 @@ def register(router, ctx):
         from marketmirror.admin.pages.training import training_dashboard, testing_dashboard
         from marketmirror.admin.pages.settings import gaps_form
         test_form, rules = test_settings_form(repo, t)
-        body = ui.heading('Models and training', f'A series uses the LSTM only when its tested error is {"below the baseline and " if rules.beat_baseline else ""}within the limit (with a {rules.tolerance:g}% tolerance): '
+        rules_text = (f'A series uses the LSTM only when its tested error is {"below the baseline and " if rules.beat_baseline else ""}within the limit (with a {rules.tolerance:g}% tolerance): '
                           f'{rules.limit_home:g}% for home values {rules.horizon_home} months ahead, {rules.limit_rent:g}% for rent {rules.horizon_rent} months ahead, and {rules.limit_stock:g} percentage points for stock returns {rules.horizon_stock} month{"s" if rules.horizon_stock != 1 else ""} ahead (Table 10 by default). '
-                          'A candidate is used only after its tests pass and you approve it. Work through the steps in order: download, train, test, approve. <a href="/admin/learn#training">Learn how training works</a>')
+                          'A candidate is used only after its tests pass and you approve it.')
+        if part == 'training':
+            body = ui.heading('Training', 'Download the data, set how the model learns, and train. When training finishes the new model is tested automatically; '
+                              'review and approve it on <a href="/admin/testing">Testing</a>. <a href="/admin/learn#training">Learn how training works</a>')
+        else:
+            body = ui.heading('Testing', rules_text + ' <a href="/admin/learn#accuracy">Learn how testing works</a>')
+        tbody = ''
         # 1. Download: the verified data the model learns from (Data updates downloads it)
         from marketmirror.data.prepared_market import published
         verified = published(repo).get('verified', {})
         latest = [max(verified[k]) for k in ('home', 'rent', 'stock') if verified.get(k)]
         data_status = (f'Data through {ui.when(min(latest))}', 'ok') if len(latest) == 3 else ('No data yet', 'warn')
-        body += ui.card('1. Download the data', f'<p>Home values, rent and stock returns are downloaded and checked on Data updates, monthly or when you select Update data. '
+        tbody += ui.card('1. Download the data', f'<p>Home values, rent and stock returns are downloaded and checked on Data updates, monthly or when you select Update data. '
                         f'Training uses only verified values.</p>' + ui.actions('<a class="btn btn-secondary" href="/admin/data">Open Data updates</a>'),
                         'data', status=data_status)
         # 2. Train: settings and the Train model button, with the job output right below
@@ -167,13 +181,13 @@ def register(router, ctx):
         job = ctx.running()
         training = bool(job) and 'train' in str(job.get('label', '')).lower()
         train_status = ('Training now', 'warn') if training else (('Waiting for another job', 'warn') if locked else ('Ready to train', 'ok'))
-        body += ui.card('2. Train a new model',
-                        '<h3>Training settings ' + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</h3>'
-                        + form
-                        + gaps_form(repo, t) + training_dashboard(ctx, request, row), 'train',
+        tbody += ui.card('2. Training settings',
+                        '<h3>How the model learns ' + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</h3>'
+                        + form + gaps_form(repo, t), 'train',
                         note='Training settings shape how the model learns. They are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
-                             'Training uses a copy of the verified data and never uses estimated values. When training finishes the model is tested automatically (step 3) and this page refreshes.',
-                        status=train_status)
+                             'Training uses a copy of the verified data and never uses estimated values.')
+        tbody += ui.card('3. Train a model', training_dashboard(ctx, request, row), 'lab',
+                        note='When training finishes, the model is tested automatically (see Testing) and this page refreshes.', status=train_status)
         # 3. Test and approve candidates
         states = [candidate_state(m['metadata_json']) for m in candidates]
         if not candidates:
@@ -185,24 +199,28 @@ def register(router, ctx):
         else:
             review_status = ('Not eligible', 'bad')
         testing = bool(job) and 'test' in str(job.get('label', '')).lower() and 'training' not in str(job.get('label', '')).lower()
-        body += ui.card('3. Test the model and approve it', test_form + testing_dashboard(ctx, request, row)
-                        + '<h3>Candidates</h3>' + (''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Select Train new model in step 2 to create one.</p>'),
-                        'candidates', note='Test settings decide whether a model is good enough to use; they do not change how it learns. Model tests are here, not on Tests and logs. '
-                        'Each new model is tested automatically when training finishes; after you change a test setting, select Test selected model or Run model tests to judge a model by the new rules. '
-                        'This page refreshes when a test finishes. Then approve or reject the candidate.', status=('Testing now', 'warn') if testing else review_status)
+        xbody = ui.card('1. Test settings', test_form, 'test-settings',
+                        note='Test settings decide whether a model is good enough to use; they do not change how it learns. After you change one, select Test selected model to judge a model by the new rules.')
+        xbody += ui.card('2. Test a model', testing_dashboard(ctx, request, row), 'testLab',
+                         note='Each new model is tested automatically when training finishes. Model tests are here, not on Tests and logs. This page refreshes when a test finishes.',
+                         status=('Testing now', 'warn') if testing else None)
+        xbody += ui.card('3. Approve or reject', ''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Train a model on <a href="/admin/models">Training</a> to create one.</p>',
+                         'candidates', note='Review each candidate against the test settings, then approve it to put it in use or reject it.', status=review_status)
         # 4. Approved model in use
-        body += ui.card('4. Approved model', ''.join(model_card(m, t, locked) for m in approved) or '<p>No model is approved yet. Train a model, test it and approve it.</p>',
+        xbody += ui.card('4. Model in use', ''.join(model_card(m, t, locked) for m in approved) or '<p>No model is approved yet. Train a model, test it and approve it.</p>',
                         'approved', note='Forecasts use this model. Each series shows the method it uses (Table 10).',
                         status=('In use', 'ok') if approved else ('None approved', 'warn'))
         # 5. Model history
         history = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(m["id"][:8])}</a>', ui.status_tag(*(candidate_state(m['metadata_json']) if m['state'] == 'candidate' else STATES.get(m['state'], (m['state'], 'neutral')))),
                     ui.when(m['metadata_json'].get('trained_at')), 'Yes' if m['metadata_json'].get('admin_tested') else 'No',
                     'Yes' if m['metadata_json'].get('eligible') else 'No', f'{int(m["metadata_json"].get("total_epochs", m["metadata_json"].get("epochs", 0)) or 0):,}',
-                    ui.actions(*manage_buttons(m, t, locked)) if m['state'] != 'candidate' else 'See step 3'] for m in models]
-        body += ui.card('5. Model history', ui.table(['Version', 'Status', 'Trained', 'Tested', 'Passed Table 10', 'Epochs', 'Actions'], history, 'Model history') if history else '<p>No models yet.</p>',
+                    ui.actions(*manage_buttons(m, t, locked)) if m['state'] != 'candidate' else '<a href="/admin/testing#candidates">Review on Testing</a>'] for m in models]
+        tbody += ui.card('Model history', ui.table(['Version', 'Status', 'Trained', 'Tested', 'Passed Table 10', 'Epochs', 'Actions'], history, 'Model history') if history else '<p>No models yet.</p>',
                         'history', note='Select a version to see its details. Restore puts an earlier approved version back in use; Delete removes a model that is not in use.',
                         status=(f'{len(models)} version{"s" if len(models) != 1 else ""}', 'neutral'))
-        return ctx.page('Models', body, row, active='models')
+        if part == 'training':
+            return ctx.page('Training', body + tbody, row, active='models')
+        return ctx.page('Testing', body + xbody, row, active='testing')
 
     @router.post('/admin/models/settings')
     async def save_settings(request: Request):
@@ -295,7 +313,7 @@ def register(router, ctx):
                  ['Learning rate (alpha)', ui.escape(str(meta.get('learning_rate', '—')))], ['Hidden units, layers, lookback', f'{meta.get("hidden", "—")}, {meta.get("layers", "—")}, {meta.get("lookback", "—")} months'],
                  ['Continued from', f'<a href="/admin/models/{ui.escape(meta["continued_from"])}">{ui.escape(meta["continued_from"][:8])}</a>' if meta.get('continued_from') else 'New model'],
                  ['Training time', f'{summary["duration_seconds"] / 60:.1f} minutes' if isinstance(summary.get('duration_seconds'), (int, float)) else '—']]
-        body = ui.heading(f'Model {m["id"][:8]}', '<a href="/admin/models">Back to Models</a>')
+        body = ui.heading(f'Model {m["id"][:8]}', '<a href="/admin/models">Back to Training</a> · <a href="/admin/testing">Testing</a>')
         body += ui.card('Summary', ui.table(['Item', 'Value'], facts, 'Model summary') + ui.actions(*manage_buttons(dict(m, _repo=repo), row['csrf'], 'Another job is running. Wait for it to finish.' if ctx.busy() else None)), 'summary')
         body += ui.card('Accuracy against Table 10', accuracy(meta) if meta.get('protocol') == 'five-v1' else '<p>Older model format.</p>', 'accuracy',
                         note=ui.escape(str(meta.get('reason', ''))))

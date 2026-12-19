@@ -35,7 +35,7 @@ class Repository:
             # A revised actual adds evidence; the previous recorded error is not overwritten.
             if key in ('home','home_lower','home_upper','rent','stock'):
                 published={(r['region'],r['month']):r['value'] for r in rows}
-                q=select(schema.series_forecasts).join(schema.models,schema.models.c.id==schema.series_forecasts.c.model_id).where(schema.series_forecasts.c.series==key,schema.models.c.state.in_(['approved','retired']))
+                q=read.series_forecast_rows(schema.series_forecasts.c.series==key,schema.series_forecasts.c.model_id.in_(select(schema.models.c.id).where(schema.models.c.state.in_(['approved','retired']))))
                 seen={(r['model_id'],r['series'],r['month'],r['method'],r['actual']) for r in c.execute(select(schema.forecast_evaluations).where(schema.forecast_evaluations.c.series==key)).mappings()}
                 entries=[]
                 for f in c.execute(q).mappings():
@@ -43,8 +43,7 @@ class Repository:
                     if actual is None or f['month']<=f['as_of']:continue
                     ident=(f['model_id'],key,f['month'],f['method'],actual)
                     if ident in seen:continue
-                    error=abs(f['value']-actual)*100 if key=='stock' else abs(f['value']/actual-1)*100
-                    entries.append(dict(model_id=f['model_id'],series=key,month=f['month'],method=f['method'],forecast=f['value'],actual=actual,error=error,observed_at=now()));seen.add(ident)
+                    entries.append(dict(model_id=f['model_id'],series=key,month=f['month'],method=f['method'],actual=actual,observed_at=now()));seen.add(ident)
                 if entries:c.execute(insert(schema.forecast_evaluations),entries)
     def event(self,status,message):
         with self.engine.begin() as c:
@@ -85,7 +84,7 @@ class Repository:
             if version not in rejected_ids:
                 raise ValueError('Only rejected candidates can be removed')
             if any(r['id']==version and r.get('metadata_json',{}).get('protocol')=='five-v1' for r in records):
-                c.execute(delete.delete_forecast_evaluations(),{'version':version});c.execute(delete.delete_series_forecasts(),{'version':version})
+                c.execute(delete.delete_forecast_evaluations(),{'version':version});c.execute(delete.delete_series_forecasts(),{'version':version});c.execute(delete.delete_forecast_runs(),{'version':version})
             c.execute(delete.delete_model_forecasts(),{'version':version})
             c.execute(delete.delete_rejected_model(),{'version':version})
 

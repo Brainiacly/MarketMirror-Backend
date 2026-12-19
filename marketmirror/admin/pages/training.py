@@ -145,7 +145,7 @@ def training_dashboard(ctx, request, row):
 <article class="lab-panel wide"><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=4"></script>'''
+<script type="module" src="/static/training.mjs?v=5"></script>'''
 
 
 def testing_dashboard(ctx, request, row):
@@ -159,7 +159,7 @@ def testing_dashboard(ctx, request, row):
     return f'''
 <section class="lab lab-test" id="testLab">
   <header class="lab-top">
-<div><h2 class="lab-title">Testing dashboard</h2><p>Test a model on months it never saw and on a real housing downturn, against the test settings above. <a href="/admin/learn#accuracy">How testing works</a></p></div>
+<div><h2 class="lab-title">Testing dashboard</h2><p>Test a model on months it never saw and on a real housing downturn, against the test settings. <a href="/admin/learn#accuracy">How testing works</a></p></div>
 <div class="lab-status"><span class="lab-pill" id="testPill">Idle</span><span id="testJob">No test is running.</span></div>
   </header>
   <div class="lab-controls">
@@ -173,7 +173,8 @@ def testing_dashboard(ctx, request, row):
 <article class="lab-panel wide"><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
 <article class="lab-panel wide"><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog">Waiting…</pre></article>
   </div>
-</section>'''
+</section>
+<script type="module" src="/static/training.mjs?v=5"></script>'''
 
 
 def register(router, ctx):
@@ -202,7 +203,7 @@ def register(router, ctx):
         window = settings.patience
         ranges = ranges_from(parsed['epochs'], window)
         best = min(ranges, key=lambda r: r['average']) if ranges else None
-        latest = next((m for m in repo.rows(read.model_rows())), None)
+        latest = max(repo.rows(read.model_rows()), key=lambda m: (m.get('metadata_json') or {}).get('trained_at', ''), default=None)
         view = model_view(latest) if latest and not job else None
         return JSONResponse({'mode': 'live', 'live': live, **parsed, 'ranges': ranges, 'window': window, 'minimum': fewest,
                              'maximum': parsed['maximum'] or max(fewest, settings.max_epochs or fewest),

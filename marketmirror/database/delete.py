@@ -1,6 +1,6 @@
 # /marketmirror/database/delete.py
 from sqlalchemy import delete,bindparam
-from marketmirror.database.schema import observations,events,models,forecasts,series_forecasts,forecast_evaluations
+from marketmirror.database.schema import observations,events,models,forecasts,series_forecasts,forecast_evaluations,forecast_runs
 
 def delete_source_observations(): return delete(observations).where(observations.c.source==bindparam('source_key'))
 def purge_events(): return delete(events).where(events.c.created_at<bindparam('cutoff'))
@@ -15,3 +15,4 @@ def delete_series_forecasts():return delete(series_forecasts).where(series_forec
 def delete_forecast_evaluations():return delete(forecast_evaluations).where(forecast_evaluations.c.model_id==bindparam('version'))
 
 
+def delete_forecast_runs():return delete(forecast_runs).where(forecast_runs.c.model_id==bindparam('version'))

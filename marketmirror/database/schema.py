@@ -1,5 +1,5 @@
 # /marketmirror/database/schema.py
-from sqlalchemy import MetaData, Table, Column, String, Double, DateTime, Integer, Text, ForeignKey, JSON, CheckConstraint, UniqueConstraint
+from sqlalchemy import MetaData, Table, Column, String, Double, DateTime, Integer, Text, ForeignKey, ForeignKeyConstraint, JSON, CheckConstraint, UniqueConstraint
 
 metadata = MetaData()
 sources = Table('sources',metadata,Column('key',String(40),primary_key=True),Column('url',String(1024),nullable=False),Column('retrieved_at',DateTime,nullable=False),Column('sha256',String(64),nullable=False))
@@ -38,11 +38,16 @@ for table in metadata.tables.values():
     table.dialect_options['mysql']['collate']='utf8mb4_0900_ai_ci'
 
 # Append-only series-specific candidate forecasts; never store user comparisons.
-series_forecasts=Table('series_forecasts',metadata,Column('model_id',String(64),ForeignKey('models.id'),primary_key=True),Column('series',String(40),primary_key=True),Column('region',String(100),primary_key=True),Column('month',String(7),primary_key=True),Column('generated_at',DateTime,nullable=False),Column('as_of',String(7),nullable=False),Column('method',String(20),primary_key=True),Column('value',Double,nullable=False),Column('low',Double,nullable=False),Column('high',Double,nullable=False))
-for table in (series_forecasts,):
+# Third normal form: when a forecast was generated and the last real month it starts from belong to the model and
+# series (one forecast run), not to each month, so they are kept once in forecast_runs.
+forecast_runs=Table('forecast_runs',metadata,Column('model_id',String(64),ForeignKey('models.id'),primary_key=True),Column('series',String(40),primary_key=True),Column('generated_at',DateTime,nullable=False),Column('as_of',String(7),nullable=False))
+series_forecasts=Table('series_forecasts',metadata,Column('model_id',String(64),ForeignKey('models.id'),primary_key=True),Column('series',String(40),primary_key=True),Column('region',String(100),primary_key=True),Column('month',String(7),primary_key=True),Column('method',String(20),primary_key=True),Column('value',Double,nullable=False),Column('low',Double,nullable=False),Column('high',Double,nullable=False),ForeignKeyConstraint(['model_id','series'],['forecast_runs.model_id','forecast_runs.series'],name='fk_series_forecasts_run'))
+for table in (forecast_runs,series_forecasts):
     table.dialect_options['mysql']['engine']='InnoDB';table.dialect_options['mysql']['charset']='utf8mb4';table.dialect_options['mysql']['collate']='utf8mb4_0900_ai_ci'
 
-forecast_evaluations=Table('forecast_evaluations',metadata,Column('id',Integer,primary_key=True),Column('model_id',String(64),ForeignKey('models.id'),nullable=False),Column('series',String(40),nullable=False),Column('month',String(7),nullable=False),Column('method',String(20),nullable=False),Column('forecast',Double,nullable=False),Column('actual',Double,nullable=False),Column('error',Double,nullable=False),Column('observed_at',DateTime,nullable=False),UniqueConstraint('model_id','series','month','method','actual',name='uq_forecast_actual'))
+# Third normal form: the forecast value is read from series_forecasts and the error is worked out from the forecast
+# and the actual value (read.evaluation_rows), so neither is stored again here.
+forecast_evaluations=Table('forecast_evaluations',metadata,Column('id',Integer,primary_key=True),Column('model_id',String(64),ForeignKey('models.id'),nullable=False),Column('series',String(40),nullable=False),Column('month',String(7),nullable=False),Column('method',String(20),nullable=False),Column('actual',Double,nullable=False),Column('observed_at',DateTime,nullable=False),UniqueConstraint('model_id','series','month','method','actual',name='uq_forecast_actual'))
 forecast_evaluations.dialect_options['mysql']['engine']='InnoDB';forecast_evaluations.dialect_options['mysql']['charset']='utf8mb4';forecast_evaluations.dialect_options['mysql']['collate']='utf8mb4_0900_ai_ci'
 
 

@@ -94,7 +94,7 @@ export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interva
           detail.textContent = `${pct === null ? 'Starting…' : `${pct}%`} · ${mins ? `${mins} min ` : ''}${secs} s`;
           fill.style.width = pct === null ? '100%' : `${Math.max(2, pct)}%`;
           bar.classList.toggle('indeterminate', pct === null);
-          link.href = /update/i.test(s.title || '') ? '/admin/data#job' : /test/i.test(s.title || '') && !/train/i.test(s.title || '') ? '/admin/models#testLab' : '/admin/models#lab';
+          link.href = /update/i.test(s.title || '') ? '/admin/data#job' : /test/i.test(s.title || '') && !/train/i.test(s.title || '') ? '/admin/testing#testLab' : '/admin/models#lab';
         } else wait = interval * 4;
         wasRunning = s.running;
       }
@@ -131,7 +131,22 @@ export function initArrange(doc, storage, path = globalThis.location?.pathname |
     handle.title = 'Drag to move this section, or press the up and down arrow keys';
     handle.setAttribute('aria-label', `Move section: ${keyOf(block)}`);
     handle.textContent = '⠿';
-    block.prepend(handle);
+    // Up and down arrows beside the handle move the section one place; the order is remembered.
+    const tools = doc.createElement('div');
+    tools.className = 'section-tools';
+    const arrow = (label, text, step) => {
+      const b = doc.createElement('button');
+      b.type = 'button'; b.className = 'move-btn'; b.textContent = text; b.title = label; b.setAttribute('aria-label', `${label}: ${keyOf(block)}`);
+      b.addEventListener('click', () => {
+        const list = blocks(), i = list.indexOf(block), j = i + step;
+        if (j < 0 || j >= list.length) return;
+        if (step < 0) list[j].before(block); else list[j].after(block);
+        save(); b.focus(); block.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+      return b;
+    };
+    tools.append(arrow('Move up', '▲', -1), arrow('Move down', '▼', 1), handle);
+    block.prepend(tools);
     handle.addEventListener('pointerdown', () => { block.draggable = true; });
     block.addEventListener('dragstart', event => { dragging = block; block.classList.add('dragging'); event.dataTransfer?.setData('text/plain', keyOf(block)); });
     block.addEventListener('dragend', () => { block.draggable = false; block.classList.remove('dragging'); dragging = null; save(); });

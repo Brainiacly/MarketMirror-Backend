@@ -16,6 +16,35 @@ from sqlalchemy.types import Float
 from marketmirror.database import schema
 
 WIDEN = {'observations': ('value',), 'forecasts': ('home', 'rent', 'stock')}
+# Third normal form: columns that repeated a fact stored elsewhere (or that can be worked out) are removed.
+NORMALIZE = {'series_forecasts': ('generated_at', 'as_of'), 'forecast_evaluations': ('forecast', 'error')}
+
+
+def _denormalized(connection):
+    """(table, column) pairs that still hold a repeated or derived value."""
+    inspector = inspect(connection)
+    existing = set(inspector.get_table_names())
+    return [(t, c) for t, cols in NORMALIZE.items() if t in existing
+            for c in cols if c in {col['name'] for col in inspector.get_columns(t)}]
+
+
+def _normalize(conn, progress):
+    """Move each forecast run's generated_at/as_of into forecast_runs, then drop the repeated and derived columns."""
+    found = _denormalized(conn)
+    if ('series_forecasts', 'generated_at') in found:
+        moved = conn.exec_driver_sql(
+            'INSERT INTO forecast_runs (model_id, series, generated_at, as_of) '
+            'SELECT model_id, series, MIN(generated_at), MIN(as_of) FROM series_forecasts sf '
+            'WHERE NOT EXISTS (SELECT 1 FROM forecast_runs fr WHERE fr.model_id = sf.model_id AND fr.series = sf.series) '
+            'GROUP BY model_id, series').rowcount
+        progress(f'Moved {moved} forecast runs into forecast_runs.')
+    for table, column in found:
+        conn.exec_driver_sql(f'ALTER TABLE `{table}` DROP COLUMN `{column}`')
+    if ('series_forecasts', 'generated_at') in found:
+        names = {fk.get('name') for fk in inspect(conn).get_foreign_keys('series_forecasts')}
+        if 'fk_series_forecasts_run' not in names:
+            conn.exec_driver_sql('ALTER TABLE `series_forecasts` ADD CONSTRAINT `fk_series_forecasts_run` FOREIGN KEY (`model_id`, `series`) '
+                                 'REFERENCES `forecast_runs` (`model_id`, `series`)')
 
 
 def _cleanup(engine):
@@ -56,8 +85,10 @@ def plan(engine):
                 if absent:
                     raise RuntimeError(f'Table {table.name} is missing columns {sorted(absent)}. Restore a backup or review the database before starting.')
         narrow = _narrow_columns(c) if engine.dialect.name == 'mysql' else []
+        extra = _denormalized(c) if engine.dialect.name == 'mysql' else []
     lines = [f'Create missing table {name}' for name in missing]
     lines += [f'Widen {table}.{column} from FLOAT to DOUBLE' for table, column in narrow]
+    lines += [f'Normalize (3NF): remove {table}.{column}' for table, column in extra]
     if existing:
         lines += [f'{label}: {n}' for label, n in _cleanup(engine)]
     return lines
@@ -91,6 +122,8 @@ def upgrade(repo, backup=None, progress=lambda message: print(message, flush=Tru
                     if empty:
                         progress(f'Removed {empty} rows of {table} with an empty {column} (kept in the backup).')
                     conn.exec_driver_sql(f'ALTER TABLE `{table}` MODIFY COLUMN `{column}` DOUBLE NOT NULL')
+            with engine.begin() as conn:
+                _normalize(conn, progress)
             if existing and _cleanup(engine):
                 from scripts import fix_db
                 with engine.connect() as conn:

@@ -108,12 +108,19 @@ CREATE TABLE IF NOT EXISTS forecast_evaluations (
 	series VARCHAR(40) NOT NULL, 
 	month VARCHAR(7) NOT NULL, 
 	method VARCHAR(20) NOT NULL, 
-	forecast DOUBLE NOT NULL, 
 	actual DOUBLE NOT NULL, 
-	error DOUBLE NOT NULL, 
 	observed_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_forecast_actual UNIQUE (model_id, series, month, method, actual), 
+	FOREIGN KEY(model_id) REFERENCES models (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS forecast_runs (
+	model_id VARCHAR(64) NOT NULL, 
+	series VARCHAR(40) NOT NULL, 
+	generated_at DATETIME NOT NULL, 
+	as_of VARCHAR(7) NOT NULL, 
+	PRIMARY KEY (model_id, series), 
 	FOREIGN KEY(model_id) REFERENCES models (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
@@ -181,13 +188,12 @@ CREATE TABLE IF NOT EXISTS series_forecasts (
 	series VARCHAR(40) NOT NULL, 
 	region VARCHAR(100) NOT NULL, 
 	month VARCHAR(7) NOT NULL, 
-	generated_at DATETIME NOT NULL, 
-	as_of VARCHAR(7) NOT NULL, 
 	method VARCHAR(20) NOT NULL, 
 	value DOUBLE NOT NULL, 
 	low DOUBLE NOT NULL, 
 	high DOUBLE NOT NULL, 
 	PRIMARY KEY (model_id, series, region, month, method), 
+	CONSTRAINT fk_series_forecasts_run FOREIGN KEY(model_id, series) REFERENCES forecast_runs (model_id, series), 
 	FOREIGN KEY(model_id) REFERENCES models (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
@@ -286,12 +292,19 @@ CREATE TABLE IF NOT EXISTS forecast_evaluations (
 	series VARCHAR(40) NOT NULL, 
 	month VARCHAR(7) NOT NULL, 
 	method VARCHAR(20) NOT NULL, 
-	forecast DOUBLE NOT NULL, 
 	actual DOUBLE NOT NULL, 
-	error DOUBLE NOT NULL, 
 	observed_at DATETIME NOT NULL, 
 	PRIMARY KEY (id), 
 	CONSTRAINT uq_forecast_actual UNIQUE (model_id, series, month, method, actual), 
+	FOREIGN KEY(model_id) REFERENCES models (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS forecast_runs (
+	model_id VARCHAR(64) NOT NULL, 
+	series VARCHAR(40) NOT NULL, 
+	generated_at DATETIME NOT NULL, 
+	as_of VARCHAR(7) NOT NULL, 
+	PRIMARY KEY (model_id, series), 
 	FOREIGN KEY(model_id) REFERENCES models (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
@@ -359,13 +372,12 @@ CREATE TABLE IF NOT EXISTS series_forecasts (
 	series VARCHAR(40) NOT NULL, 
 	region VARCHAR(100) NOT NULL, 
 	month VARCHAR(7) NOT NULL, 
-	generated_at DATETIME NOT NULL, 
-	as_of VARCHAR(7) NOT NULL, 
 	method VARCHAR(20) NOT NULL, 
 	value DOUBLE NOT NULL, 
 	low DOUBLE NOT NULL, 
 	high DOUBLE NOT NULL, 
 	PRIMARY KEY (model_id, series, region, month, method), 
+	CONSTRAINT fk_series_forecasts_run FOREIGN KEY(model_id, series) REFERENCES forecast_runs (model_id, series), 
 	FOREIGN KEY(model_id) REFERENCES models (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 

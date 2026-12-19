@@ -117,15 +117,15 @@ def guide(ctx):
         'A series uses the LSTM only if it beats the baseline and is within the Table 10 limit; otherwise it uses the baseline if that is within the limit, or it is not forecast.</p>'
         f'<ul>{limits}</ul>'
         f'<p>Limits are applied with a {TOLERANCE:.0%} tolerance, so a result like 5.007% against a 5% limit still passes.</p>'
-        '<p><strong>Training settings and test settings are separate.</strong> Training settings (Models, step 2) shape how the model learns. '
-        'Test settings (Models, step 3) are the pass rules above: the limits, the tolerance, how many months ahead each test forecast reaches, and the downturn allowance. '
+        '<p><strong>Training settings and test settings are separate.</strong> Training settings (Training, step 2) shape how the model learns. '
+        'Test settings (Testing page) are the pass rules above: the limits, the tolerance, how many months ahead each test forecast reaches, and the downturn allowance. '
         'The values listed here are the report defaults; Reset to report values puts them back.</p>')
         + _terms([
             ['MAPE (mean absolute percentage error)', 'The average forecast miss, in percent of the real value.', 'Home values and rent'],
             ['MAE (mean absolute error)', 'The average forecast miss, in percentage points.', 'Stock returns'],
             ['Baseline (statistical benchmark)', 'A simple trend forecast the LSTM must beat to be used.', 'Accuracy table'],
             ['Housing downturn test (NFR-MOD-03)', 'The model is refit on earlier data and checked on a real housing decline it never saw. Home values must pass it.', 'Model details'],
-            ['Eligible', 'Every required check passed; the candidate can be approved.', 'Models, step 3']]), 'accuracy')
+            ['Eligible', 'Every required check passed; the candidate can be approved.', 'Testing']]), 'accuracy')
     body += ui.card('Approving, restoring, continuing and deleting', (
         '<ul><li><strong>Approve</strong> puts an eligible candidate in use; forecasts are republished. The previous model is kept.</li>'
         '<li><strong>Reject</strong> keeps a candidate out of use.</li>'
@@ -135,7 +135,7 @@ def guide(ctx):
     body += ui.card('System tests and model tests', (
         '<p><strong>System tests</strong> (Tests and logs) check that the program works: pages, calculations, data checks and security. They also run every time the server starts, '
         'and the site does not start if a required one fails.</p>'
-        '<p><strong>Model tests</strong> (Models, step 3) check forecast accuracy against Table 10. They run automatically after training.</p>'), 'tests')
+        '<p><strong>Model tests</strong> (Testing page) check forecast accuracy against Table 10. They run automatically after training.</p>'), 'tests')
     body += ui.card('Sign-in and accounts', (
         '<p>Every sign-in needs your password and a 6-digit code from your authenticator app (two-factor sign-in, NFR-SEC-05). '
         'A new administrator signs in with a temporary password, then chooses their own, scans the QR code and saves ten recovery codes. '

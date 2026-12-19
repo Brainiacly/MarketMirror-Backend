@@ -1,0 +1,18 @@
+/* /admin_ui/assets/css/admin/day.css — Day mode for the admin top bar and sidebar (night keeps them dark). */
+:root:not([data-theme="dark"]) .top { color: var(--navy); background: linear-gradient(105deg, #ffffff, #f3f8fd 60%, #eaf3fb); box-shadow: 0 2px 10px rgba(23, 52, 77, .08); }
+:root:not([data-theme="dark"]) .top .brand { color: var(--navy); }
+:root:not([data-theme="dark"]) .top .brand small { color: #a16207; }
+:root:not([data-theme="dark"]) .top .btn-secondary { color: var(--navy); border-color: #17344d66; }
+:root:not([data-theme="dark"]) .top-link { color: var(--navy); }
+:root:not([data-theme="dark"]) .top-link:hover { background: #17344d12; }
+:root:not([data-theme="dark"]) .top .theme-toggle { color: #31557a; background: #17344d0d; border-color: #17344d33; }
+:root:not([data-theme="dark"]) .top .theme-toggle .moon { color: #31557a; }
+:root:not([data-theme="dark"]) .sidebar { color: var(--navy); background: #f3f7fb; border-right: 1px solid var(--line); }
+:root:not([data-theme="dark"]) .sidebar a, :root:not([data-theme="dark"]) .sidebar-toggle { color: var(--navy); }
+:root:not([data-theme="dark"]) .sidebar a:hover, :root:not([data-theme="dark"]) .sidebar-toggle:hover { background: #17344d12; }
+:root:not([data-theme="dark"]) .sidebar a[aria-current=page] { background: #dbeafe; color: #0b3b6f; }
+:root:not([data-theme="dark"]) .sidebar-toggle { border-bottom-color: var(--line); }
+/* The job bar keeps its dark look only at night. */
+:root:not([data-theme="dark"]) .job-bar { color: #0f172a; background: #ecfeff; border-bottom-color: #67e8f9; }
+:root:not([data-theme="dark"]) .job-bar-text a { color: #0e7490; }
+:root:not([data-theme="dark"]) .job-bar-track { background: #cffafe; }

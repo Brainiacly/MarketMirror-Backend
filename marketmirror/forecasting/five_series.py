@@ -18,6 +18,7 @@ from sqlalchemy import insert, select, update
 from marketmirror.core.config import ROOT
 from marketmirror.forecasting.artifact_paths import model_path
 from marketmirror.database.schema import models, series_forecasts
+from marketmirror.database import create, read
 from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.core.initialization import new_seed, resolve_seed, random_initial_parameters, parameter_checksum
 
@@ -442,7 +443,7 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
     with repo.engine.begin() as c:
         # Every completed candidate is independently retained until explicitly archived.
         c.execute(insert(models).values(id=version,state='candidate',metadata_json=meta,artifact=str(weights.relative_to(ROOT))))
-        if predictions:c.execute(insert(series_forecasts),predictions)
+        if predictions:create.add_series_forecasts(c,predictions)
     progress('Candidate '+version+' saved. Independent testing required.');return version
 
 def compatibility_check(series,methods,stored,published):
@@ -479,7 +480,7 @@ def _test_candidate(repo,record,progress=print):
     methods,base=score(net,a,settings,mean,sd,tr,va,series,legacy=meta.get('diagnostic_version',0)<3,test=test)
     progress('Testing 2/5: generating and reproducing frozen forecasts')
     expected=all_forecasts(net,months,a,series,settings,mean,sd,methods,base,version)
-    stored=repo.rows(select(series_forecasts).where(series_forecasts.c.model_id==version))
+    stored=repo.rows(read.series_forecast_rows(series_forecasts.c.model_id==version))
     # On first independent test, replay a separately loaded copy of the exact frozen weights.
     # On later tests, also compare against the immutable stored forecast rows.
     first_test=meta.get('diagnostic_version',0)>=3 and not meta.get('admin_tested') and not stored
@@ -502,7 +503,7 @@ def _test_candidate(repo,record,progress=print):
     with repo.engine.begin() as c:
         changed=c.execute(update(models).where(models.c.id==version,models.c.state=='candidate').values(metadata_json=meta))
         if changed.rowcount!=1:raise ValueError('Candidate state changed during testing')
-        if first_test and reproduced and stored:c.execute(insert(series_forecasts),stored)
+        if first_test and reproduced and stored:create.add_series_forecasts(c,stored)
     if meta.get('training_data_path'):
         manifest=weights.parent/'metadata.json';tmp=manifest.with_suffix('.tmp');tmp.write_text(json.dumps(meta,indent=2,allow_nan=False),encoding='utf8');tmp.replace(manifest)
     progress(meta['reason']);return meta
@@ -527,7 +528,8 @@ def delete_model(repo,version):
         record=c.execute(select(models).where(models.c.id==version).with_for_update()).mappings().first()
         if record is None:raise ValueError('No such model')
         if record['state']=='approved':raise ValueError('The approved model is in use and cannot be deleted. Approve or restore another model first.')
-        for table in (series_forecasts,forecasts,forecast_evaluations):c.execute(table.delete().where(table.c.model_id==version))
+        from marketmirror.database.schema import forecast_runs
+        for table in (forecast_evaluations,series_forecasts,forecast_runs,forecasts):c.execute(table.delete().where(table.c.model_id==version))
         c.execute(models.delete().where(models.c.id==version))
     try:folder=model_path(ROOT,record['artifact']).parent
     except ValueError:return record['state']

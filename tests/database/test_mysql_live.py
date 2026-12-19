@@ -113,7 +113,7 @@ def test_mysql_api_end_to_end():
             admin_page=client.get('/admin')
             assert admin_page.status_code==200
             assert '<h1>Dashboard</h1>' in admin_page.text or '>Dashboard</h1>' in admin_page.text
-            assert 'href="/admin/models#train"' in admin_page.text and 'Train a model' in admin_page.text
+            assert 'href="/admin/models#lab"' in admin_page.text and 'Train a model' in admin_page.text and 'href="/admin/testing"' in admin_page.text
             models_page=client.get('/admin/models')
             assert 'action="/admin/job/train"' in models_page.text and 'Train new model' in models_page.text
             assert client.get('/admin/models').status_code==200

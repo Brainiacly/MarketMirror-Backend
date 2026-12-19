@@ -82,7 +82,7 @@ def register(router, ctx):
                     + ui.field('Weekly test day', '<select name="test_weekday">' + ''.join(f'<option value="{i}"{" selected" if p["test_weekday"] == i else ""}>{d}</option>' for i, d in enumerate(DAYS)) + '</select>')
                     + ui.field('Weekly test hour (UTC, 0–23)', ui.number('test_hour', 0, 23, p['test_hour'])) + '</div>')
         body += ui.card('Data maintenance and testing schedule', settings_form('settings/schedule', t, 'Save settings', schedule), 'schedule')
-        body += ui.card('Missing data points', '<p>How missing months are filled is now chosen with the training settings, on <a href="/admin/models#train">Models and training, step 2</a>.</p>', 'gaps')
+        body += ui.card('Missing data points', '<p>How missing months are filled is now chosen with the training settings, on <a href="/admin/models#train">Training, step 2</a>.</p>', 'gaps')
         from marketmirror.operations import automation as _auto
         view = (_auto.load(repo, 'site_view') or {}).get('view', 'modern')
         choices = (('modern', 'Modern: day/night switch, button rows, sliders, chart types'),

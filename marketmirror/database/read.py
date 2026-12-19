@@ -21,3 +21,20 @@ def foreign_key_checks():
     return text('SELECT @@foreign_key_checks AS enabled')
 
 
+
+
+def series_forecast_rows(*where):
+    """Forecast rows with their run's generated_at and as_of (kept once per model and series in forecast_runs)."""
+    from marketmirror.database.schema import series_forecasts as sf, forecast_runs as fr
+    return select(sf, fr.c.generated_at, fr.c.as_of).join(fr, (fr.c.model_id == sf.c.model_id) & (fr.c.series == sf.c.series)).where(*where)
+
+
+def evaluation_rows(*where):
+    """Forecast evaluations with the forecast value and the error worked out, not stored: percent error for prices
+    and rent, percentage points for stock returns."""
+    from sqlalchemy import case, and_
+    from marketmirror.database.schema import series_forecasts as sf, forecast_evaluations as fe
+    error = case((fe.c.series == 'stock', func.abs(sf.c.value - fe.c.actual) * 100), else_=func.abs(sf.c.value / fe.c.actual - 1) * 100)
+    return (select(fe, sf.c.value.label('forecast'), error.label('error'))
+            .join(sf, and_(sf.c.model_id == fe.c.model_id, sf.c.series == fe.c.series, sf.c.month == fe.c.month, sf.c.method == fe.c.method))
+            .where(*where))

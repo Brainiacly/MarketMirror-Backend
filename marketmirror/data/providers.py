@@ -12,21 +12,42 @@ from urllib.parse import parse_qs
 
 ZILLOW='https://files.zillowstatic.com/research/public_csvs/'
 CITIES=('San Diego, CA',)
+# FRED answers 403 Forbidden to requests that do not say who they are, so every download names the program.
+HEADERS={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) MarketMirror/1.0 (+https://brainiacly.github.io/MarketMirror/; educational capstone project)',
+         'Accept':'text/csv,text/plain,application/json;q=0.9,*/*;q=0.8'}
+
+
+def fred_api(url, key):
+    """The official FRED API (needs a free key in MM_FRED_API_KEY), returned in the same CSV shape as the graph download."""
+    series=parse_qs(urlparse(url).query).get('id',[''])[0]
+    if not re.fullmatch(r'[A-Z0-9]{1,30}',series):raise ValueError('Unknown FRED series')
+    response=requests.get('https://api.stlouisfed.org/fred/series/observations',params={'series_id':series,'api_key':key,'file_type':'json'},headers=HEADERS,timeout=(5,20))
+    response.raise_for_status()
+    rows=['observation_date,'+series]+[f"{o['date']},{'' if o.get('value') in ('.',None) else o['value']}" for o in response.json().get('observations',[])]
+    out=requests.Response();out.status_code=200;out._content=('\n'.join(rows)+'\n').encode();out.url=url
+    return out
+
+
 def fetch_provider(url):
-    # Use normal Requests headers and a bounded IPv4 curl fallback for FRED.
+    # Named requests; for FRED, the official API when a key is set, then a bounded IPv4 curl fallback.
+    import os
     fred=urlparse(url).hostname == 'fred.stlouisfed.org'
     try:
-        response=requests.get(url,timeout=(5,15) if fred else (10,45))
+        response=requests.get(url,headers=HEADERS,timeout=(5,15) if fred else (10,45))
         response.raise_for_status()
         return response
     except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as exc:
-        if not fred or isinstance(exc,requests.HTTPError) and exc.response is not None and exc.response.status_code not in (408,429,500,502,503,504):
+        if not fred or isinstance(exc,requests.HTTPError) and exc.response is not None and exc.response.status_code not in (403,408,429,500,502,503,504):
             raise
+        key=os.getenv('MM_FRED_API_KEY','').strip()
+        if key:
+            try:return fred_api(url,key)
+            except (requests.RequestException,ValueError,KeyError):pass
         curl=shutil.which('curl')
         if not curl:raise
         # A fixed, public HTTPS provider URL; no shell, secrets or unbounded retries.
         try:
-            result=subprocess.run([curl,'-q','-4','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https','--connect-timeout','5','--max-time','20','--max-filesize','16777216',url],capture_output=True,check=True,timeout=25)
+            result=subprocess.run([curl,'-q','-4','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https','-A',HEADERS['User-Agent'],'--connect-timeout','5','--max-time','20','--max-filesize','16777216',url],capture_output=True,check=True,timeout=25)
         except (subprocess.SubprocessError,OSError) as fallback:
             raise requests.ConnectionError(f'FRED request failed ({type(exc).__name__}); IPv4 curl fallback failed ({type(fallback).__name__})') from fallback
         response=requests.Response();response.status_code=200;response._content=result.stdout;response.url=url

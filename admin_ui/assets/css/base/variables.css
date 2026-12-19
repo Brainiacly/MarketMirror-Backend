@@ -24,7 +24,7 @@
 }
 
 /* Night theme: same layout, darker surfaces. Chosen with the sun/moon switch; remembered per browser. */
-:root { --surface-red: #fbeaea; --surface-purple: #f3e8ff; --navy-bg: #123e6e; }
+:root { --text-green: #0e5b45; --text-warn: #7a2e0e; --surface-red: #fbeaea; --surface-purple: #f3e8ff; --navy-bg: #123e6e; }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --text: #e3ebf5;
@@ -46,6 +46,8 @@
   --surface-red: #321718;
   --surface-purple: #261a38;
   --line-warn: #d29a35;
+  --text-green: #6ee7b7;
+  --text-warn: #fcd34d;
 }
 :root[data-theme="dark"] body { background: #0a121c; color: var(--text); }
 :root[data-theme="dark"] input, :root[data-theme="dark"] select, :root[data-theme="dark"] textarea { background: var(--surface); color: var(--text); }

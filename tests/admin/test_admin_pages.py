@@ -185,7 +185,7 @@ def test_frame_sidebar_and_errors(repo, client):
     page = client.get('/admin').text
     for label in ('Dashboard', 'Data updates', 'Held revisions', 'Models and training', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
         assert f'<span class="label">{label}</span>' in page
-    assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as admin' in page
+    assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span>Admin' in page
     assert page.count('aria-current="page"') == 1
     missing = client.get('/admin/data/unknown', headers={'referer': 'http://testserver/admin/data'})
     assert missing.status_code == 404 and 'href="http://testserver/admin/data"' in missing.text
@@ -197,13 +197,14 @@ def test_dashboard_and_jobs(repo, client, processes):
     model(repo, 'a' * 32, 'approved')
     model(repo, 'b' * 32, 'candidate')
     page = client.get('/admin').text
-    for text in ('Data updates', 'aaaaaaaa', '1 to review', '0 open', 'Held revisions', '0 waiting', 'Tests and logs', 'No runs yet', 'Accounts', 'Backup and restore', 'Update data', 'Train model', 'No job is running', 'Copy output'):
+    for text in ('Data updates', 'aaaaaaaa', '1 to review', '0 open', 'Held revisions', '0 waiting', 'Tests and logs', 'No runs yet', 'Accounts', 'Backup and restore', 'Update data', 'Train a model', 'Main site', 'id="jobBar"'):
         assert text in page, text
     assert client.post('/admin/job/stop', data={'token': token}).status_code == 409
     assert client.post('/admin/job/update', data={'token': token}, headers={'referer': 'http://testserver/admin/data'}, follow_redirects=False).headers['location'] == '/admin/data#job'
     status = client.get('/admin/job').json()
     assert status['running'] and 'In progress: Data update' in status['label'] and '=== Data update started' in status['log']
-    busy = client.get('/admin').text
+    busy = client.get('/admin/data').text
+    assert 'progress' in status and status['title'] == 'Data update'
     assert 'data-running="true"' in busy and 'Stop job' in busy and 'Another job is running' in busy and 'disabled' in busy
     assert client.post('/admin/job/train', data={'token': token}).status_code == 409
     assert client.post('/admin/job/stop', data={'token': token}, follow_redirects=False).status_code == 303
@@ -478,8 +479,10 @@ def test_calculation_settings_and_gap_methods(repo, client):
     from marketmirror.data import estimates, gap_policy
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    for text in ('Calculations', 'Report defaults (Table 13)', 'Higher costs (cautious)', 'Reset to report values', 'Adjust each value', 'How gaps are filled', 'Steady growth'):
+    for text in ('Calculations', 'Report defaults (Table 13)', 'Higher costs (cautious)', 'Reset to report values', 'Adjust each value'):
         assert text in page, text
+    models_page = client.get('/admin/models').text
+    assert 'How gaps are filled' in models_page and 'Steady growth' in models_page and 'Missing data points' in models_page
     assert client.post('/admin/settings/calculations', data={'token': token, 'preset': 'higher'}, follow_redirects=False).status_code == 303
     assert defaults(repo)[0]['closing'] == .04 and 'Higher costs' in client.get('/admin/settings').text
     custom = {k: str(v) for k, v in calc_settings.REPORT.items()} | {'token': token, 'conventional_pmi': '1%', 'insurance': '2,000'}
@@ -528,3 +531,44 @@ def test_training_and_testing_are_separate(client):
     assert client.post('/admin/models/test-settings', data={'token': token, 'horizon_home': '5'}).status_code == 422
     assert client.post('/admin/models/test-settings/reset', data={'token': token}, follow_redirects=False).status_code == 303
     assert test_settings.load(client.app.state.repo) == test_settings.DEFAULTS
+
+
+def test_backups_can_be_deleted_and_storage_is_shown(client, monkeypatch, tmp_path):
+    from marketmirror.operations import backup_tools
+    import os, time
+    folder = tmp_path / 'runtime' / 'backups'; folder.mkdir(parents=True)
+    old, new = folder / 'old.sql', folder / 'new.sql'
+    old.write_text('x'); new.write_text('y')
+    os.utime(old, (time.time() - 100, time.time() - 100))
+    monkeypatch.setattr(backup_tools, 'ROOT', tmp_path)
+    token = sign_in(client)
+    page = client.get('/admin/backups').text
+    assert 'Storage used' in page and 'Newest, kept' in page and 'Delete backup' in page
+    assert client.post('/admin/recovery/delete', data={'token': token, 'backup': 'new.sql'}).status_code == 422
+    assert client.post('/admin/recovery/delete', data={'token': token, 'backup': '../x.sql'}).status_code == 422
+    assert client.post('/admin/recovery/delete', data={'token': token, 'backup': 'old.sql'}, follow_redirects=False).status_code == 303
+    assert not old.exists() and new.exists()
+
+
+def test_tests_and_logs_can_be_cleared(client):
+    from marketmirror.database.schema import test_runs
+    from marketmirror.database.repository import now
+    from sqlalchemy import insert, select
+    token = sign_in(client)
+    repo = client.app.state.repo
+    with repo.engine.begin() as c:
+        c.execute(insert(test_runs), [dict(kind='startup', started_at=now(), finished_at=now(), passed=1, summary='ok')])
+    assert 'Clear previous runs' in client.get('/admin/tests').text
+    assert client.post('/admin/tests/clear-runs', data={'token': token}, follow_redirects=False).status_code == 303
+    assert repo.rows(select(test_runs)) == []
+    assert client.post('/admin/tests/logs/clear', data={'token': token, 'log': 'nope'}).status_code == 404
+    assert client.post('/admin/tests/logs/clear', data={'token': token, 'log': 'scheduled'}, follow_redirects=False).status_code == 303
+
+
+def test_classic_view_setting(client):
+    token = sign_in(client)
+    assert client.get('/api/public/view').json() == {'view': 'modern'}
+    assert 'Public site view' in client.get('/admin/settings').text
+    assert client.post('/admin/settings/view', data={'token': token, 'view': 'classic'}, follow_redirects=False).status_code == 303
+    assert client.get('/api/public/view').json() == {'view': 'classic'}
+    assert client.post('/admin/settings/view', data={'token': token, 'view': 'odd'}).status_code == 422

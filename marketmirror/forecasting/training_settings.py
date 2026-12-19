@@ -103,7 +103,7 @@ FIELDS = (('epochs', 'Fewest epochs per round (at least 1,000)', MIN_EPOCHS, MAX
 
 
 # Shown under "Advanced settings" on the Models page; the defaults suit most data.
-ADVANCED = (('optimizer', 'Weight update method (optimizer)', 'choice', OPTIMIZERS), ('output_head', 'Dense layer activation (after the LSTM)', 'choice', OUTPUT_HEADS), ('automatic', 'Smart alpha: raise it when validation stops improving, lower it when it gets worse', 'yesno', None),
+ADVANCED = (('optimizer', 'Weight update method (optimizer)', 'choice', OPTIMIZERS), ('output_head', 'Activation function (output layer after the LSTM; the LSTM gates use sigmoid and tanh)', 'choice', OUTPUT_HEADS), ('automatic', 'Smart alpha: raise it when validation stops improving, lower it when it gets worse', 'yesno', None),
             ('recovery_factor', 'Alpha multiplier when lowered (it doubles when raised)', .1, .9, 'any'),
             ('adam_beta1', 'Beta 1 (momentum)', 0, .9999, 'any'), ('adam_beta2', 'Beta 2 (step-size memory)', 0, .99999, 'any'), ('adam_epsilon', 'Epsilon', 1e-12, 1e-3, 'any'),
             ('weight_decay', 'Weight decay (0 = off)', 0, .1, 'any'),

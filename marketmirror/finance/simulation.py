@@ -29,10 +29,9 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
     # The cash left after closing costs is the down payment (Shared Money Rules).
     requested = min(available, price)
     down = max(requested, minimum_down)
+    # Not enough cash is allowed (team decision): the buyer starts owing the difference. The amount owed stays
+    # as a negative balance that does not earn stock returns; monthly savings pay it down first.
     initial_shortfall = max(0, down + closing_cost - cash)
-    if initial_shortfall > 1e-7:
-        raise ValueError(f"Starting cash is insufficient by ${initial_shortfall:,.2f} for closing costs and down payment.")
-    initial_shortfall = 0.0
     if years_in_home is not None:
         if not 1 <= years_in_home <= (len(rows) - 1) // 12:
             raise ValueError('Years in home must be within comparison period')
@@ -44,7 +43,7 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
     monthly_payment = payment(balance, rate, term * 12)
     # Scheduled balances (payments current) set the mortgage insurance basis and termination.
     scheduled = loan_schedule(balance, rate, term * 12, monthly_payment)
-    buyer = max(0, cash - closing_cost - down)
+    buyer = cash - closing_cost - down
     renter = cash
     assessed = price
     inflation_scale = 1.
@@ -87,7 +86,7 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
         owner_contribution = max(0, rent_cost - owner_cost)
         renter_contribution = max(0, owner_cost - rent_cost)
         buyer_opening, renter_opening = buyer, renter
-        buyer_gain = buyer_opening * row['stock']
+        buyer_gain = buyer_opening * row['stock'] if buyer_opening > 0 else 0.
         renter_gain = renter_opening * row['stock']
         buyer = buyer_opening + buyer_gain + owner_contribution
         renter = renter_opening + renter_gain + renter_contribution
@@ -117,7 +116,7 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
             yearly.append(snapshot.copy())
 
     return dict(
-        initial_renter_investment=cash, initial_buyer_investment=max(0, cash - closing_cost - down),
+        initial_renter_investment=cash, initial_buyer_investment=cash - closing_cost - down,
         initial_shortfall=initial_shortfall, requested_down_payment=requested, years_in_home=years_in_home,
         underfunded=bool(initial_shortfall), monthly=monthly_rows, yearly=yearly, final=yearly[-1],
         closing_cost=closing_cost, down_payment=down, upfront_fee=loan.upfront_fee,
@@ -148,6 +147,8 @@ def cash_check(cash, lowest_price, price, closing, loan_type='conventional', ter
     minimum = price * strategy(loan_type).build(price, 0, term).minimum_down
     needed = price * closing + minimum
     if cash < needed:
-        result['blocked'] = (f'Starting cash is insufficient by ${needed - cash:,.2f} for closing costs and the minimum down payment '
-                             f'for this loan type, so a reliable comparison cannot be completed.')
+        # Shown as a warning; the comparison still runs, with the buyer starting in debt for the difference.
+        short = (f'Your cash is ${needed - cash:,.0f} short of the closing costs and minimum down payment for this loan type. '
+                 'The comparison still runs: the buyer starts owing that amount, so results can be negative.')
+        result['warning'] = short + (' ' + result['warning'] if result['warning'] else '')
     return result

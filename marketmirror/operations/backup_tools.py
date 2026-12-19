@@ -57,6 +57,24 @@ def available_backups():
     return sorted((p for p in folder.glob('*.sql') if p.is_file() and p.stat().st_size>0),key=lambda p:p.stat().st_mtime,reverse=True) if folder.is_dir() else []
 
 
+def delete_backup(name):
+    """Remove one listed backup file (no paths from the browser). The newest backup is kept."""
+    backups=available_backups()
+    if backups and backups[0].name==name:raise ValueError('The newest backup is kept so there is always one to restore.')
+    resolve_backup(name).unlink()
+
+
+def storage():
+    """Bytes used by backups, models and the rest of runtime, and the free space on the disk."""
+    runtime=ROOT/'runtime'
+    def size(path):
+        return sum(f.stat().st_size for f in path.rglob('*') if f.is_file()) if path.is_dir() else 0
+    backups=size(runtime/'backups');models=size(runtime/'models');total=size(runtime)
+    try:disk=shutil.disk_usage(runtime if runtime.is_dir() else ROOT)
+    except OSError:disk=None
+    return {'backups':backups,'models':models,'other':max(0,total-backups-models),'free':disk.free if disk else None,'disk':disk.total if disk else None}
+
+
 def resolve_backup(name):
     """Only a file listed in runtime/backups may be restored; no paths from the browser."""
     match=next((p for p in available_backups() if p.name==name),None)

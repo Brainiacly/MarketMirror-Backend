@@ -101,23 +101,23 @@ def register(router, ctx):
         return signin_page(('<div class="card-head"><h1>First sign-in setup</h1>'
                             f'<p>Welcome, {escape(username)}. Choose your own password and set up your authenticator. This replaces your temporary password.</p></div>'
                             f'{note}<form method="post" action="/admin/login/setup" class="stack setup">'
-                            '<h2>1. Choose your password</h2>'
+                            '<section class="setup-step"><h2><span class="step-no">1</span>Choose your password</h2>'
                             f'<p class="hint">Use at least {auth.MINIMUM_PASSWORD} characters.</p><div class="fields two">'
                             + ui.field('New password', f'<input name="new" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>')
-                            + ui.field('Type it again', f'<input name="confirm" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>') + '</div>'
-                            '<h2>2. Add Market Mirror to your authenticator app</h2>'
-                            '<p>In Microsoft Authenticator, Google Authenticator or a similar app, add an account and scan the QR code, or choose to enter a setup key and type the key below. On a phone you can use Open in authenticator app instead.</p>'
-                            + qr_svg(link) +
-                            f'<dl class="facts"><dt>Account name</dt><dd>Market Mirror: {escape(username)}</dd><dt>Setup key</dt><dd><code id="setupKey">{escape(grouped)}</code></dd><dt>Type</dt><dd>Time based</dd></dl>'
-                            + ui.actions('<button class="btn btn-secondary" type="button" data-copy="setupKey">Copy key</button>', f'<a class="btn btn-secondary" href="{escape(link)}">Open in authenticator app</a>')
-                            + '<h2>3. Confirm with a code</h2>'
-                            + ui.field('6-digit code from the app', '<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>')
-                            + '<h2>4. Save your recovery codes</h2>'
+                            + ui.field('Type it again', f'<input name="confirm" type="password" autocomplete="new-password" minlength="{auth.MINIMUM_PASSWORD}" maxlength="256" required>') + '</div></section>'
+                            '<section class="setup-step"><h2><span class="step-no">2</span>Add Market Mirror to your authenticator app</h2>'
+                            '<p>In Microsoft Authenticator, Google Authenticator or a similar app, add an account and scan the QR code, or enter the setup key. On a phone, use Open in authenticator app.</p>'
+                            '<div class="setup-pair">' + qr_svg(link) +
+                            f'<div><dl class="facts"><dt>Account name</dt><dd>Market Mirror: {escape(username)}</dd><dt>Setup key</dt><dd><code id="setupKey">{escape(grouped)}</code></dd><dt>Type</dt><dd>Time based</dd></dl>'
+                            + ui.actions('<button class="btn btn-secondary" type="button" data-copy="setupKey">Copy key</button>', f'<a class="btn btn-secondary" href="{escape(link)}">Open in authenticator app</a>') + '</div></div></section>'
+                            + '<section class="setup-step"><h2><span class="step-no">3</span>Confirm with a code</h2><div class="code-field">'
+                            + ui.field('6-digit code from the app', '<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>') + '</div></section>'
+                            + '<section class="setup-step"><h2><span class="step-no">4</span>Save your recovery codes</h2>'
                             '<p>Each code works once if you lose your phone. Store them somewhere safe; they are not shown again.</p>'
                             '<ul class="codes">' + ''.join(f'<li><code>{escape(code)}</code></li>' for code in codes) + '</ul>'
                             + f'<pre id="codes" class="visually-hidden">{escape(chr(10).join(codes))}</pre>'
                             + ui.actions('<button class="btn btn-secondary" type="button" data-copy="codes">Copy codes</button>')
-                            + '<label class="check"><input type="checkbox" name="saved" value="1" required> I saved my recovery codes</label>'
+                            + '<label class="check"><input type="checkbox" name="saved" value="1" required> I saved my recovery codes</label></section>'
                             + ui.actions('<button class="btn btn-primary">Save new password and authenticator</button>', '<a class="btn btn-secondary" href="/admin/login/cancel">Cancel</a>') + '</form>'),
                            status=422 if note else 200, title='First sign-in setup')
 

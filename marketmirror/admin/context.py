@@ -2,6 +2,7 @@
 """What every administrator page needs: the signed-in session, form fields with the CSRF check,
 the page frame, and the background job runner (one data or model job at a time)."""
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -18,6 +19,26 @@ from marketmirror.admin import ui
 COOKIE = 'mm_admin'
 LOGS = {'jobs': ('admin-jobs.log', 'Administrator jobs'), 'scheduled': ('pipeline.log', 'Scheduled updates'),
         'tests': ('test-history.log', 'Test history'), 'manual-tests': ('admin-run.txt', 'Latest test run')}
+
+
+PROGRESS = re.compile(r'^(Epoch|Testing|Step|Source|Downloading|Checking)\D*?(\d+)\s*(?:/|of)\s*(\d+)')
+
+
+def progress_of(log):
+    """How far the running job has got, 0 to 1, from the last numbered line in its log (Epoch 120/1000, Testing 2/5,
+    Step 3 of 7); None when the log has no numbered lines yet. Training fills the first 85%, testing the rest."""
+    for line in reversed(log.splitlines()):
+        m = PROGRESS.match(line.strip())
+        if not m:
+            continue
+        done, total = int(m.group(2)), max(1, int(m.group(3)))
+        part = min(1.0, done / total)
+        if m.group(1) == 'Epoch':
+            return round(part * .85, 4)
+        if m.group(1) == 'Testing':
+            return round(.85 + part * .15, 4) if 'Epoch ' in log else round(part, 4)
+        return round(part, 4)
+    return None
 
 
 class Context:
@@ -138,7 +159,9 @@ class Context:
     def job_status(self):
         job = self.running()
         if job:
-            return {'running': True, 'label': f"In progress: {job['label']} ({int(time.monotonic() - job['started'])} seconds so far)", 'log': self.tail('jobs', 3000)}
+            log = self.tail('jobs', 3000)
+            return {'running': True, 'label': f"In progress: {job['label']} ({int(time.monotonic() - job['started'])} seconds so far)", 'log': log,
+                    'title': job['label'], 'progress': progress_of(log), 'seconds': int(time.monotonic() - job['started'])}
         last = self.jobs.get('job')
         label = 'No job is running.'
         if last:

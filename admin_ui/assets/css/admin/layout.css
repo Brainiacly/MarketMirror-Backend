@@ -194,3 +194,22 @@ main:focus {
 :root[data-theme="dark"] .theme-toggle .sun { opacity: 1; transform: none; }
 :root[data-theme="dark"] .theme-toggle .moon { opacity: 0; transform: rotate(90deg) scale(.6); }
 @media (prefers-reduced-motion: reduce) { .theme-toggle, .theme-toggle svg { transition: none; } }
+
+/* Top bar: main site link, user name with an initial, sun/moon switch, sign out. */
+.top .theme-toggle { color: #fff; background: #ffffff14; border: 1px solid #ffffff40; min-width: 40px; padding: 0; }
+.top .theme-toggle svg { display: block; }
+.account .who { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: .95rem; }
+.account .avatar { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--gold); color: #17344d; font-weight: 800; }
+@media (max-width: 700px) { .account .who > :last-child, .account .top-link { font-size: .85rem; } }
+
+/* Job progress bar under the top bar, on every page while a job runs. */
+.job-bar { position: sticky; top: 0; z-index: 30; padding: 6px 16px 8px; background: #0f1d2e; color: #e2e8f0; border-bottom: 1px solid #22d3ee55; }
+.job-bar-text { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: .9rem; margin-bottom: 5px; }
+.job-bar-text a { margin-left: auto; color: #67e8f9; font-weight: 700; }
+.job-dot { width: 10px; height: 10px; border-radius: 50%; background: #22d3ee; box-shadow: 0 0 10px #22d3ee; animation: job-pulse 1.2s ease-in-out infinite; }
+.job-bar-track { height: 8px; border-radius: 999px; background: #1e2d44; overflow: hidden; }
+.job-bar-fill { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #34d399); transition: width .6s ease; }
+.job-bar.indeterminate .job-bar-fill { background: repeating-linear-gradient(45deg, #22d3ee 0 12px, #0ea5b7 12px 24px); background-size: 34px 34px; animation: job-stripes 1s linear infinite; }
+@keyframes job-pulse { 50% { opacity: .35; } }
+@keyframes job-stripes { to { background-position: 34px 0; } }
+@media (prefers-reduced-motion: reduce) { .job-dot, .job-bar.indeterminate .job-bar-fill { animation: none; } }

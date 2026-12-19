@@ -234,7 +234,7 @@ def test_forecast_ranges_and_cash_check_service(monkeypatch):
     scenario = Mock(city='San Diego, CA', term=30, year=2020, start_month=1, cash=20000., price_override=None, closing=None, loan='conventional', down_payment_override=None, price_tier='middle')
     monkeypatch.setattr(service, 'context', lambda *a: ({'home': {'2020-01': 300000.}}, {'home': {}}, {}, None, {}))
     check = service.cash_check_values(None, scenario, {'home': 400000., 'closing': .03})
-    assert check['warning'] and check['blocked']
+    assert check['warning'] and not check['blocked']
     monkeypatch.setattr(service, 'defaults', lambda *a: {'home': 300000., 'closing': .03})
     assert service.cash_check_scenario(None, scenario)['warning']
 
@@ -244,6 +244,6 @@ def test_cash_check_endpoint():
     with TestClient(create_app(FixtureRepo())) as c:
         body = {'city': 'San Diego, CA', 'year': 2020, 'cash': 5000, 'years': 1}
         result = c.post('/api/cash-check', json=body).json()
-        assert result['warning'] and result['blocked']
+        assert result['warning'] and not result['blocked']
         # Years before the data are estimated, so the check still runs (no limit on data).
         assert c.post('/api/cash-check', json=body | {'year': 1990}).status_code == 200

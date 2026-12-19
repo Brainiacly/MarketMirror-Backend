@@ -18,7 +18,7 @@ FIRST = '1950-01'
 LAST = '2100-12'
 TREND_MONTHS = 120
 LEVELS = ('home', 'rent', 'cpi')
-TERMS = (5, 10, 15, 20, 25, 30)
+TERMS = (5, 10, 15, 20, 25, 30, 35, 40, 45, 50)
 
 
 def _ordinal(month):
@@ -131,6 +131,9 @@ def term_rate(rate15, rate30, term):
     """Mortgage rate for a term between the 15- and 30-year rates, extended in a straight line for shorter terms."""
     out = {}
     for m in sorted(set(rate15) & set(rate30)):
-        v = rate15[m] + (rate30[m] - rate15[m]) * (term - 15) / 15
+        spread = rate30[m] - rate15[m]
+        # Up to 30 years: on the line through the 15- and 30-year rates. Past 30 years the line rises at half the
+        # slope, since longer loans cost a little more but no market rate exists to follow.
+        v = rate15[m] + spread * (term - 15) / 15 if term <= 30 else rate30[m] + spread * (term - 30) / 30
         out[m] = dict(value=max(.5, v), source='rate15,rate30', method=f'Estimated for a {term}-year loan from the 15- and 30-year rates')
     return out

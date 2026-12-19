@@ -24,7 +24,7 @@ class Scenario(BaseModel):
     duration_months:int|None=Field(default=None,ge=1,le=600)
     years_in_home:int|None=Field(default=None,ge=1,le=50)
     price_tier:Literal['lower','middle','upper']='middle'
-    loan:Literal['conventional','fha','va']='conventional'; term:Literal[5,10,15,20,25,30]=30
+    loan:Literal['conventional','fha','va']='conventional'; term:Literal[5,10,15,20,25,30,35,40,45,50]=30
     closing:float|None=Field(default=None,ge=0,le=.2); selling:float|None=Field(default=None,ge=0,le=.2); tax:float|None=Field(default=None,ge=0,le=.1); maintenance:float|None=Field(default=None,ge=0,le=.1)
     insurance:float|None=Field(default=None,ge=0,le=100000); renter_insurance:float|None=Field(default=None,ge=0,le=100000)
     price_override:float|None=Field(default=None,gt=0,le=100_000_000); rent_override:float|None=Field(default=None,gt=0,le=100000); rate_override:float|None=Field(default=None,ge=0,le=30)
@@ -103,6 +103,13 @@ def create_app(repo=None):
     # Only private administrator assets are served by the backend; the public site is separate.
     admin_assets = ROOT / 'admin_ui' / 'assets'
     app.mount('/static', StaticFiles(directory=admin_assets), name='admin_static')
+    @app.get('/api/public/view')
+    def public_view():
+        # Classic view (set in Settings): the public site looks as described in the report.
+        from marketmirror.operations import automation
+        view = (automation.load(app.state.repo, 'site_view') or {}).get('view', 'modern')
+        return {'view': view if view in ('modern', 'classic') else 'modern'}
+
     @app.get('/api/public/overview')
     def overview():
         from marketmirror.web.public_api import overview

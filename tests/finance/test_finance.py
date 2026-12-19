@@ -28,7 +28,10 @@ def test_simulation(kind,term):
     assert r['down_payment']==61000
 @pytest.mark.parametrize('cash',[0,5000])
 def test_insufficient_cash(cash):
-    with pytest.raises(ValueError,match="Starting cash is insufficient"):simulate(rows(),cash)
+    # Too little cash still runs: the buyer starts owing the shortfall, and that debt earns no stock return.
+    r=simulate(rows(),cash)
+    assert r['initial_shortfall']>0 and r['underfunded'] and r['initial_buyer_investment']==pytest.approx(-r['initial_shortfall'])
+    assert r['monthly'][0]['buyer_gain']==0
 def test_invalid():
     with pytest.raises(ValueError):simulate(rows()[:1],20000)
     with pytest.raises(ValueError):simulate(rows(),50000,closing=1)
@@ -61,7 +64,7 @@ def test_down_payment_is_cash_after_closing_and_equal_spending():
     assert r['monthly'][0]['owner_contribution']>0
     assert r['monthly'][0]['renter_contribution']==0
     assert r['monthly'][0]['owner_cost']+r['monthly'][0]['owner_contribution']==pytest.approx(r['monthly'][0]['rent_cost'])
-    with pytest.raises(ValueError,match='Starting cash is insufficient'):simulate(rows(1),1000)
+    assert simulate(rows(1),1000)['initial_shortfall']>0
 
 def test_shorter_stay_ends_both_paths():
     r=simulate(rows(2),80000,years_in_home=1)
@@ -114,5 +117,5 @@ def test_low_cash_warning_and_block():
     assert warned['warning'] and not warned['blocked']
     assert cash_check(59000,300000,300000,.03)['warning'] is None
     blocked=cash_check(15000,300000,300000,.03)
-    assert blocked['blocked'] and blocked['warning']
+    assert blocked['blocked'] is None and 'still runs' in blocked['warning']
     assert cash_check(9000,300000,300000,.03,'va')['blocked'] is None

@@ -54,6 +54,17 @@ def calculations_card(repo, t):
                         'Choose a preset, adjust any value, or reset to the report values. Percent values can be typed with or without %.')
 
 
+def gaps_form(repo, t):
+    """Missing data points: chosen with the training settings because it decides which months are estimated."""
+    gp = gap_policy.load(repo)
+    return ('<h3>Missing data points</h3><p class="hint">Filled months are labeled Estimated and are never used to train or test the model (Table 15). '
+            'Longer gaps stay missing. Steady growth usually fits prices and rents better than a straight line. Run Update data to apply a change.</p>'
+            + ui.form('settings/gaps', t, 'Save missing data settings', '<div class="fields two">'
+                      + ui.field('Longest gap filled (months, 0–12)', ui.number('consecutive', 0, gap_policy.MAXIMUM, gp.consecutive))
+                      + ui.field('How gaps are filled', '<select name="method">' + ''.join(f'<option value="{k}"{" selected" if gp.method == k else ""}>{ui.escape(v)}</option>' for k, v in gap_policy.METHODS.items()) + '</select>')
+                      + '</div>', 'secondary'))
+
+
 def register(router, ctx):
     @router.get('/admin/settings')
     def settings_page(request: Request):
@@ -71,13 +82,16 @@ def register(router, ctx):
                     + ui.field('Weekly test day', '<select name="test_weekday">' + ''.join(f'<option value="{i}"{" selected" if p["test_weekday"] == i else ""}>{d}</option>' for i, d in enumerate(DAYS)) + '</select>')
                     + ui.field('Weekly test hour (UTC, 0–23)', ui.number('test_hour', 0, 23, p['test_hour'])) + '</div>')
         body += ui.card('Data maintenance and testing schedule', settings_form('settings/schedule', t, 'Save settings', schedule), 'schedule')
-        gp = gap_policy.load(repo)
-        body += ui.card('Missing data points', settings_form('settings/gaps', t, 'Save settings', '<div class="fields two">'
-                        + ui.field('Longest gap filled (months, 0–12)', ui.number('consecutive', 0, gap_policy.MAXIMUM, gp.consecutive))
-                        + ui.field('How gaps are filled', '<select name="method">' + ''.join(f'<option value="{k}"{" selected" if gp.method == k else ""}>{ui.escape(v)}</option>' for k, v in gap_policy.METHODS.items()) + '</select>')
-                        + '</div>'),
-                        'gaps', note='Filled months are labeled Estimated and are never used to train or test the model (Table 15). Longer gaps stay missing. '
-                             'Steady growth usually fits prices and rents better than a straight line. Run Update data to apply a change. <a href="/admin/learn#estimates">Learn more</a>')
+        body += ui.card('Missing data points', '<p>How missing months are filled is now chosen with the training settings, on <a href="/admin/models#train">Models and training, step 2</a>.</p>', 'gaps')
+        from marketmirror.operations import automation as _auto
+        view = (_auto.load(repo, 'site_view') or {}).get('view', 'modern')
+        choices = (('modern', 'Modern: day/night switch, button rows, sliders, chart types'),
+                   ('classic', 'Classic: the look described in the report'))
+        body += ui.card('Public site view', settings_form('settings/view', t, 'Save view', ui.field('How the public site looks', '<select name="view">' + ''.join(
+                        f'<option value="{k}"{" selected" if view == k else ""}>{ui.escape(v)}</option>' for k, v in choices) + '</select>')), 'view',
+                        note='Classic shows the public site as described in the report: day mode only, drop-down lists instead of button rows and sliders, '
+                             'line charts only, the report home title, and the page you are on highlighted in the links. Every calculation and feature is the same in both views. '
+                             'Visitors see the change the next time a page loads.', status=('Classic', 'warn') if view == 'classic' else ('Modern', 'ok'))
         body += calculations_card(repo, t)
         e = email_settings(repo)
         body += ui.card('Notifications', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send alerts by email', e['enabled'] and e['alerts']))
@@ -156,9 +170,26 @@ def register(router, ctx):
     async def save_schedule(request: Request):
         return await saved(request, automation.save_policy, 'Schedule changed', 'schedule')
 
+    @router.post('/admin/settings/view')
+    async def save_view(request: Request):
+        _, data = await ctx.protected(request)
+        view = data.get('view', '')
+        if view not in ('modern', 'classic'):
+            raise HTTPException(422, 'Choose Modern or Classic.')
+        from marketmirror.operations import automation as _auto
+        _auto.save(request.app.state.repo, 'site_view', {'view': view})
+        request.app.state.repo.event('settings', f'Public site view set to {view}')
+        return ctx.back('/admin/settings#view')
+
     @router.post('/admin/settings/gaps')
     async def save_gaps(request: Request):
-        return await saved(request, gap_policy.save, 'Interpolation gap limit changed; run a data update to apply it', 'gaps')
+        _, data = await ctx.protected(request)
+        try:
+            gap_policy.save(request.app.state.repo, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', 'Interpolation gap limit changed; run a data update to apply it')
+        return ctx.back(ctx.same_site(request, '/admin/models') + '#train')
 
     @router.post('/admin/settings/email')
     async def save_email(request: Request):

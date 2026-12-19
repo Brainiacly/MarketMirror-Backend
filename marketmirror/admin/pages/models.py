@@ -149,6 +149,7 @@ def register(router, ctx):
         approved = [m for m in models if m['state'] == 'approved']
         candidates = [m for m in models if m['state'] == 'candidate']
         from marketmirror.admin.pages.training import training_dashboard, testing_dashboard
+        from marketmirror.admin.pages.settings import gaps_form
         test_form, rules = test_settings_form(repo, t)
         body = ui.heading('Models and training', f'A series uses the LSTM only when its tested error is {"below the baseline and " if rules.beat_baseline else ""}within the limit (with a {rules.tolerance:g}% tolerance): '
                           f'{rules.limit_home:g}% for home values {rules.horizon_home} months ahead, {rules.limit_rent:g}% for rent {rules.horizon_rent} months ahead, and {rules.limit_stock:g} percentage points for stock returns {rules.horizon_stock} month{"s" if rules.horizon_stock != 1 else ""} ahead (Table 10 by default). '
@@ -169,7 +170,7 @@ def register(router, ctx):
         body += ui.card('2. Train a new model',
                         '<h3>Training settings ' + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</h3>'
                         + form
-                        + training_dashboard(ctx, request, row), 'train',
+                        + gaps_form(repo, t) + training_dashboard(ctx, request, row), 'train',
                         note='Training settings shape how the model learns. They are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
                              'Training uses a copy of the verified data and never uses estimated values. When training finishes the model is tested automatically (step 3) and this page refreshes.',
                         status=train_status)

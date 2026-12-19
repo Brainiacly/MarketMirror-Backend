@@ -12,7 +12,18 @@
     });
     try { document.dispatchEvent(new CustomEvent("themechange", { detail: theme })); } catch (e) {}
   }
+  // The public site and the admin site are different addresses, so each remembers its own choice. Links between
+  // them carry the current theme (?theme=dark) so switching sites keeps it.
+  try {
+    var asked = new URLSearchParams(location.search).get("theme");
+    if (asked === "dark" || asked === "light") localStorage.setItem(KEY, asked);
+  } catch (e) {}
   apply(saved() || system());
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest("a[data-keep-theme]");
+    if (!link) return;
+    try { var url = new URL(link.href, location.href); url.searchParams.set("theme", root.dataset.theme); link.href = url.toString(); } catch (e) {}
+  }, true);
   try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () { if (!saved()) apply(system()); }); } catch (e) {}
   document.addEventListener("click", function (event) {
     var button = event.target.closest && event.target.closest("[data-theme-toggle]");

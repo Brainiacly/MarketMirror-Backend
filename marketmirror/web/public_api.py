@@ -65,7 +65,11 @@ def status(repo):
     prepared = published(repo)
     verified, estimates, forecasts = prepared.get('verified', {}), prepared.get('estimates', {}), prepared.get('forecasts', {})
     for s in base['sources']:
-        s['months'] = len(verified.get(s['key'], {}))
+        mine = verified.get(s['key'], {})
+        # The latest month comes from the published data when the sources table has none recorded (older databases).
+        if not s.get('latest') and mine:
+            s['latest'] = max(mine)
+        s['months'] = len(mine)
         s['estimated'] = len(estimates.get(s['key'], {}))
         s['behind'] = _months_behind(s['latest'])
         s['first'] = min(verified.get(s['key'], {}) or [None], key=lambda m: m or '9')

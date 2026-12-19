@@ -10,6 +10,23 @@ from marketmirror.admin.context import COOKIE
 from marketmirror.admin.pages.models import accuracy
 
 
+def mb(n):
+    return f'{n / 1e9:.2f} GB' if n >= 1e9 else f'{n / 1e6:.1f} MB' if n >= 1e5 else f'{n / 1e3:.0f} KB'
+
+
+def storage_chart(use):
+    """A stacked bar of disk use with a legend."""
+    parts = [('Backups', use['backups'], '#3b82f6'), ('Models', use['models'], '#8b5cf6'), ('Other program files', use['other'], '#14b8a6')]
+    if use.get('free') is not None:
+        parts.append(('Free space', use['free'], 'var(--surface-grey)'))
+    total = sum(p[1] for p in parts) or 1
+    bar = ''.join(f'<span style="flex:{max(v / total, .004):.4f};background:{c}" title="{ui.escape(n)}: {mb(v)}"></span>' for n, v, c in parts)
+    keys = ''.join(f'<li><span class="swatch" style="background:{c}"></span>{ui.escape(n)} <strong>{mb(v)}</strong></li>' for n, v, c in parts)
+    used = use['backups'] + use['models'] + use['other']
+    return (f'<p class="big-number">{mb(used)} <small>used by Market Mirror</small></p><div class="stack-bar" role="img" aria-label="Disk use">{bar}</div>'
+            f'<ul class="stack-keys">{keys}</ul>')
+
+
 def register(router, ctx):
     @router.get('/admin/backups')
     def recovery_page(request: Request):
@@ -20,9 +37,17 @@ def register(router, ctx):
         backups = backup_tools.available_backups()[:30]
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
         body = ui.heading('Backup and restore', 'The database is backed up before every data load and kept for 90 days.')
-        listing = ui.table(['Backup', 'Created', 'Size'], [[ui.escape(b.name), ui.when(datetime.fromtimestamp(b.stat().st_mtime).isoformat()),
-                                                          f'{b.stat().st_size / 1e6:.1f} MB'] for b in backups], 'Database backups') if backups else '<p>No backups yet.</p>'
-        body += ui.card('Database backups', listing + ui.actions(ui.form('recovery/backup', t, 'Create backup', style='secondary', disabled_reason=locked)), 'backups')
+        def remove(b, newest):
+            if newest:
+                return '<span class="hint">Newest, kept</span>'
+            return ui.form('recovery/delete', t, 'Delete', ui.hidden(backup=b.name), 'danger',
+                           confirm=('Delete this backup?', f'{b.name} is removed from the server. This cannot be undone.', 'Delete backup', True), disabled_reason=locked)
+        listing = ui.table(['Backup', 'Created', 'Size', ''], [[ui.escape(b.name), ui.when(datetime.fromtimestamp(b.stat().st_mtime).isoformat()),
+                                                              mb(b.stat().st_size), remove(b, i == 0)] for i, b in enumerate(backups)], 'Database backups') if backups else '<p>No backups yet.</p>'
+        body += ui.card('Storage used', storage_chart(backup_tools.storage()), 'storage',
+                        note='Space used on the server by backups, saved models and other program files, and the free space left on the disk.')
+        body += ui.card('Database backups', listing + ui.actions(ui.form('recovery/backup', t, 'Create backup', style='secondary', disabled_reason=locked)), 'backups',
+                        note='Delete old copies you no longer need. The newest backup is always kept; backups older than 90 days are removed automatically.')
         if backups:
             options = ''.join(f'<option value="{ui.escape(b.name)}">{ui.escape(b.name)}</option>' for b in backups)
             restore = (ui.field('Backup to restore', f'<select name="backup" required>{options}</select>')
@@ -61,6 +86,19 @@ def register(router, ctx):
                 request.app.state.repo.event('failed', f'Backup failed: {type(exc).__name__}')
                 raise HTTPException(500, 'The backup could not be created. Check that mysqldump is installed and the database is running.') from exc
         request.app.state.repo.event('admin', f'Backup created: {getattr(path, "name", path)}')
+        return ctx.back('/admin/backups#backups')
+
+    @router.post('/admin/recovery/delete')
+    async def delete_backup(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.operations import backup_tools
+        if ctx.busy():
+            raise HTTPException(409, 'Wait for the current job to finish.')
+        try:
+            backup_tools.delete_backup(data.get('backup', ''))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('admin', f'Backup deleted: {data.get("backup", "")}')
         return ctx.back('/admin/backups#backups')
 
     @router.post('/admin/recovery/restore')

@@ -34,13 +34,22 @@ def page(root, title, body, row=None, status=200, active=None):
         sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
                    f'<nav id="sidebarNav" aria-label="Administration">{links}</nav></aside>')
-        account = (f'<span class="who">Signed in as {escape(row["username"])}</span>'
+        name = str(row['username'])
+        account = (f'<a class="top-link" href="{escape(public_site())}" data-keep-theme title="Open the public site; you stay signed in here">'
+                   '<span aria-hidden="true">⌂</span>&nbsp;Main site</a>'
+                   f'<span class="who" title="Signed in"><span class="avatar" aria-hidden="true">{escape(name[:1].upper())}</span>'
+                   f'<span class="visually-hidden">Signed in as </span>{escape(name[:1].upper() + name[1:])}</span>'
                    + form('logout', row['csrf'], 'Sign out', style='secondary'))
         layout = 'with-sidebar'
     else:
-        sidebar, account, layout = '', '', 'no-sidebar'
+        sidebar, layout = '', 'no-sidebar'
+        account = f'<a class="top-link" href="{escape(public_site())}" data-keep-theme><span aria-hidden="true">⌂</span>&nbsp;Main site</a>'
     home = '/admin' if row else escape(public_site())
-    html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home)
+    # Every signed-in page shows a progress bar under the top bar while a data, training or test job runs.
+    jobbar = ('<div class="job-bar" id="jobBar" data-url="/admin/job" hidden><div class="job-bar-text"><span class="job-dot" aria-hidden="true"></span>'
+              '<strong id="jobBarTitle">Working</strong><span id="jobBarDetail" role="status" aria-live="polite"></span>'
+              '<a href="/admin/models#lab" id="jobBarLink">Watch</a></div><div class="job-bar-track"><div class="job-bar-fill" id="jobBarFill"></div></div></div>') if row else ''
+    html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar)
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 
 
@@ -96,7 +105,8 @@ def message(text, kind='info'):
 def output(ident, text, label='Output'):
     """Selectable diagnostic output with a Copy output button (UI design: Alerts and Operational Logs)."""
     return (f'<div class="output"><div class="output-head"><strong>{escape(label)}</strong>'
-            f'<button class="btn btn-secondary" type="button" data-copy="{ident}">Copy output</button></div>'
+            f'<span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="{ident}">Copy output</button>'
+            f'<button class="btn btn-secondary" type="button" data-clear="{ident}" title="Clears this view; the saved log is not changed">Clear output</button></span></div>'
             f'<pre id="{ident}" class="log" tabindex="0">{escape(text)}</pre></div>')
 
 

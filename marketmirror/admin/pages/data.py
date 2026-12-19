@@ -21,6 +21,21 @@ def latest_events(repo, limit=200):
     return repo.rows(select(events).where(events.c.status.in_(tuple(RESULTS))).order_by(events.c.id.desc()).limit(limit))
 
 
+from marketmirror.data.public_data import SERIES as _PUBLIC
+PROVIDERS = {key: (provider, url, area) for key, _, area, provider, url in _PUBLIC}
+
+
+def coverage_chart(verified, estimates):
+    """Horizontal bars: real months and estimated months for each series."""
+    rows = [(SERIES[k], len(verified.get(k, {})), len(estimates.get(k, {}))) for k in SERIES]
+    most = max([real + est for _, real, est in rows] + [1])
+    bars = ''.join(f'<div class="cov-row"><span class="cov-name">{ui.escape(name)}</span><span class="cov-bar">'
+                   f'<span class="cov-real" style="width:{real / most * 100:.1f}%" title="{real} real months"></span>'
+                   f'<span class="cov-est" style="width:{est / most * 100:.1f}%" title="{est} estimated months"></span></span>'
+                   f'<span class="cov-num">{real:,} real · {est:,} est.</span></div>' for name, real, est in rows)
+    return f'<div class="coverage" role="img" aria-label="Real and estimated months by series">{bars}</div><p class="note"><span class="cov-key cov-real"></span> Real &nbsp; <span class="cov-key cov-est"></span> Estimated</p>'
+
+
 def register(router, ctx):
     def revision_rows(held, t):
         out = []
@@ -55,7 +70,9 @@ def register(router, ctx):
             last = next((e for e in events if key in e['message'].split(':')[0].split()), None)
             result = ui.status_tag(*RESULTS[last['status']]) if last else ui.status_tag('No result yet')
             waiting = sum(1 for h in held if h['source'] == key)
-            rows.append([f'<a href="/admin/data/{key}">{ui.escape(name)}</a>', ui.when(sources[key]['retrieved_at']) if key in sources else 'Not downloaded',
+            info = PROVIDERS.get(key)
+            where = (f'<a href="{ui.escape(info[1])}" target="_blank" rel="noopener">{ui.escape(info[0])}</a><br><small>{ui.escape(info[2])}</small>') if info else '—'
+            rows.append([f'<a href="/admin/data/{key}">{ui.escape(name)}</a>', where, ui.when(sources[key]['retrieved_at']) if key in sources else 'Not downloaded',
                          f'{ui.when(min(values))} to {ui.when(max(values))}' if values else 'No data', result,
                          str(len(estimates.get(key, {}))), f'<a href="/admin/held">{ui.status_tag(f"{waiting} held", "warn")}</a>' if waiting else '0'])
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
@@ -64,8 +81,10 @@ def register(router, ctx):
                         note='Downloads and checks every source, backs up the database and republishes the data. '
                              'Large changes to past values are held for review in <a href="/admin/held">Held revisions</a>.')
         body += ctx.job_panel(row)
-        body += ui.card('Market data sources', ui.table(['Source', 'Latest download', 'Date range', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
-                        note='Select a source for its details.')
+        body += ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Latest download', 'Date range', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
+                        note='Where each series is downloaded from, how far it reaches, and how many months are estimated. Select a series for its details.')
+        body += ui.card('Real and estimated months', coverage_chart(verified, estimates),
+                        note='Each bar is one series: green months are real downloaded values, amber months are filled in (estimated). The method is set under Missing data points on Models, step 2.')
         return ctx.page('Data updates', body, row, active='data')
 
     @router.get('/admin/held')
@@ -78,6 +97,12 @@ def register(router, ctx):
                         ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for review.', 'ok'), 'held',
                         note='After accepting a revision, run Update data in Data updates to publish it.')
+        from marketmirror.data.prepared_market import published
+        prepared = published(request.app.state.repo)
+        body += ui.card('Missing months are not revisions', coverage_chart(prepared.get('verified', {}), prepared.get('estimates', {})),
+                        note='This page only holds changes to values that were already published. Months a source never reported are filled in instead '
+                             '(amber above); see them on <a href="/admin/data">Data updates</a> and choose how they are filled under Missing data points on '
+                             '<a href="/admin/models#train">Models, step 2</a>.')
         return ctx.page('Held revisions', body, row, active='held')
 
     @router.get('/admin/data/{key}')

@@ -1,9 +1,17 @@
 // /admin_ui/assets/training.mjs — Training center: live meters, line charts and diagrams for model training and testing.
-const COLORS = Object.freeze({
+const NIGHT = Object.freeze({
   training: "#22d3ee", validation: "#f472b6", alpha: "#fbbf24", best: "rgba(52, 211, 153, 0.18)", bestLine: "#34d399",
   grid: "rgba(148, 163, 184, 0.16)", text: "#cbd5e1", muted: "#7c8ba1", lstm: "#22d3ee", baseline: "#a78bfa", limit: "#f8fafc",
   pass: "#34d399", fail: "#f87171", warn: "#fbbf24"
 });
+// Day mode: the same colors, deepened so they read on a light panel.
+const DAY = Object.freeze({ ...NIGHT, training: "#0891b2", validation: "#db2777", alpha: "#d97706", best: "rgba(16, 185, 129, 0.16)", bestLine: "#059669",
+  grid: "rgba(100, 116, 139, 0.2)", text: "#334155", muted: "#64748b", lstm: "#0891b2", baseline: "#7c3aed", limit: "#0f172a", pass: "#059669", fail: "#dc2626", warn: "#d97706" });
+const COLORS = { ...NIGHT };
+function usePalette(doc) {
+  const dark = (doc?.documentElement?.dataset?.theme || "dark") === "dark";
+  Object.assign(COLORS, dark ? NIGHT : DAY);
+}
 const RING = 2 * Math.PI * 50;
 
 export const fmt = (v, digits = 4) => (v === null || v === undefined || !Number.isFinite(v) ? "—"
@@ -183,9 +191,22 @@ function eventList(items) {
     : "<li>Nothing yet.</li>";
 }
 
+// After Clear, only messages that arrive later are shown (Clear marks the last message it saw).
+function setLog(doc, id, lines, empty) {
+  const el = doc.getElementById(id); if (!el) return;
+  if (el.dataset.cleared && !el.dataset.clearedAfter) el.dataset.clearedAfter = lines.at(-1) ?? "";
+  let shown = lines;
+  if (el.dataset.clearedAfter !== undefined) {
+    const at = lines.lastIndexOf(el.dataset.clearedAfter);
+    shown = at >= 0 ? lines.slice(at + 1) : lines;
+  }
+  el.textContent = shown.join("\n") || (el.dataset.cleared ? "Cleared. New messages appear here." : empty);
+}
+
 function setText(doc, id, text) { const el = doc.getElementById(id); if (el) el.textContent = text; }
 
 export function render(doc, data, hover = null) {
+  usePalette(doc);
   const root = doc.getElementById("lab") || doc.getElementById("testLab"); if (!root) return;
   const epochs = data.epochs || [], last = epochs[epochs.length - 1] || {}, first = epochs[0] || {};
   const running = Boolean(data.live && data.live.running);
@@ -198,7 +219,7 @@ export function render(doc, data, hover = null) {
   if (tpill) { tpill.textContent = testing ? "Testing" : running ? "Waiting for training" : data.tested ? (data.eligible ? "Passed" : "Not eligible") : saved ? "Not tested" : "Idle"; tpill.dataset.state = testing ? "running" : data.tested && !data.eligible ? "bad" : "idle"; }
   setText(doc, "testJob", testing ? data.live.label : saved || (data.latest_model ? `Newest model ${data.latest_model.slice(0, 8)}` : "No test is running."));
   const maximum = data.maximum || last.epoch || 0;
-  meter(root, "progress", maximum ? (last.epoch || 0) / maximum : 0, last.epoch ? `${last.epoch.toLocaleString()} / ${maximum.toLocaleString()}` : "—", "#22d3ee");
+  meter(root, "progress", maximum ? (last.epoch || 0) / maximum : 0, last.epoch ? `${last.epoch.toLocaleString()} / ${maximum.toLocaleString()}` : "—", COLORS.training);
   meter(root, "alpha", last.alpha ? (Math.log10(last.alpha) + 6) / 4 : 0, fmt(last.alpha, 6), COLORS.alpha);
   const improve = (key) => (first[key] && last[key] ? 1 - last[key] / first[key] : 0);
   meter(root, "training", improve("training_loss"), fmt(last.training_loss, 5), COLORS.training);
@@ -230,8 +251,8 @@ export function render(doc, data, hover = null) {
   const isTest = (e) => e.kind === "stage" || (e.kind === "note" && TEST_NOTE.test(e.text));
   const trainList = doc.getElementById("trainEvents"); if (trainList) trainList.innerHTML = eventList(events.filter((e) => !isTest(e)).slice(0, 60));
   const testList = doc.getElementById("labEvents"); if (testList) testList.innerHTML = eventList(events.filter(isTest).slice(0, 60));
-  setText(doc, "labLog", (data.messages || []).join("\n") || (saved ? `Saved model. ${data.reason || ""}` : "Waiting…"));
-  setText(doc, "testLog", (data.test_messages || []).join("\n") || (saved ? (data.tested ? `Tested. ${data.reason || ""}` : "This model has not been tested yet. Select Test selected model.") : "Waiting…"));
+  setLog(doc, "labLog", data.messages || [], saved ? `Saved model. ${data.reason || ""}` : "Waiting…");
+  setLog(doc, "testLog", data.test_messages || [], saved ? (data.tested ? `Tested. ${data.reason || ""}` : "This model has not been tested yet. Select Test selected model.") : "Waiting…");
 }
 
 export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
@@ -265,6 +286,7 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   if (canvas) canvas.addEventListener("mousemove", (e) => { hover = e.offsetX; if (latest) drawLoss(canvas, latest, hover); });
   if (canvas) canvas.addEventListener("mouseleave", () => { hover = null; if (latest) drawLoss(canvas, latest, null); });
   globalThis.addEventListener?.("resize", () => latest && render(doc, latest, hover));
+  doc.addEventListener?.("themechange", () => latest && render(doc, latest, hover));
   tick();
   return true;
 }

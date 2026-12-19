@@ -53,14 +53,14 @@ def register(router, ctx):
         body = ui.heading('Dashboard', 'Select a window to open it.')
         body += '<div class="cards">' + ''.join(f'<a class="stat {kind}" href="{href}"><span class="stat-label">{label}</span><strong>{value}</strong></a>'
                                               for label, value, kind, href in cards) + '</div>'
-        t = row['csrf']
-        locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
-        body += ui.card('Operations', ui.actions(
-            ui.form('job/update', t, 'Update data', disabled_reason=locked),
-            ui.form('job/train', t, 'Train model', style='secondary', disabled_reason=locked)),
-            note='Update data downloads and checks every source, backs up the database and republishes the data. '
-                 'Train model creates a candidate; the approved model stays in use until you review and approve it.')
-        body += ctx.job_panel(row)
+        # The dashboard only shows where things stand; operations are run on their own pages. Jobs show in the bar at the top.
+        body += ui.card('Go to', '<div class="quick-links">'
+                        '<a class="btn btn-secondary" href="/admin/data">⇅ Update data</a>'
+                        '<a class="btn btn-secondary" href="/admin/models#train">◈ Train a model</a>'
+                        '<a class="btn btn-secondary" href="/admin/models#candidates">✓ Test and approve</a>'
+                        '<a class="btn btn-secondary" href="/admin/tests">▤ Tests and logs</a>'
+                        '<a class="btn btn-secondary" href="/admin/backups">⟲ Backups</a>'
+                        f'<a class="btn btn-secondary" href="{ui.escape(ui.public_site())}" data-keep-theme>⌂ Main site</a></div>')
         return ctx.page('Dashboard', body, row, active='dashboard')
 
     # Addresses used before the sections matched Figure 22.

@@ -64,6 +64,98 @@ export function initCopy(doc, clipboard) {
   });
 }
 
+// CLEAR OUTPUT empties the view of an output area (the saved log is not changed).
+export function initClear(doc) {
+  doc.addEventListener('click', event => {
+    const button = event.target.closest?.('[data-clear]');
+    if (!button) return;
+    const target = doc.getElementById(button.dataset.clear);
+    if (target) { target.textContent = ''; target.dataset.cleared = String(Date.now()); }
+  });
+}
+
+// The progress bar under the top bar: on every page while a job runs, with how far it has got.
+export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interval = 3000) {
+  const bar = doc.getElementById('jobBar');
+  if (!bar) return false;
+  const title = doc.getElementById('jobBarTitle'), detail = doc.getElementById('jobBarDetail'), fill = doc.getElementById('jobBarFill'), link = doc.getElementById('jobBarLink');
+  let wasRunning = false;
+  const tick = async () => {
+    let wait = interval;
+    try {
+      const response = await fetcher(bar.dataset.url, {credentials: 'same-origin', cache: 'no-store'});
+      if (response.ok) {
+        const s = await response.json();
+        bar.hidden = !s.running;
+        if (s.running) {
+          const pct = typeof s.progress === 'number' ? Math.round(s.progress * 100) : null;
+          title.textContent = s.title || 'Working';
+          const mins = Math.floor((s.seconds || 0) / 60), secs = (s.seconds || 0) % 60;
+          detail.textContent = `${pct === null ? 'Starting…' : `${pct}%`} · ${mins ? `${mins} min ` : ''}${secs} s`;
+          fill.style.width = pct === null ? '100%' : `${Math.max(2, pct)}%`;
+          bar.classList.toggle('indeterminate', pct === null);
+          link.href = /update/i.test(s.title || '') ? '/admin/data#job' : /test/i.test(s.title || '') && !/train/i.test(s.title || '') ? '/admin/models#testLab' : '/admin/models#lab';
+        } else wait = interval * 4;
+        wasRunning = s.running;
+      }
+    } catch { /* keep the bar as it was */ }
+    schedule(tick, wasRunning ? interval : wait);
+  };
+  tick();
+  return true;
+}
+
+// Arrange the page: drag a section by its handle (or focus the handle and press the up and down arrow keys) to move it.
+// Side-by-side boxes sit in one row element, so they move together. The order is saved for this page in this browser.
+export function initArrange(doc, storage, path = globalThis.location?.pathname || '') {
+  const content = doc.querySelector?.('main .content');
+  if (!content || !doc.getElementById('sidebar')) return false;
+  const blocks = () => [...content.children].filter(el => !el.classList.contains('page-head') && el.tagName !== 'SCRIPT');
+  const keyOf = el => el.id || el.querySelector('h2, h3')?.textContent.trim().slice(0, 60) || el.className;
+  const storeKey = `mm-admin-layout:${path}`;
+  const save = () => { try { storage?.setItem(storeKey, JSON.stringify(blocks().map(keyOf))); } catch { /* storage unavailable */ } };
+  try {
+    const order = JSON.parse(storage?.getItem(storeKey) || '[]');
+    const byKey = new Map(blocks().map(el => [keyOf(el), el]));
+    for (const key of order) { const el = byKey.get(key); if (el) content.appendChild(el); }
+    const script = [...content.children].filter(el => el.tagName === 'SCRIPT');
+    for (const el of script) content.appendChild(el);
+  } catch { /* keep the page order */ }
+  let dragging = null;
+  for (const block of blocks()) {
+    if (blocks().length < 2) break;
+    block.classList.add('arrangeable');
+    const handle = doc.createElement('button');
+    handle.type = 'button';
+    handle.className = 'drag-handle';
+    handle.title = 'Drag to move this section, or press the up and down arrow keys';
+    handle.setAttribute('aria-label', `Move section: ${keyOf(block)}`);
+    handle.textContent = '⠿';
+    block.prepend(handle);
+    handle.addEventListener('pointerdown', () => { block.draggable = true; });
+    block.addEventListener('dragstart', event => { dragging = block; block.classList.add('dragging'); event.dataTransfer?.setData('text/plain', keyOf(block)); });
+    block.addEventListener('dragend', () => { block.draggable = false; block.classList.remove('dragging'); dragging = null; save(); });
+    handle.addEventListener('keydown', event => {
+      const list = blocks(), i = list.indexOf(block);
+      if (event.key === 'ArrowUp' && i > 0) { list[i - 1].before(block); }
+      else if (event.key === 'ArrowDown' && i < list.length - 1) { list[i + 1].after(block); }
+      else return;
+      event.preventDefault(); handle.focus(); save();
+    });
+  }
+  content.addEventListener('dragover', event => {
+    if (!dragging) return;
+    event.preventDefault();
+    const after = blocks().filter(el => el !== dragging).find(el => event.clientY < el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2);
+    if (after) after.before(dragging); else content.appendChild(dragging);
+  });
+  const reset = doc.createElement('button');
+  reset.type = 'button'; reset.className = 'link-btn layout-reset'; reset.textContent = 'Reset page layout';
+  reset.addEventListener('click', () => { try { storage?.removeItem(storeKey); } catch { /* ignore */ } globalThis.location?.reload(); });
+  content.querySelector('.page-head')?.appendChild(reset);
+  return true;
+}
+
 // Keep a running job's output up to date: the data or model job (#job) and the system tests (#tests-run).
 // When it finishes, the page reloads so every status on it (candidates, previous runs) shows the result.
 export function watchJob(doc, fetcher = fetch, schedule = setTimeout, interval = 5000, panelId = 'job',
@@ -91,6 +183,9 @@ if (typeof document !== 'undefined') {
   initSidebar(document, globalThis.localStorage);
   initConfirm(document);
   initCopy(document, globalThis.navigator?.clipboard);
+  initClear(document);
+  initArrange(document, globalThis.localStorage);
+  watchJobBar(document);
   watchJob(document);
   watchJob(document, fetch, setTimeout, 5000, 'tests-run');
 }

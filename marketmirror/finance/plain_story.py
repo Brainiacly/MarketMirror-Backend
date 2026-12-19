@@ -1,0 +1,200 @@
+"""/marketmirror/finance/plain_story.py — "In plain words": the comparison explained for anyone, about an 8th-grade
+reading level. Short sentences, everyday words, every number taken from this run. It also says plainly where the
+numbers came from, which months had to be estimated or forecast, and what the comparison leaves out.
+The Results page and the PDF report show the same text."""
+from datetime import date
+
+SOURCES = {
+    'home': ('Home values', 'the Zillow Home Value Index for San Diego'),
+    'rent': ('Rents', 'the Zillow Observed Rent Index for San Diego'),
+    'stock': ('Stock returns', 'the total return of the U.S. stock market (S&P 500 with dividends), from Robert Shiller of Yale University'),
+    'cpi': ('Inflation', 'the Consumer Price Index from the U.S. Bureau of Labor Statistics, through FRED'),
+    'rate': ('Mortgage rates', "Freddie Mac's weekly mortgage rate survey, through FRED"),
+}
+LOANS = {'conventional': 'conventional', 'fha': 'FHA', 'va': 'VA'}
+ONE = {'home': 'The home value', 'rent': 'The rent', 'stock': 'The stock return', 'cpi': 'Inflation'}
+# How a missing value was filled, in everyday words (the method names come from finance/extend.py and the data pipeline).
+METHODS = {'mean rent-to-home-value ratio': 'from home values, using the usual ratio of rent to home value in the years that do have rent data',
+           'estimated backward from the compound growth of the first ten years of data': 'by running the growth of the first ten years of data backward',
+           'estimated backward from the average of the first ten years of data': 'from the average of the first ten years of data'}
+
+
+def money(n):
+    n = float(n or 0)
+    return ('-' if n < 0 else '') + f'${abs(n):,.0f}'
+
+
+def month_name(m):
+    y, mo = (int(x) for x in str(m).split('-')[:2])
+    return date(y, mo, 1).strftime('%B %Y')
+
+
+def plural(n, word):
+    return f'{n:,} {word}' + ('' if n == 1 else 's')
+
+
+def span_of(months):
+    """'for March 2020' for one month, 'for 3 months (March 2020 to May 2020)' for several."""
+    return f'for {month_name(months[0])}' if len(months) == 1 else f'for {plural(len(months), "month")} ({month_name(months[0])} to {month_name(months[-1])})'
+
+
+def _runs(months, ahead):
+    """Stretches of months in which the same path was ahead: [(path, first month, last month, count)]."""
+    out = []
+    for m, a in zip(months, ahead):
+        if out and out[-1][0] == a:
+            out[-1] = (a, out[-1][1], m, out[-1][3] + 1)
+        else:
+            out.append((a, m, m, 1))
+    return out
+
+
+def story(result):
+    """A list of {'title', 'text'} sections."""
+    rows = result.get('monthly') or []
+    if not rows:
+        return []
+    final, picture, scenario = result['final'], result.get('monthly_picture') or {}, result.get('scenario') or {}
+    n = len(rows)
+    years = n / 12
+    span = f'{plural(n // 12, "year")}' + (f' and {plural(n % 12, "month")}' if n % 12 else '')
+    buy, rent = final['buy'], final['rent']
+    gap = buy - rent
+    winner, loser = ('Buying', 'renting and investing') if gap > 0 else ('Renting and investing', 'buying')
+    sections = []
+
+    # 1. The bottom line
+    if abs(gap) < 1:
+        bottom = f'After {span}, both paths ended up with about the same amount: {money(buy)}.'
+    else:
+        bottom = (f'After {span} ({month_name(rows[0]["month"])} to {month_name(rows[-1]["month"])}), {winner.lower()} came out ahead by '
+                  f'{money(abs(gap))}. The buyer would end with {money(buy)}: the home is worth {money(final["home"])}, minus {money(final["loan"])} '
+                  f'still owed on the loan and {money(final["selling_cost"])} in selling costs, plus {money(final["buyer_investment"])} in investments. '
+                  f'The renter would end with {money(rent)} in investments.')
+    sections.append({'title': 'The bottom line', 'text': bottom + ' Both paths started with the same '
+                     f'{money(scenario.get("cash"))} and spent the same amount each month, so the difference comes only from the choice to buy or to rent.'})
+
+    # 2. Who was ahead, and when
+    months = [r['month'] for r in rows]
+    ahead = ['buy' if r['wealth_difference'] > 0 else 'rent' for r in rows]
+    runs = _runs(months, ahead)
+    buy_months = ahead.count('buy')
+    lead = []
+    lead.append(f'Buying was ahead in {plural(buy_months, "month")} and renting was ahead in {plural(n - buy_months, "month")}.')
+    if len(runs) == 1:
+        lead.append(f'{"Buying" if runs[0][0] == "buy" else "Renting"} stayed ahead the whole time.')
+    else:
+        last = runs[-1]
+        who = 'Buying' if last[0] == 'buy' else 'Renting'
+        times = {1: 'once', 2: 'twice'}.get(len(runs) - 1, f'{len(runs) - 1} times')
+        lead.append(f'The lead changed hands {times}. {who} took the lead for good in {month_name(last[1])}.')
+        if runs[0][0] == 'rent' and last[0] == 'buy':
+            lead.append('This is common: buying starts behind because of the down payment, closing costs and early interest, '
+                        'then catches up as the home gains value and the loan is paid down.')
+    best_buy = max(rows, key=lambda r: r['wealth_difference'])
+    best_rent = min(rows, key=lambda r: r['wealth_difference'])
+    if best_buy['wealth_difference'] > 0:
+        lead.append(f'Buying\'s biggest lead was {money(best_buy["wealth_difference"])} in {month_name(best_buy["month"])}.')
+    if best_rent['wealth_difference'] < 0:
+        lead.append(f'Renting\'s biggest lead was {money(-best_rent["wealth_difference"])} in {month_name(best_rent["month"])}.')
+    sections.append({'title': 'Who was ahead, and when', 'text': ' '.join(lead)})
+
+    # 3. Where the monthly money went
+    renter_saved = [r['renter_contribution'] for r in rows if r['renter_contribution'] > 0]
+    buyer_saved = [r['owner_contribution'] for r in rows if r['owner_contribution'] > 0]
+    text = (f'Owning cost {money(picture.get("average_owner_cost"))} a month on average (mortgage, property tax, insurance, upkeep'
+            + (' and mortgage insurance' if any(r['mortgage_insurance'] for r in rows) else '') + f'). '
+            f'Renting cost {money(picture.get("average_rent_cost"))} a month on average (rent and renters insurance). ')
+    if picture.get('budget'):
+        text += (f'Each month both paths had the same budget, starting at {money(picture["budget"])}. Housing was paid first and whatever was left was invested. ')
+        short_b, short_r = picture.get('short_months_buyer', 0), picture.get('short_months_renter', 0)
+        if short_b or short_r:
+            text += (f'In {plural(short_b, "month")} owning cost more than the budget, and in {plural(short_r, "month")} renting did; '
+                     'the extra came out of that path\'s investments. ')
+    else:
+        text += 'Each month, whichever path cost less invested the difference, so both paths spent the same. '
+    if renter_saved:
+        text += (f'The renter had money left over to invest in {plural(len(renter_saved), "month")}, '
+                 f'{money(sum(renter_saved) / len(renter_saved))} a month on average. ')
+    if buyer_saved:
+        text += (f'The buyer had money left over to invest in {plural(len(buyer_saved), "month")}, '
+                 f'{money(sum(buyer_saved) / len(buyer_saved))} a month on average. ')
+    if not picture.get('budget') and renter_saved and buyer_saved:
+        flip = next((r['month'] for r in rows if r['owner_contribution'] > 0), None)
+        if flip and rows[0]['renter_contribution'] > 0:
+            text += f'Rent kept rising while the mortgage payment stayed the same, so from {month_name(flip)} owning became the cheaper path. '
+    sections.append({'title': 'Where the monthly money went', 'text': text.strip()})
+
+    # 4. What the money grew into
+    home_start, home_end = rows[0]['home'], final['home']
+    change = (home_end / home_start - 1) * 100 if home_start else 0
+    grow = (f'The home went from about {money(home_start)} to {money(home_end)}, '
+            + (f'up {change:.0f}%. ' if change >= 0 else f'down {abs(change):.0f}%. ')
+            + f'The renter put {money(picture.get("renter_start", 0) + picture.get("renter_added", 0))} into investments, and the stock market added '
+            + f'{money(picture.get("renter_growth"))}. The buyer put in {money(picture.get("buyer_start", 0) + picture.get("buyer_added", 0))} '
+            + f'and the market added {money(picture.get("buyer_growth"))}.')
+    if result.get('initial_renter_investment', 0) > 0 and scenario.get('cash'):
+        grow += (f' The renter\'s head start matters: the {money(result["initial_renter_investment"])} the buyer spent up front stayed invested '
+                 'for the renter the whole time.')
+    sections.append({'title': 'What the money grew into', 'text': grow})
+
+    # 5. Costs that are easy to forget
+    interest = sum(r['interest_paid'] for r in rows)
+    mi = [r for r in rows if r['mortgage_insurance'] > 0]
+    costs = [f'Buying needed {money(result.get("down_payment"))} as a down payment and {money(result.get("closing_cost"))} in closing costs (loan fees, title and other '
+             f'charges) on day one.']
+    if result.get('upfront_fee'):
+        costs.append(f'The {LOANS.get(scenario.get("loan"), "")} loan added an up-front fee of {money(result["upfront_fee"])}.')
+    costs.append(f'Over the {span}, {money(interest)} of the mortgage payments went to interest, which does not build any ownership. '
+                 f'Property tax added {money(sum(r["property_tax"] for r in rows))}, and insurance and upkeep {money(sum(r["upkeep_insurance"] for r in rows))}.')
+    if mi:
+        costs.append(f'Mortgage insurance was charged for {plural(len(mi), "month")} ({money(sum(r["mortgage_insurance"] for r in mi))} in total) '
+                     'because the down payment was under 20% of the price.' + (f' It stopped after {month_name(mi[-1]["month"])}.' if len(mi) < n else ''))
+    costs.append(f'Selling the home at the end would cost about {money(final["selling_cost"])} (agent fees and other selling costs); that is already taken out of the buyer\'s total.')
+    sections.append({'title': 'Costs that are easy to forget', 'text': ' '.join(costs)})
+
+    # 6. Inflation
+    cpi0 = (rows[0].get('market_provenance') or {}).get('cpi', {}).get('value')
+    cpi1 = (final.get('market_provenance') or {}).get('cpi', {}).get('value')
+    if cpi0 and cpi1:
+        rise = (cpi1 / cpi0 - 1) * 100
+        ratio = cpi1 / cpi0
+        sections.append({'title': 'Inflation', 'text':
+            f'Prices in general rose about {(ratio - 1) * 100:.0f}% over this time, so a dollar at the end buys what about {100 / ratio:.0f} cents '
+            'bought at the start. Rent, insurance and upkeep were raised with inflation each year. The amounts on this page are in the dollars of '
+            f'their own month, not adjusted for inflation. In start-of-period dollars, the {money(abs(gap))} difference is worth about {money(abs(gap) / ratio)}.'})
+
+    # 7. Where the numbers came from, and what had to be estimated
+    used = []
+    notes = []
+    for key, (label, source) in SOURCES.items():
+        used.append(f'{label}: {source}.')
+        info = [(r['month'], (r.get('market_provenance') or {}).get(key, {})) for r in rows]
+        est = [m for m, p in info if p.get('classification') == 'Estimated']
+        fc = [m for m, p in info if p.get('classification') == 'Forecast']
+        name = label.lower()
+        if key == 'rate':
+            p = info[0][1]
+            if p.get('classification') == 'Calculated':
+                notes.append(f'The mortgage rate for a {scenario.get("term")}-year loan is not published, so it was worked out from that month\'s real 15- and 30-year rates.')
+            elif p.get('classification') == 'User-entered':
+                notes.append('The mortgage rate is the one you entered.')
+            elif p.get('classification') == 'Estimated':
+                notes.append(f'The mortgage rate for {month_name(rows[0]["month"])} was not published, so it was estimated.')
+            continue
+        if est:
+            method = next((p.get('method') for m, p in info if p.get('classification') == 'Estimated' and p.get('method')), '')
+            notes.append(f'{ONE[key] if len(est) == 1 else label} {span_of(est)} {"is" if len(est) == 1 else "are"} not published, so {"it was" if len(est) == 1 else "they were"} estimated'
+                         + (f' {METHODS.get(method.lower(), "(" + method.lower() + ")")}' if method else '') + '.')
+        if fc:
+            notes.append(f'{ONE[key] if len(fc) == 1 else label} {span_of(fc)} {"is a forecast" if len(fc) == 1 else "are forecasts"} from our model, not real data yet.')
+    honest = ' '.join(notes) if notes else 'Every month in this comparison uses real, published numbers.'
+    sections.append({'title': 'Where these numbers came from', 'text': ' '.join(used) + ' ' + honest
+                     + ' Estimated and forecast months are labeled in every chart and table, and the further a month is from real data, the less certain it is.'})
+
+    # 8. What this leaves out
+    sections.append({'title': 'What this does not include', 'text':
+        'This is an estimate for learning, not financial advice. It does not include income taxes or taxes on investment gains, the mortgage interest '
+        'tax deduction, investment account fees, homeowners association (HOA) fees, moving costs, rental deposits, or major repairs beyond normal upkeep. '
+        'It also assumes every payment is made on time and that investments are never sold early.'})
+    return sections

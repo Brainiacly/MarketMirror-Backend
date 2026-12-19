@@ -53,6 +53,12 @@ def render(result):
     scenario = result['scenario']
     para('Market Mirror comparison report', 'Title')
     para(result['summary'], 'Heading3')
+    # In plain words: the comparison explained for anyone, the same text as on the Results page.
+    if result.get('plain_story'):
+        para('In plain words', 'Heading2')
+        for section in result['plain_story']:
+            para(section['title'], 'Heading3')
+            para(section['text'])
     para('Inputs', 'Heading2')
     rows = [['Input', 'Value'], ['City', scenario['city']], ['Comparison period', f"{result['comparison_start']} to {result['data_through']} ({result['comparison_months']} months)"],
             ['Starting cash', money(scenario['cash'])], ['Loan', f"{scenario['loan'].upper()}, {scenario['term']}-year fixed"],

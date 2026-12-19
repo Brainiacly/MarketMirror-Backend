@@ -59,12 +59,27 @@ def page(root, title, body, row=None, status=200, active=None):
         toptitle = f'<h1 class="top-title">{found.group(1)}</h1>'
         body = body[:found.start()] + body[found.end():]
         body = body.replace('<div class="page-head"></div>', '')
+    if row and active in STEPS:
+        # The model workflow as numbered tabs across the top of each step's page.
+        steps = sorted((STEPS[key], key, href, label) for key, href, label, _ in SECTIONS if key in STEPS)
+        strip = ''.join(f'<a href="{href}" class="wf-step"{" aria-current=\"step\"" if key == active else ""}><span class="wf-num">{n}</span>{escape(label)}</a>'
+                        for n, key, href, label in steps)
+        body = f'<nav class="workflow-tabs" aria-label="Model workflow steps">{strip}</nav>' + body
     html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle)
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 
 
 def heading(title, intro=''):
     return f'<div class="page-head"><h1>{escape(title)}</h1>{f"<p>{intro}</p>" if intro else ""}</div>'
+
+
+def tabs(ident, parts, label):
+    """Tabs: parts is [(id, title, html)]. One panel shows at a time (admin.mjs initTabs); a link to a section inside a
+    panel opens that panel. Without scripts every panel shows, one after another."""
+    head = ''.join(f'<button type="button" role="tab" id="tab-{escape(pid)}" aria-controls="{escape(pid)}" aria-selected="{"true" if n == 0 else "false"}"'
+                   f'{"" if n == 0 else " tabindex=-1"}>{escape(title)}</button>' for n, (pid, title, _) in enumerate(parts))
+    panels = ''.join(f'<div class="tab-panel" role="tabpanel" id="{escape(pid)}" aria-labelledby="tab-{escape(pid)}" tabindex="0">{html}</div>' for pid, _, html in parts)
+    return f'<div class="tabs" id="{escape(ident)}" data-tabs><div class="tab-list" role="tablist" aria-label="{escape(label)}">{head}</div>{panels}</div>'
 
 
 def card(title, body, ident='', note='', status=None):

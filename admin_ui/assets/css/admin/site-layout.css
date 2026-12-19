@@ -38,3 +38,14 @@
 .font-table input[type=number] { width: 80px; }
 .field.inline { display: flex; align-items: center; gap: 10px; }
 @media (max-width: 900px) { .layout-lists { grid-template-columns: 1fr; } .pv-sidebar { min-width: 110px; } }
+
+/* Tucked sections: Arrange, Fonts and How this works open on demand. */
+.le-section { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.le-section > summary { cursor: pointer; padding: 10px 14px; font-weight: 700; list-style-position: inside; }
+.le-section > summary .hint { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.le-section[open] > summary { border-bottom: 1px solid var(--line); }
+.le-section > :not(summary) { margin: 12px 14px; }
+.pv-fallback { padding: 24px; text-align: center; }
+.pv-fallback p { margin: 6px 0; }
+.pv-controls .pv-reload { min-height: 32px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: .9rem; cursor: pointer; }
+.pv-controls .pv-reload:hover { border-color: var(--blue); }

@@ -16,7 +16,7 @@ body {
   overflow: hidden;
   font: 16px/1.55 var(--font);
   color: var(--text);
-  background: #edf3f9;
+  background: var(--page-bg);
 }
 
 a {

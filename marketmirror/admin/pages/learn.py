@@ -6,8 +6,8 @@ from fastapi import Request
 from marketmirror.admin import ui
 
 
-def _terms(rows):
-    return ui.table(['Official name', 'What it means', 'Where you see it'], rows, 'Terms')
+def _terms(rows, topic):
+    return ui.table(['Official name', 'What it means', 'Where you see it'], rows, f'Terms: {topic}')
 
 
 def guide(ctx):
@@ -66,7 +66,7 @@ def guide(ctx):
             ['FHFA index scaling', 'Before Zillow begins, home values follow the FHFA index, scaled so it matches Zillow where both exist.', 'Same'],
             ['Rent backfill (mean rent-to-home-value ratio)', 'Before rent data begins, rent is the home value times the average rent-to-value ratio seen later.', 'Same'],
             ['Backward trend estimate', 'Before any data, values are worked back from the growth of the first ten years of data.', 'Comparison results'],
-            ['Forecast trend extension', 'Past the end of the model\'s forecast, values continue its trend, with a widening range.', 'Comparison results']])
+            ['Forecast trend extension', 'Past the end of the model\'s forecast, values continue its trend, with a widening range.', 'Comparison results']], 'estimates')
         + '<p>A dash (—) in a table means there is no value for that cell yet, usually because that source has not been downloaded or that model has not been tested. Run Update data or Run model tests to fill it.</p>', 'estimates')
     body += ui.card('Held revisions', (
         f'<p>Sources sometimes change values they published before. Small corrections load normally. A change of more than {REVISION_LIMIT:.0%} of the old value '
@@ -104,7 +104,7 @@ def guide(ctx):
         ['Epsilon (ε)', f'A tiny number that keeps steps finite. Default {d.adam_epsilon:g}.', 'Advanced settings'],
         ['Weight decay (L2 regularization)', f'Gently pulls weights toward zero to avoid memorizing noise. Default {d.weight_decay:g} (off).', 'Advanced settings'],
         ['Starting weights and biases (initialization range)', f'Every weight and bias starts at its own random value between the minimum and maximum. Default {d.weight_min:g} to {d.weight_max:g}.', 'Advanced settings'],
-        ['Validation loss (balanced mean squared error)', 'How far off the model is on the validation months, with each series weighted equally. Lower is better.', 'Training output and model details']]), 'settings')
+        ['Validation loss (balanced mean squared error)', 'How far off the model is on the validation months, with each series weighted equally. Lower is better.', 'Training output and model details']], 'training settings'), 'settings')
     body += ui.card('How the data is prepared for the model', (
         '<p><strong>Units.</strong> Home values and rent are turned into monthly percent changes, so every tier and city is on the same scale; stock returns already are. '
         'Each series is then <strong>standardized</strong> (z-score: minus its average, divided by its spread) so no series dominates because of its size.</p>'
@@ -125,7 +125,7 @@ def guide(ctx):
             ['MAE (mean absolute error)', 'The average forecast miss, in percentage points.', 'Stock returns'],
             ['Baseline (statistical benchmark)', 'A simple trend forecast the LSTM must beat to be used.', 'Accuracy table'],
             ['Housing downturn test (NFR-MOD-03)', 'The model is refit on earlier data and checked on a real housing decline it never saw. Home values must pass it.', 'Model details'],
-            ['Eligible', 'Every required check passed; the candidate can be approved.', 'Testing']]), 'accuracy')
+            ['Eligible', 'Every required check passed; the candidate can be approved.', 'Testing']], 'testing'), 'accuracy')
     body += ui.card('Approving, restoring, continuing and deleting', (
         '<ul><li><strong>Approve</strong> puts an eligible candidate in use; forecasts are republished. The previous model is kept.</li>'
         '<li><strong>Reject</strong> keeps a candidate out of use.</li>'

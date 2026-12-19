@@ -1,4 +1,6 @@
-/* /admin_ui/assets/css/base/variables.css — administrator site styles, shared with the Week 1 prototype. */
+/* /admin_ui/assets/css/base/variables.css — every color the administrator site uses, in one place.
+   Three themes chosen with the top-bar switch (sun → moon → eye): Day, Night and Eye comfort. Stylesheets use only
+   these names, so a theme changes the whole admin site from here. Text/background pairs meet WCAG 2.1 AA. */
 :root {
   color-scheme: light;
   --text: #1b2938;
@@ -21,9 +23,54 @@
   --control-h: 44px;
   --gap: 16px;
   --font: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
-}
 
-/* Night theme: same layout, darker surfaces. Chosen with the sun/moon switch; remembered per browser. */
+  /* Roles (shared names with the public site's variables.css) */
+  --page-bg: #edf3f9;
+  --link: var(--blue);
+  --primary: var(--blue);
+  --primary-hover: var(--blue-dark);
+  --on-primary: #fff;
+  --on-strong: #fff;
+  --disabled-line: #c5ced8;
+  --line-red: #e5b3b3;
+  --line-green: #a9d8c0;
+  --line-gold: #e5c07b;
+  --line-amber: #c98a1c;
+  --metric-line: #8496a5;
+  --shadow: #102d440f;
+  --shadow-strong: #0006;
+  --overlay: #0d1b2a99;
+  --pass: #16a37a;
+  --fail: #dc4b55;
+  /* Top bar */
+  --top-bg: linear-gradient(105deg, #ffffff, #f3f8fd 60%, #eaf3fb);
+  --top-text: var(--navy);
+  --top-sub: #a16207;
+  --top-hover: #17344d12;
+  --top-button-line: #17344d66;
+  --top-shadow: 0 2px 10px rgba(23, 52, 77, .08);
+  --toggle-bg: #17344d0d;
+  --toggle-hover: #17344d1a;
+  --toggle-line: #17344d33;
+  --toggle-icon: #31557a;
+  --toggle-moon: #31557a;
+  --toggle-sun: #ffd36b;
+  --toggle-eye: #0e7490;
+  /* Sidebar */
+  --side-bg: #f3f7fb;
+  --side-text: var(--navy);
+  --side-hover: #17344d12;
+  --side-current-bg: #dbeafe;
+  --side-current-text: #0b3b6f;
+  --side-line: var(--line);
+  --side-edge: 1px solid var(--line);
+  /* Job bar */
+  --job-bg: #ecfeff;
+  --job-text: #0f172a;
+  --job-line: #67e8f9;
+  --job-link: #0e7490;
+  --job-track: #cffafe;
+}
 :root { --text-green: #0e5b45; --text-warn: #7a2e0e; --surface-red: #fbeaea; --surface-purple: #f3e8ff; --navy-bg: #123e6e; }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -48,7 +95,62 @@
   --line-warn: #d29a35;
   --text-green: #6ee7b7;
   --text-warn: #fcd34d;
+
+  --page-bg: #0a121c;
+  --primary: #2563a8;
+  --primary-hover: #1d5290;
+  --on-strong: #0a121c;
+  --disabled-line: #3a4a5e;
+  --line-red: #6b3434;
+  --line-green: #2d5c49;
+  --line-gold: #6b5523;
+  --line-amber: #d29a35;
+  --metric-line: #50657e;
+  --shadow: #0000;
+  --top-bg: linear-gradient(105deg, #193652, #234b69 58%, #17344d);
+  --top-text: #fff;
+  --top-sub: #ffd98f;
+  --top-hover: #ffffff1a;
+  --top-button-line: #ffffff99;
+  --top-shadow: none;
+  --toggle-bg: #ffffff14;
+  --toggle-hover: #ffffff2b;
+  --toggle-line: #ffffff40;
+  --toggle-icon: #fff;
+  --toggle-moon: #e8eef7;
+  --toggle-eye: #9be7f5;
+  --side-bg: #17344d;
+  --side-text: #fff;
+  --side-hover: #ffffff1a;
+  --side-current-bg: #ffffff26;
+  --side-current-text: #fff;
+  --side-line: #ffffff26;
+  --side-edge: 0 none;
+  --job-bg: #0f1d2e;
+  --job-text: #e2e8f0;
+  --job-line: #22d3ee55;
+  --job-link: #67e8f9;
+  --job-track: #1e2d44;
 }
-:root[data-theme="dark"] body { background: #0a121c; color: var(--text); }
-:root[data-theme="dark"] input, :root[data-theme="dark"] select, :root[data-theme="dark"] textarea { background: var(--surface); color: var(--text); }
+
+/* Eye comfort: warm, low-glare paper tones; text meets WCAG AA. Same values as the public site. */
+:root[data-theme="comfort"] {
+  color-scheme: light;
+  --text: #3d3326; --muted: #6b5d4a; --navy: #3f4a3c; --navy-bg: #4a5747;
+  --blue: #2d5f73; --blue-dark: #234b5b; --green: #3f6b3a; --red: #9a3a2a; --gold: #a87a33;
+  --line: #dccfb4; --control-line: #9c8b6e; --surface: #fbf6ea; --surface-blue: #eee6d3; --surface-green: #e9eed9;
+  --surface-grey: #f3ecdc; --surface-warn: #f6e7c8; --surface-red: #f3e0d6; --surface-purple: #eee2ea; --line-warn: #b07d2b;
+  --text-green: #35592f; --text-warn: #7a4a12;
+  --page-bg: #efe6d2; --on-primary: #fbf6ea; --on-strong: #fbf6ea; --disabled-line: #d6c8aa;
+  --line-red: #dbb5a6; --line-green: #b9c9a4; --line-gold: #d9bf86; --line-amber: #b07d2b; --metric-line: #a8987c;
+  --shadow: #3d332612; --shadow-strong: #3d332655; --overlay: #3d332699; --pass: #4f8a5b; --fail: #b0503f;
+  --top-bg: linear-gradient(105deg, #f4ebd7, #efe4cc 60%, #ece1c9); --top-text: #3d3326; --top-sub: #7a4a12; --top-hover: #3d332614;
+  --top-button-line: #3d332666; --top-shadow: 0 2px 10px rgba(61, 51, 38, .08);
+  --toggle-bg: #3d33260d; --toggle-hover: #3d33261a; --toggle-line: #3d332633; --toggle-icon: #3d3326; --toggle-moon: #5b5040; --toggle-eye: #2d5f73;
+  --side-bg: #ece1c9; --side-text: #3d3326; --side-hover: #3d332614; --side-current-bg: #dfd0ae; --side-current-text: #2f271c; --side-line: #dccfb4; --side-edge: 1px solid #dccfb4;
+  --job-bg: #f3ecdc; --job-text: #3d3326; --job-line: #b9a77e; --job-link: #2d5f73; --job-track: #e2d6bd;
+}
+body { background: var(--page-bg); color: var(--text); }
+:root[data-theme="dark"] input, :root[data-theme="dark"] select, :root[data-theme="dark"] textarea,
+:root[data-theme="comfort"] input, :root[data-theme="comfort"] select, :root[data-theme="comfort"] textarea { background: var(--surface); color: var(--text); }
 :root[data-theme="dark"] img.logo-light { display: none; }

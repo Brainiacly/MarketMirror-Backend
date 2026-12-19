@@ -19,7 +19,7 @@ def candidate_state(meta):
     return ('Not eligible', 'bad') if meta.get('admin_tested') else ('Waiting for tests', 'warn')
 
 
-def accuracy(meta):
+def accuracy(meta, label=''):
     methods = meta.get('methods') or {}
     rows = []
     for key in ('home_lower', 'home', 'home_upper', 'rent', 'stock'):
@@ -35,7 +35,7 @@ def accuracy(meta):
               'Stock returns use <strong>MAE</strong> (mean absolute error: the average miss, in percentage points). Lower is better. '
               'The <strong>baseline</strong> is a simple trend forecast; the LSTM is used only when it beats the baseline and is within the allowed error. '
               '<a href="/admin/learn#accuracy">Learn more</a></p>')
-    return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error (Table 10)', 'Forecast method', 'Why'], rows, 'Evaluation results') + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
+    return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error (Table 10)', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
 
 
 def settings_form(repo, t, parts=False):
@@ -107,7 +107,7 @@ def register(router, ctx):
             buttons.append(ui.form('models/transition', t, 'Reject model', ident + ui.hidden(action='reject'), 'danger',
                                    confirm=('Reject this model?', f'Model {version[:8]} will not be used. The approved model stays in use.', 'Reject model', True)))
         details = (f'<p>Trained {ui.when(meta.get("trained_at"))}. Data {ui.escape(str(meta.get("first_month", "?")))} to {ui.escape(str(meta.get("last_month", "?")))}.</p>'
-                   + (accuracy(meta) if current else ui.message('Older model format. It cannot be approved; train a new model.', 'warn'))
+                   + (accuracy(meta, f"model {str(m['id'])[:8]}") if current else ui.message('Older model format. It cannot be approved; train a new model.', 'warn'))
                    + (f'<p class="note">{ui.escape(str(meta["reason"]))}</p>' if meta.get('reason') else ''))
         review = f'<details class="review"{" open" if state != "retired" else ""}><summary>Review candidate</summary>{details}</details>' if state == 'candidate' else details
         buttons += manage_buttons(m, t, locked)

@@ -5,16 +5,17 @@
   gap: 12px;
   min-height: 60px;
   padding: 8px 16px;
-  color: #fff;
-  background: linear-gradient(105deg, #193652, #234b69 58%, #17344d);
+  color: var(--top-text);
+  background: var(--top-bg);
   border-bottom: 3px solid var(--gold);
+  box-shadow: var(--top-shadow);
 }
 
 .brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  color: #fff;
+  color: var(--top-text);
   text-decoration: none;
   font-weight: 700;
   letter-spacing: .04em;
@@ -31,7 +32,7 @@
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
-  color: #ffd98f;
+  color: var(--top-sub);
 }
 
 .account {
@@ -51,9 +52,9 @@
 }
 
 .top .btn-secondary {
-  color: #fff;
+  color: var(--top-text);
   background: transparent;
-  border-color: #ffffff99;
+  border-color: var(--top-button-line);
   min-width: 0;
   width: auto;
 }
@@ -63,14 +64,14 @@
   align-items: center;
   min-height: 40px;
   padding: 0 12px;
-  color: #fff;
+  color: var(--top-text);
   font-weight: 600;
   text-decoration: none;
   border-radius: 8px;
 }
 
 .top-link:hover {
-  background: #ffffff1a;
+  background: var(--top-hover);
 }
 
 .frame {
@@ -85,8 +86,9 @@
 
 .sidebar {
   display: block;
-  background: #17344d;
-  color: #fff;
+  background: var(--side-bg);
+  color: var(--side-text);
+  border-right: var(--side-edge);
   overflow-y: auto;
 }
 
@@ -112,7 +114,7 @@
   gap: 12px;
   min-height: var(--control-h);
   padding: 0 12px;
-  color: #fff;
+  color: var(--side-text);
   font: 600 .95rem var(--font);
   text-decoration: none;
   background: none;
@@ -125,11 +127,12 @@
 
 .sidebar a:hover,
 .sidebar-toggle:hover {
-  background: #ffffff1a;
+  background: var(--side-hover);
 }
 
 .sidebar a[aria-current=page] {
-  background: #ffffff26;
+  background: var(--side-current-bg);
+  color: var(--side-current-text);
   box-shadow: inset 4px 0 0 var(--gold);
 }
 
@@ -142,7 +145,7 @@
 
 .sidebar-toggle {
   display: none;
-  border-bottom: 1px solid #ffffff26;
+  border-bottom: 1px solid var(--side-line);
   border-radius: 0;
 }
 
@@ -184,30 +187,32 @@ main:focus {
   color: var(--navy);
 }
 
-/* Sun/moon day-night switch in the header. The moon shows in day mode (switch to night); the sun shows at night. */
-.theme-toggle { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; border: 1px solid #ffffff40; background: #ffffff14; color: #fff; cursor: pointer; transition: background .2s, transform .3s; }
-.theme-toggle:hover { background: #ffffff2b; }
+/* Day / Night / Eye comfort switch. The icon shows the mode it moves to next: moon in Day, eye in Night, sun in Eye comfort. */
+.theme-toggle { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; border: 1px solid var(--toggle-line); background: var(--toggle-bg); color: var(--toggle-icon); cursor: pointer; transition: background .2s, transform .3s; }
+.theme-toggle:hover { background: var(--toggle-hover); }
 .theme-toggle:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .theme-toggle svg { width: 22px; height: 22px; grid-area: 1 / 1; transition: opacity .25s, transform .4s; }
-.theme-toggle .sun { opacity: 0; transform: rotate(-90deg) scale(.6); color: #ffd36b; }
-.theme-toggle .moon { opacity: 1; color: #e8eef7; }
-:root[data-theme="dark"] .theme-toggle .sun { opacity: 1; transform: none; }
-:root[data-theme="dark"] .theme-toggle .moon { opacity: 0; transform: rotate(90deg) scale(.6); }
+.theme-toggle .sun { opacity: 0; transform: rotate(-90deg) scale(.6); color: var(--toggle-sun); }
+.theme-toggle .moon { opacity: 1; color: var(--toggle-moon); }
+.theme-toggle .eye { opacity: 0; transform: scale(.6); color: var(--toggle-eye); }
+:root[data-theme="dark"] .theme-toggle .moon, :root[data-theme="comfort"] .theme-toggle .moon { opacity: 0; transform: rotate(90deg) scale(.6); }
+:root[data-theme="dark"] .theme-toggle .eye { opacity: 1; transform: none; }
+:root[data-theme="comfort"] .theme-toggle .sun { opacity: 1; transform: none; color: var(--gold); }
 @media (prefers-reduced-motion: reduce) { .theme-toggle, .theme-toggle svg { transition: none; } }
 
 /* Top bar: main site link, user name with an initial, sun/moon switch, sign out. */
-.top .theme-toggle { color: #fff; background: #ffffff14; border: 1px solid #ffffff40; min-width: 40px; padding: 0; }
+.top .theme-toggle { color: var(--toggle-icon); background: var(--toggle-bg); border: 1px solid var(--toggle-line); min-width: 40px; padding: 0; }
 .top .theme-toggle svg { display: block; }
 .account .who { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: .95rem; }
 .account .avatar { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--gold); color: #17344d; font-weight: 800; }
 @media (max-width: 700px) { .account .who > :last-child, .account .top-link { font-size: .85rem; } }
 
 /* Job progress bar under the top bar, on every page while a job runs. */
-.job-bar { position: sticky; top: 0; z-index: 30; padding: 6px 16px 8px; background: #0f1d2e; color: #e2e8f0; border-bottom: 1px solid #22d3ee55; }
+.job-bar { position: sticky; top: 0; z-index: 30; padding: 6px 16px 8px; background: var(--job-bg); color: var(--job-text); border-bottom: 1px solid var(--job-line); }
 .job-bar-text { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: .9rem; margin-bottom: 5px; }
-.job-bar-text a { margin-left: auto; color: #67e8f9; font-weight: 700; }
+.job-bar-text a { margin-left: auto; color: var(--job-link); font-weight: 700; }
 .job-dot { width: 10px; height: 10px; border-radius: 50%; background: #22d3ee; box-shadow: 0 0 10px #22d3ee; animation: job-pulse 1.2s ease-in-out infinite; }
-.job-bar-track { height: 8px; border-radius: 999px; background: #1e2d44; overflow: hidden; }
+.job-bar-track { height: 8px; border-radius: 999px; background: var(--job-track); overflow: hidden; }
 .job-bar-fill { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #22d3ee, #34d399); transition: width .6s ease; }
 .job-bar.indeterminate .job-bar-fill { background: repeating-linear-gradient(45deg, #22d3ee 0 12px, #0ea5b7 12px 24px); background-size: 34px 34px; animation: job-stripes 1s linear infinite; }
 @keyframes job-pulse { 50% { opacity: .35; } }

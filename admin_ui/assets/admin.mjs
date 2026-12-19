@@ -110,20 +110,31 @@ export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interva
 export function initArrange(doc, storage, path = globalThis.location?.pathname || '') {
   const content = doc.querySelector?.('main .content');
   if (!content || !doc.getElementById('sidebar')) return false;
-  const blocks = () => [...content.children].filter(el => !el.classList.contains('page-head') && el.tagName !== 'SCRIPT');
+  // On a page with tabs, sections are arranged within each tab, and each tab remembers its own order.
+  const panels = [...(content.querySelectorAll?.('[role=tabpanel]') || [])];
+  const areas = panels.length ? panels.map(panel => [panel, `mm-admin-layout:${path}#${panel.id}`]) : [[content, `mm-admin-layout:${path}`]];
+  for (const [area, storeKey] of areas) arrangeIn(doc, area, storeKey, storage);
+  const reset = doc.createElement('button');
+  reset.type = 'button'; reset.className = 'head-btn layout-reset'; reset.textContent = '⟲';
+  reset.title = 'Reset page layout'; reset.setAttribute('aria-label', 'Reset page layout');
+  reset.addEventListener('click', () => { try { for (const [, key] of areas) storage?.removeItem(key); } catch { /* ignore */ } globalThis.location?.reload(); });
+  headTools(doc, storage, path).appendChild(reset);
+  return true;
+}
+
+function arrangeIn(doc, area, storeKey, storage) {
+  const blocks = () => [...area.children].filter(el => !el.classList.contains('page-head') && !el.classList.contains('tabs') && !el.classList.contains('workflow-tabs') && el.tagName !== 'SCRIPT');
   const keyOf = el => el.id || el.querySelector('h2, h3')?.textContent.trim().slice(0, 60) || el.className;
-  const storeKey = `mm-admin-layout:${path}`;
   const save = () => { try { storage?.setItem(storeKey, JSON.stringify(blocks().map(keyOf))); } catch { /* storage unavailable */ } };
   try {
     const order = JSON.parse(storage?.getItem(storeKey) || '[]');
     const byKey = new Map(blocks().map(el => [keyOf(el), el]));
-    for (const key of order) { const el = byKey.get(key); if (el) content.appendChild(el); }
-    const script = [...content.children].filter(el => el.tagName === 'SCRIPT');
-    for (const el of script) content.appendChild(el);
+    for (const key of order) { const el = byKey.get(key); if (el) area.appendChild(el); }
+    for (const el of [...area.children].filter(el => el.tagName === 'SCRIPT')) area.appendChild(el);
   } catch { /* keep the page order */ }
   let dragging = null;
+  if (blocks().length < 2) return;
   for (const block of blocks()) {
-    if (blocks().length < 2) break;
     block.classList.add('arrangeable');
     const handle = doc.createElement('button');
     handle.type = 'button';
@@ -158,18 +169,47 @@ export function initArrange(doc, storage, path = globalThis.location?.pathname |
       event.preventDefault(); handle.focus(); save();
     });
   }
-  content.addEventListener('dragover', event => {
-    if (!dragging) return;
+  area.addEventListener('dragover', event => {
+    if (!dragging || !area.contains(dragging)) return;
     event.preventDefault();
     const after = blocks().filter(el => el !== dragging).find(el => event.clientY < el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2);
-    if (after) after.before(dragging); else content.appendChild(dragging);
+    if (after) after.before(dragging); else area.appendChild(dragging);
   });
-  const reset = doc.createElement('button');
-  reset.type = 'button'; reset.className = 'head-btn layout-reset'; reset.textContent = '⟲';
-  reset.title = 'Reset page layout'; reset.setAttribute('aria-label', 'Reset page layout');
-  reset.addEventListener('click', () => { try { storage?.removeItem(storeKey); } catch { /* ignore */ } globalThis.location?.reload(); });
-  headTools(doc, storage, path).appendChild(reset);
-  return true;
+}
+
+// TABS (ui.tabs): one panel shown at a time. A link to a section inside a panel (#fred, #layout…) opens that panel;
+// otherwise the last tab used on this page is opened. Arrow keys move between tabs. Without scripts every panel shows.
+export function initTabs(doc, storage, path = globalThis.location?.pathname || '') {
+  for (const box of doc.querySelectorAll?.('[data-tabs]') || []) {
+    const tabs = [...box.querySelectorAll('[role=tab]')];
+    const panels = tabs.map(t => doc.getElementById(t.getAttribute('aria-controls')));
+    const key = `mm-admin-tab:${path}:${box.id}`;
+    const show = (i, focus = false) => {
+      tabs.forEach((t, n) => { const on = n === i; t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1; panels[n].hidden = !on; });
+      if (focus) tabs[i].focus();
+      try { storage?.setItem(key, tabs[i].id); } catch { /* storage unavailable */ }
+    };
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => { show(i); try { history.replaceState(null, '', '#' + panels[i].id); } catch { /* ignore */ } });
+      t.addEventListener('keydown', e => {
+        const step = { ArrowRight: 1, ArrowLeft: -1, Home: -i, End: tabs.length - 1 - i }[e.key];
+        if (step === undefined) return;
+        e.preventDefault(); show((i + step + tabs.length) % tabs.length, true);
+      });
+    });
+    const openFor = (hash) => {
+      const target = hash && doc.getElementById(decodeURIComponent(hash.slice(1)));
+      const i = target ? panels.findIndex(p => p === target || p.contains(target)) : -1;
+      if (i >= 0) { show(i); if (target !== panels[i]) target.scrollIntoView?.({ block: 'start' }); return true; }
+      return false;
+    };
+    if (!openFor(globalThis.location?.hash)) {
+      let saved = null; try { saved = storage?.getItem(key); } catch { /* ignore */ }
+      const i = tabs.findIndex(t => t.id === saved);
+      show(i >= 0 ? i : 0);
+    }
+    globalThis.addEventListener?.('hashchange', () => openFor(globalThis.location.hash));
+  }
 }
 
 // The page's intro message can be closed (×) and opened again with the ⓘ button; the choice is kept per page.
@@ -263,6 +303,7 @@ if (typeof document !== 'undefined') {
   initCopy(document, globalThis.navigator?.clipboard);
   initClear(document);
   initIntro(document, globalThis.localStorage);
+  initTabs(document, globalThis.localStorage);
   initArrange(document, globalThis.localStorage);
   initAnchors(document);
   watchJobBar(document);

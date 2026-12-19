@@ -62,7 +62,7 @@ def register(router, ctx):
         for m in previous:
             ident = ui.hidden(version=m['id'], action='rollback')
             models += (f'<article class="card model"><div class="card-head"><h3>Model {ui.escape(m["id"][:8])}</h3><p>Trained {ui.when(m["metadata_json"].get("trained_at"))}.</p></div>'
-                       f'<details class="review"><summary>Review model</summary>{accuracy(m["metadata_json"])}</details>'
+                       f'<details class="review"><summary>Review model</summary>{accuracy(m["metadata_json"], "model " + str(m["id"])[:8])}</details>'
                        + ui.actions(ui.form('models/transition', t, 'Restore model', ident, 'secondary',
                                             confirm=('Restore this model?', f'Model {m["id"][:8]} becomes the approved model and the data is republished. The current model becomes a previous version.', 'Restore model', False),
                                             disabled_reason=locked)) + '</article>')

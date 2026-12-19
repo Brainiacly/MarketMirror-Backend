@@ -77,7 +77,17 @@ def register(router, ctx):
                          str(len(estimates.get(key, {}))), f'<a href="/admin/held">{ui.status_tag(f"{waiting} held", "warn")}</a>' if waiting else '0'])
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
         body = ui.heading('Data updates', f'Published data version: {ui.when(prepared.get("created_at"))}. {ui.escape(gap_policy.load(repo).text())} <a href="/admin/learn#estimates">Learn more</a>')
-        body += ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', disabled_reason=locked)),
+        # When the last check ran, right beside the button: the newest per-source result and how the sources came out.
+        if events:
+            newest = events[0]['created_at']
+            same_run = [e for e in events if abs((e['created_at'] - newest).total_seconds()) < 3600]
+            counts = {k: sum(1 for e in same_run if e['status'] == k) for k in RESULTS}
+            parts = [f'{n} {RESULTS[k][0].lower()}' for k, n in counts.items() if n]
+            last_check = (f'<p class="last-check"><strong>Last check:</strong> {ui.when(newest)}'
+                          + (f' <span class="hint">({ui.escape(", ".join(parts))})</span>' if parts else '') + '</p>')
+        else:
+            last_check = '<p class="last-check"><strong>Last check:</strong> not run yet</p>'
+        body += ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', disabled_reason=locked), last_check),
                         note='Downloads and checks every source, backs up the database and republishes the data. '
                              'Large changes to past values are held for review in <a href="/admin/held">Held revisions</a>.')
         body += ctx.job_panel(row)

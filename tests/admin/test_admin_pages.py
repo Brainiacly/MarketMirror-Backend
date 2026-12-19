@@ -580,7 +580,7 @@ def test_classic_view_setting(client):
     assert client.post('/admin/settings/view', data={'token': token, 'view': 'week1'}, follow_redirects=False).status_code == 303
     assert client.get('/api/public/view').json()['view'] == 'week1'
     page = client.get('/admin/settings').text
-    assert 'Week One: the Week 1 prototype layout' in page and 'Week One view is on' in page
+    assert 'Week 1 proposal: the layout proposed in Week 1' in page and 'Week 1 proposal view is on' in page
 
 
 def test_beta_layout_is_off_by_default_and_saved_from_settings(client):
@@ -665,3 +665,26 @@ def test_job_bar_follows_training_into_testing():
     assert phase_of('Model training (new candidate)', log) == ('Testing model b45a91a2 · step 3 of 5', 'testing')
     assert progress_of(log) == 0.925
     assert phase_of('Model training (new candidate)', '=== Model training ===\nTraining started\nEpoch 10/1000: x')[1] == 'training'
+
+
+def test_settings_are_grouped_in_tabs_and_steps_show_the_workflow(client):
+    sign_in(client)
+    page = client.get('/admin/settings').text
+    for label in ('Public site', 'Site layout (beta)', 'Data and schedule', 'Calculations', 'Notifications', 'Server guides'):
+        assert f'>{label}</button>' in page
+    assert page.count('role="tabpanel"') == 6 and 'id="fred"' in page and 'id="layout"' in page
+    data = client.get('/admin/data').text
+    assert 'class="workflow-tabs"' in data and 'aria-current="step"' in data and 'Last check:' in data
+    assert 'class="workflow-tabs"' not in client.get('/admin/settings').text
+
+
+def test_data_page_shows_when_the_last_check_ran(client):
+    from marketmirror.database.repository import now
+    from marketmirror.database.schema import events
+    from sqlalchemy import insert
+    sign_in(client)
+    with client.app.state.repo.engine.begin() as c:
+        c.execute(insert(events), [dict(created_at=now(), status='loaded', message='home: loaded'),
+                                   dict(created_at=now(), status='unchanged', message='rent: unchanged')])
+    page = client.get('/admin/data').text
+    assert 'Last check:</strong>' in page and '1 downloaded, checked and loaded' in page and '1 checked; no new data' in page

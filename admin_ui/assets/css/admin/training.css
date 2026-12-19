@@ -119,3 +119,12 @@
 .lab-events .stage-result.bad .ev-epoch { color: #f87171; }
 :root:not([data-theme="dark"]) .lab-events .stage-done .ev-epoch, :root:not([data-theme="dark"]) .lab-events .stage-result.ok .ev-epoch { color: #059669; }
 :root:not([data-theme="dark"]) .lab-events .stage-now .ev-epoch { color: #0e7490; }
+
+/* Eye comfort: the Training center in the same warm, low-glare tones as the rest of the site. */
+:root[data-theme="comfort"] .lab {
+  --lab-bg: #f6eedc; --lab-panel: #fbf6ea; --lab-line: rgba(61, 51, 38, .18); --lab-text: #3d3326; --lab-muted: #6b5d4a;
+  background: var(--lab-bg);
+}
+:root[data-theme="comfort"] .lab a { color: #2d5f73; }
+:root[data-theme="comfort"] .lab h1, :root[data-theme="comfort"] .lab h2, :root[data-theme="comfort"] .lab h3 { color: #2f271c; }
+:root[data-theme="comfort"] .lab-controls select { background: #fbf6ea; }

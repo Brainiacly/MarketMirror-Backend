@@ -35,14 +35,12 @@ def layout_card(repo, t, view):
                 + f'<input type="hidden" name="layout" id="layoutValue" value="{ui.escape(json.dumps(layout))}">'
                 + f'<div id="layoutEditor" class="layout-editor" data-catalog="{ui.escape(json.dumps(catalog))}">'
                   '<p class="hint">Loading the arrangement…</p></div>')
-    note = ('Off: visitors see the current layout, unchanged. On: the header shows only what you place in it, and the other links move to a sidebar on the left '
-            '(a scrolling row under the header on phones). Drag items between the lists, or use the arrow buttons. The page title always stays in the header, and Compare must be shown. '
+    note = ('Try a sidebar layout before visitors see it. The preview shows the public site with your unsaved changes. '
             + ({'classic': 'Classic view is on, so visitors see Classic until it is turned off. ',
-                'week1': 'Week One view is on, so visitors see Week One until it is turned off. '}.get(view, ''))
-            + 'Visitors see changes the next time a page loads.')
+                'week1': 'The Week 1 proposal view is on, so visitors see it until it is turned off. '}.get(view, '')))
     return (ui.card('Site layout (beta)', settings_form('settings/layout', t, 'Save layout', controls), 'layout', note=note,
                     status=('Beta on', 'warn') if layout['beta'] else ('Standard', 'ok'))
-            + '<script type="module" src="/static/layout_editor.mjs?v=2"></script>')
+            + '<script type="module" src="/static/layout_editor.mjs?v=4"></script>')
 
 
 def calculations_card(repo, t):
@@ -97,40 +95,42 @@ def register(router, ctx):
         from marketmirror.operations import notices
         from marketmirror.security import recovery_codes
         p = automation.policy(repo)
-        body = ui.heading('Settings', 'Changes are checked before they are saved. Cancel restores the saved values.')
+        head = ui.heading('Settings', 'Changes are checked before they are saved. Cancel restores the saved values.')
+        # Settings are grouped into tabs; each card goes into one group.
+        groups = {'site': '', 'layout': '', 'data': '', 'calc': '', 'alerts': '', 'help': ''}
         schedule = (ui.check('download', 'Download and check data each month', p['download']) + ui.check('train', 'Train a new candidate after new data loads', p['train'])
                     + '<div class="fields four">' + ui.field('Monthly update day (1–28)', ui.number('month_day', 1, 28, p['month_day']))
                     + ui.field('Update hour (UTC, 0–23)', ui.number('refresh_hour', 0, 23, p['refresh_hour']))
                     + ui.field('Weekly test day', '<select name="test_weekday">' + ''.join(f'<option value="{i}"{" selected" if p["test_weekday"] == i else ""}>{d}</option>' for i, d in enumerate(DAYS)) + '</select>')
                     + ui.field('Weekly test hour (UTC, 0–23)', ui.number('test_hour', 0, 23, p['test_hour'])) + '</div>')
-        body += ui.card('Data maintenance and testing schedule', settings_form('settings/schedule', t, 'Save settings', schedule), 'schedule')
-        body += ui.card('Missing data points', '<p>How missing months are filled is now chosen with the training settings, on <a href="/admin/models#train">Training, step 2</a>.</p>', 'gaps')
+        groups['data'] += ui.card('Data maintenance and testing schedule', settings_form('settings/schedule', t, 'Save settings', schedule), 'schedule')
+        groups['data'] += ui.card('Missing data points', '<p>How missing months are filled is now chosen with the training settings, on <a href="/admin/models#train">Training, step 2</a>.</p>', 'gaps')
         from marketmirror.operations import automation as _auto
         view = (_auto.load(repo, 'site_view') or {}).get('view', 'modern')
-        choices = (('modern', 'Modern: day/night switch, button rows, sliders, chart types'),
-                   ('classic', 'Classic: the look described in the report'),
-                   ('week1', 'Week One: the Week 1 prototype layout'))
-        body += ui.card('Public site view', settings_form('settings/view', t, 'Save view', ui.field('How the public site looks', '<select name="view">' + ''.join(
+        choices = (('modern', 'As it is now: Day/Night/Eye comfort switch, button rows, sliders, chart types'),
+                   ('week1', 'Week 1 proposal: the layout proposed in Week 1'),
+                   ('classic', 'Classic: the look described in the report'))
+        groups['site'] += ui.card('Public site view', settings_form('settings/view', t, 'Save view', ui.field('How the public site looks', '<select name="view">' + ''.join(
                         f'<option value="{k}"{" selected" if view == k else ""}>{ui.escape(v)}</option>' for k, v in choices) + '</select>')), 'view',
                         note='Classic shows the public site as described in the report: day mode only, drop-down lists instead of button rows and sliders, '
                              'line charts only, the report home title, and the page you are on highlighted in the links. '
-                             'Week One is Classic arranged as the Week 1 prototype: Help, Status and Report a problem in the header, Admin sign in alone in the footer, '
+                             'Week 1 proposal is Classic arranged as proposed in Week 1: Help, Status and Report a problem in the header, Admin sign in alone in the footer, '
                              'and the four details in one row. Every calculation and feature is the same in all three views. '
                              'Visitors see the change the next time a page loads. Use the preview under Site layout to see a view before saving it.',
-                        status={'classic': ('Classic', 'warn'), 'week1': ('Week One', 'warn')}.get(view, ('Modern', 'ok')))
-        body += layout_card(repo, t, view)
+                        status={'classic': ('Classic', 'warn'), 'week1': ('Week 1 proposal', 'warn')}.get(view, ('As it is now', 'ok')))
+        groups['layout'] += layout_card(repo, t, view)
         saved_key = (_auto.load(repo, 'fred_api') or {}).get('key', '')
         import os as _os
         env_key = bool(_os.getenv('MM_FRED_API_KEY', '').strip())
         key_state = ('Set on the server', 'ok') if env_key else (('Saved', 'ok') if saved_key else ('Not set', 'warn'))
-        body += ui.card('Data sources', ui.form('settings/fred-key', t, 'Save key', ui.field('FRED API key', '<input name="key" type="password" autocomplete="off" maxlength="64" '
+        groups['data'] += ui.card('Data sources', ui.form('settings/fred-key', t, 'Save key', ui.field('FRED API key', '<input name="key" type="password" autocomplete="off" maxlength="64" '
                         f'placeholder="{"•••• " + ui.escape(saved_key[-4:]) if saved_key else "32 letters and numbers"}">'
                         '<small class="hint">Free from fred.stlouisfed.org (sign in, then My Account, API Keys). Leave empty and save to remove it.</small>'), 'secondary'), 'fred',
                         note='FRED (mortgage rates, CPI and the FHFA index) refuses plain downloads from some servers. With a key, Update data uses the official FRED API instead.',
                         status=key_state)
-        body += calculations_card(repo, t)
+        groups['calc'] += calculations_card(repo, t)
         e = email_settings(repo)
-        body += ui.card('Notifications', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send alerts by email', e['enabled'] and e['alerts']))
+        groups['alerts'] += ui.card('Notifications', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send alerts by email', e['enabled'] and e['alerts']))
                         + ui.actions(ui.form('settings/test-email', t, 'Send test email', style='secondary')),
                         'email', note='Alerts always appear in Alerts. Email is optional and never used for sign-in. See <a href="/admin/instructions/Email.txt">Email.txt</a>.')
         upcoming = notices.upcoming(repo)
@@ -140,9 +140,12 @@ def register(router, ctx):
         create = ('<div class="fields two">' + ui.field('Starts (UTC)', '<input type="datetime-local" name="starts_at" required>')
                   + ui.field('Ends (UTC)', '<input type="datetime-local" name="ends_at" required>') + '</div>'
                   + ui.field('Message shown to users', '<input name="message" maxlength="500" required value="Market Mirror will be briefly unavailable for scheduled maintenance.">'))
-        body += ui.card('Maintenance notices', listing + ui.form('settings/notice', t, 'Schedule notice', create), 'notices',
+        groups['site'] += ui.card('Maintenance notices', listing + ui.form('settings/notice', t, 'Schedule notice', create), 'notices',
                         note='Users see a notice on the site from when it is scheduled until the window ends. Schedule it at least three days ahead.')
-        body += ui.card('Server guides', '<ul class="links">' + ''.join(f'<li><a href="/admin/instructions/{d}">{d}</a></li>' for d in DOCS) + '</ul>')
+        groups['help'] += ui.card('Server guides', '<ul class="links">' + ''.join(f'<li><a href="/admin/instructions/{d}">{d}</a></li>' for d in DOCS) + '</ul>')
+        body = head + ui.tabs('settingsTabs', [('tab-site', 'Public site', groups['site']), ('tab-layout', 'Site layout (beta)', groups['layout']),
+                                               ('tab-data', 'Data and schedule', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
+                                               ('tab-alerts', 'Notifications', groups['alerts']), ('tab-help', 'Server guides', groups['help'])], 'Settings')
         return ctx.page('Settings', body, row, active='settings')
 
     @router.get('/admin/accounts')
@@ -223,7 +226,7 @@ def register(router, ctx):
         _, data = await ctx.protected(request)
         view = data.get('view', '')
         if view not in ('modern', 'classic', 'week1'):
-            raise HTTPException(422, 'Choose Modern, Classic or Week One.')
+            raise HTTPException(422, 'Choose As it is now, Week 1 proposal or Classic.')
         from marketmirror.operations import automation as _auto
         _auto.save(request.app.state.repo, 'site_view', {'view': view})
         request.app.state.repo.event('settings', f'Public site view set to {view}')

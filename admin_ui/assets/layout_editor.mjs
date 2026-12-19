@@ -56,23 +56,32 @@ if (box && field) {
   // Public site view). Nothing is saved or stored until Save layout; the frame passes the settings in its address.
   const PAGES = [["compare.html", "Compare"], ["index.html", "Home"], ["results.html", "Results"], ["learn.html", "Help"], ["status.html", "Status"], ["problem.html", "Report a problem"]];
   const DESKTOP = 1400;
+  box.querySelector(":scope > .hint")?.remove();   // the "Loading…" placeholder from the server
+  const SHOW = [["beta", "Beta layout (your changes)"], ["current", "As it is now"], ["week1", "Week 1 proposal"], ["classic", "Classic (report)"]];
   box.insertAdjacentHTML("afterbegin", `<div class="pv-controls" role="group" aria-label="Preview options">
+    <label>Show <select data-pv="show">${SHOW.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
     <label>Page <select data-pv="page">${PAGES.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
-    <span class="seg" role="group" aria-label="Day or night"><button type="button" data-pv-theme="light" aria-pressed="true">Day</button><button type="button" data-pv-theme="dark" aria-pressed="false">Night</button></span>
+    <span class="seg" role="group" aria-label="Day, night or eye comfort"><button type="button" data-pv-theme="light" aria-pressed="true">Day</button><button type="button" data-pv-theme="dark" aria-pressed="false">Night</button><button type="button" data-pv-theme="comfort" aria-pressed="false">Eye comfort</button></span>
     <span class="seg" role="group" aria-label="Screen size"><button type="button" data-pv-size="desktop" aria-pressed="true">Desktop</button><button type="button" data-pv-size="phone" aria-pressed="false">Phone</button></span>
-    <button type="button" class="btn btn-secondary btn-small" data-pv-reload>Reload</button>
+    <button type="button" class="pv-reload" data-pv-reload>Reload</button>
     <a class="pv-open" data-pv-open target="_blank" rel="noopener">Open in a new tab</a>
     <span class="pv-state" aria-live="polite"></span></div>
-    <div class="pv-frame-wrap"><iframe class="pv-frame" title="Preview of the public site with these settings" loading="lazy"></iframe></div>
+    <div class="pv-frame-wrap"><iframe class="pv-frame" title="Preview of the public site with these settings"></iframe>
+      <div class="pv-fallback" hidden><p><strong>The preview could not be shown inside this page.</strong> The server's security settings may not allow the public site in a frame.</p>
+      <p><a data-pv-open target="_blank" rel="noopener">Open the preview in a new tab</a>: it shows exactly the same thing, and nothing is saved.</p></div></div>
     <div id="layoutBody"></div>`);
   const frame = box.querySelector(".pv-frame"), wrap = box.querySelector(".pv-frame-wrap"), body = box.querySelector("#layoutBody");
-  const pv = { page: "compare.html", theme: "light", size: "desktop" };
+  const pv = { page: "compare.html", theme: "light", size: "desktop", show: "beta" };
+  const open = { arrange: false, fonts: false };
   const form = box.closest("form");
   const viewSelect = document.querySelector('select[name="view"]');
   let pending = null;
 
   function previewUrl() {
-    const settings = { view: viewSelect?.value || "modern", layout: { ...toLayout(), beta: Boolean(form?.querySelector('input[name="beta"]')?.checked) } };
+    const layout = toLayout();
+    const settings = pv.show === "beta" ? { view: "modern", layout: { ...layout, beta: true } }
+      : pv.show === "current" ? { view: "modern", layout: { ...layout, beta: false } }
+      : { view: pv.show, layout: { ...layout, beta: false } };
     const base = catalog.site.endsWith("/") ? catalog.site : catalog.site + "/";
     return `${base}${pv.page}?preview=${encodeURIComponent(JSON.stringify(settings))}&theme=${pv.theme}`;
   }
@@ -87,12 +96,28 @@ if (box && field) {
     clearTimeout(pending);
     const go = () => {
       const url = previewUrl();
-      box.querySelector("[data-pv-open]").href = url;
-      if (frame.dataset.url !== url) { frame.dataset.url = url; frame.src = url; box.querySelector(".pv-state").textContent = "Updating preview…"; }
+      box.querySelectorAll("[data-pv-open]").forEach((a) => { a.href = url; });
+      if (frame.dataset.url !== url) {
+        frame.dataset.url = url; frame.src = url; ready = false;
+        box.querySelector(".pv-state").textContent = "Updating preview…";
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => { if (!ready) showFallback(true); }, 9000);
+      }
     };
     if (now) go(); else pending = setTimeout(go, 500);
   }
-  frame.addEventListener("load", () => { box.querySelector(".pv-state").textContent = ""; });
+  // The preview page sends "mm-preview-ready" when it has drawn. If that never arrives (the frame was blocked),
+  // say so plainly and offer the same preview in a new tab.
+  let ready = false, watchdog = null;
+  const fallback = box.querySelector(".pv-fallback");
+  function showFallback(on) {
+    fallback.hidden = !on; frame.hidden = on;
+    if (on) { box.querySelector(".pv-state").textContent = ""; wrap.style.height = "auto"; } else fit();
+  }
+  addEventListener("message", (e) => {
+    if (e.source !== frame.contentWindow || e.data?.type !== "mm-preview-ready") return;
+    ready = true; clearTimeout(watchdog); showFallback(false); box.querySelector(".pv-state").textContent = "";
+  });
   box.querySelector(".pv-controls").addEventListener("click", (e) => {
     const t = e.target.closest("button");
     if (!t) return;
@@ -104,18 +129,20 @@ if (box && field) {
     fit(); refresh(true);
   });
   box.querySelector('[data-pv="page"]').addEventListener("change", (e) => { pv.page = e.target.value; refresh(true); });
+  box.querySelector('[data-pv="show"]').addEventListener("change", (e) => { pv.show = e.target.value; refresh(true); });
   form?.querySelector('input[name="beta"]')?.addEventListener("change", () => refresh());
   viewSelect?.addEventListener("change", () => refresh());
   addEventListener("resize", fit);
 
   function render(focusKey, focusAct) {
-    body.innerHTML = `<div class="layout-lists">${LISTS.map(([k, label]) => `<div class="layout-list"><h3>${label} <span class="count">${state[k].filter((i) => i.id !== "divider" && i.id !== "space").length}</span></h3>`
+    body.innerHTML = `<details class="le-section" data-sec="arrange"${open.arrange ? " open" : ""}><summary>Arrange the header and sidebar <span class="hint">drag items, or use the arrows</span></summary><div class="layout-lists">${LISTS.map(([k, label]) => `<div class="layout-list"><h3>${label} <span class="count">${state[k].filter((i) => i.id !== "divider" && i.id !== "space").length}</span></h3>`
         + `<ul data-list="${k}" aria-label="${label}">${state[k].map((it, i) => item(k, it, i, state[k].length)).join("") || '<li class="empty">Drop items here</li>'}</ul>`
         + (k === "header" ? '<div class="adds"><button type="button" class="btn btn-secondary btn-small" data-add="header:divider">+ Divider</button><button type="button" class="btn btn-secondary btn-small" data-add="header:space">+ Space</button></div>'
           : k === "sidebar" ? '<div class="adds"><button type="button" class="btn btn-secondary btn-small" data-add="sidebar:divider">+ Divider</button></div>' : "")
         + `</div>`).join("")}</div>`
-      + `<h3 class="layout-sub">Fonts</h3>${fonts()}`
-      + `<div class="actions"><button type="button" class="btn btn-secondary" data-defaults>Restore default arrangement</button></div>`
+      + `<div class="actions"><button type="button" class="btn btn-secondary btn-small" data-defaults>Restore default arrangement</button></div></details>`
+      + `<details class="le-section" data-sec="fonts"${open.fonts ? " open" : ""}><summary>Fonts <span class="hint">page title, header and sidebar</span></summary>${fonts()}</details>`
+      + `<details class="le-section"><summary>How this works</summary><p class="hint">Off, visitors see the current layout, unchanged. On, the header shows only what you place in it and the other links move to a sidebar on the left (a scrolling row under the header on phones). The page title always stays in the header, and Compare must be shown. Classic and Week 1 views use their own layouts, so beta applies only to the current view. Nothing changes for visitors until you press Save layout; they see it the next time a page loads.</p></details>`
       + `<p class="why" id="layoutProblem" role="alert" hidden></p>`;
     field.value = JSON.stringify(toLayout());
     check();
@@ -161,6 +188,7 @@ if (box && field) {
     render(key, btn.dataset.act);
   });
 
+  box.addEventListener("toggle", (e) => { const sec = e.target.dataset?.sec; if (sec) open[sec] = e.target.open; }, true);
   box.addEventListener("change", (e) => {
     const t = e.target;
     if (t.dataset.act === "move" && t.value) { const key = t.closest("li").dataset.key; move(key, t.value); render(key, "up"); return; }

@@ -7,7 +7,7 @@
   border: 1px solid var(--line);
   border-top: 3px solid var(--blue);
   border-radius: 10px;
-  box-shadow: 0 4px 18px #102d440f;
+  box-shadow: 0 4px 18px var(--shadow);
   min-width: 0;
 }
 
@@ -52,7 +52,7 @@
   text-decoration: none;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-left: 5px solid #8496a5;
+  border-left: 5px solid var(--metric-line);
   border-radius: 8px;
 }
 
@@ -74,7 +74,7 @@
 }
 
 .stat.warn {
-  border-left-color: #c98a1c;
+  border-left-color: var(--line-amber);
 }
 
 .stat.bad {
@@ -97,12 +97,14 @@
 }
 
 .btn-primary {
-  color: #fff;
-  background: var(--blue);
+  color: var(--on-primary);
+  background: var(--primary);
+  border-color: var(--primary);
 }
 
 .btn-primary:hover {
-  background: var(--blue-dark);
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
 .btn-secondary {
@@ -127,7 +129,7 @@
 .btn:disabled {
   color: var(--muted);
   background: var(--surface-grey);
-  border-color: #c5ced8;
+  border-color: var(--disabled-line);
   cursor: not-allowed;
 }
 
@@ -210,19 +212,19 @@ textarea {
 .message.ok {
   color: var(--text-green);
   background: var(--surface-green);
-  border-color: #a9d8c0;
+  border-color: var(--line-green);
 }
 
 .message.warn {
   background: var(--surface-warn);
-  border-color: #c98a1c;
+  border-color: var(--line-amber);
   font-weight: 500;
 }
 
 .message.error {
   color: var(--red);
   background: var(--surface-red);
-  border-color: #e5b3b3;
+  border-color: var(--line-red);
 }
 
 .tag {
@@ -242,18 +244,18 @@ textarea {
 .tag.ok {
   color: var(--text-green);
   background: var(--surface-green);
-  border-color: #a9d8c0;
+  border-color: var(--line-green);
 }
 
 .tag.warn {
   background: var(--surface-warn);
-  border-color: #e5c07b;
+  border-color: var(--line-gold);
 }
 
 .tag.bad {
   color: var(--red);
   background: var(--surface-red);
-  border-color: #e5b3b3;
+  border-color: var(--line-red);
 }
 
 .table-wrap {
@@ -355,9 +357,9 @@ td .actions {
 }
 
 .segmented a[aria-current=true] {
-  color: #fff;
-  background: var(--blue);
-  border-color: var(--blue);
+  color: var(--on-primary);
+  background: var(--primary);
+  border-color: var(--primary);
 }
 
 details.review > summary {
@@ -392,11 +394,11 @@ dialog {
   padding: 0;
   border: 0;
   border-radius: 12px;
-  box-shadow: 0 20px 60px #0006;
+  box-shadow: 0 20px 60px var(--shadow-strong);
 }
 
 dialog::backdrop {
-  background: #0d1b2a99;
+  background: var(--overlay);
 }
 
 .dialog-body {
@@ -495,7 +497,7 @@ dl.facts dt {
 .setup { gap: 16px; }
 .setup-step { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-grey); }
 .setup-step h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.05rem; }
-.setup-step .step-no { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--blue); color: #fff; font-size: .9rem; flex: none; }
+.setup-step .step-no { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-size: .9rem; flex: none; }
 .setup-step p { margin: 0; }
 .setup-step .fields.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; align-items: end; }
 .setup-pair { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; }
@@ -509,8 +511,8 @@ dl.facts dt {
 .output-buttons { display: inline-flex; gap: 8px; flex-wrap: wrap; }
 .pass-bar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; margin-bottom: 12px; font-size: .8rem; font-weight: 700; color: #fff; }
 .pass-bar span { display: grid; place-items: center; min-width: 0; white-space: nowrap; overflow: hidden; }
-.pass-bar .ok { background: #16a37a; }
-.pass-bar .bad { background: #dc4b55; }
+.pass-bar .ok { background: var(--pass); }
+.pass-bar .bad { background: var(--fail); }
 .quick-links { display: flex; flex-wrap: wrap; gap: 10px; }
 
 /* Sections can be rearranged by their handle; the order is kept per page in this browser. */
@@ -556,3 +558,26 @@ main .content [id] { scroll-margin-top: 84px; }
 .flash { animation: section-flash 1.6s ease; }
 @keyframes section-flash { 0%, 40% { box-shadow: 0 0 0 3px var(--blue); } 100% { box-shadow: none; } }
 @media (prefers-reduced-motion: reduce) { .flash { animation: none; } }
+
+/* Tabs (ui.tabs): one panel at a time. */
+.tabs { display: grid; gap: 16px; min-width: 0; }
+.tab-list { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--line); }
+.tab-list [role=tab] { min-height: 40px; padding: 0 16px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; margin-bottom: -2px;
+  background: none; color: var(--muted); font: 600 .95rem var(--font); cursor: pointer; }
+.tab-list [role=tab]:hover { color: var(--text); background: var(--surface-grey); }
+.tab-list [role=tab][aria-selected=true] { color: var(--blue); background: var(--surface); border-color: var(--line); border-bottom: 2px solid var(--surface); }
+.tab-list [role=tab]:focus-visible { outline: 3px solid var(--blue); outline-offset: -3px; }
+.tab-panel { display: grid; gap: var(--gap); min-width: 0; }
+.tab-panel:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; }
+.tab-panel[hidden] { display: none; }
+
+/* Model workflow tabs: 1 Data updates → 5 Models, across the top of each step's page. */
+.workflow-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--line); }
+.workflow-tabs .wf-step { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; margin-bottom: -2px; border: 1px solid transparent;
+  border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); font-weight: 600; text-decoration: none; }
+.workflow-tabs .wf-step:hover { color: var(--text); background: var(--surface-grey); }
+.workflow-tabs .wf-step[aria-current=step] { color: var(--blue); background: var(--surface); border-color: var(--line); border-bottom: 2px solid var(--surface); }
+.workflow-tabs .wf-num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: .75rem; font-weight: 800;
+  background: var(--surface-grey); color: var(--text); border: 1px solid var(--line); }
+.workflow-tabs .wf-step[aria-current=step] .wf-num { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.actions .last-check { margin: 0; align-self: center; }

@@ -169,3 +169,51 @@ def test_browser_comparison(browser_sites, engine):
         assert page.locator('#pinScenario').inner_text() == 'Unpin scenario 1'
         page.set_viewport_size({'width': 1366, 'height': 900}); axe(page)
         responsive(page)
+
+
+def test_results_are_explained_in_plain_words():
+    # "In plain words" (Results page and PDF): short, jargon-free sections built from this run's own numbers.
+    with TestClient(create_app(FixtureRepo())) as client:
+        s=dict(city='San Diego, CA',year=2020,years=2,cash=80000)
+        r=client.post('/api/compare',json=s).json()
+        story=r['plain_story']
+        titles=[x['title'] for x in story]
+        assert titles==['The bottom line','Who was ahead, and when','Where the monthly money went','What the money grew into',
+                        'Costs that are easy to forget','Inflation','Where these numbers came from','What this does not include']
+        text={x['title']:x['text'] for x in story}
+        winner='Buying' if r['final']['buy']>r['final']['rent'] else 'renting and investing'
+        assert f"{winner.lower()} came out ahead by ${abs(r['final']['buy']-r['final']['rent']):,.0f}" in text['The bottom line']
+        n=len(r['monthly']); buy_months=sum(1 for m in r['monthly'] if m['wealth_difference']>0)
+        assert f'Buying was ahead in {buy_months:,} month' in text['Who was ahead, and when'] and f'renting was ahead in {n-buy_months:,} month' in text['Who was ahead, and when']
+        assert f"${r['down_payment']:,.0f} as a down payment" in text['Costs that are easy to forget'] and 'closing costs' in text['Costs that are easy to forget']
+        assert 'Zillow' in text['Where these numbers came from'] and 'FRED' in text['Where these numbers came from']
+        assert 'not financial advice' in text['What this does not include']
+        # With a monthly budget the story says so.
+        b=client.post('/api/compare',json=s|{'monthly_budget':1500}).json()
+        assert 'same budget, starting at $1,500' in next(x['text'] for x in b['plain_story'] if x['title']=='Where the monthly money went')
+        # The PDF report carries the same section.
+        from marketmirror.web import report_pdf
+        pdf=report_pdf.render(r)
+        assert pdf.startswith(b'%PDF')
+
+
+def test_plain_story_names_estimated_and_forecast_months():
+    from marketmirror.finance.plain_story import story
+    rows=[]
+    for i,(m,kind) in enumerate([('2014-11','Estimated'),('2014-12','Estimated'),('2015-01','Historical'),('2026-11','Forecast')]):
+        rows.append(dict(month=m,wealth_difference=-100+i*80,renter_contribution=50 if i<2 else 0,owner_contribution=0 if i<2 else 40,home=100000+i,
+                         mortgage_insurance=10 if i<2 else 0,interest_paid=300,property_tax=100,upkeep_insurance=80,
+                         market_provenance={'rent':{'classification':kind,'method':'Mean rent-to-home-value ratio'} if kind!='Historical' else {'classification':'Historical'},
+                                            'home':{'classification':'Historical'},'stock':{'classification':'Historical'},'cpi':{'classification':'Historical','value':100+i},
+                                            'rate':{'classification':'Calculated'}}))
+    result=dict(monthly=rows,final=dict(rows[-1],buy=120000,rent=100000,home=200000,loan=90000,selling_cost=12000,buyer_investment=22000),
+                monthly_picture=dict(average_owner_cost=1000,average_rent_cost=1200,renter_start=0,renter_added=100,renter_growth=5,buyer_start=0,buyer_added=80,buyer_growth=3),
+                scenario=dict(cash=50000,term=20,loan='conventional'),down_payment=40000,closing_cost=3000)
+    text={x['title']:x['text'] for x in story(result)}
+    where=text['Where these numbers came from']
+    assert 'Rents for 2 months (November 2014 to December 2014) are not published, so they were estimated from home values' in where
+    assert 'The rent for November 2026 is a forecast from our model' in where
+    assert 'worked out from that month\'s real 15- and 30-year rates' in where
+    assert 'The lead changed hands once. Buying took the lead for good in January 2015.' in text['Who was ahead, and when']
+    assert 'Mortgage insurance was charged for 2 months' in text['Costs that are easy to forget']
+    assert 'Prices in general rose about 3%' in text['Inflation']

@@ -109,11 +109,13 @@ def test_mysql_api_end_to_end():
             login=client.post('/admin/login',data={'username':'admin','password':'IntegrationOnly123!','code':fresh_code()},follow_redirects=False)
             assert login.status_code==303 and 'mm_admin' in client.cookies
             assert len(repo.rows(select(schema.admin_sessions)))==1
-            # The dashboard offers the training job; the model pages hold review and approval.
+            # The dashboard links to the training step; Models and training runs the job and holds review and approval.
             admin_page=client.get('/admin')
             assert admin_page.status_code==200
             assert '<h1>Dashboard</h1>' in admin_page.text or '>Dashboard</h1>' in admin_page.text
-            assert 'action="/admin/job/train"' in admin_page.text and 'Train model' in admin_page.text
+            assert 'href="/admin/models#train"' in admin_page.text and 'Train a model' in admin_page.text
+            models_page=client.get('/admin/models')
+            assert 'action="/admin/job/train"' in models_page.text and 'Train new model' in models_page.text
             assert client.get('/admin/models').status_code==200
             s=dict(city='San Diego, CA',year=2020,years=2,cash=80000)
             assert client.get('/api/health').json()=={'status':'ok'}

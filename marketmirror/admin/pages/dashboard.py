@@ -41,7 +41,7 @@ def register(router, ctx):
         cards = [
             ('Data updates', ui.when(prepared.get('created_at'), True) if prepared.get('created_at') else 'Not yet', 'neutral', '/admin/data'),
             ('Held revisions', f'{held} waiting', 'warn' if held else 'ok', '/admin/held'),
-            ('Models', model_text, 'ok' if active and not waiting else 'warn', '/admin/models'),
+            ('Models', model_text, 'ok' if active and not waiting else 'warn', '/admin/model-library'),
             ('Tests and logs', test_text, test_kind, '/admin/tests'),
             ('Alerts', f'{alerts} open', 'bad' if alerts else 'ok', '/admin/alerts'),
             ('Settings', f"Monthly update on day {settings['month_day']}" if settings['download'] else 'Monthly update off', 'neutral', '/admin/settings'),

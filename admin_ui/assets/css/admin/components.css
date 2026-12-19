@@ -541,3 +541,4 @@ dl.facts dt {
 .stack-bar { display: flex; height: 22px; border-radius: 999px; overflow: hidden; border: 1px solid var(--line); }
 .stack-keys { display: flex; flex-wrap: wrap; gap: 8px 18px; list-style: none; padding: 0; margin: 10px 0 0; font-size: .9rem; }
 .stack-keys .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: middle; border: 1px solid var(--line); }
+.model-counts { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-bottom: 12px; } .model-count { display: inline-flex; align-items: center; gap: 6px; }

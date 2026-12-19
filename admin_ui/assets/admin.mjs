@@ -94,7 +94,7 @@ export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interva
           detail.textContent = `${pct === null ? 'Starting…' : `${pct}%`} · ${mins ? `${mins} min ` : ''}${secs} s`;
           fill.style.width = pct === null ? '100%' : `${Math.max(2, pct)}%`;
           bar.classList.toggle('indeterminate', pct === null);
-          link.href = /update/i.test(s.title || '') ? '/admin/data#job' : /test/i.test(s.title || '') && !/train/i.test(s.title || '') ? '/admin/testing#testLab' : '/admin/models#lab';
+          link.href = s.phase === 'data' ? '/admin/data#job' : s.phase === 'testing' ? '/admin/testing#testLab' : '/admin/models#lab';
         } else wait = interval * 4;
         wasRunning = s.running;
       }

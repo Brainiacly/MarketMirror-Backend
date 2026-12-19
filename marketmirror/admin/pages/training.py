@@ -145,7 +145,7 @@ def training_dashboard(ctx, request, row):
 <article class="lab-panel wide"><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=5"></script>'''
+<script type="module" src="/static/training.mjs?v=6"></script>'''
 
 
 def testing_dashboard(ctx, request, row):
@@ -174,7 +174,7 @@ def testing_dashboard(ctx, request, row):
 <article class="lab-panel wide"><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=5"></script>'''
+<script type="module" src="/static/training.mjs?v=6"></script>'''
 
 
 def register(router, ctx):

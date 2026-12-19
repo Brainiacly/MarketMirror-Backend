@@ -111,3 +111,11 @@
 /* Copy and Clear for training and testing messages. */
 .lab-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lab-panel-head .btn { min-height: 32px; padding: 0 12px; font-size: .85rem; }
+.lab-events .stage-done .ev-epoch { color: #34d399; }
+.lab-events .stage-now { box-shadow: inset 3px 0 0 #22d3ee; }
+.lab-events .stage-now .ev-epoch { color: #22d3ee; }
+.lab-events .stage-todo { opacity: .55; }
+.lab-events .stage-result.ok .ev-epoch { color: #34d399; }
+.lab-events .stage-result.bad .ev-epoch { color: #f87171; }
+:root:not([data-theme="dark"]) .lab-events .stage-done .ev-epoch, :root:not([data-theme="dark"]) .lab-events .stage-result.ok .ev-epoch { color: #059669; }
+:root:not([data-theme="dark"]) .lab-events .stage-now .ev-epoch { color: #0e7490; }

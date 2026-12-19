@@ -6,7 +6,7 @@ validation only and qualify it on a later holdout. A candidate is not published 
 training. The old pipeline remains available for rollback/checkpoint compatibility.
 """
 import collections
-import copy, hashlib, json, math, uuid, time, csv
+import copy, hashlib, json, math, re, uuid, time, csv
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -359,7 +359,11 @@ def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,s
     fit_end=i-12
     # Separate refit uses ONLY pre-downturn data; same configured budget and policy.
     seed=resolve_seed(seed);progress(f"Downturn refit seed: {seed}")
-    net,mean,sd,_=fit_model(a[:i],settings,epochs,fit_end,i,seed=seed,progress=lambda _:None)
+    def refit_progress(message):
+        # Report the refit every 100 epochs so the progress bar keeps moving during testing step 3.
+        found=re.match(r'Epoch (\d+)/(\d+):',message)
+        if found and int(found.group(1))%100==0:progress(f'Testing 3/5: downturn refit epoch {found.group(1)} of {found.group(2)}')
+    net,mean,sd,_=fit_model(a[:i],settings,epochs,fit_end,i,seed=seed,progress=refit_progress)
     base=baseline(a,fit_end);result={}
     for j,key in enumerate(TARGETS):
         horizon,_=test.acceptance(key);window=a[:i+12]

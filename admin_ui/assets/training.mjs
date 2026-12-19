@@ -203,6 +203,21 @@ function setLog(doc, id, lines, empty) {
   el.textContent = shown.join("\n") || (el.dataset.cleared ? "Cleared. New messages appear here." : empty);
 }
 
+// All five testing stages, always listed: done, running now, or still to come.
+const STAGES = ["Score the held-out months and the baseline", "Reproduce the saved forecasts", "Housing downturn test (refits a copy of the model)",
+  "Check against current data", "Save the evidence and decide"];
+function stageList(data, testing) {
+  const now = testing && data.stage ? data.stage.number : 0;
+  const finished = !testing && data.tested;
+  return STAGES.map((name, i) => {
+    const n = i + 1;
+    const state = finished || n < now ? "done" : n === now ? "now" : "todo";
+    const mark = state === "done" ? "✓" : state === "now" ? "●" : "○";
+    const note = state === "now" ? "running now" : state === "done" ? "done" : "waiting";
+    return `<li class="stage-${state}"><span class="ev-epoch">${mark} Step ${n} of 5</span><span>${esc(name)} <em>(${note})</em></span></li>`;
+  }).join("") + (finished ? `<li class="stage-result ${data.eligible ? "ok" : "bad"}"><span class="ev-epoch">Result</span><span>${esc(data.eligible ? "Passed: ready to approve on Testing, step 3." : (data.reason || "Not eligible."))}</span></li>` : "");
+}
+
 function setText(doc, id, text) { const el = doc.getElementById(id); if (el) el.textContent = text; }
 
 export function render(doc, data, hover = null) {
@@ -250,7 +265,7 @@ export function render(doc, data, hover = null) {
   const events = (data.events || []).slice(-80).reverse();
   const isTest = (e) => e.kind === "stage" || (e.kind === "note" && TEST_NOTE.test(e.text));
   const trainList = doc.getElementById("trainEvents"); if (trainList) trainList.innerHTML = eventList(events.filter((e) => !isTest(e)).slice(0, 60));
-  const testList = doc.getElementById("labEvents"); if (testList) testList.innerHTML = eventList(events.filter(isTest).slice(0, 60));
+  const testList = doc.getElementById("labEvents"); if (testList) testList.innerHTML = stageList(data, testing);
   setLog(doc, "labLog", data.messages || [], saved ? `Saved model. ${data.reason || ""}` : "Waiting…");
   setLog(doc, "testLog", data.test_messages || [], saved ? (data.tested ? `Tested. ${data.reason || ""}` : "This model has not been tested yet. Select Test selected model.") : "Waiting…");
 }

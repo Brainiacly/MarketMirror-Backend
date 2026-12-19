@@ -59,6 +59,14 @@ def train(repo, epochs=None, progress=print, stop_requested=None, continue_from=
         # Download, train, test: the new candidate is tested against Table 10 straight away, so it is
         # ready to approve or reject when training ends. Run model tests repeats the test on demand.
         from marketmirror.forecasting.five_series import test_candidate
+        from marketmirror.operations import automation
+        try:
+            auto_test = (automation.load(repo, 'training_flow') or {}).get('auto_test', True)
+        except Exception:
+            auto_test = True
+        if not auto_test:
+            progress('Automatic testing is off (Training settings). Test this model on the Testing page.')
+            return version
         row = next(m for m in repo.rows(read.model_rows()) if m['id'] == version)
         progress('Model testing started: ' + version)
         meta = test_candidate(repo, row, progress)

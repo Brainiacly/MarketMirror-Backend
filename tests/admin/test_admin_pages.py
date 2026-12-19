@@ -183,7 +183,7 @@ def test_pending_step_expires(repo, client, monkeypatch):
 def test_frame_sidebar_and_errors(repo, client):
     sign_in(client)
     page = client.get('/admin').text
-    for label in ('Dashboard', 'Data updates', 'Held revisions', 'Training', 'Testing', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
+    for label in ('Dashboard', 'Data updates', 'Held revisions', 'Training', 'Testing', 'Models', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
         assert f'<span class="label">{label}</span>' in page
     assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span><span class="who-name">Admin</span>' in page and '<h1 class="top-title">' in page
     assert page.count('aria-current="page"') == 1
@@ -251,9 +251,9 @@ def test_model_management(repo, client, processes):
     model(repo, 'd' * 32, 'candidate', admin_tested=True, eligible=False)
     model(repo, 'e' * 32, 'retired', admin_tested=True, eligible=True)
     model(repo, 'f' * 32, 'rejected', protocol='legacy', reason='old')
-    page = client.get('/admin/models').text + client.get('/admin/testing').text
+    page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
     for text in ('Approved — in use', 'Ready to approve', 'Waiting for tests', 'Not eligible', 'Review candidate', 'Approve model', 'Reject model', 'Run model tests',
-                 'Available after the model tests pass', 'Training settings', 'Save settings', 'Train new model', 'Model history', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
+                 'Available after the model tests pass', 'Training settings', 'Save settings', 'Train new model', 'All models', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
         assert text in page, text
     assert 'Older model format' not in page
     assert client.post('/admin/models/test', data={'token': token, 'version': 'bad'}).status_code == 422
@@ -283,7 +283,7 @@ def test_model_management(repo, client, processes):
     settings, epochs = load_saved(repo)
     assert epochs == 1000 and settings.learning_rate == .0001
     # Each model has a details page; models not in use can be continued or deleted, earlier versions restored.
-    page = client.get('/admin/models').text
+    page = client.get('/admin/model-library').text
     assert f'href="/admin/models/{"e" * 32}"' in page and 'Restore model' in page and 'Delete model' in page and 'Continue training (1,000 more epochs)' in page
     detail = client.get('/admin/models/' + 'b' * 32)
     assert detail.status_code == 200 and 'Accuracy against Table 10' in detail.text and 'Total epochs' in detail.text
@@ -531,7 +531,7 @@ def test_training_and_testing_are_separate(client):
     from marketmirror.forecasting import test_settings
     saved = test_settings.load(client.app.state.repo)
     assert saved.limit_home == 7 and saved.horizon_home == 6 and saved.acceptance('home_lower') == (6, 7) and saved.tolerance_factor == 1.05
-    page = client.get('/admin/models').text + client.get('/admin/testing').text
+    page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
     assert 'Your values saved' in page and '7% for home values 6 months ahead' in page
     assert client.post('/admin/models/test-settings', data={'token': token, 'horizon_home': '5'}).status_code == 422
     assert client.post('/admin/models/test-settings/reset', data={'token': token}, follow_redirects=False).status_code == 303
@@ -582,7 +582,7 @@ def test_classic_view_setting(client):
 def test_sidebar_numbers_the_workflow(client):
     sign_in(client)
     page = client.get('/admin').text
-    for n, label in ((1, 'Data updates'), (2, 'Held revisions'), (3, 'Training'), (4, 'Testing')):
+    for n, label in ((1, 'Data updates'), (2, 'Held revisions'), (3, 'Training'), (4, 'Testing'), (5, 'Models')):
         at = page.index(f'aria-label="Step {n}">{n}</span>')
         assert at < page.index(f'<span class="label">{label}</span>', at)
 
@@ -597,3 +597,30 @@ def test_fred_api_key_setting(client, monkeypatch):
     assert automation.load(client.app.state.repo, 'fred_api') == {'key': 'a' * 32}
     page = client.get('/admin/settings').text
     assert 'a' * 32 not in page and '•••• aaaa' in page
+
+
+def test_models_page_lists_every_model(repo, client):
+    sign_in(client)
+    model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
+    model(repo, 'b' * 32, 'retired', admin_tested=True, eligible=True)
+    page = client.get('/admin/model-library').text
+    assert '1. Model in use' in page and '2. All models' in page and 'Restore' in page and '<h1 class="top-title">Models</h1>' in page
+    assert 'All models' not in client.get('/admin/models').text and 'Model in use' not in client.get('/admin/testing').text
+
+
+def test_automatic_testing_after_training_can_be_turned_off(client):
+    token = sign_in(client)
+    assert 'Test the new model automatically' in client.get('/admin/models').text
+    assert client.post('/admin/models/flow', data={'token': token, 'auto_test': 'false'}, follow_redirects=False).status_code == 303
+    from marketmirror.operations import automation
+    assert automation.load(client.app.state.repo, 'training_flow') == {'auto_test': False}
+    assert 'waits on the Testing page' in client.get('/admin/models').text
+
+
+def test_job_bar_follows_training_into_testing():
+    from marketmirror.admin.context import phase_of, progress_of
+    log = ('=== Model training (new candidate) started x ===\nTraining started: y\nEpoch 3000/3000: a\nTraining finished: candidate b45a91a2b9\n'
+           'Model testing started: b45a91a2b9\nTesting 1/5: s\nTesting 2/5: g\nTesting 3/5: independent\nTesting 3/5: downturn refit epoch 1500 of 3000')
+    assert phase_of('Model training (new candidate)', log) == ('Testing model b45a91a2 · step 3 of 5', 'testing')
+    assert progress_of(log) == 0.925
+    assert phase_of('Model training (new candidate)', '=== Model training ===\nTraining started\nEpoch 10/1000: x')[1] == 'training'

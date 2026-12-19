@@ -11,12 +11,12 @@ from marketmirror.core.display_dates import display_dates
 
 # Sidebar sections: the windows of the Administrator Window Navigation Diagram (Figure 22).
 SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'),
-            ('held', '/admin/held', 'Held revisions', '∥'), ('models', '/admin/models', 'Training', '◈'), ('testing', '/admin/testing', 'Testing', '◎'),
+            ('held', '/admin/held', 'Held revisions', '∥'), ('models', '/admin/models', 'Training', '◈'), ('testing', '/admin/testing', 'Testing', '◎'), ('library', '/admin/model-library', 'Models', '▤'),
             ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'),
             ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'),
             ('backups', '/admin/backups', 'Backup and restore', '⟲'), ('learn', '/admin/learn', 'Learn', '?'))
 # The model workflow in order; these sidebar items carry their step number.
-STEPS = {'data': 1, 'held': 2, 'models': 3, 'testing': 4}
+STEPS = {'data': 1, 'held': 2, 'models': 3, 'testing': 4, 'library': 5}
 
 
 def public_site():

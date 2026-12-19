@@ -24,10 +24,27 @@ LOGS = {'jobs': ('admin-jobs.log', 'Administrator jobs'), 'scheduled': ('pipelin
 PROGRESS = re.compile(r'^(Epoch|Testing|Step|Source|Downloading|Checking)\D*?(\d+)\s*(?:/|of)\s*(\d+)')
 
 
+def phase_of(title, log):
+    """What the running job is doing now: a training job switches to testing when its log says testing started."""
+    section = log[log.rfind('=== '):] if '=== ' in log else log
+    started = section.rfind('Model testing started: ')
+    if started >= 0 and section.rfind('Training started') < started:
+        version = section[started + len('Model testing started: '):].split()[0][:8]
+        stage = re.findall(r'^Testing (\d)/5', section[started:], re.M)
+        return f'Testing model {version}' + (f' · step {stage[-1]} of 5' if stage else ''), 'testing'
+    if 'Data update' in title:
+        return title, 'data'
+    return title, 'testing' if 'test' in title.lower() and 'train' not in title.lower() else 'training'
+
+
 def progress_of(log):
     """How far the running job has got, 0 to 1, from the last numbered line in its log (Epoch 120/1000, Testing 2/5,
     Step 3 of 7); None when the log has no numbered lines yet. Training fills the first 85%, testing the rest."""
     for line in reversed(log.splitlines()):
+        refit = re.match(r'Testing 3/5: downturn refit epoch (\d+) of (\d+)', line.strip())
+        if refit:
+            part = (2 + min(1.0, int(refit.group(1)) / max(1, int(refit.group(2))))) / 5
+            return round(.85 + part * .15, 4) if 'Epoch ' in log.split('Model testing started')[0] else round(part, 4)
         m = PROGRESS.match(line.strip())
         if not m:
             continue
@@ -160,8 +177,11 @@ class Context:
         job = self.running()
         if job:
             log = self.tail('jobs', 3000)
-            return {'running': True, 'label': f"In progress: {job['label']} ({int(time.monotonic() - job['started'])} seconds so far)", 'log': log,
-                    'title': job['label'], 'progress': progress_of(log), 'seconds': int(time.monotonic() - job['started'])}
+            # Only this job's part of the shared log counts (it starts at its === header); earlier jobs' lines are ignored.
+            mine = log[log.rfind('=== '):] if '=== ' in log else ''
+            title, phase = phase_of(job['label'], mine)
+            return {'running': True, 'label': f"In progress: {title} ({int(time.monotonic() - job['started'])} seconds so far)", 'log': log,
+                    'title': title, 'phase': phase, 'progress': progress_of(mine) if mine else None, 'seconds': int(time.monotonic() - job['started'])}
         last = self.jobs.get('job')
         label = 'No job is running.'
         if last:

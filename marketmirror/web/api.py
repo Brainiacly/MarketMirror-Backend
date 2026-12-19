@@ -109,7 +109,9 @@ def create_app(repo=None):
         # Classic view (set in Settings): the public site looks as described in the report.
         from marketmirror.operations import automation
         view = (automation.load(app.state.repo, 'site_view') or {}).get('view', 'modern')
-        return {'view': view if view in ('modern', 'classic') else 'modern'}
+        # Beta layout (Settings > Site layout): header and sidebar order, dividers and fonts. Classic view overrides it.
+        from marketmirror.web import site_layout
+        return {'view': view if view in ('modern', 'classic', 'week1') else 'modern', 'layout': site_layout.load(app.state.repo)}
 
     @app.get('/api/public/overview')
     def overview():

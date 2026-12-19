@@ -572,11 +572,52 @@ def test_tests_and_logs_can_be_cleared(client):
 
 def test_classic_view_setting(client):
     token = sign_in(client)
-    assert client.get('/api/public/view').json() == {'view': 'modern'}
+    assert client.get('/api/public/view').json()['view'] == 'modern'
     assert 'Public site view' in client.get('/admin/settings').text
     assert client.post('/admin/settings/view', data={'token': token, 'view': 'classic'}, follow_redirects=False).status_code == 303
-    assert client.get('/api/public/view').json() == {'view': 'classic'}
+    assert client.get('/api/public/view').json()['view'] == 'classic'
     assert client.post('/admin/settings/view', data={'token': token, 'view': 'odd'}).status_code == 422
+    assert client.post('/admin/settings/view', data={'token': token, 'view': 'week1'}, follow_redirects=False).status_code == 303
+    assert client.get('/api/public/view').json()['view'] == 'week1'
+    page = client.get('/admin/settings').text
+    assert 'Week One: the Week 1 prototype layout' in page and 'Week One view is on' in page
+
+
+def test_beta_layout_is_off_by_default_and_saved_from_settings(client):
+    import json
+    from marketmirror.web import site_layout
+    token = sign_in(client)
+    layout = client.get('/api/public/view').json()['layout']
+    assert layout['beta'] is False and layout['header'] == ['brand', 'title', 'theme']
+    page = client.get('/admin/settings').text
+    assert 'Site layout (beta)' in page and 'id="layoutEditor"' in page and '/static/layout_editor.mjs' in page
+    assert '&quot;site&quot;:' in page   # the preview window opens the public site with the unsaved settings
+    mine = dict(site_layout.default(), header=['brand', 'title', 'divider', 'help', 'space', 'theme'],
+                sidebar=['home', 'compare', 'divider', 'status'], fonts={'title': {'family': 'serif', 'size': 26, 'weight': 700},
+                                                                        'header': {'family': 'site', 'size': 16, 'weight': 600},
+                                                                        'sidebar': {'family': 'rounded', 'size': 17, 'weight': 500}})
+    r = client.post('/admin/settings/layout', data={'token': token, 'beta': '1', 'layout': json.dumps(mine)}, follow_redirects=False)
+    assert r.status_code == 303
+    served = client.get('/api/public/view').json()['layout']
+    assert served['beta'] is True and served['header'] == mine['header'] and served['fonts']['sidebar']['family'] == 'rounded'
+    # Unchecking the box turns beta off but keeps the arrangement.
+    client.post('/admin/settings/layout', data={'token': token, 'layout': json.dumps(mine)}, follow_redirects=False)
+    served = client.get('/api/public/view').json()['layout']
+    assert served['beta'] is False and served['sidebar'] == mine['sidebar']
+    for bad in (dict(mine, header=['brand', 'theme'], sidebar=['title', 'compare']),          # title must stay in the header
+                dict(mine, header=['title'], sidebar=['home']),                               # Compare must be shown
+                dict(mine, sidebar=['compare', 'space']),                                     # no spaces in the sidebar
+                dict(mine, header=['title', 'help'], sidebar=['compare', 'help']),            # placed twice
+                dict(mine, fonts={'title': {'family': 'comic', 'size': 20, 'weight': 700}}),
+                dict(mine, fonts={'title': {'family': 'site', 'size': 90, 'weight': 700}})):
+        assert client.post('/admin/settings/layout', data={'token': token, 'beta': '1', 'layout': json.dumps(bad)}).status_code == 422
+    assert client.post('/admin/settings/layout', data={'token': token, 'layout': 'not json'}).status_code == 422
+    assert client.get('/api/public/view').json()['layout']['sidebar'] == mine['sidebar']
+
+
+def test_layout_editor_asset_is_served(client):
+    assert client.get('/static/layout_editor.mjs').status_code == 200
+    assert client.get('/static/css/admin/site-layout.css').status_code == 200
 
 
 def test_sidebar_numbers_the_workflow(client):

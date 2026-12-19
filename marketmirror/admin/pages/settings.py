@@ -23,6 +23,28 @@ def settings_form(action, token, label, controls, **kw):
     return ui.form(action, token, label, controls, **kw).replace('</button>', '</button><button class="btn btn-secondary" type="reset">Cancel</button>', 1)
 
 
+def layout_card(repo, t, view):
+    """Settings > Site layout (beta): turn the beta layout on, arrange the header and the sidebar by dragging (or with the
+    arrow buttons), add dividers, and set the fonts. The current layout stays the standard one while beta is off."""
+    import json
+    from marketmirror.web import site_layout as sl
+    layout = sl.load(repo)
+    catalog = {'site': ui.public_site(), 'names': sl.NAMES, 'fixed': list(sl.FIXED), 'links': list(sl.LINKS), 'families': sl.FAMILY_NAMES,
+               'weights': list(sl.WEIGHTS), 'groups': {k: list(v) for k, v in sl.FONT_GROUPS.items()}, 'defaults': sl.default()}
+    controls = (ui.check('beta', 'Use the beta layout: page title only in the header, links in a left sidebar, and a live preview beside the Compare form', layout['beta'])
+                + f'<input type="hidden" name="layout" id="layoutValue" value="{ui.escape(json.dumps(layout))}">'
+                + f'<div id="layoutEditor" class="layout-editor" data-catalog="{ui.escape(json.dumps(catalog))}">'
+                  '<p class="hint">Loading the arrangement…</p></div>')
+    note = ('Off: visitors see the current layout, unchanged. On: the header shows only what you place in it, and the other links move to a sidebar on the left '
+            '(a scrolling row under the header on phones). Drag items between the lists, or use the arrow buttons. The page title always stays in the header, and Compare must be shown. '
+            + ({'classic': 'Classic view is on, so visitors see Classic until it is turned off. ',
+                'week1': 'Week One view is on, so visitors see Week One until it is turned off. '}.get(view, ''))
+            + 'Visitors see changes the next time a page loads.')
+    return (ui.card('Site layout (beta)', settings_form('settings/layout', t, 'Save layout', controls), 'layout', note=note,
+                    status=('Beta on', 'warn') if layout['beta'] else ('Standard', 'ok'))
+            + '<script type="module" src="/static/layout_editor.mjs?v=2"></script>')
+
+
 def calculations_card(repo, t):
     """Settings > Calculations: every cost and loan rule the comparison uses, a preset list and Reset to report values."""
     from marketmirror.finance import calc_settings
@@ -86,12 +108,17 @@ def register(router, ctx):
         from marketmirror.operations import automation as _auto
         view = (_auto.load(repo, 'site_view') or {}).get('view', 'modern')
         choices = (('modern', 'Modern: day/night switch, button rows, sliders, chart types'),
-                   ('classic', 'Classic: the look described in the report'))
+                   ('classic', 'Classic: the look described in the report'),
+                   ('week1', 'Week One: the Week 1 prototype layout'))
         body += ui.card('Public site view', settings_form('settings/view', t, 'Save view', ui.field('How the public site looks', '<select name="view">' + ''.join(
                         f'<option value="{k}"{" selected" if view == k else ""}>{ui.escape(v)}</option>' for k, v in choices) + '</select>')), 'view',
                         note='Classic shows the public site as described in the report: day mode only, drop-down lists instead of button rows and sliders, '
-                             'line charts only, the report home title, and the page you are on highlighted in the links. Every calculation and feature is the same in both views. '
-                             'Visitors see the change the next time a page loads.', status=('Classic', 'warn') if view == 'classic' else ('Modern', 'ok'))
+                             'line charts only, the report home title, and the page you are on highlighted in the links. '
+                             'Week One is Classic arranged as the Week 1 prototype: Help, Status and Report a problem in the header, Admin sign in alone in the footer, '
+                             'and the four details in one row. Every calculation and feature is the same in all three views. '
+                             'Visitors see the change the next time a page loads. Use the preview under Site layout to see a view before saving it.',
+                        status={'classic': ('Classic', 'warn'), 'week1': ('Week One', 'warn')}.get(view, ('Modern', 'ok')))
+        body += layout_card(repo, t, view)
         saved_key = (_auto.load(repo, 'fred_api') or {}).get('key', '')
         import os as _os
         env_key = bool(_os.getenv('MM_FRED_API_KEY', '').strip())
@@ -195,12 +222,28 @@ def register(router, ctx):
     async def save_view(request: Request):
         _, data = await ctx.protected(request)
         view = data.get('view', '')
-        if view not in ('modern', 'classic'):
-            raise HTTPException(422, 'Choose Modern or Classic.')
+        if view not in ('modern', 'classic', 'week1'):
+            raise HTTPException(422, 'Choose Modern, Classic or Week One.')
         from marketmirror.operations import automation as _auto
         _auto.save(request.app.state.repo, 'site_view', {'view': view})
         request.app.state.repo.event('settings', f'Public site view set to {view}')
         return ctx.back('/admin/settings#view')
+
+    @router.post('/admin/settings/layout')
+    async def save_layout(request: Request):
+        _, data = await ctx.protected(request)
+        import json
+        from marketmirror.web import site_layout
+        try:
+            layout = json.loads(data.get('layout') or '{}')
+            if not isinstance(layout, dict):
+                raise ValueError('The layout could not be read. Reload the page and try again.')
+            layout['beta'] = data.get('beta') == '1'
+            site_layout.save(request.app.state.repo, layout)
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(422, str(exc) if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) else 'The layout could not be read.')
+        request.app.state.repo.event('settings', 'Beta layout ' + ('turned on' if layout['beta'] else 'turned off') + ' and arrangement saved')
+        return ctx.back('/admin/settings#layout')
 
     @router.post('/admin/settings/gaps')
     async def save_gaps(request: Request):

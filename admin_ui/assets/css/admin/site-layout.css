@@ -1,0 +1,40 @@
+/* /admin_ui/assets/css/admin/site-layout.css — Settings > Site layout (beta): preview, three drag-and-drop lists, and the font table. */
+.layout-editor { display: grid; gap: 14px; margin-top: 10px; }
+.layout-label { margin: 0; font-size: .85rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.layout-sub { margin: 6px 0 0; font-size: 1.05rem; }
+
+.pv-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pv-controls label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.pv-controls .seg { display: inline-flex; border: 1px solid var(--control-line); border-radius: 8px; overflow: hidden; }
+.pv-controls .seg button { min-height: 32px; padding: 0 12px; border: 0; background: var(--surface); color: var(--text); cursor: pointer; font: inherit; font-size: .9rem; }
+.pv-controls .seg button + button { border-left: 1px solid var(--control-line); }
+.pv-controls .seg button[aria-pressed="true"] { background: var(--blue); color: #fff; }
+.pv-controls .pv-state { color: var(--muted); font-size: .9rem; }
+.pv-frame-wrap { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-grey); display: flex; justify-content: center; }
+.pv-frame { display: block; border: 0; background: #fff; transform-origin: top left; flex: none; }
+.pv-frame-wrap:has(.pv-frame[style*="scale"]) { display: block; }
+.layout-lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.layout-list h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 1rem; }
+.layout-list .count { padding: 1px 8px; border-radius: 999px; font-size: .78rem; background: var(--surface-blue); color: var(--blue); }
+.layout-list ul { list-style: none; min-height: 120px; margin: 0; padding: 6px; display: grid; align-content: start; gap: 4px; border: 1px dashed var(--control-line); border-radius: 10px; background: var(--surface-grey); }
+.layout-list ul.drop-target { border-color: var(--blue); background: var(--surface-blue); }
+.layout-list li { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: grab; }
+.layout-list li.sep { background: transparent; border-style: dashed; color: var(--muted); }
+.layout-list li.empty { justify-content: center; cursor: default; border: 0; background: transparent; color: var(--muted); font-size: .9rem; }
+.layout-list li.dragging { opacity: .45; }
+.layout-list .grip { color: var(--muted); letter-spacing: -2px; }
+.layout-list .name { flex: 1; min-width: 0; font-weight: 600; }
+.layout-list .name small { font-weight: 400; color: var(--muted); }
+.layout-list .tools { display: flex; gap: 3px; flex: none; }
+.layout-list .mini { width: 28px; height: 28px; padding: 0; border: 1px solid var(--control-line); border-radius: 6px; background: var(--surface); color: var(--text); cursor: pointer; font-size: .8rem; }
+.layout-list .mini:disabled { opacity: .35; cursor: default; }
+.layout-list .mini-select { height: 28px; max-width: 98px; padding: 0 4px; font-size: .82rem; }
+.layout-list .adds { display: flex; gap: 6px; margin-top: 6px; }
+.layout-list .adds .btn { flex: 1; min-width: 0; width: auto; }
+.btn.btn-small { min-height: 32px; padding: 0 12px; font-size: .88rem; }
+
+.font-table { width: 100%; border-collapse: collapse; }
+.font-table th, .font-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+.font-table input[type=number] { width: 80px; }
+.field.inline { display: flex; align-items: center; gap: 10px; }
+@media (max-width: 900px) { .layout-lists { grid-template-columns: 1fr; } .pv-sidebar { min-width: 110px; } }

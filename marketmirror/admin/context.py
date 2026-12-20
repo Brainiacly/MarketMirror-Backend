@@ -1,6 +1,5 @@
 # /marketmirror/admin/context.py
-"""What every administrator page needs: the signed-in session, form fields with the CSRF check,
-the page frame, and the background job runner (one data or model job at a time)."""
+"""What every administrator page needs: the signed-in session, form fields with the CSRF check, the page frame, and the background job runner (one data or model job at a time)."""
 import os
 import re
 import secrets
@@ -38,8 +37,7 @@ def phase_of(title, log):
 
 
 def progress_of(log):
-    """How far the running job has got, 0 to 1, from the last numbered line in its log (Epoch 120/1000, Testing 2/5,
-    Step 3 of 7); None when the log has no numbered lines yet. Training fills the first 85%, testing the rest."""
+    """How far the running job has got, 0 to 1, from the last numbered line in its log (Epoch 120/1000, Testing 2/5, Step 3 of 7); None when the log has no numbered lines yet."""
     for line in reversed(log.splitlines()):
         refit = re.match(r'Testing 3/5: downturn refit epoch (\d+) of (\d+)', line.strip())
         if refit:
@@ -178,7 +176,6 @@ class Context:
         if job:
             log = self.tail('jobs', 3000)
             # Only this job's part of the shared log counts (it starts at its === header); earlier jobs' lines are ignored.
-            # When the header has scrolled out of the tail, the whole tail is this job's.
             mine = log[log.rfind('=== '):] if '=== ' in log else log
             title, phase = phase_of(job['label'], mine)
             return {'running': True, 'label': f"In progress: {title} ({int(time.monotonic() - job['started'])} seconds so far)", 'log': log,

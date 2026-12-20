@@ -33,8 +33,8 @@ A series uses the LSTM only if, on held-out data, it beats the carry-forward bas
 
 See `docs/INSTALL.md` and `docs/Installation.txt`. Server setup is in `docs/ServerSetup.txt`, authenticator setup in `docs/Authenticator.txt` and optional email in `docs/Email.txt`.
 
-- New database: run `db/bootstrap.sql` as a MySQL administrator (`db/schema.sql` lists the tables).
-- Existing database: stop the application and run `python scripts/fix_db.py --dry-run`, then `python scripts/fix_db.py`.
+- New database: run the three rebuild scripts in `db/` as a MySQL administrator (`db/README.md`).
+- Existing database: nothing to run; the server upgrades it at startup. To preview: `python -m marketmirror.database.upgrade --dry-run`.
 - After a schema change: `python scripts/generate_sql.py`.
 
 ## Tests
@@ -50,8 +50,8 @@ Never commit `.env`, credentials, `runtime/`, database dumps, model files or Pow
 ## Database upgrades at startup
 
 `start.py` brings the database to the current structure before the startup tests (`marketmirror/database/upgrade.py`).
-It handles a new empty database, the Week 1 database and older full databases: it creates missing tables, widens the
-Week 1 FLOAT columns to DOUBLE, and applies the cleanup in `scripts/fix_db.py` when needed. It makes a verified backup
+It handles a new empty database, the Week 1 database and older full databases: it creates missing tables and columns,
+widens the Week 1 FLOAT column to DOUBLE, applies the third-normal-form changes and removes retired data. It makes a verified backup
 in `runtime/backups` first whenever an existing database changes, and does nothing when the database is current.
 Administrator accounts and approved models are never changed. An empty database is filled by the data worker about a
 minute after startup; a new model still has to be trained, tested and approved in Models.

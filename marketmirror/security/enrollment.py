@@ -1,14 +1,5 @@
 # /marketmirror/security/enrollment.py
-"""Administrator accounts managed from the admin site (FR-ADM-10, NFR-SEC-05).
-
-An administrator adds an account with a username; Market Mirror creates a temporary password that is
-shown once. At first sign-in the new administrator chooses their own password and sets up their
-authenticator on the setup page, and saves the ten one-time recovery codes shown there. Resetting an account
-does the same for a lost phone or forgotten password. Nothing is done through PowerShell.
-
-Authenticator keys are stored encrypted. The encryption key (MM_AUTH_KEY) lives only in the server's
-.env file (NFR-SEC-02), so a database copy alone cannot produce sign-in codes.
-"""
+"""Administrator accounts managed from the admin site (FR-ADM-10, NFR-SEC-05)."""
 import base64, os, secrets
 from datetime import timedelta
 from urllib.parse import quote
@@ -61,9 +52,7 @@ def stored_secret(c, username):
 
 
 def secret(c, username):
-    """The key saved at First Sign-In Setup always wins. An older key in .env (MM_ADMIN_TOTP_SECRET) is used
-    only by an account that has never been set up in the admin site; otherwise a new authenticator would be
-    ignored and its codes rejected."""
+    """The key saved at First Sign-In Setup always wins."""
     return stored_secret(c, username) or totp.secret_for(username)
 
 
@@ -148,8 +137,7 @@ def remove(repo, username, by):
 
 
 def complete(repo, username, new_password, confirm, key, code, codes=None, saved=True):
-    """First sign-in: new password, authenticator verified with a current code, recovery codes created.
-    Returns (session token, recovery codes)."""
+    """First sign-in: new password, authenticator verified with a current code, recovery codes created. Returns (session token, recovery codes)."""
     if new_password != confirm: raise ValueError('The two passwords do not match.')
     auth.validate_password(new_password)
     counter = totp.match(key, code)

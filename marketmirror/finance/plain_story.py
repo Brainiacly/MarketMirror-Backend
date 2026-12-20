@@ -1,7 +1,4 @@
-"""/marketmirror/finance/plain_story.py — "In plain words": the comparison explained for anyone, about an 8th-grade
-reading level. Short sentences, everyday words, every number taken from this run. It also says plainly where the
-numbers came from, which months had to be estimated or forecast, and what the comparison leaves out.
-The Results page and the PDF report show the same text."""
+"""/marketmirror/finance/plain_story.py — "In plain words": the comparison explained for anyone, about an 8th-grade reading level."""
 from datetime import date
 
 SOURCES = {

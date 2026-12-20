@@ -1,8 +1,5 @@
 # /marketmirror/operations/pipeline.py
-"""Data update and model workflow (Table 11): refresh -> prepare -> train candidate -> test.
-
-Each step runs under one lock so administrator and scheduled jobs never overlap.
-"""
+"""Data update and model workflow (Table 11): refresh -> prepare -> train candidate -> test. Each step runs under one lock so administrator and scheduled jobs never overlap."""
 import re
 from datetime import datetime, timezone
 from filelock import FileLock
@@ -31,6 +28,18 @@ def update_data(repo, progress=print, stop_requested=None):
         progress('Data update finished')
 
 
+def update_indicators(repo, progress=print, stop_requested=None):
+    """Download the economic indicators (Data updates > Economic indicators). Market data and forecasts are not changed."""
+    from marketmirror.data import indicators
+    with lock():
+        progress('Economic indicators download started: ' + datetime.now(timezone.utc).isoformat())
+        results = indicators.download(repo, progress=progress, stop_requested=stop_requested)
+        ok = sum(1 for v in results.values() if v)
+        progress(f'Economic indicators download finished: {ok} of {len(results)} downloaded')
+        if results and not ok:
+            raise RuntimeError('No economic indicator could be downloaded')
+
+
 def publish(repo, progress=print):
     """Republish prepared data, for example after a model approval or a held revision decision."""
     from marketmirror.data.prepared_market import prepare
@@ -50,14 +59,19 @@ def train(repo, epochs=None, progress=print, stop_requested=None, continue_from=
         if continue_from:
             if not re.fullmatch(r'[0-9a-f]{32}', str(continue_from)):
                 raise ValueError('Invalid model version')
-            record = next((m for m in repo.rows(read.model_rows()) if m['id'] == continue_from), None)
+            record = next((m for m in repo.models() if m['id'] == continue_from), None)
             if record is None:
                 raise ValueError('Choose a saved model to continue')
-        version = train_candidate(repo, epochs, settings=settings, progress=progress, stop_requested=stop_requested,
+        from marketmirror.data import indicators
+        optional = () if record is not None else indicators.chosen(repo)
+        have = indicators.choices(repo)
+        missing = [k for k in optional if k not in have]
+        if missing:
+            raise ValueError('Chosen inputs have no downloaded data: ' + ', '.join(indicators.names(missing)) + '. Download them on Data updates > Economic indicators, or untick them in Training > Advanced settings > Model inputs.')
+        version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested,
                                   **({'continue_from': record} if record is not None else {}))
         progress('Training finished: candidate ' + version)
-        # Download, train, test: the new candidate is tested against Table 10 straight away, so it is
-        # ready to approve or reject when training ends. Run model tests repeats the test on demand.
+        # Download, train, test: the new candidate is tested against Table 10 straight away, so it is ready to approve or reject when training ends.
         from marketmirror.forecasting.five_series import test_candidate
         from marketmirror.operations import automation
         try:
@@ -67,7 +81,7 @@ def train(repo, epochs=None, progress=print, stop_requested=None, continue_from=
         if not auto_test:
             progress('Automatic testing is off (Training settings). Test this model on the Testing page.')
             return version
-        row = next(m for m in repo.rows(read.model_rows()) if m['id'] == version)
+        row = next(m for m in repo.models() if m['id'] == version)
         progress('Model testing started: ' + version)
         meta = test_candidate(repo, row, progress)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible') + '. ' + str(meta.get('reason', '')))
@@ -79,7 +93,7 @@ def test(repo, version, progress=print):
     from marketmirror.forecasting.five_series import test_candidate
     if not re.fullmatch(r'[0-9a-f]{32}', str(version)):
         raise ValueError('Invalid model version')
-    row = next((m for m in repo.rows(read.model_rows()) if m['id'] == version and m['state'] == 'candidate'), None)
+    row = next((m for m in repo.models() if m['id'] == version and m['state'] == 'candidate'), None)
     if row is None or row['metadata_json'].get('protocol') != 'five-v1':
         raise ValueError('Choose a saved candidate to test')
     with lock():

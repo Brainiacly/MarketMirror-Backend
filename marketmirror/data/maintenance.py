@@ -51,8 +51,7 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
             if revisions:
                 suspicious=[r for r in previous if (r['region'],r['month']) in current and suspicious_revision(adapter.key,r['value'],current[(r['region'],r['month'])])]
                 if suspicious:
-                    # FR-DATA-02: hold suspicious revisions for administrator review and keep the
-                    # verified value in use; valid revisions in the same update load normally.
+                    # FR-DATA-02: hold suspicious revisions for administrator review and keep the verified value in use; valid revisions in the same update load normally.
                     known=held_keys(repo,adapter.key);kept={(r['region'],r['month']):r['value'] for r in suspicious}
                     rows=[dict(row,value=kept[(row['region'],row['month'])]) if (row['region'],row['month']) in kept else row for row in rows]
                     held=[dict(source=adapter.key,region=r['region'],month=r['month'],old_value=r['value'],new_value=current[(r['region'],r['month'])]) for r in suspicious if (r['region'],r['month'],current[(r['region'],r['month'])]) not in known]
@@ -74,8 +73,7 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
 
 
 
-# Revisions larger than this share of the stored value (or 10 percentage points for
-# stock returns) are suspicious and held for administrator review (FR-DATA-02).
+# Revisions larger than this share of the stored value (or 10 percentage points for stock returns) are suspicious and held for administrator review (FR-DATA-02).
 REVISION_LIMIT = .5
 STOCK_REVISION_LIMIT = .1
 
@@ -109,8 +107,7 @@ def pending_revisions(repo):
 
 
 def decide(repo, ident, accept, username, backup_fn=None):
-    """FR-ADM-06: accepting updates the observation and keeps its previous value;
-    rejecting keeps the existing verified observation."""
+    """FR-ADM-06: accepting updates the observation and keeps its previous value; rejecting keeps the existing verified observation."""
     from sqlalchemy import select, update, insert
     from marketmirror.database.schema import held_revisions as table, observations, observation_revisions
     from marketmirror.database.repository import now

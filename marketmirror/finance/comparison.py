@@ -35,8 +35,7 @@ def _published_context(repo,city,term,price_tier):
     return data,gaps,forecasts,model,p
 
 def context(repo,city,term,price_tier='middle'):
-    """Market values for every month from 1950 to 2100: verified data, Table 15 estimates, approved
-    forecasts, estimates before the data and forecasts extended past the published forecast (extend.py)."""
+    """Market values for every month from 1950 to 2100: verified data, Table 15 estimates, approved forecasts, estimates before the data and forecasts extended past the published forecast (extend.py)."""
     from marketmirror.finance import extend
     from marketmirror.data.prepared_market import published
     term=int(term);p=published(repo)
@@ -72,11 +71,7 @@ def coverage(repo):
     return out
 
 def comparison_month_limits(data,gaps,forecasts):
-    """Every start with at least one month plus the ending observation.
-
-    Mortgage data are required only at origination, not throughout a fixed loan.
-    Stop at the first unsupported month, never bridge gaps or use policy ceilings.
-    """
+    """Every start with at least one month plus the ending observation."""
     def available(key):
         last=max(data[key],default=None)
         return set(data[key]) | set(gaps[key]) | {m for m,row in forecasts.items() if row.get(key) is not None and last and m>last}
@@ -174,8 +169,7 @@ def compare(repo,scenario):
             row['provenance'][key]=info
         # A mortgage is fixed at the rate applicable on the starting date, not re-priced monthly.
         rate_kind='User-entered' if scenario.rate_override is not None else target_value(data,forecasts,'rate',start_month,gaps)[1]
-        # A 5-, 10-, 20-, 25-year (etc.) rate worked out from that month's real 15- and 30-year rates is a calculation from
-        # real data, not a filled gap, so it does not mark the month Estimated.
+        # A 5-, 10-, 20-, 25-year (etc.) rate worked out from that month's real 15- and 30-year rates is a calculation from real data, not a filled gap, so it does not mark the month Estimated.
         if rate_kind=='Estimated' and 'from the 15- and 30-year rates' in str(gaps['rate'].get(start_month,{}).get('method','')):rate_kind='Calculated'
         row['provenance']['rate']={'classification':rate_kind,'value':scenario.rate_override if scenario.rate_override is not None else d['rate'],'as_of':start_month}
         if rate_kind in ('Estimated','Calculated') and start_month in gaps['rate']:row['provenance']['rate'].update(gaps['rate'][start_month]);row['provenance']['rate']['classification']=rate_kind

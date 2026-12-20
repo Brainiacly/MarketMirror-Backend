@@ -1,7 +1,5 @@
 # /marketmirror/admin/pages/learn.py
-"""LEARN: a plain-language guide for administrators. What Market Mirror does, where the numbers come from,
-how estimates and held revisions work, how the model is trained and tested, and what to do each week.
-Every technical term is given with its official name and a plain meaning, so anyone can run the site."""
+"""LEARN: a plain-language guide for administrators."""
 from fastapi import Request
 from marketmirror.admin import ui
 

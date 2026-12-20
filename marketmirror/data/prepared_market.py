@@ -84,9 +84,7 @@ def cumulative_backtest(net,a,settings,mean,sd,methods,base,va):
     return evidence
 
 def path_check(path,a):
-    """Reject recursive paths that repeatedly exceed observed annual stress bounds.
-    Historical extremes are a screening guard, not a calibrated prediction interval.
-    """
+    """Reject recursive paths that repeatedly exceed observed annual stress bounds. Historical extremes are a screening guard, not a calibrated prediction interval."""
     bad=set();evidence={}
     for j,k in enumerate(five.TARGETS):
         hist=np.array([np.prod(1+a[i:i+12,j])-1 for i in range(len(a)-11) if np.isfinite(a[i:i+12,j]).all()]);annual=np.array([np.prod(1+path[i:i+12,j])-1 for i in range(0,len(path)-11,12)])
@@ -101,20 +99,18 @@ def path_check(path,a):
         evidence[k]={'historical_annual_min':lo,'historical_annual_max':hi,'projection_annual_min':float(annual.min()),'projection_annual_max':float(annual.max()),'projection_annualized':cagr,'annual_tolerance':margin,'historical_ten_year_cagr_min':float(long.min()) if len(long) else None,'historical_ten_year_cagr_max':float(long.max()) if len(long) else None,'ten_year_cagr_tolerance':.03,'passed':not failed}
     return bad,evidence
 
-def forecast(data,estimates,record,progress=print,horizon=None):
+def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
     meta=record['metadata_json'];
     if meta.get('baseline_policy')!=five.BASELINE_POLICY:raise ValueError('Model was tested under an earlier baseline policy; retrain and independently test it under the Table 10 carry-forward baseline')
     methods,allowed=qualified_methods(meta);net,settings,frozen,a,tr,va,mean,sd,base=read_projection_model(record)
     context={k:dict(data[k])|{m:e['value'] for m,e in estimates.get(k,{}).items() if m not in data[k]} for k in data}
-    # Anchor at the earliest last observation. Where a series has already published
-    # later months, keep its actual values in the shared trajectory rather than overwrite them.
+    # Economic indicators the model was trained with are fed in as published (verified values only).
+    context.update({k:v for k,v in (extra or {}).items() if k not in context})
+    # Anchor at the earliest last observation. Where a series has already published later months, keep its actual values in the shared trajectory rather than overwrite them.
     policy=publication_policy(data)
     if not all(data.get(k) for k in five.TARGETS):raise ValueError('Verified history is missing for one or more required series')
     ends={k:max(data[k]) for k in five.TARGETS};anchor=min(ends.values());latest=max(ends.values());start=pd.Period(anchor,'M');last=pd.Period(latest,'M')
     # Use calendar-period arithmetic for the common endpoint; an explicit smaller request is allowed.
-    # Select the largest initial horizon for which every target has a complete held-out window.
-    # Table 10 decides each series' method when the candidate is tested (LSTM, baseline or unavailable);
-    # publication uses exactly those methods. Forecasts run 30 years past today (FORECAST_YEARS).
     end=pd.Period(datetime.now(timezone.utc).strftime('%Y-%m'),'M')+FORECAST_YEARS*12
     available=end.ordinal-last.ordinal
     horizon=available if horizon is None else min(horizon,available)
@@ -177,29 +173,40 @@ def preflight_candidate(repo,record,progress=print):
     if not any(projections.get(k) for k in five.TARGETS):raise ValueError('No qualified forecast outputs')
     return evidence
 
+def indicator_maps(rows):
+    from marketmirror.data.indicators import BY_KEY
+    out={}
+    for r in rows:
+        k=r['source'];v=float(r['value'])
+        if k in BY_KEY and math.isfinite(v) and (v>=0 if BY_KEY[k].zero_ok else v>0):out.setdefault(k,{})[r['month']]=v
+    return out
+
 def prepare(repo,progress=print,stop_requested=None):
     """Publish verified data, Table 15 estimates and approved forecasts as one shared version."""
     sources,rows=repo.snapshot();data=gap_engine.observed_maps(rows);policy=gap_policy.load(repo)
     if stop_requested and stop_requested():raise RuntimeError("Preparation cancelled; published dataset retained")
-    estimates,gaps=gap_engine.reconstruct(data,policy,progress);projections={k:{} for k in data};report={'gaps':gaps,'forecast_policy':publication_policy(data)};model=next((m for m in repo.rows(read.model_rows()) if m['state']=='approved' and m['metadata_json'].get('protocol')=='five-v1' and m['metadata_json'].get('baseline_policy')==five.BASELINE_POLICY and m['metadata_json'].get('eligible') and m['metadata_json'].get('admin_tested')),None)
+    estimates,gaps=gap_engine.reconstruct(data,policy,progress);projections={k:{} for k in data};report={'gaps':gaps,'forecast_policy':publication_policy(data)};model=next((m for m in repo.models() if m['state']=='approved' and m['metadata_json'].get('protocol')=='five-v1' and m['metadata_json'].get('baseline_policy')==five.BASELINE_POLICY and m['metadata_json'].get('eligible') and m['metadata_json'].get('admin_tested')),None)
     if model:
-        try:projections,report['forecast']=forecast(data,estimates,model,progress)
+        try:projections,report['forecast']=forecast(data,estimates,model,progress,extra=indicator_maps(rows))
         except (ValueError,KeyError,OSError,RuntimeError) as exc:report['forecast']={'blocked':str(exc),**getattr(exc,'evidence',{})};progress('Forecast blocked: '+str(exc))
     else:report['forecast']={'blocked':'No independently tested approved five-output model'}
     previous=published(repo)
-    report['new_actual_evaluation']=[{'series':k,'month':m,'previous_forecast':e['value'],'actual':data[k][m],'absolute_error':abs(data[k][m]-e['value'])} for k,values in previous.get('forecasts',{}).items() for m,e in values.items() if m in data[k] and m not in previous.get('verified',{}).get(k,{})]
+    # Actual values that arrived after the previous version: months past the last verified month it was published with.
+    report['new_actual_evaluation']=[{'series':k,'month':m,'previous_forecast':e['value'],'actual':data[k][m],'absolute_error':abs(data[k][m]-e['value'])} for k,values in previous.get('forecasts',{}).items() for m,e in values.items() if m in data.get(k,{}) and m>previous.get('coverage',{}).get(k,'')]
     if model and report['forecast'].get('blocked'):
         repo.event('failed','Prepared market refresh blocked: '+report['forecast']['blocked'])
         if previous.get('model_id'):
             progress('Previous forecasts archived; publishing current verified and qualified reconstructed history only.')
     if stop_requested and stop_requested():raise RuntimeError("Preparation cancelled; published dataset retained")
+    # A published estimate keeps its value, method and the series it came from (the method's working details are in the report).
+    estimates={k:{m:{'value':e['value'],'source':e.get('source') or k,'method':e['method']} for m,e in v.items()} for k,v in estimates.items()}
     version=uuid.uuid4().hex;stamp=datetime.now(timezone.utc).isoformat();payload={'version':version,'created_at':stamp,'data_sha256':snapshot_hash(data),'verified':data,'estimates':estimates,'forecasts':projections,'model_id':model['id'] if model and any(projections.values()) else None,'report':report}
-    # Single SQL transaction publishes the immutable version and active pointer together.
-    # Store shared market values only; no personal inputs, financial results or network states.
+    # One SQL transaction publishes the version and moves the active pointer together.
+    from marketmirror.database import market_store
     table=automation_settings
     with repo.engine.begin() as c:
-        # Preserve versions for evaluation and rollback; update pointer only after successful write.
-        c.execute(insert(table).values(key='market_'+version,payload=payload));found=c.execute(select(table.c.key).where(table.c.key==ACTIVE).with_for_update()).scalar_one_or_none()
+        market_store.save(c,payload)
+        found=c.execute(select(table.c.key).where(table.c.key==ACTIVE).with_for_update()).scalar_one_or_none()
         pointer={'version':version}
         if found:c.execute(update(table).where(table.c.key==ACTIVE).values(payload=pointer))
         else:c.execute(insert(table).values(key=ACTIVE,payload=pointer))
@@ -208,7 +215,12 @@ def prepare(repo,progress=print,stop_requested=None):
 def published(repo):
     pointer=active(repo);version=pointer.get('version')
     if not version:return {}
-    payload=automation.load(repo,'market_'+version)
+    from marketmirror.database import market_store
+    from marketmirror.data.estimates import SERIES
+    from marketmirror.database.schema import observations
+    with repo.engine.connect() as c:
+        rows=[dict(r) for r in c.execute(select(observations).where(observations.c.source.in_(SERIES))).mappings()]
+        payload=market_store.load(c,version,SERIES,gap_engine.observed_maps(rows))
     if payload.get('version')!=version:raise ValueError('Prepared market publication is incomplete')
     return payload
 

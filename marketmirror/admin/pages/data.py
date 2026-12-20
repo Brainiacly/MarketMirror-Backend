@@ -1,8 +1,5 @@
 # /marketmirror/admin/pages/data.py
-"""DATA UPDATES and HELD REVISIONS (Figure 22).
-
-Data updates: each source's latest download, date range, check result and estimated months; UPDATE DATA with its output.
-Held revisions: large changes to past values wait here; ACCEPT or REJECT after confirmation."""
+"""DATA UPDATES and HELD REVISIONS (Figure 22)."""
 from fastapi import HTTPException, Request
 from marketmirror.data import gap_policy
 from marketmirror.database import read
@@ -36,6 +33,37 @@ def coverage_chart(verified, estimates):
     return f'<div class="coverage" role="img" aria-label="Real and estimated months by series">{bars}</div><p class="note"><span class="cov-key cov-real"></span> Real &nbsp; <span class="cov-key cov-est"></span> Estimated</p>'
 
 
+def indicators_tab(repo, t, events, sources, locked):
+    """Economic indicators: optional extra inputs for training. Downloaded on their own; never used in a comparison's calculations."""
+    from marketmirror.data import indicators
+    have = indicators.available(repo)
+    chosen = set(indicators.chosen(repo))
+    mine = [e for e in events if e.get('source') in indicators.BY_KEY]
+    rows = []
+    for i in indicators.INDICATORS:
+        info = have.get(i.key)
+        last = next((e for e in mine if e.get('source') == i.key), None)
+        result = ui.status_tag(*RESULTS[last['status']]) if last else ui.status_tag('Not downloaded yet')
+        rows.append([f'<strong>{ui.escape(i.name)}</strong><br><small>{ui.escape(i.what)}</small>', ui.escape(i.why),
+                     f'<a href="{ui.escape(i.page)}" target="_blank" rel="noopener">FRED {ui.escape(i.fred_id)}</a><br><small>{ui.escape(i.area)}; {ui.escape(i.unit)}</small>',
+                     ui.when(info['retrieved_at']) if info else 'Not downloaded',
+                     f"{info['months']:,} months<br><small>{ui.when(info['first'])} to {ui.when(info['last'])}</small>" if info else 'No data', result,
+                     ('Yes' if i.key in chosen else 'No'),
+                     f'<a href="/admin/data/indicators/{i.key}.csv" download>CSV</a>' if info else '—'])
+    newest = mine[0]['created_at'] if mine else None
+    last_check = f'<p class="last-check"><strong>Last check:</strong> {ui.when(newest) if newest else "not run yet"}</p>'
+    body = ui.card('Download economic indicators', ui.actions(ui.form('job/indicators', t, 'Download indicators', disabled_reason=locked), last_check),
+                   note='Downloads the seven indicators below from FRED (Federal Reserve Bank of St. Louis) and checks them. Market data, published forecasts and comparisons do not change. '
+                        'One failed download does not stop the others.')
+    body += ui.card('Indicators', ui.table(['Indicator', 'Why it may help', 'Source', 'Latest download', 'Data', 'Latest check', 'Used for training', 'Download'], rows, 'Economic indicators'),
+                    note='These are optional inputs for training the forecasting model. Once an indicator is downloaded you can choose it in '
+                         '<a href="/admin/models#train">Training</a> under Advanced settings &gt; Model inputs; indicators that have not been downloaded cannot be chosen. '
+                         '<strong>Changing the inputs means training a completely new model</strong>: a saved model always keeps the inputs it was trained with and cannot be continued with different ones.')
+    body += ui.message('Indicators are context for the forecasts only. They are never part of a comparison\'s own calculations, and they do not replace the inflation (CPI) or mortgage rate data the calculator uses. '
+                       'The recession indicator also marks the 2020 pandemic recession. Building permits and unemployment for San Diego are metro-area figures; the others are U.S. or West Coast figures.', 'info')
+    return body
+
+
 def register(router, ctx):
     def revision_rows(held, t):
         out = []
@@ -63,11 +91,12 @@ def register(router, ctx):
         verified, estimates = prepared.get('verified', {}), prepared.get('estimates', {})
         sources = {s['key']: s for s in repo.rows(read.source_rows())}
         held = pending_revisions(repo)
-        events = latest_events(repo)
+        everything = latest_events(repo, 400)
+        events = [e for e in everything if e.get('source') in SERIES]
         rows = []
         for key, name in SERIES.items():
             values = verified.get(key, {})
-            last = next((e for e in events if key in e['message'].split(':')[0].split()), None)
+            last = next((e for e in events if e.get('source') == key), None)
             result = ui.status_tag(*RESULTS[last['status']]) if last else ui.status_tag('No result yet')
             waiting = sum(1 for h in held if h['source'] == key)
             info = PROVIDERS.get(key)
@@ -87,15 +116,30 @@ def register(router, ctx):
                           + (f' <span class="hint">({ui.escape(", ".join(parts))})</span>' if parts else '') + '</p>')
         else:
             last_check = '<p class="last-check"><strong>Last check:</strong> not run yet</p>'
-        body += ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', disabled_reason=locked), last_check),
+        market = ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', disabled_reason=locked), last_check),
                         note='Downloads and checks every source, backs up the database and republishes the data. '
                              'Large changes to past values are held for review in <a href="/admin/held">Held revisions</a>.')
         body += ctx.job_panel(row)
-        body += ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Latest download', 'Date range', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
+        market += ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Latest download', 'Date range', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
                         note='Where each series is downloaded from, how far it reaches, and how many months are estimated. Select a series for its details.')
-        body += ui.card('Real and estimated months', coverage_chart(verified, estimates),
+        market += ui.card('Real and estimated months', coverage_chart(verified, estimates),
                         note='Each bar is one series: green months are real downloaded values, amber months are filled in (estimated). The method is set under Missing data points on Training, step 2.')
+        body += ui.tabs('dataTabs', [('tab-market', 'Market data', market), ('tab-indicators', 'Economic indicators', indicators_tab(repo, t, everything, sources, locked))], 'Data')
         return ctx.page('Data updates', body, row, active='data')
+
+    @router.get('/admin/data/indicators/{key}.csv')
+    def indicator_csv(key: str, request: Request):
+        ctx.require(request)
+        from marketmirror.data import indicators
+        from fastapi.responses import Response
+        from sqlalchemy import select
+        from marketmirror.database.schema import observations
+        if key not in indicators.BY_KEY:
+            raise HTTPException(404, 'Unknown indicator')
+        info = indicators.BY_KEY[key]
+        rows = request.app.state.repo.rows(select(observations).where(observations.c.source == key).order_by(observations.c.month))
+        lines = [f'# {info.name} ({info.unit}); {info.area}; source {info.page}', 'month,value'] + [f"{r['month']},{r['value']:.6g}" for r in rows]
+        return Response('\n'.join(lines) + '\n', media_type='text/csv', headers={'Content-Disposition': f'attachment; filename="{key}.csv"', 'Cache-Control': 'no-store'})
 
     @router.get('/admin/held')
     def held_page(request: Request):
@@ -136,7 +180,7 @@ def register(router, ctx):
                  ['Verified months', f'{len(values)} ({ui.when(min(values))} to {ui.when(max(values))})' if values else '0'],
                  ['Estimated months', str(len(estimated))]] + [[f'Estimated by {ui.escape(m)}', str(n)] for m, n in sorted(methods.items())]
         held = [h for h in pending_revisions(repo) if h['source'] == key]
-        history = [e for e in latest_events(repo) if key in e['message'].split(':')[0].split()][:20]
+        history = [e for e in latest_events(repo) if e.get('source') == key][:20]
         body = ui.heading(SERIES[key], '<a href="/admin/data">Back to Data updates</a>')
         body += ui.card('Details', ui.table(['Item', 'Value'], facts, 'Source details'))
         body += ui.card('Held revisions', ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')

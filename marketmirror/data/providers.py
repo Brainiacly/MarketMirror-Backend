@@ -91,8 +91,7 @@ class FredAdapter(Adapter):
 class FhfaAdapter(FredAdapter):
     def parse(self,raw):
         dates,values=fred_columns(self,raw)
-        # Table 15: store only the published quarterly value. The two following months
-        # are supplied in memory as labeled estimates (see quarterly_fill), never stored as verified.
+        # Table 15: store only the published quarterly value. The two following months are supplied in memory as labeled estimates (see quarterly_fill), never stored as verified.
         return [self.row('San Diego, CA',str(pd.Period(date,'M')),value) for date,value in zip(dates,values) if pd.notna(value)]
 
 

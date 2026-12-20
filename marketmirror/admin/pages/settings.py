@@ -1,9 +1,5 @@
 # /marketmirror/admin/pages/settings.py
-"""SETTINGS and ACCOUNTS (Figure 22).
-
-Settings: update and test schedule, missing-information limit, email notifications, maintenance notices and server guides.
-SAVE SETTINGS validates before applying; Cancel discards unsaved changes.
-Accounts: administrator accounts (ADD ADMINISTRATOR, RESET SIGN-IN, REMOVE ACCOUNT), recovery codes and your password."""
+"""SETTINGS and ACCOUNTS (Figure 22)."""
 import os
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -24,8 +20,7 @@ def settings_form(action, token, label, controls, **kw):
 
 
 def layout_card(repo, t, view):
-    """Settings > Site layout (beta): turn the beta layout on, arrange the header and the sidebar by dragging (or with the
-    arrow buttons), add dividers, and set the fonts. The current layout stays the standard one while beta is off."""
+    """Settings > Site layout (beta): turn the beta layout on, arrange the header and the sidebar by dragging (or with the arrow buttons), add dividers, and set the fonts."""
     import json
     from marketmirror.web import site_layout as sl
     layout = sl.load(repo)
@@ -97,7 +92,7 @@ def register(router, ctx):
         p = automation.policy(repo)
         head = ui.heading('Settings', 'Changes are checked before they are saved. Cancel restores the saved values.')
         # Settings are grouped into tabs; each card goes into one group.
-        groups = {'site': '', 'layout': '', 'data': '', 'calc': '', 'alerts': '', 'help': ''}
+        groups = {'site': '', 'layout': '', 'data': '', 'calc': '', 'alerts': '', 'help': '', 'advanced': ''}
         schedule = (ui.check('download', 'Download and check data each month', p['download']) + ui.check('train', 'Train a new candidate after new data loads', p['train'])
                     + '<div class="fields four">' + ui.field('Monthly update day (1–28)', ui.number('month_day', 1, 28, p['month_day']))
                     + ui.field('Update hour (UTC, 0–23)', ui.number('refresh_hour', 0, 23, p['refresh_hour']))
@@ -143,9 +138,27 @@ def register(router, ctx):
         groups['site'] += ui.card('Maintenance notices', listing + ui.form('settings/notice', t, 'Schedule notice', create), 'notices',
                         note='Users see a notice on the site from when it is scheduled until the window ends. Schedule it at least three days ahead.')
         groups['help'] += ui.card('Server guides', '<ul class="links">' + ''.join(f'<li><a href="/admin/instructions/{d}">{d}</a></li>' for d in DOCS) + '</ul>')
+        from marketmirror.admin import advanced
+        locked = 'Another data or model job is running. Wait for it to finish.' if ctx.busy() else None
+        picks = '<ul class="input-list">' + ''.join(f'<li>{ui.check("reset_" + name, label, on)}</li>' for name, label, _, on in advanced.RESET_GROUPS) + '</ul>'
+        groups['advanced'] += ui.card('Reset settings to defaults', ui.form('settings/advanced/reset', t, 'Reset chosen settings', picks + ui.security_fields(), 'secondary',
+                                      confirm=('Reset the chosen settings?', 'The chosen settings go back to their defaults, as on a new installation. The database is backed up first. '
+                                               'Accounts, authenticators, recovery codes, the FRED API key, notices and all data are not changed.', 'Reset settings', True), disabled_reason=locked), 'reset',
+                                      note='Choose which settings go back to their defaults. Models already trained are not changed; a reset of the training settings or model inputs applies the next time a model is trained.')
+        counts = advanced.model_counts(repo)
+        total = sum(counts.values())
+        summary = ', '.join(f'{n} {state}' for state, n in sorted(counts.items())) or 'none'
+        groups['advanced'] += ui.card('Clear all models', ui.form('settings/advanced/clear-models', t, 'Clear all models',
+                                      ui.check('confirm', 'I understand every model is deleted, including the approved one', False) + ui.security_fields(), 'danger',
+                                      confirm=('Clear all models?', f'All {total} saved models are deleted, including the approved model, with their forecasts, test results and files. '
+                                               'The database is backed up first, but model files are not in that backup. The public site then shows no model forecasts; comparisons continue '
+                                               'the trend of the last ten years of data until a new model is trained, tested and approved.', 'Clear all models', True),
+                                      disabled_reason=locked or (None if total else 'There are no saved models.')), 'clear-models',
+                                      note=f'Saved models now: {ui.escape(summary)}. Use this to start over, for example after changing the model inputs. Downloaded data and settings are kept. '
+                                           'To remove one model instead, use Delete on <a href="/admin/model-library">Models</a>.')
         body = head + ui.tabs('settingsTabs', [('tab-site', 'Public site', groups['site']), ('tab-layout', 'Site layout (beta)', groups['layout']),
                                                ('tab-data', 'Data and schedule', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
-                                               ('tab-alerts', 'Notifications', groups['alerts']), ('tab-help', 'Server guides', groups['help'])], 'Settings')
+                                               ('tab-alerts', 'Notifications', groups['alerts']), ('tab-help', 'Server guides', groups['help']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
         return ctx.page('Settings', body, row, active='settings')
 
     @router.get('/admin/accounts')
@@ -311,6 +324,44 @@ def register(router, ctx):
         repo = request.app.state.repo
         ctx.verify_security(repo, row, data)
         return row, data, repo
+
+    @router.post('/admin/settings/advanced/reset')
+    async def advanced_reset(request: Request):
+        row, data, repo = await account_change(request)
+        from marketmirror.admin import advanced
+        from marketmirror.operations.backup_tools import backup
+        if ctx.busy():
+            raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.')
+        names = [k[6:] for k, v in data.items() if k.startswith('reset_') and v]
+        if not names:
+            raise HTTPException(422, 'Choose at least one group of settings to reset.')
+        backup()
+        try:
+            labels = advanced.reset(repo, names)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        repo.event('settings', f'{row["username"]} reset to defaults: ' + '; '.join(labels))
+        return ctx.back('/admin/settings#tab-advanced')
+
+    @router.post('/admin/settings/advanced/clear-models')
+    async def advanced_clear_models(request: Request):
+        row, data, repo = await account_change(request)
+        if data.get('confirm') != '1':
+            raise HTTPException(422, 'Tick the box to confirm that every model is deleted.')
+        from marketmirror.admin import advanced
+        from marketmirror.operations.backup_tools import backup
+        from marketmirror.operations import pipeline
+        from filelock import Timeout
+        if ctx.busy():
+            raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.')
+        try:
+            with pipeline.lock():
+                backup()
+                removed = advanced.clear_models(repo)
+        except Timeout:
+            raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.') from None
+        repo.event('settings', f'{row["username"]} cleared all models ({removed} deleted); market data republished without model forecasts')
+        return ctx.back('/admin/settings#tab-advanced')
 
     @router.post('/admin/settings/accounts/add')
     async def add_account(request: Request):

@@ -10,7 +10,7 @@ def overview(repo):
     prepared = published(repo)
     verified = prepared.get('verified', {})
     downloads = {s['key']: s['retrieved_at'] for s in repo.rows(read.source_rows())}
-    approved = next((m for m in repo.rows(read.model_rows()) if m['state'] == 'approved'), None)
+    approved = next((m for m in repo.models() if m['state'] == 'approved'), None)
     model = None
     if approved:
         meta = approved.get('metadata_json') or {}
@@ -29,14 +29,12 @@ MODEL_NAMES = {'home': 'Home values (middle)', 'home_lower': 'Home values (lower
 
 
 def charts(prepared):
-    """The four Status charts: real and estimated history with the approved forecast. Part of the overview too, so
-    Status still has its charts if a proxy only lets the overview through."""
+    """The four Status charts: real and estimated history with the approved forecast."""
     return [chart_series(prepared, 'home'), chart_series(prepared, 'rent'), chart_series(prepared, 'rate30', 240), chart_series(prepared, 'stock', 120)]
 
 
 def chart_series(prepared, key, months=180):
-    # Real months and filled (estimated) months together, so the chart has no silent gaps; estimated months carry
-    # a third value 'estimated' and are drawn as hollow points.
+    # Real months and filled (estimated) months together, so the chart has no silent gaps; estimated months carry a third value 'estimated' and are drawn as hollow points.
     verified, estimates, forecasts = prepared.get('verified', {}), prepared.get('estimates', {}), prepared.get('forecasts', {})
     real = verified.get(key, {})
     filled = {m: e.get('value') for m, e in estimates.get(key, {}).items() if isinstance(e, dict) and m not in real}
@@ -50,8 +48,7 @@ def chart_series(prepared, key, months=180):
 
 
 def model_details(row):
-    """How the model in use was built, trained and tested, for the public Status page. Openness about the method:
-    sizes, settings, training history and test results; never the weights, file paths or secrets."""
+    """How the model in use was built, trained and tested, for the public Status page."""
     meta = row.get('metadata_json') or {}
     ts = meta.get('training_summary') or {}
     st = ts.get('settings') or {}
@@ -120,8 +117,7 @@ def _commit():
 
 
 def status(repo):
-    """Status page: server and database lights, data freshness by source, the model's accuracy, and the history
-    and forecast of home values and rent, so a visitor can see the system is healthy and what it is based on."""
+    """Status page: server and database lights, data freshness by source, the model's accuracy, and the history and forecast of home values and rent, so a visitor can see the system is healthy and what it is based on."""
     import time
     from datetime import datetime, timezone
     from sqlalchemy import text

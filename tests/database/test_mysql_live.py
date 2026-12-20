@@ -36,7 +36,10 @@ def test_mysql_transaction_and_crud():
         repo.survey('yes');repo.event('ok','test');assert len(repo.rows(read.recent_events()))==1
         repo.candidate(dict(id='model1',state='candidate',metadata_json={'eligible':True},artifact='x'));repo.transition('model1','approve')
         repo.candidate(dict(id='model2',state='candidate',metadata_json={'eligible':True},artifact='y'));repo.transition('model2','approve');repo.transition('model1','rollback')
-        repo.store_forecast([dict(model_id='model1',region='test',month='2020-02',home=100.,rent=10.,stock=.01)]);assert repo.rows(read.forecast_rows(),dict(version='model1',city='test'))[0]['home']==100
+        assert {m['id']:m['state'] for m in repo.models()}=={'model1':'approved','model2':'retired'}
+        from marketmirror.database import create
+        with repo.engine.begin() as c:create.add_series_forecasts(c,[dict(model_id='model1',series='home',region='test',month='2020-02',method='lstm',value=100.,low=90.,high=110.,generated_at=now(),as_of='2020-01')])
+        assert repo.rows(read.series_forecast_rows(schema.series_forecasts.c.model_id=='model1'))[0]['value']==100
         repo.candidate(dict(id='model3',state='candidate',metadata_json={'eligible':False},artifact='z'))
         with pytest.raises(ValueError):repo.transition('model3','approve')
         repo.transition('model3','reject')
@@ -57,13 +60,16 @@ def test_mysql_real_backup_restore_and_constraints(tmp_path):
         source=dict(key='home',url='https://example.com',retrieved_at=now(),sha256='a'*64)
         rows=[dict(source='home',region='test',month='2020-01',value=100.)]
         repo.replace(source,rows)
-        # PyMySQL can classify MySQL CHECK violations as OperationalError.
-        # Accept only the specific server error for this named constraint.
+        # PyMySQL can classify MySQL CHECK violations as OperationalError. Accept only the specific server error for this named constraint.
         with pytest.raises((IntegrityError, OperationalError)) as violation:
             repo.survey('invalid')
         assert violation.value.orig.args[0] == 3819
         assert 'valid_answer' in str(violation.value.orig)
-        with pytest.raises(IntegrityError):repo.store_forecast([dict(model_id='missing',region='test',month='2020-01',home=100.,rent=10.,stock=.01)])
+        from marketmirror.database import create
+        with pytest.raises(IntegrityError):
+            with repo.engine.begin() as c:create.add_series_forecasts(c,[dict(model_id='missing',series='home',region='test',month='2020-01',method='lstm',value=100.,low=90.,high=110.,generated_at=now(),as_of='2019-12')])
+        with pytest.raises(IntegrityError):
+            with repo.engine.begin() as c:c.execute(schema.market_estimates.insert().values(version_id='none',series='home',month='2020-01',value=1.,method='x'))
         repo.survey('yes');assert list(repo.rows(read.survey_count())[0].values())==[1]
         with ThreadPoolExecutor(max_workers=2) as pool:
             writer=pool.submit(repo.replace,source|dict(sha256='b'*64),[rows[0]|dict(value=120.)]);reader=pool.submit(repo.snapshot)
@@ -138,12 +144,16 @@ def test_mysql_installed_schema_and_repeated_bootstrap_ddl():
     assert repo.engine.url.database.endswith('_test')
     reset_test_schema(repo)
     try:
-        path=Path(__file__).resolve().parents[2]/'db'/'schema.sql'
-        sql='\n'.join(line for line in path.read_text().splitlines() if not line.startswith('--'))
+        # The test database's part of rebuild script 01 (its tables), then the seed rows of script 03.
+        db=Path(__file__).resolve().parents[2]/'db'
+        build=(db/'01_database_and_tables.sql').read_text().split('USE `marketmirror_test`;',1)[1]
+        seed=(db/'03_seed.sql').read_text().split('USE `marketmirror`;',1)[1]
         with repo.engine.begin() as connection:
-            for _ in range(2):
+            for sql in (build,seed):
+                sql='\n'.join(line for line in sql.splitlines() if not line.startswith('--'))
                 for statement in sql.split(';'):
                     if statement.strip():connection.exec_driver_sql(statement)
+            assert connection.exec_driver_sql('SELECT COUNT(*) FROM estimate_methods').scalar()==28
         inspector=inspect(repo.engine)
         assert set(inspector.get_table_names())==set(schema.metadata.tables)
         for table in schema.metadata.sorted_tables:
@@ -152,8 +162,7 @@ def test_mysql_installed_schema_and_repeated_bootstrap_ddl():
             assert len(inspector.get_foreign_keys(table.name))==len(table.foreign_key_constraints)
         repo.verify_integrity()
         repo.survey('yes')
-        # PyMySQL can classify MySQL CHECK violations as OperationalError.
-        # Accept only the specific server error for this named constraint.
+        # PyMySQL can classify MySQL CHECK violations as OperationalError. Accept only the specific server error for this named constraint.
         with pytest.raises((IntegrityError, OperationalError)) as violation:
             repo.survey('invalid')
         assert violation.value.orig.args[0] == 3819

@@ -1,9 +1,4 @@
-"""/marketmirror/web/site_layout.py — beta site layout (Settings > Site layout): a title-only header, a left sidebar for the links and a live preview
-beside the Compare form. Off by default; the current layout stays the standard one, and Classic view overrides both.
-
-Administrators arrange the header and the sidebar by dragging items between three lists (Header, Sidebar, Not shown),
-add dividers (and flexible spaces in the header), and choose the font, size and weight of the page title, the other
-header items and the sidebar links. Everything is checked here before it is saved or served."""
+"""/marketmirror/web/site_layout.py — beta site layout (Settings > Site layout): a title-only header, a left sidebar for the links and a live preview beside the Compare form."""
 
 from copy import deepcopy
 

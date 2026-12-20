@@ -83,10 +83,17 @@ def test_event_survey_model_forecast(db):
     repo.survey('yes')
     assert statement_table(c.execute.call_args)=='surveys'
     assert c.execute.call_args.args[1]['answer']=='yes'
-    record={'id':'candidate'};repo.candidate(record)
-    assert statement_table(c.execute.call_args)=='models' and c.execute.call_args.args[1]==record
-    rows=[{'model_id':'candidate'}];repo.store_forecast(rows)
-    assert statement_table(c.execute.call_args)=='forecasts' and c.execute.call_args.args[1]==rows
+    with patch('marketmirror.database.repository.model_store.add') as add:
+        repo.candidate({'id':'candidate','state':'candidate','artifact':'x','metadata_json':{'eligible':True}})
+        add.assert_called_once_with(c,'candidate','candidate','x',{'eligible':True})
+    with patch('marketmirror.database.repository.model_store.load',return_value=[{'id':'m'}]) as load:
+        assert repo.models()==[{'id':'m'}] and load.call_args.args==(c,)
+    c.execute.reset_mock()
+    repo.event('loaded','home: Home values downloaded')
+    assert c.execute.call_args_list[0].args[1]['source']=='home'
+    c.execute.reset_mock()
+    repo.event('loaded','Database checked: home and rent')
+    assert c.execute.call_args_list[0].args[1]['source'] is None
 
 @pytest.mark.parametrize('state,action,eligible,expected',[
     ('candidate','approve',True,'approved'),('retired','rollback',True,'approved'),('candidate','reject',False,'rejected'),
@@ -95,21 +102,24 @@ def test_event_survey_model_forecast(db):
 ])
 def test_transitions(db,state,action,eligible,expected):
     repo,c=db
-    c.execute.return_value.mappings.return_value=[{'id':'other','state':'approved','metadata_json':{'eligible':True}}, {'id':'target','state':state,'metadata_json':{'eligible':eligible}}]
-    if expected is None:
-        with pytest.raises(ValueError,match='Invalid model transition'):repo.transition('target',action)
-        assert c.execute.call_count==1
-    else:
+    models=[{'id':'other','state':'approved','metadata_json':{'eligible':True}}, {'id':'target','state':state,'metadata_json':{'eligible':eligible}}]
+    with patch('marketmirror.database.repository.model_store.load',return_value=models) as load:
+        if expected is None:
+            with pytest.raises(ValueError,match='Invalid model transition'):repo.transition('target',action)
+            assert c.execute.call_count==0
+            return
         repo.transition('target',action)
-        writes=[x.args[1] for x in c.execute.call_args_list[1:]]
+        assert load.call_args.kwargs=={'lock':True}
+        writes=[x.args[1] for x in c.execute.call_args_list]
         assert writes[-1]==dict(version='target',new_state=expected)
         if expected=='approved':assert writes[0]==dict(version='other',new_state='retired')
         else:assert len(writes)==1
 
 def test_unknown_version(db):
-    repo,c=db;c.execute.return_value.mappings.return_value=[]
-    with pytest.raises(ValueError,match='Unknown model'):repo.transition('missing','approve')
-    assert c.execute.call_count==1
+    repo,c=db
+    with patch('marketmirror.database.repository.model_store.load',return_value=[]):
+        with pytest.raises(ValueError,match='Unknown model'):repo.transition('missing','approve')
+    assert c.execute.call_count==0
 
 @pytest.mark.parametrize('kind',['healthy','missing','warning','disabled'])
 def test_integrity_contract(db,kind):
@@ -127,9 +137,10 @@ def test_integrity_contract(db,kind):
 
 
 def test_remove_rejected_model_only(db):
-    repo,c=db;c.execute.return_value.mappings.return_value=[{'id':'r','state':'rejected'},{'id':'a','state':'approved'}]
-    repo.remove_rejected('r')
-    assert [statement_table(call) for call in c.execute.call_args_list[1:]]==['forecasts','models']
-    with pytest.raises(ValueError,match='Only rejected'):repo.remove_rejected('a')
+    repo,c=db
+    with patch('marketmirror.database.repository.model_store.load',return_value=[{'id':'r','state':'rejected','metadata_json':{}},{'id':'a','state':'approved','metadata_json':{}}]):
+        repo.remove_rejected('r')
+        assert [statement_table(call) for call in c.execute.call_args_list]==['model_features','model_series_results','model_reports','models']
+        with pytest.raises(ValueError,match='Only rejected'):repo.remove_rejected('a')
 
 

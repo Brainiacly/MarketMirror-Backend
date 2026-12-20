@@ -1,16 +1,5 @@
 # /marketmirror/finance/extend.py
-"""Comparisons are not limited to the months the data covers.
-
-Before the first month of data, values are estimated with math from the first ten years of data:
-compound growth for home values, rent and CPI, and the ten-year average for stock returns and
-mortgage rates. After the last forecast month, values continue the trend of the approved LSTM
-forecast (or, before a model is approved, the trend of the last ten years of data), with a range
-that widens with distance. Every value is labeled Estimated or Forecast, and the further a month is
-from the data, the less reliable it is.
-
-Loan terms other than 15 and 30 years use a mortgage rate estimated from the 15- and 30-year
-rates for the same month.
-"""
+"""Comparisons are not limited to the months the data covers."""
 import math
 import pandas as pd
 
@@ -132,8 +121,7 @@ def term_rate(rate15, rate30, term):
     out = {}
     for m in sorted(set(rate15) & set(rate30)):
         spread = rate30[m] - rate15[m]
-        # Up to 30 years: on the line through the 15- and 30-year rates. Past 30 years the line rises at half the
-        # slope, since longer loans cost a little more but no market rate exists to follow.
+        # Up to 30 years: on the line through the 15- and 30-year rates.
         v = rate15[m] + spread * (term - 15) / 15 if term <= 30 else rate30[m] + spread * (term - 30) / 30
         out[m] = dict(value=max(.5, v), source='rate15,rate30', method=f'Calculated for a {term}-year loan from the 15- and 30-year rates')
     return out

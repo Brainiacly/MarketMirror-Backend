@@ -10,7 +10,7 @@ from page_fixture import exported
 
 
 def test_local_preview_serves_only_public_files_and_live_edits(exported):
-    original = (exported / 'js' / 'core' / 'config.mjs').read_text()
+    original = (exported / 'js' / 'core' / 'Config.mjs').read_text()
     for name in ('.env', 'content.txt', 'start-all.ps1'):
         (exported / name).write_text('private')
     (exported / '.git').mkdir()
@@ -22,10 +22,10 @@ def test_local_preview_serves_only_public_files_and_live_edits(exported):
         thread.start()
         origin = f'http://127.0.0.1:{server.server_port}'
         try:
-            with urllib.request.urlopen(origin + '/js/core/config.mjs') as response:
+            with urllib.request.urlopen(origin + '/js/core/Config.mjs') as response:
                 assert 'API_ORIGIN = "http://127.0.0.1:8000"' in response.read().decode()
                 assert response.headers['Cache-Control'] == 'no-store'
-            assert (exported / 'js' / 'core' / 'config.mjs').read_text() == original
+            assert (exported / 'js' / 'core' / 'Config.mjs').read_text() == original
             with urllib.request.urlopen(origin + '/') as response:
                 assert response.status == 200
             (exported / 'index.html').write_text('changed immediately')
@@ -41,8 +41,8 @@ def test_local_preview_serves_only_public_files_and_live_edits(exported):
 
 
 def test_local_preview_rejects_private_template_config(exported):
-    path = exported / 'js' / 'core' / 'config.mjs'
-    path.write_text(path.read_text().replace('STATIC_SITE = true', 'STATIC_SITE = false'))
+    path = exported / 'js' / 'core' / 'Config.mjs'
+    path.write_text(path.read_text().replace('export class Config {', 'export const Config = {'))
     with pytest.raises(ValueError, match='separated frontend'):
         local_dev.public_assets(exported)
 

@@ -29,8 +29,7 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
     # The cash left after closing costs is the down payment (Shared Money Rules).
     requested = min(available, price)
     down = max(requested, minimum_down)
-    # Not enough cash is allowed (team decision): the buyer starts owing the difference. The amount owed stays
-    # as a negative balance that does not earn stock returns; monthly savings pay it down first.
+    # Not enough cash is allowed (team decision): the buyer starts owing the difference.
     initial_shortfall = max(0, down + closing_cost - cash)
     if years_in_home is not None:
         if not 1 <= years_in_home <= (len(rows) - 1) // 12:
@@ -86,10 +85,7 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
             owner_contribution = max(0, rent_cost - owner_cost)
             renter_contribution = max(0, owner_cost - rent_cost)
         else:
-            # Monthly budget (optional): both paths have the same budget for housing and investing, rising with
-            # inflation each year. What housing leaves is invested; if housing costs more, the shortfall comes out of
-            # that path's investments, which can go below zero (money owed earns no returns).
-            # The budget grows with inflation (CPI) by default, or by a set percentage each year (0 keeps it the same).
+            # Monthly budget (optional): both paths have the same budget for housing and investing, rising with inflation each year.
             growth_scale = inflation_scale if budget_growth is None else (1 + budget_growth / 100) ** ((month_number - 1) // 12)
             shared_spending = monthly_budget * growth_scale
             owner_contribution = shared_spending - owner_cost
@@ -131,8 +127,7 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
     buyer_start = cash - closing_cost - down
     added_buyer = sum(m['owner_contribution'] for m in monthly_rows)
     added_renter = sum(m['renter_contribution'] for m in monthly_rows)
-    # The monthly picture: average housing costs, average amounts invested, and how much of each path's
-    # investments is money put in versus market growth.
+    # The monthly picture: average housing costs, average amounts invested, and how much of each path's investments is money put in versus market growth.
     picture = dict(
         months=len(monthly_rows), budget=monthly_budget, budget_growth=budget_growth,
         last_budget=monthly_rows[-1]['shared_spending'] if monthly_rows and monthly_budget is not None else None,
@@ -161,12 +156,7 @@ LOW_CASH_MARGIN = 10000
 
 
 def cash_check(cash, lowest_price, price, closing, loan_type='conventional', term=30):
-    """FR-CALC-05 checks run before a comparison.
-
-    warning: cash is more than $10,000 below closing costs plus a 20% down payment
-    on the lowest available home price level; the user may continue.
-    blocked: cash cannot cover closing costs plus the loan type's minimum down payment.
-    """
+    """FR-CALC-05 checks run before a comparison."""
     result = {'warning': None, 'blocked': None}
     if lowest_price and lowest_price > 0:
         target = lowest_price * closing + lowest_price * .2

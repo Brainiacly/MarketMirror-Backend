@@ -30,7 +30,6 @@ def test_future_start_and_forecast_horizon():
         months=pd.period_range('2010-01','2026-09',freq='M')
         repo.replace(dict(key=key,url='https://example.com',retrieved_at=now(),sha256='a'*64),[dict(source=key,region=region,month=str(m),value=value*(1.002**i) if key=='cpi' else value) for i,m in enumerate(months)])
     repo.candidate(dict(id='live',state='approved',metadata_json={'eligible':True,'last_month':'2026-09'},artifact='unused'))
-    repo.store_forecast([dict(model_id='live',region='San Diego, CA',month=str(m),home=310000,rent=1600,stock=.005) for m in pd.period_range('2026-10',periods=121,freq='M')])
     with TestClient(create_app(repo)) as c:
         s=dict(city='San Diego, CA',year=2027,years=10,cash=80000)
         # Starts after the data use forecasts; there is no limit on data.
@@ -41,8 +40,7 @@ def test_future_start_and_forecast_horizon():
 
 
 def test_scope_allows_an_optional_budget_and_overrides():
-    # The monthly budget is optional (team decision, beyond the report's four required inputs); without it the
-    # comparison is exactly the report's equal-spending rule.
+    # The monthly budget is optional (team decision, beyond the report's four required inputs); without it the comparison is exactly the report's equal-spending rule.
     with TestClient(create_app(FixtureRepo())) as client:
         s=dict(city='San Diego, CA',year=2020,years=1,cash=80000)
         assert client.post('/api/defaults',json=s).status_code==200

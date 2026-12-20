@@ -1,8 +1,5 @@
 # /marketmirror/admin/ui.py
-"""Building blocks for the administrator pages: the page frame, sidebar, buttons, forms, tables and messages.
-
-Every page uses these helpers so buttons, spacing and messages look and behave the same everywhere
-(UI design: Interface Templates; Interface Objects, Actions and Icons)."""
+"""Building blocks for the administrator pages: the page frame, sidebar, buttons, forms, tables and messages."""
 import os
 from html import escape
 from string import Template
@@ -74,8 +71,7 @@ def heading(title, intro=''):
 
 
 def tabs(ident, parts, label):
-    """Tabs: parts is [(id, title, html)]. One panel shows at a time (admin.mjs initTabs); a link to a section inside a
-    panel opens that panel. Without scripts every panel shows, one after another."""
+    """Tabs: parts is [(id, title, html)]."""
     head = ''.join(f'<button type="button" role="tab" id="tab-{escape(pid)}" aria-controls="{escape(pid)}" aria-selected="{"true" if n == 0 else "false"}"'
                    f'{"" if n == 0 else " tabindex=-1"}>{escape(title)}</button>' for n, (pid, title, _) in enumerate(parts))
     panels = ''.join(f'<div class="tab-panel" role="tabpanel" id="{escape(pid)}" aria-labelledby="tab-{escape(pid)}" tabindex="0">{html}</div>' for pid, _, html in parts)
@@ -90,8 +86,7 @@ def card(title, body, ident='', note='', status=None):
 
 
 def form(action, token, label, extra='', style='primary', confirm=None, disabled_reason=None):
-    """A POST form with the CSRF token. confirm=(title, message, action, danger) asks first (UI design: confirmation messages).
-    disabled_reason shows the button greyed out with the reason next to it (constraint-based design)."""
+    """A POST form with the CSRF token."""
     attrs = ''
     if confirm:
         title, message, action_label, danger = confirm

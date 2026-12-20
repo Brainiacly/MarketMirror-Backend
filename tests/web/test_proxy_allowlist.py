@@ -1,6 +1,5 @@
 # /tests/web/test_proxy_allowlist.py
-"""The live proxy only passes an exact list of public API addresses. A route missing from that list fails for every
-visitor (Status charts, Classic and beta views and the cash check all did), so every public route must be listed."""
+"""The live proxy only passes an exact list of public API addresses."""
 import re
 from pathlib import Path
 

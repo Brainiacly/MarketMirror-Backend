@@ -1,0 +1,145 @@
+# /tests/admin/test_indicators_and_advanced.py
+# Economic indicators (Data updates), model inputs (Training > Advanced settings), and Settings > Advanced.
+import re
+import numpy as np
+import pytest
+from sqlalchemy import insert, select
+from marketmirror.data import indicators
+from marketmirror.database import schema
+from marketmirror.operations import automation
+from test_admin_pages import repo, processes, client, sign_in, model, PASSWORD  # noqa: F401  (fixtures)
+from auth_fixture import fresh_code
+
+
+class FakeAdapter:
+    def __init__(self, key, values):
+        self.key, self.values = key, values
+
+    def download(self):
+        return ('\n'.join(f'{m},{v}' for m, v in self.values)).encode()
+
+    def parse(self, raw):
+        return [{'source': self.key, 'region': 'US', 'month': m, 'value': float(v)} for m, v in self.values]
+
+    def record(self, raw):
+        import hashlib
+        from datetime import datetime
+        return {'key': self.key, 'url': indicators.BY_KEY[self.key].url, 'retrieved_at': datetime(2026, 12, 1), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+
+def fake(monkeypatch, which):
+    monkeypatch.setattr(indicators, 'adapters', lambda: which)
+
+
+def test_indicator_list_uses_fred_ids_and_new_keys():
+    assert [i.fred_id for i in indicators.INDICATORS] == ['GS10', 'UNRATE', 'SAND706UR', 'USREC', 'SAND706BPPRIVSA', 'MSACSR', 'GASREGWCM']
+    from marketmirror.database.upgrade import RETIRED_SOURCES, KEEP_SETTINGS
+    assert not set(indicators.KEYS) & set(RETIRED_SOURCES), 'startup clean-up would delete them'
+    assert {'training_inputs', 'calculation_settings'} <= set(KEEP_SETTINGS)
+    with pytest.raises(ValueError):
+        indicators.check([{'source': 'gas_west', 'month': '2020-01', 'value': 0.0}], 'gas_west')
+    indicators.check([{'source': 'recession', 'month': '2020-04', 'value': 0.0}], 'recession')
+
+
+def test_download_stores_indicators_and_one_failure_does_not_stop_others(repo, monkeypatch):
+    class Broken(FakeAdapter):
+        def download(self):
+            raise OSError('FRED refused')
+    fake(monkeypatch, [Broken('yield10', []), FakeAdapter('recession', [('2020-03', 1), ('2020-04', 1), ('2020-05', 0)]), FakeAdapter('gas_west', [('2020-03', 3.4)])])
+    backups = []
+    out = indicators.download(repo, progress=lambda _: None, backup_fn=lambda: backups.append(1))
+    assert out == {'yield10': None, 'recession': 3, 'gas_west': 1} and backups == [1]
+    have = indicators.available(repo)
+    assert set(have) == {'recession', 'gas_west'} and have['recession']['first'] == '2020-03'
+    again = indicators.download(repo, progress=lambda _: None, backup_fn=lambda: backups.append(1))
+    assert again['recession'] == 3 and backups == [1]   # unchanged files: no new backup, nothing replaced
+    assert 'yield10' not in indicators.choices(repo) and 'recession' in indicators.choices(repo)
+    with pytest.raises(ValueError, match='no downloaded data'):
+        indicators.save_chosen(repo, ['yield10'])
+    assert indicators.save_chosen(repo, ['gas_west', 'recession']) == ('recession', 'gas_west')
+
+
+def test_training_accepts_indicators_and_keeps_zero_recession_months():
+    from marketmirror.forecasting.five_series import prepare, OPTIONAL
+    assert set(indicators.KEYS) <= set(OPTIONAL)
+    rows = [{'source': k, 'region': 'San Diego, CA' if k != 'stock' else 'US', 'month': m, 'value': 100.0 + i} for k in ('home', 'home_lower', 'home_upper', 'rent', 'stock')
+            for i, m in enumerate(('2020-01', '2020-02', '2020-03'))]
+    rows += [{'source': 'recession', 'region': 'US', 'month': '2020-02', 'value': 0.0}, {'source': 'recession', 'region': 'US', 'month': '2020-03', 'value': 1.0}]
+    months, a, series, features = prepare(rows, ('recession',))
+    assert features[5:] == ('recession',) and series['recession'] == {'2020-02': 0.0, '2020-03': 1.0} and a[1, 5] == 0.0
+
+
+def test_input_tests_need_holdout_and_current_data():
+    import torch
+    from marketmirror.forecasting.five_series import FiveOutputNet, input_tests, TARGETS
+    from marketmirror.forecasting.training_settings import TrainingSettings
+    rng = np.random.default_rng(1)
+    a = rng.normal(0, .01, (80, 6))
+    a[60:, 5] = np.nan   # the extra input has no data in the holdout
+    settings = TrainingSettings(lookback=4)
+    net = FiveOutputNet(6, 8, seed=1)
+    months = [f'{2000 + i // 12}-{i % 12 + 1:02d}' for i in range(80)]
+    mean, sd = np.zeros(6), np.ones(6)
+    out = input_tests(net, a, months, TARGETS + ('gas_west',), settings, mean, sd, 40, 60, [{'source': 'gas_west', 'month': '2026-01'}])
+    assert not out['passed'] and out['inputs'][0]['holdout_months_with_data'] == 0
+    a[60:, 5] = .01
+    out = input_tests(net, a, months, TARGETS + ('gas_west',), settings, mean, sd, 40, 60, [])
+    assert not out['passed'] and not out['inputs'][0]['available_now']
+    out = input_tests(net, a, months, TARGETS + ('gas_west',), settings, mean, sd, 40, 60, [{'source': 'gas_west', 'month': '2026-01'}])
+    assert out['passed'] and set(out['inputs'][0]['error_without_it_minus_with_it']) == set(TARGETS)
+    assert input_tests(net, a[:, :5], months, TARGETS, settings, mean[:5], sd[:5], 40, 60, [])['passed']
+
+
+def test_data_tab_training_inputs_and_csv(repo, client, monkeypatch):
+    fake(monkeypatch, [FakeAdapter('gas_west', [('2020-03', 3.4), ('2020-04', 3.1)])])
+    indicators.download(repo, progress=lambda _: None, backup_fn=lambda: None)
+    t = sign_in(client)
+    data = client.get('/admin/data').text
+    assert '>Economic indicators</button>' in data and 'Download indicators' in data and 'SAND706UR' in data
+    assert 'training a completely new model' in data and '/admin/data/indicators/gas_west.csv' in data
+    csv = client.get('/admin/data/indicators/gas_west.csv')
+    assert csv.headers['content-type'].startswith('text/csv') and '2020-04,3.1' in csv.text
+    assert client.get('/admin/data/indicators/nope.csv').status_code == 404
+    assert client.post('/admin/job/indicators', data={'token': t}, follow_redirects=False).status_code == 303
+    page = client.get('/admin/models').text
+    assert 'Model inputs' in page and 'Changing the inputs means training a completely new model' in page
+    assert 'name="input_gas_west"' in page and 'name="input_yield10"' not in page and 'download it first' in page
+    form = re.search(r'<form[^>]*action="/admin/models/settings".*?</form>', page, re.S).group(0)
+    fields = {n: v for n, v in re.findall(r'name="([a-z0-9_]+)"[^>]*value="([^"]*)"', form)}
+    fields.update(token=t, input_gas_west='1')
+    assert client.post('/admin/models/settings', data=fields, follow_redirects=False).status_code == 303
+    assert indicators.chosen(repo) == ('gas_west',)
+    fields.pop('input_gas_west'); fields['input_yield10'] = '1'
+    assert client.post('/admin/models/settings', data=fields).status_code == 422
+    client.post('/admin/models/settings/reset', data={'token': t})
+    assert indicators.chosen(repo) == ()
+
+
+def test_training_refuses_chosen_inputs_without_data(repo):
+    from marketmirror.operations import pipeline
+    automation.save(repo, indicators.INPUTS_KEY, {'extra': ['yield10']})
+    with pytest.raises(ValueError, match='no downloaded data'):
+        pipeline.train(repo, 1000, progress=lambda _: None)
+
+
+def test_settings_advanced_reset_and_clear_models(repo, client, monkeypatch):
+    import marketmirror.operations.backup_tools as bt
+    import marketmirror.data.prepared_market as pm
+    backups, published = [], []
+    monkeypatch.setattr(bt, 'backup', lambda: backups.append(1))
+    monkeypatch.setattr(pm, 'prepare', lambda repo, progress=None: published.append(1))
+    t = sign_in(client)
+    automation.save(repo, 'training_settings', {'epochs': 2000})
+    automation.save(repo, indicators.INPUTS_KEY, {'extra': ['cpi']})
+    automation.save(repo, 'site_view', {'view': 'classic'})
+    assert client.post('/admin/settings/advanced/reset', data={'token': t, 'reset_training': '1', 'password': PASSWORD, 'code': 'bad'}).status_code == 403
+    assert client.post('/admin/settings/advanced/reset', data={'token': t, 'reset_training': '1', 'password': PASSWORD, 'code': fresh_code()}, follow_redirects=False).status_code == 303
+    assert automation.load(repo, 'training_settings') == {} and indicators.chosen(repo) == () and automation.load(repo, 'site_view') == {'view': 'classic'}
+    assert backups == [1]
+    model(repo, 'a' * 32, 'approved')
+    model(repo, 'b' * 32, 'candidate')
+    assert 'Saved models now: 1 approved, 1 candidate' in client.get('/admin/settings').text
+    assert client.post('/admin/settings/advanced/clear-models', data={'token': t, 'password': PASSWORD, 'code': fresh_code()}).status_code == 422
+    done = client.post('/admin/settings/advanced/clear-models', data={'token': t, 'confirm': '1', 'password': PASSWORD, 'code': fresh_code()}, follow_redirects=False)
+    assert done.status_code == 303 and done.headers['location'].endswith('#tab-advanced')
+    assert repo.rows(select(schema.models)) == [] and published == [1] and backups == [1, 1]

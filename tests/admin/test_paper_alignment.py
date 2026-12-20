@@ -1,7 +1,5 @@
 # /tests/admin/test_paper_alignment.py
-# Report alignment: held revisions (FR-DATA-02, FR-ADM-06), maintenance notices (Table 11, FR-RES-08),
-# database restore (FR-ADM-08), recovery codes (NFR-SEC-05), test runs (Table 18), restart alerts
-# (NFR-PA-05), Table 10 model acceptance, FR-CALC-05 cash check and FR-RES-09 forecast ranges.
+# Report alignment: held revisions (FR-DATA-02, FR-ADM-06), maintenance notices (Table 11, FR-RES-08), database restore (FR-ADM-08), recovery codes (NFR-SEC-05), test runs (Table 18), restart alerts (NFR-PA-05), Table 10 model acceptance, FR-CALC-05 cash check and FR-RES-09 forecast ranges.
 import re
 from datetime import timedelta
 from pathlib import Path

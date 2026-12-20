@@ -44,9 +44,7 @@ def backup():
 
 
 def _connection():
-    """Restores use a database account that can DROP, ALTER and LOCK TABLES.
-    Set MM_RESTORE_DB_USER / MM_RESTORE_DB_PASSWORD, or grant those privileges to the app account
-    (granted by db/bootstrap.sql)."""
+    """Restores use a database account that can DROP, ALTER and LOCK TABLES."""
     user=os.getenv('MM_RESTORE_DB_USER') or os.environ['MM_DB_USER']
     password=os.getenv('MM_RESTORE_DB_PASSWORD') or os.environ['MM_DB_PASSWORD']
     return ['-h',os.getenv('MM_DB_HOST','127.0.0.1'),'-P',os.getenv('MM_DB_PORT','3306'),'-u',user],dict(os.environ,MYSQL_PWD=password)
@@ -93,8 +91,7 @@ def content_digest(path):
 
 
 def restore(name,run=subprocess.run):
-    """FR-ADM-08: back up the current database, restore the selected backup, then
-    verify it by dumping the restored database and comparing it with the backup."""
+    """FR-ADM-08: back up the current database, restore the selected backup, then verify it by dumping the restored database and comparing it with the backup."""
     source=resolve_backup(name)
     safety=backup()
     args,env=_connection();database=os.getenv('MM_DB_NAME','marketmirror')

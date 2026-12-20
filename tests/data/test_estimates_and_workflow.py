@@ -91,19 +91,22 @@ def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     assert calls[-1] == 'prepare'
     from marketmirror.forecasting import five_series
     trained = []
-    monkeypatch.setattr(five_series, 'train_candidate', lambda repo, epochs, settings, progress, stop_requested=None: trained.append((epochs, settings.hidden)) or 'a' * 32)
+    monkeypatch.setattr(five_series, 'train_candidate', lambda repo, epochs, settings, progress, stop_requested=None, optional=(): trained.append((epochs, settings.hidden)) or 'a' * 32)
+    from marketmirror.data import indicators
+    monkeypatch.setattr(indicators, 'chosen', lambda repo: ())
+    monkeypatch.setattr(indicators, 'choices', lambda repo: {})
     from marketmirror.forecasting import training_settings
     from marketmirror.forecasting.training_settings import TrainingSettings
     monkeypatch.setattr(training_settings, 'load_saved', lambda repo: (TrainingSettings(hidden=16), 80))
     # Training is followed straight away by the Table 10 test of the new candidate.
     tested = []
     monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress: tested.append(row['id']) or {'eligible': True, 'reason': 'ok'})
-    repo = Mock(); repo.rows.return_value = [{'id': 'a' * 32}]
+    repo = Mock(); repo.models.return_value = [{'id': 'a' * 32}]
     assert pipeline.train(repo, 3, calls.append) == 'a' * 32
     assert pipeline.train(repo, None, calls.append) == 'a' * 32
     assert trained == [(3, 16), (80, 16)] and tested == ['a' * 32] * 2
     repo = Mock()
-    repo.rows.return_value = [{'id': 'b' * 32, 'state': 'candidate', 'metadata_json': {'protocol': 'five-v1'}}]
+    repo.models.return_value = [{'id': 'b' * 32, 'state': 'candidate', 'metadata_json': {'protocol': 'five-v1'}}]
     monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress: {'eligible': True})
     assert pipeline.test(repo, 'b' * 32, calls.append) == {'eligible': True} and calls[-1].endswith('eligible for approval')
     with pytest.raises(ValueError):
@@ -140,8 +143,8 @@ def test_status_overview_lists_sources_and_model():
     from marketmirror.database import schema
     r.replace(dict(key='home', url='https://example.com', retrieved_at=now(), sha256='a' * 64), [dict(source='home', region='San Diego, CA', month='2020-01', value=1.)])
     prepared_market.prepare(r, progress=lambda _: None)
-    with r.engine.begin() as c:
-        c.execute(insert(schema.models).values(id='m' * 32, state='approved', artifact='x', metadata_json={'trained_at': '2026-12-01', 'methods': {
+    if True:
+        r.candidate(dict(id='m' * 32, state='approved', artifact='x', metadata_json={'trained_at': '2026-12-01', 'methods': {
             'home': {'method': 'lstm', 'lstm_error': 3.0, 'baseline_error': 4.0, 'error_limit': 5.0},
             'stock': {'method': 'statistical', 'lstm_error': 5.0, 'baseline_error': 2.0, 'error_limit': 4.0}, 'note': 'ignored'}}))
     data = overview(r)

@@ -1,6 +1,5 @@
 # /marketmirror/admin/pages/recovery.py
-"""BACKUP & RECOVERY: database backups (CREATE BACKUP, RESTORE BACKUP with a confirmation that names the backup)
-and previous approved models (RESTORE MODEL after review and confirmation)."""
+"""BACKUP & RECOVERY: database backups (CREATE BACKUP, RESTORE BACKUP with a confirmation that names the backup) and previous approved models (RESTORE MODEL after review and confirmation)."""
 from datetime import datetime
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -71,7 +70,7 @@ def register(router, ctx):
         return ctx.page('Backup and restore', body, row, active='backups')
 
     def repo_models(request):
-        return request.app.state.repo.rows(read.model_rows())
+        return request.app.state.repo.models()
 
     @router.post('/admin/recovery/backup')
     async def create_backup(request: Request):

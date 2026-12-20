@@ -59,8 +59,7 @@ def weekly_slot(settings,current):
     return slot if current>=slot else slot-timedelta(days=7)
 
 def fingerprint(repo, features):
-    # Hash actual verified selected observations, not provider download timestamps.
-    # A provider may change its raw file without changing any training observations.
+    # Hash actual verified selected observations, not provider download timestamps. A provider may change its raw file without changing any training observations.
     _, rows = repo.snapshot()
     selected = sorted((r['source'], r['region'], r['month'], r['value']) for r in rows
                       if r['source'] in features and r['region'] == ('San Diego, CA' if r['source'] in ('home', 'home_lower', 'home_upper', 'rent') else 'US'))

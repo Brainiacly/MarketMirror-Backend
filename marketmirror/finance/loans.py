@@ -18,13 +18,7 @@ class Loan:
     basis: str = 'none'  # 'original' (conventional PMI) or 'annual_average' (FHA MIP)
 
     def insurance(self, month, schedule):
-        """Monthly mortgage insurance for loan month 1..N.
-
-        schedule[k] is the scheduled balance at the start of loan month k+1.
-        Conventional PMI is charged on the original loan amount (Table 13).
-        FHA annual MIP is charged on the average scheduled balance for the
-        loan year containing this month (HUD ML 2023-05).
-        """
+        """Monthly mortgage insurance for loan month 1..N."""
         if self.annual_mi <= 0 or month > self.duration or month > len(schedule) or schedule[month - 1] <= 0:
             return 0.0
         if self.basis == 'original':

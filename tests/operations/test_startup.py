@@ -77,8 +77,7 @@ def test_gate_rejects(gate_deps,case):
 
 @pytest.fixture
 def no_real_database(monkeypatch):
-    """The launcher tests must never write to the real database. Without this, every test run recorded a fake
-    'Critical tests at server start — Failed: RuntimeError: bad regression' row, a failed event and a restart alert."""
+    """The launcher tests must never write to the real database."""
     recorded=[]
     monkeypatch.setattr(start,'record_test_run',lambda *a:recorded.append(a))
     monkeypatch.setattr(start,'record_restart',lambda:recorded.append('restart'))

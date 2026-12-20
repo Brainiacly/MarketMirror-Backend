@@ -57,11 +57,13 @@ mysql -u root -p
 Enter the local MySQL root password when prompted. At `mysql>` run:
 
 ```sql
-source db/01_build.sql;
+source db/01_database_and_tables.sql;
+source db/02_views_procedures.sql;
+source db/03_seed.sql;
 exit;
 ```
 
-This is the only installation SQL file. It creates both local schemas, separate loopback accounts with random passwords, the full tables, two reporting views and a coverage procedure in the application schema, and initial counts. Save both generated passwords privately. No fake market data or hard-coded administrator password is inserted. Do not rerun it on an existing installation. MySQL Workbench users can execute this single file on a fresh local MySQL instance.
+These three rebuild scripts (described in `db/README.md`) create both local schemas and every table, the two loopback accounts with random passwords (shown once; save both privately), the reporting views and procedures, and the reference rows the application needs, then show the row counts. No fake market data or hard-coded administrator password is inserted. File 01 drops and recreates both databases: never run it on an existing installation. MySQL Workbench users can open and run the three files in order.
 
 Copy the template, then open it privately in a text editor:
 
@@ -150,17 +152,17 @@ if ($LASTEXITCODE -ne 0) { throw 'Database backup failed; do not migrate.' }
 Get-Item "$backup\marketmirror.sql"
 ```
 
-Verify the dump, including a test restore into an isolated instance, before changing the database. Confirm that the existing test schema and dedicated users exist; if not, have the DBA create the missing accounts/schema separately with random passwords and isolated grants (use the relevant portions of `01_build.sql`, never blindly rerun the full fresh script).
+Verify the dump, including a test restore into an isolated instance, before changing the database. Confirm that the existing test schema and dedicated users exist; if not, have the DBA create the missing accounts/schema separately with random passwords and isolated grants (use the CREATE USER and GRANT lines at the top of `db/01_database_and_tables.sql`, never the whole file: it drops both databases).
 
-Start normally with `start-all.ps1`. The backend checks both configured databases and automatically creates missing tables and widens the four legacy FLOAT fields to DOUBLE. It uses the existing `.env` credentials (CREATE and ALTER on the application schema are required) and backs up an existing application schema before any DDL. No manual upgrade SQL is needed. It does not delete existing rows or reset credentials. If the schema is already current, no DDL is performed. The test schema is isolated and disposable. Read-only live preview does not migrate the live schema. Unknown schema differences or NULL values in columns that must become NOT NULL stop startup rather than guessing. Reporting views and the optional procedure are provisioned by the fresh-install SQL; the runtime migration does not create them on existing deployments because those require extra DBA privileges and are not needed by the application. Data or models removed by a prior reset must be restored from a compatible backup or downloaded/trained through the admin site.
+Start normally with `start-all.ps1`. The backend checks both configured databases and brings the application database to the current structure automatically (`marketmirror/database/upgrade.py`: missing tables and columns, the Week 1 FLOAT field widened to DOUBLE, the third-normal-form changes and the clean-up of retired data). It uses the existing `.env` credentials (CREATE and ALTER on the application schema are required) and backs up an existing application schema before any DDL. No manual upgrade SQL is needed. It does not reset credentials; the only rows it removes are retired data sources and settings, which stay in the backup. If the schema is already current, no DDL is performed. The test schema is isolated and disposable. Read-only live preview does not migrate the live schema. Unknown schema differences or NULL values in columns that must become NOT NULL stop startup rather than guessing. The reporting views and procedures are not needed by the application; to add them to an existing database, a DBA runs `db/02_views_procedures.sql` and gives the application account CREATE VIEW, CREATE ROUTINE, ALTER ROUTINE and EXECUTE (so backups that include them can still be restored). Data or models removed by a prior reset must be restored from a compatible backup or downloaded/trained through the admin site.
 
-For a previous full version with obsolete sources/settings, use the legacy alignment tool only after backup and DBA review:
+To see what the startup upgrade would change without changing anything, stop the application and run:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/fix_db.py --dry-run
+.\.venv\Scripts\python.exe -m marketmirror.database.upgrade --dry-run
 ```
 
-It identifies retired data sources/settings and unused tables, and is **not** a required part of the Week 1 schema migration. If the proposed deletions are appropriate, run `.\.venv\Scripts\python.exe scripts/fix_db.py` (takes its own DB backup; never skip it casually). It now preserves the new account enrollment/MFA settings. The existing admin credentials and `MM_AUTH_KEY` must be preserved. Complete data update and model verification after the schema is current. For a lost/deleted database, only a known-good full backup can recover original rows, and only its matching runtime artifacts and `.env` can recover model files and encrypted authenticators. Never distribute those secret-bearing production backups to developers.
+Without `--dry-run` it applies the same steps by hand (it takes its own backup first). It keeps account enrollment and authenticator settings. The existing admin credentials and `MM_AUTH_KEY` must be preserved. Complete data update and model verification after the schema is current. For a lost/deleted database, only a known-good full backup can recover original rows, and only its matching runtime artifacts and `.env` can recover model files and encrypted authenticators. Never distribute those secret-bearing production backups to developers.
 
 ## 7. Administrator accounts on the live site
 
@@ -256,7 +258,7 @@ npm ci
 
 If dependencies and browser installations are already present and unchanged, retain them. If required, install Playwright browser engines using the service account's environment; consult your server setup before adding system libraries. Confirm `.env` exists privately (`test -f .env`) and retain its original MySQL app/test passwords and authenticator settings. The server database password is in `/opt/market/.env`, not on GitHub. Preserve the actual `MM_AUTH_KEY`, `MM_ADMIN_TOTP_SECRET` and any individual-account secrets. Check `MM_DEPLOYMENT=production`, `MM_DATABASE_TARGET=local`, and the existing public origin `https://brainiacly.github.io` in a private editor. Do not paste the file into chat or send its contents. Do not copy the local example over the server configuration. The production environment must not use the development database target or developer overrides.
 
-The startup gate now migrates the known Week 1 schema automatically using `/opt/market/.env` when the service restarts. No manual SQL migration is required. The configured application user must have CREATE and ALTER rights on its schema. Keep the verified backup; if migration fails, inspect the service journal and correct the database or permission problem before restarting. Never execute `01_build.sql` or old reset scripts against production. Existing accounts, authenticator keys and runtime model artifacts are preserved. Missing historical data and models still need a compatible backup or real provider refresh and model training.
+The startup gate now migrates the known Week 1 schema automatically using `/opt/market/.env` when the service restarts. No manual SQL migration is required. The configured application user must have CREATE, ALTER, DROP and REFERENCES rights on its schema. Keep the verified backup; if migration fails, inspect the service journal and correct the database or permission problem before restarting. Never execute `db/01_database_and_tables.sql` or old reset scripts against production: it drops the databases. Existing accounts, authenticator keys and runtime model artifacts are preserved. Missing historical data and models still need a compatible backup or real provider refresh and model training.
 
 Restart and check the service:
 

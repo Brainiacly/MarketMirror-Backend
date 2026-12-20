@@ -1,10 +1,5 @@
 # /marketmirror/forecasting/test_settings.py
-"""Model test settings: the pass rules a trained model is judged by (Table 10), kept apart from training settings.
-
-Training settings shape how a model learns. Test settings decide whether a finished model is good enough to use:
-the error limit for each series, how far ahead it is tested, how much tolerance is allowed, and how the downturn
-test is judged. The defaults are the report's values; an administrator can adjust them and reset them.
-"""
+"""Model test settings: the pass rules a trained model is judged by (Table 10), kept apart from training settings."""
 from dataclasses import dataclass, asdict, fields
 
 KEY = 'test_settings'

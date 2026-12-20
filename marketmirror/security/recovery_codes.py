@@ -1,9 +1,5 @@
 # /marketmirror/security/recovery_codes.py
-"""NFR-SEC-05 one-time recovery codes for a lost authenticator device.
-
-Codes are shown once when created, stored only as SHA-256 hashes, and each
-works for a single sign-in. Creating a new set replaces any unused codes.
-"""
+"""NFR-SEC-05 one-time recovery codes for a lost authenticator device."""
 import hashlib, re, secrets
 from sqlalchemy import select, insert, update, delete
 from marketmirror.database.schema import recovery_codes

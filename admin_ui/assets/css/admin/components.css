@@ -587,3 +587,11 @@ main .content [id] { scroll-margin-top: 84px; }
 .message-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .message-text { margin: 0; padding: 10px 14px; border-left: 4px solid var(--blue); background: var(--surface-grey); white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-item textarea { width: 100%; }
+
+/* Model inputs (Training > Advanced settings) and reset choices (Settings > Advanced) */
+.model-inputs{border:1px solid var(--line);border-radius:10px;padding:.75rem 1rem;margin-top:1rem;min-width:0}
+.model-inputs legend{font-weight:700;padding:0 .35rem}
+.input-list{list-style:none;margin:.5rem 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr));gap:.35rem 1rem}
+.input-list li{min-width:0;overflow-wrap:anywhere}
+.input-list .unavailable{color:var(--muted)}
+.input-list .unavailable small{display:inline}

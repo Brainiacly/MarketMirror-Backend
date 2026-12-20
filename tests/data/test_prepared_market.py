@@ -92,7 +92,8 @@ def test_full_ten_year_projection_from_frozen_model(tmp_path,monkeypatch):
     end=str(pd.Period(datetime.now(timezone.utc).strftime('%Y-%m'),'M')+pm.FORECAST_YEARS*12)
     assert all(max(result['forecasts'][k])==end for k in (*pm.five.TARGETS,'rate15','rate30','cpi'))
     assert result['forecasts']['stock']['2021-12']['value']==pytest.approx(.005)
-    assert pm.published(repo)['version']==result['version'];assert len(repo.rows(read.model_rows()))==1
+    assert pm.published(repo)['version']==result['version'];assert len(repo.models())==1
+    stored=pm.published(repo);assert stored['forecasts']==result['forecasts'] and stored['estimates']==result['estimates'] and stored['verified']==result['verified'] and stored['report']==result['report']
     assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))['monthly'])==600
     assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=2,cash=100000))['monthly'])==24
     repo.engine.dispose()

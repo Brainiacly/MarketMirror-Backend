@@ -1,12 +1,15 @@
 # /marketmirror/admin/pages/messages.py
-"""MESSAGES: reports sent with the public "Report a problem" form, in one inbox. Each report can be marked New,
-In progress or Resolved, with a private note for the team; a report can be deleted after confirmation (spam).
-A new report also raises an alert (and an email, when email alerts are on) so it is not missed."""
+"""MESSAGES: reports sent with the public "Report a problem" form, in one inbox."""
 from fastapi import HTTPException, Request
 from marketmirror.admin import ui
 
 STATUSES = {'new': ('New', 'warn'), 'progress': ('In progress', 'neutral'), 'resolved': ('Resolved', 'ok')}
 CATEGORIES = {'general': 'General', 'calculation': 'A calculation', 'data': 'The data', 'accessibility': 'Accessibility'}
+
+
+def alert_text(category):
+    """What the alert says: that a report arrived and where to read it (the text itself stays with the report)."""
+    return f'New problem report ({CATEGORIES.get(category, category).lower()}); read it in Admin > Messages.'
 
 
 def record(repo, category, message, notification_id=None):
@@ -19,11 +22,11 @@ def record(repo, category, message, notification_id=None):
 
 
 def backfill(repo):
-    """Reports received before this inbox existed were only alerts; copy them in once (matched by their alert)."""
-    from sqlalchemy import select, insert
+    """Reports received before this inbox existed were only alerts; move them in once (matched by their alert)."""
+    from sqlalchemy import select, insert, update
     from marketmirror.database.schema import visitor_reports, notifications
     known = {r['notification_id'] for r in repo.rows(select(visitor_reports.c.notification_id)) if r['notification_id'] is not None}
-    old = [n for n in repo.rows(select(notifications).where(notifications.c.category == 'problem')) if n['id'] not in known]
+    old = [n for n in repo.rows(select(notifications).where(notifications.c.category == 'problem')) if n['id'] not in known and not n['message'].startswith('New problem report (')]
     if not old:
         return 0
     with repo.engine.begin() as c:
@@ -33,6 +36,8 @@ def backfill(repo):
                 category, text = 'general', n['message']
             c.execute(insert(visitor_reports).values(created_at=n['created_at'], category=category, message=text or n['message'],
                                                      status='resolved' if n['acknowledged'] else 'new', notification_id=n['id']))
+            # The text now lives with the report; the alert keeps only the notice.
+            c.execute(update(notifications).where(notifications.c.id == n['id']).values(message=alert_text(category)))
     return len(old)
 
 

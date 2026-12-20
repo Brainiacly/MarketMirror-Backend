@@ -1,9 +1,5 @@
 # /marketmirror/admin/pages/signin.py
-"""Administrative Authentication: SIGN IN with username and password, then VERIFY an authenticator
-code or USE RECOVERY CODE. CANCEL returns to Market Mirror. A new or reset account signs in with its
-temporary password and completes FIRST SIGN-IN SETUP (own password, authenticator, ten recovery codes);
-SAVE NEW PASSWORD AND AUTHENTICATOR opens the dashboard (Figure 42).
-Also SIGN OUT and the server guides."""
+"""Administrative Authentication: SIGN IN with username and password, then VERIFY an authenticator code or USE RECOVERY CODE."""
 import secrets
 import time
 from html import escape

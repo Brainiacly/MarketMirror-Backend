@@ -1,15 +1,10 @@
 # /scripts/admin_accounts.py
-"""Manage administrator accounts on the server (Authenticator.txt). Each account has its own password,
-its own authenticator and its own one-time recovery codes (NFR-SEC-05). Secrets are never logged.
-
+"""Manage administrator accounts on the server: each has its own password, authenticator and recovery codes."""
+USAGE = """Usage (run add and authenticator with the new administrator present; restart Market Mirror afterwards):
     .venv/bin/python -m scripts.admin_accounts list
     .venv/bin/python -m scripts.admin_accounts add USERNAME
     .venv/bin/python -m scripts.admin_accounts authenticator USERNAME   (new or replacement phone)
-    .venv/bin/python -m scripts.admin_accounts remove USERNAME
-
-Run add and authenticator with the new administrator present: they scan the key into their own phone.
-Restart Market Mirror afterwards so it reads the new authenticator key from .env.
-"""
+    .venv/bin/python -m scripts.admin_accounts remove USERNAME"""
 import base64, getpass, os, re, secrets, sys
 from urllib.parse import quote
 from sqlalchemy import delete
@@ -51,7 +46,7 @@ def enroll(repo, username, ask=getpass.getpass, show=print):
 def main(argv=None, ask=getpass.getpass, show=print, confirm=input):
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] not in ('list', 'add', 'authenticator', 'remove') or (argv[0] != 'list' and len(argv) != 2):
-        raise SystemExit(__doc__)
+        raise SystemExit(USAGE)
     command, username = argv[0], (argv[1].strip().lower() if len(argv) > 1 else '')
     repo = Repository.connect(database_url()); repo.initialize()
     try:

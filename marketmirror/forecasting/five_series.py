@@ -1,10 +1,5 @@
 # /marketmirror/forecasting/five_series.py
-"""Five-output experimental candidate. Observations are never imputed into training targets.
-
-Fit chronological sequences with explicit missingness masks; choose each method on
-validation only and qualify it on a later holdout. A candidate is not published by
-training. The old pipeline remains available for rollback/checkpoint compatibility.
-"""
+"""Five-output experimental candidate."""
 import collections
 import copy, hashlib, json, math, re, uuid, time, csv
 from dataclasses import replace
@@ -18,18 +13,15 @@ from sqlalchemy import insert, select, update
 from marketmirror.core.config import ROOT
 from marketmirror.forecasting.artifact_paths import model_path
 from marketmirror.database.schema import models, series_forecasts
-from marketmirror.database import create, read
+from marketmirror.database import create, read, model_store
 from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.core.initialization import new_seed, resolve_seed, random_initial_parameters, parameter_checksum
 
 TARGETS=('home','rent','stock','home_lower','home_upper')
-OPTIONAL=('rate15','rate30','cpi')
+from marketmirror.data.indicators import KEYS as INDICATOR_KEYS, BY_KEY as INDICATORS
+OPTIONAL=('rate15','rate30','cpi')+INDICATOR_KEYS
 BASELINE_POLICY='carry-forward-v1'
 # Table 10 acceptance: (forecast horizon in months, maximum error).
-# Home values and rent: MAPE of 12-month-ahead level forecasts.
-# Stock returns: MAE, in percentage points, of monthly return forecasts.
-# Table 10 limits are applied with a 10% tolerance, so 5.007% against a 5% limit is accepted; the model
-# must still beat the baseline to be used. Results above the limit but inside the tolerance are flagged.
 TOLERANCE=.10
 STALL_RANGES=5  # ranges past the minimum without a better one before training stops
 def within(error,limit,tolerance=TOLERANCE):return error is not None and limit is not None and error<=limit*(1+tolerance)
@@ -67,7 +59,7 @@ def prepare(rows,optional=()):
     series={k:{} for k in features}
     for row in rows:
         k=row['source'];m=row['month'];v=float(row['value'])
-        if k in series and row['region']==(CITY if k in ('home','home_lower','home_upper','rent') else 'US') and math.isfinite(v) and (v>-1 if k=='stock' else v>0):series[k][m]=v
+        if k in series and row['region']==(CITY if k in ('home','home_lower','home_upper','rent') else 'US') and math.isfinite(v) and (v>-1 if k=='stock' else v>=0 if k in INDICATORS and INDICATORS[k].zero_ok else v>0):series[k][m]=v
     dates=[m for k in ('home','home_lower','home_upper','rent') for m in series[k]]
     if not dates:raise ValueError('No published housing data available')
     end=max(m for k in TARGETS for m in series[k]);months=pd.period_range(min(dates),end,freq='M').astype(str).tolist()
@@ -80,9 +72,7 @@ def prepare(rows,optional=()):
     return months,a,series,features
 
 def split(a,lookback):
-    # Fixed calendar cutoffs shared across all configurations. Keep 24 months each
-    # for validation and the recent holdout rather than splitting long housing history
-    # so early that rental history is excluded from fitting.
+    # Fixed calendar cutoffs shared across all configurations.
     n=len(a);tr=n-48;va=n-24
     if tr-lookback<24 or va-tr<12 or n-va<12:raise ValueError('Insufficient calendar history for fitting, validation and independent testing')
     return tr,va
@@ -138,17 +128,12 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
         for group in opt.param_groups:group['lr']=settings.learning_rate  # the current alpha applies to the new round
     train=ix<train_end;valid=(ix>=train_end)&(ix<validation_end)
     if not mask[train].any() or not mask[valid].any():raise ValueError('No verified fitting or validation targets')
-    # Training always runs every epoch (no early stopping). The saved model is not the single epoch with the
-    # lowest validation loss, which can be a lucky dip: it is the middle epoch of the run of `settings.patience`
-    # consecutive epochs whose average validation loss is lowest, so the chosen weights were consistently good.
+    # Training always runs every epoch (no early stopping).
     window=max(1,min(settings.patience,epochs));run=collections.deque(maxlen=window);best_average=float('inf')
     best=None;best_score=float('inf');best_epoch=0;recent=[];ranked=[];history=[];started=time.monotonic();reason='Completed all epochs'
-    # Smart alpha (automatic): every `window` epochs the average validation loss is compared with the best
-    # average so far. No real improvement: alpha doubles (up to ALPHA_MAX) to move faster. Clearly worse
-    # (overshooting): alpha is multiplied by recovery_factor. A nonfinite step goes back to the last good weights.
+    # Smart alpha (automatic): every `window` epochs the average validation loss is compared with the best average so far.
     last_check=float('inf');since_check=0
-    # Fewest and most epochs: every round runs at least `epochs`. With max_epochs set, training continues past the
-    # minimum while the best range keeps improving, and stops after STALL_RANGES ranges with no better one.
+    # Fewest and most epochs: every round runs at least `epochs`.
     maximum=max(epochs,settings.max_epochs or epochs);improved_at=0;ranges=[];block=[]
     if initial_optimizer is not None:
         net.eval()
@@ -180,9 +165,7 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
         lr=float(opt.param_groups[0]['lr']);history.append({'epoch':epoch,'training_loss':float(loss.detach()),'validation_loss':score,'gradient_norm_before_clip':grad,'alpha':lr})
         since_check+=1
         if settings.automatic and since_check>=window and len(run)==window:
-            # Compare this range with the previous one. Improving: keep alpha. Flat: raise alpha by half to move
-            # faster. Clearly worse: go back to the best weights so far and lower alpha. Alpha stays between a
-            # tenth of the starting alpha and ALPHA_MAX.
+            # Compare this range with the previous one.
             average=sum(r[1] for r in run)/window;since_check=0;new=lr;floor=max(1e-6,settings.learning_rate/10)
             if average>last_check*1.02:
                 new=max(floor,lr*settings.recovery_factor);why='validation got worse; back to the best weights so far'
@@ -214,8 +197,7 @@ def predict_rows(net,a,lookback,mean,sd):
     return output
 
 def baseline(a,train_end,policy=BASELINE_POLICY):
-    """Frozen training-only reference (Table 15): carry the last known home and rent
-    value forward (zero monthly change) and use the historical average stock return."""
+    """Frozen training-only reference (Table 15): carry the last known home and rent value forward (zero monthly change) and use the historical average stock return."""
     stock=a[:train_end,2];stock=stock[np.isfinite(stock)];out=np.array([0.,0.,float(stock.mean()) if len(stock) else np.nan,0.,0.])
     if policy in (BASELINE_POLICY,'legacy-zero-growth'):return out
     if policy!='training-geometric-drift-v1':raise ValueError('Unknown baseline policy')
@@ -237,9 +219,7 @@ def validation_metrics(net,a,settings,mean,sd,tr,va):
     return out
 
 def recursive_errors(net,a,settings,mean,sd,base,start,end,h):
-    """Rolling-origin recursive h-month-ahead errors with every origin and target
-    inside [start,end). Intermediate actuals are hidden. Returns per-target arrays
-    of LSTM and baseline errors (level MAPE for housing, return error in points for stock)."""
+    """Rolling-origin recursive h-month-ahead errors with every origin and target inside [start,end)."""
     origins=[i for i in range(max(start,settings.lookback),end-h+1)]
     out={k:(np.array([]),np.array([])) for k in TARGETS}
     if not origins:return out
@@ -259,6 +239,31 @@ def recursive_errors(net,a,settings,mean,sd,base,start,end,h):
         out[k]=(errors(predicted[mask,j],actual[mask,j],j),errors(np.full(int(mask.sum()),reference[j]),actual[mask,j],j))
     return out
 
+def holdout_errors(net,a,settings,mean,sd,va):
+    """One-step holdout error per target (level MAPE for housing, return points for stock)."""
+    pred=predict_rows(net,a,settings.lookback,mean,sd);out={}
+    for j,k in enumerate(TARGETS):
+        v=a[va:,j];p=pred[va:,j];mask=np.isfinite(v)&np.isfinite(p)
+        out[k]=float(errors(p[mask],v[mask],j).mean()) if mask.any() else None
+    return out
+
+def input_tests(net,a,months,features,settings,mean,sd,tr,va,published):
+    """Tests for the extra inputs chosen for training: each must have data in the holdout months and in today's data (publication feeds it to the model), and its effect is measured by hiding it in the holdout."""
+    extra=list(features[5:])
+    if not extra:return {'inputs':[],'passed':True,'note':'Trained on the five market series only.'}
+    now={}
+    for r in published:now.setdefault(r['source'],set()).add(r['month'])
+    full=holdout_errors(net,a,settings,mean,sd,va);rows=[]
+    for j,k in enumerate(extra,start=5):
+        held=np.isfinite(a[va:,j]).sum();hidden=a.copy();hidden[va:,j]=np.nan
+        without=holdout_errors(net,hidden,settings,mean,sd,va)
+        effect={t:(None if full[t] is None or without[t] is None else without[t]-full[t]) for t in TARGETS}
+        rows.append({'input':k,'holdout_months_with_data':int(held),'holdout_months':len(a)-va,'available_now':bool(now.get(k)),'latest_now':max(now[k]) if now.get(k) else None,
+                     'error_without_it_minus_with_it':effect,'passed':bool(held) and bool(now.get(k))})
+    passed=all(r['passed'] for r in rows)
+    return {'inputs':rows,'passed':passed,'holdout_error_with_all_inputs':full,
+            'note':'Positive numbers mean the holdout error gets worse when the input is hidden, so the input helps. An input fails when it has no data in the holdout months or is not in the current data.'}
+
 def score(net,a,settings,mean,sd,train_end,val_end,series,legacy=False,test=None):
     rules=test or TestSettings();tol=rules.tolerance/100
     pred=predict_rows(net,a,settings.lookback,mean,sd);base=baseline(a,train_end);results={}
@@ -268,9 +273,7 @@ def score(net,a,settings,mean,sd,train_end,val_end,series,legacy=False,test=None
         ve=errors(pred[val,j],actual[val],j);vb=errors(base[j],actual[val],j);te=errors(pred[test,j],actual[test],j);tb=errors(base[j],actual[test],j)
         record={'lstm_validation':avg(ve),'baseline_validation':avg(vb),'lstm_error':avg(te),'baseline_error':avg(tb),'test_months':int(test.sum()),'validation_months':int(val.sum()),'training_targets':int(fit),'verified_months':len(series[key]),'method':'none','reason':'Insufficient verified data','error_limit':None,'residual_quantile':None,'lstm_residual_quantile':None,'baseline_residual_quantile':None,'lstm_eligible':False,'baseline_eligible':False}
         if fit>=24 and val.sum()>=12 and test.sum()>=12 and len(series[key])>=48 and np.isfinite(base[j]):
-            # Table 10: a series uses the LSTM only when its error is lower than the baseline
-            # and within the series' maximum error; otherwise the baseline only if it meets
-            # the same limit; otherwise the forecast is unavailable (FR-MISS-02).
+            # Table 10: a series uses the LSTM only when its error is lower than the baseline and within the series' maximum error; otherwise the baseline only if it meets the same limit; otherwise the forecast is unavailable (FR-MISS-02).
             horizon,limit=rules.acceptance(key);record.update(error_limit=limit,error_allowance=round(limit*(1+tol),6),horizon_months=horizon,tolerance=rules.tolerance)
             held=recursive_errors(net,a,settings,mean,sd,base,val_end,len(a),horizon)[key];checked=recursive_errors(net,a,settings,mean,sd,base,train_end,val_end,horizon)[key]
             record.update(lstm_error=avg(held[0]),baseline_error=avg(held[1]),lstm_validation=avg(checked[0]),baseline_validation=avg(checked[1]),test_origins=int(len(held[0])))
@@ -338,9 +341,7 @@ def all_forecasts(net,months,a,series,settings,mean,sd,methods,base,version):
     return out
 
 def downturn_window(a,lookback,validation_end):
-    # Stress window is selected by actual housing decline and verified coverage only,
-    # never by the model's test errors. Use a 12-month validation window immediately
-    # before the stress test. Do not require rental history to exist in older downturns.
+    # Stress window is selected by actual housing decline and verified coverage only, never by the model's test errors.
     eligible=[]
     for i in range(max(lookback+36,60),validation_end-11):
         window=a[i:i+12,0]
@@ -373,8 +374,7 @@ def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,s
     progress('Independent downturn test: '+months[i]+' through '+months[i+11]);return {'seed':seed,'first':months[i],'last':months[i+11],'fit_through':months[fit_end-1],'validation_through':months[i-1],'series':result}
 
 def qualify(methods,downturn,test=None):
-    """NFR-MOD-03: home value forecasts must also pass an independent housing downturn.
-    Rent and stock forecasts are qualified on their chronological held-out periods."""
+    """NFR-MOD-03: home value forecasts must also pass an independent housing downturn. Rent and stock forecasts are qualified on their chronological held-out periods."""
     factor=(test or TestSettings()).downturn_factor
     for key,record in methods.items():
         if record.get('method','none')=='none':continue
@@ -385,9 +385,7 @@ def qualify(methods,downturn,test=None):
             d=downturn['series'][key];limit=record['error_limit']
             if not d.get('coverage_passed'):reasons.append(f'insufficient downturn coverage: fit {d.get("fit_months")}, validation {d.get("validation_months")}, test {d["months"]} months')
             else:
-                # The report requires home values to be tested on a downturn and the result reported (NFR-MOD-03);
-                # it sets no separate error limit there. A downturn is harder by nature, so the LSTM passes when it
-                # does no worse than the baseline on it. The 12-month Table 10 limit still applies (held-out test).
+                # The report requires home values to be tested on a downturn and the result reported (NFR-MOD-03); it sets no separate error limit there.
                 lstm,base=d.get('lstm'),d.get('statistical')
                 if record['method']=='statistical' or (lstm is not None and base is not None and lstm<=base*factor):
                     record['reason']+=f'; downturn test: {"LSTM" if record["method"]=="lstm" else "baseline"} average miss {(lstm if record["method"]=="lstm" else base):.2f}% (LSTM {lstm:.2f}%, baseline {base:.2f}%)';continue
@@ -412,17 +410,19 @@ def continuation(record):
     return torch.load(weights,map_location='cpu',weights_only=True),optimizer,settings,int(meta.get('total_epochs',meta.get('epochs',0)) or 0)
 
 def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,stop_requested=None,continue_from=None):
-    """Train a new candidate on a copy of the verified data; the approved model stays in use (NFR-MOD-05).
-    With continue_from (a saved model), training picks up from that model's weights for another round of epochs
-    and saves the result as a new candidate; the original is kept until an administrator deletes it."""
+    """Train a new candidate on a copy of the verified data; the approved model stays in use (NFR-MOD-05)."""
     initial=initial_optimizer=None;earlier=0
     if continue_from is not None:
         initial,initial_optimizer,kept,earlier=continuation(continue_from)
         if kept is not None:settings=replace(kept,learning_rate=(settings or kept).learning_rate,patience=(settings or kept).patience)
     settings=replace(settings or TrainingSettings(),bias_init=0.)
+    if continue_from is not None:
+        # A continued model keeps exactly the inputs it was trained with.
+        optional=tuple((continue_from['metadata_json'].get('features') or list(TARGETS))[5:])
     _,rows=repo.snapshot();months,a,series,features=prepare(rows,optional);tr,va=split(a,settings.lookback)
     if initial is not None and initial['lstm.weight_ih_l0'].shape[1]!=2*a.shape[1]:
         raise ValueError('The data now has different inputs than this model was trained on, so it cannot be continued. Train a new model.')
+    if features[5:]:progress('Extra inputs: '+', '.join(features[5:])+' (a model trained with different inputs is a different model)')
     version=uuid.uuid4().hex;started=datetime.now(timezone.utc);folder=ROOT/'runtime'/'models'/ (started.strftime('%Y-%m-%d_%H-%M-%S_UTC')+'_'+version);folder.mkdir(parents=True,exist_ok=False)
     if continue_from is not None:progress(f"Continuing model {continue_from['id'][:8]} ({earlier:,} epochs so far) as candidate {version[:8]} for {epochs:,} more epochs.")
     else:progress('Training five-output candidate '+version[:8]+'; no historical estimates are training targets.')
@@ -446,7 +446,7 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
     (folder/'metadata.json').write_text(json.dumps(meta,indent=2,allow_nan=False),encoding='utf8')
     with repo.engine.begin() as c:
         # Every completed candidate is independently retained until explicitly archived.
-        c.execute(insert(models).values(id=version,state='candidate',metadata_json=meta,artifact=str(weights.relative_to(ROOT))))
+        model_store.add(c,version,'candidate',str(weights.relative_to(ROOT)),meta)
         if predictions:create.add_series_forecasts(c,predictions)
     progress('Candidate '+version+' saved. Independent testing required.');return version
 
@@ -485,8 +485,7 @@ def _test_candidate(repo,record,progress=print):
     progress('Testing 2/5: generating and reproducing frozen forecasts')
     expected=all_forecasts(net,months,a,series,settings,mean,sd,methods,base,version)
     stored=repo.rows(read.series_forecast_rows(series_forecasts.c.model_id==version))
-    # On first independent test, replay a separately loaded copy of the exact frozen weights.
-    # On later tests, also compare against the immutable stored forecast rows.
+    # On first independent test, replay a separately loaded copy of the exact frozen weights. On later tests, also compare against the immutable stored forecast rows.
     first_test=meta.get('diagnostic_version',0)>=3 and not meta.get('admin_tested') and not stored
     if first_test:
         replay=restore_net(len(features),settings,torch.load(weights,map_location='cpu',weights_only=True))
@@ -500,13 +499,15 @@ def _test_candidate(repo,record,progress=print):
     available,compatible,compatibility_details=compatibility_check(series,methods,stored,published)
     for k in TARGETS:
         if k not in available:methods[k]['method']='none'
-    eligible=bool(reproduced and any(v['method']!='none' for v in methods.values()))
+    inputs=input_tests(net,a,months,features,settings,mean,sd,tr,va,published)
+    for r in inputs['inputs']:progress(f"Input {r['input']}: {r['holdout_months_with_data']}/{r['holdout_months']} holdout months with data; {'in' if r['available_now'] else 'NOT in'} today's data")
+    eligible=bool(reproduced and inputs['passed'] and any(v['method']!='none' for v in methods.values()))
     progress('Testing 5/5: cumulative diagnostics and saving evidence')
-    write_report(weights.parent,'TestingSummary.txt',{'model':version,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
-    meta.update(methods=methods,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn and compatibility checks passed; administrator approval required.' if eligible else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.',tested_at=datetime.now(timezone.utc).isoformat())
+    write_report(weights.parent,'TestingSummary.txt',{'model':version,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'inputs':inputs,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
+    meta.update(methods=methods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
     with repo.engine.begin() as c:
-        changed=c.execute(update(models).where(models.c.id==version,models.c.state=='candidate').values(metadata_json=meta))
-        if changed.rowcount!=1:raise ValueError('Candidate state changed during testing')
+        changed=model_store.set_meta(c,version,meta,state='candidate')
+        if changed!=1:raise ValueError('Candidate state changed during testing')
         if first_test and reproduced and stored:create.add_series_forecasts(c,stored)
     if meta.get('training_data_path'):
         manifest=weights.parent/'metadata.json';tmp=manifest.with_suffix('.tmp');tmp.write_text(json.dumps(meta,indent=2,allow_nan=False),encoding='utf8');tmp.replace(manifest)
@@ -527,13 +528,14 @@ def test_candidate(repo,record,progress=print):
 def delete_model(repo,version):
     """Delete a model that is not in use: its record, stored forecasts and files. The approved model cannot be deleted."""
     import shutil
-    from marketmirror.database.schema import forecasts,forecast_evaluations
+    from marketmirror.database.schema import forecast_evaluations
     with repo.engine.begin() as c:
         record=c.execute(select(models).where(models.c.id==version).with_for_update()).mappings().first()
         if record is None:raise ValueError('No such model')
         if record['state']=='approved':raise ValueError('The approved model is in use and cannot be deleted. Approve or restore another model first.')
         from marketmirror.database.schema import forecast_runs
-        for table in (forecast_evaluations,series_forecasts,forecast_runs,forecasts):c.execute(table.delete().where(table.c.model_id==version))
+        for table in (forecast_evaluations,series_forecasts,forecast_runs):c.execute(table.delete().where(table.c.model_id==version))
+        model_store.delete_all_details(c,version)
         c.execute(models.delete().where(models.c.id==version))
     try:folder=model_path(ROOT,record['artifact']).parent
     except ValueError:return record['state']

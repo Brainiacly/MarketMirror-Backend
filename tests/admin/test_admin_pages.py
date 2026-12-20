@@ -1,6 +1,5 @@
 # /tests/admin/test_admin_pages.py
-# Administrator site (Figure 22): sign-in, two-factor code, first sign-in setup, Dashboard, Data updates, Held revisions,
-# Models, Tests and logs, Alerts, Settings, Accounts, and Backup and restore.
+# Administrator site (Figure 22): sign-in, two-factor code, first sign-in setup, Dashboard, Data updates, Held revisions, Models, Tests and logs, Alerts, Settings, Accounts, and Backup and restore.
 import re
 from datetime import timedelta
 from unittest.mock import Mock
@@ -70,8 +69,7 @@ def model(repo, ident, state, **meta):
     from marketmirror.forecasting.five_series import BASELINE_POLICY
     base = {'protocol': 'five-v1', 'baseline_policy': BASELINE_POLICY, 'trained_at': '2026-12-01T00:00:00', 'first_month': '2000-01', 'last_month': '2026-09',
             'methods': {'home': {'method': 'lstm', 'lstm_error': 3.1, 'baseline_error': 4.0, 'error_limit': 5.0, 'reason': 'ok'}, 'stock': {'method': 'none'}, 'rent': {'method': 'statistical'}, 'bad': 1}}
-    with repo.engine.begin() as c:
-        c.execute(insert(schema.models).values(id=ident, state=state, artifact='x', metadata_json=base | meta))
+    repo.candidate(dict(id=ident, state=state, artifact='x', metadata_json=base | meta))
 
 
 def test_two_step_sign_in(repo, client):
@@ -672,7 +670,8 @@ def test_settings_are_grouped_in_tabs_and_steps_show_the_workflow(client):
     page = client.get('/admin/settings').text
     for label in ('Public site', 'Site layout (beta)', 'Data and schedule', 'Calculations', 'Notifications', 'Server guides'):
         assert f'>{label}</button>' in page
-    assert page.count('role="tabpanel"') == 6 and 'id="fred"' in page and 'id="layout"' in page
+    assert '>Advanced</button>' in page and 'Clear all models' in page and 'Reset chosen settings' in page
+    assert page.count('role="tabpanel"') == 7 and 'id="fred"' in page and 'id="layout"' in page
     data = client.get('/admin/data').text
     assert 'class="workflow-tabs"' in data and 'aria-current="step"' in data and 'Last check:' in data
     assert 'class="workflow-tabs"' not in client.get('/admin/settings').text
@@ -684,8 +683,8 @@ def test_data_page_shows_when_the_last_check_ran(client):
     from sqlalchemy import insert
     sign_in(client)
     with client.app.state.repo.engine.begin() as c:
-        c.execute(insert(events), [dict(created_at=now(), status='loaded', message='home: loaded'),
-                                   dict(created_at=now(), status='unchanged', message='rent: unchanged')])
+        c.execute(insert(events), [dict(created_at=now(), status='loaded', message='home: loaded', source='home'),
+                                   dict(created_at=now(), status='unchanged', message='rent: unchanged', source='rent')])
     page = client.get('/admin/data').text
     assert 'Last check:</strong>' in page and '1 downloaded, checked and loaded' in page and '1 checked; no new data' in page
 

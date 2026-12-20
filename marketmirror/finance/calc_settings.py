@@ -1,7 +1,5 @@
 # /marketmirror/finance/calc_settings.py
-"""Calculation settings an administrator can change (Settings > Calculations): the default costs visitors start
-with, the loan rules for mortgage insurance and fees, and the low-cash margin. Each has a recommended value from
-the report (Table 13 and its sources); presets fill every value at once, and Reset restores the report values."""
+"""Calculation settings an administrator can change (Settings > Calculations): the default costs visitors start with, the loan rules for mortgage insurance and fees, and the low-cash margin."""
 KEY = 'calculation_settings'
 
 # name: (label, unit, report value, low, high, plain meaning and source)

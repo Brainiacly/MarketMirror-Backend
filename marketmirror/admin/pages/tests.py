@@ -1,6 +1,5 @@
 # /marketmirror/admin/pages/tests.py
-"""TESTS AND LOGS (Figure 22): system tests of the program (model accuracy tests are on Models). RUN ALL TESTS with its output, test categories, previous runs and the details of a
-selected run, and the readable, copyable operational logs (COPY OUTPUT)."""
+"""TESTS AND LOGS (Figure 22): system tests of the program (model accuracy tests are on Models)."""
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from marketmirror.admin import ui

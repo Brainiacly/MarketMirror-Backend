@@ -1,13 +1,11 @@
 # /marketmirror/database/create.py
 from sqlalchemy import insert
-from marketmirror.database.schema import sources, observations, surveys, events, models, forecasts
+from marketmirror.database.schema import sources, observations, surveys, events
 
 def add_source(): return insert(sources)
 def add_observations(): return insert(observations)
 def add_survey(): return insert(surveys)
 def add_event(): return insert(events)
-def add_model(): return insert(models)
-def add_forecasts(): return insert(forecasts)
 
 
 

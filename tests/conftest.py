@@ -13,8 +13,7 @@ def test_authenticator(monkeypatch):
     monkeypatch.setenv('MM_DATABASE_TARGET','local')
     monkeypatch.setenv('MM_DEV_AUTH_ENABLED','false')
     monkeypatch.setenv('MM_DEV_AUTH_CODE','')
-    # Simulate a 30-second step between independent test requests while keeping
-    # generation and verification within the accepted adjacent time window.
+    # Simulate a 30-second step between independent test requests while keeping generation and verification within the accepted adjacent time window.
     counter=[60000000]
     def clock():
         counter[0]+=1

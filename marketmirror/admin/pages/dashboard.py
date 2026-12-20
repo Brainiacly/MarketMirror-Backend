@@ -1,6 +1,5 @@
 # /marketmirror/admin/pages/dashboard.py
-"""ADMIN DASHBOARD (Figure 22): one card per window with its current condition, the two background jobs
-(UPDATE DATA, TRAIN MODEL) and their live output. Also the job controls shared by Data updates and Models."""
+"""ADMIN DASHBOARD (Figure 22): one card per window with its current condition, the two background jobs (UPDATE DATA, TRAIN MODEL) and their live output."""
 from datetime import datetime
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -20,7 +19,7 @@ def register(router, ctx):
         from marketmirror.database.schema import notifications, held_revisions, test_runs
         from marketmirror.data.prepared_market import published
         from marketmirror.operations import notices
-        models = repo.rows(read.model_rows())
+        models = repo.models()
         active = next((m for m in models if m['state'] == 'approved'), None)
         waiting = [m for m in models if m['state'] == 'candidate' and m['metadata_json'].get('protocol') == 'five-v1']
         count = lambda stmt: list(repo.rows(stmt)[0].values())[0]
@@ -77,6 +76,12 @@ def register(router, ctx):
         await ctx.protected(request)
         ctx.start_job('Data update', ['update'], stoppable=True)
         return ctx.back(ctx.same_site(request, '/admin') + '#job')
+
+    @router.post('/admin/job/indicators')
+    async def job_indicators(request: Request):
+        await ctx.protected(request)
+        ctx.start_job('Economic indicators download', ['indicators'], stoppable=True)
+        return ctx.back(ctx.same_site(request, '/admin/data') + '#job')
 
     @router.post('/admin/job/train')
     async def job_train(request: Request):

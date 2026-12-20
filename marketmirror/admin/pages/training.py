@@ -1,7 +1,5 @@
 # /marketmirror/admin/pages/training.py
-"""TRAINING CENTER: one dashboard to set up, train, continue, test and watch models. While a job runs, the page
-polls /admin/training/data and draws the losses, alpha, ranges and test stages as they happen; afterwards any
-saved model can be opened to see where its training did well and how it tested."""
+"""TRAINING CENTER: one dashboard to set up, train, continue, test and watch models."""
 import re
 import time
 from fastapi import HTTPException, Request
@@ -117,7 +115,7 @@ def _stop(t):
 
 def training_dashboard(ctx, request, row):
     """Step 2's live dashboard: train or continue a model and watch epochs, loss, alpha and ranges as they happen."""
-    models = request.app.state.repo.rows(read.model_rows())
+    models = request.app.state.repo.models()
     locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
     t = row['csrf']
     selected = request.query_params.get('model', '')
@@ -150,7 +148,7 @@ def training_dashboard(ctx, request, row):
 
 def testing_dashboard(ctx, request, row):
     """Step 3's live dashboard: test a model and watch each stage, the accuracy against the limits and the downturn result."""
-    models = request.app.state.repo.rows(read.model_rows())
+    models = request.app.state.repo.models()
     locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
     t = row['csrf']
     selected = request.query_params.get('model', '')
@@ -193,7 +191,7 @@ def register(router, ctx):
         if version:
             if not re.fullmatch(r'[0-9a-f]{32}', version):
                 raise HTTPException(422, 'Choose a saved model')
-            m = next((x for x in repo.rows(read.model_rows()) if x['id'] == version), None)
+            m = next((x for x in repo.models() if x['id'] == version), None)
             if m is None:
                 raise HTTPException(404, 'Model not found')
             return JSONResponse({'mode': 'model', 'live': live, **model_view(m)}, headers={'Cache-Control': 'no-store'})
@@ -203,7 +201,7 @@ def register(router, ctx):
         window = settings.patience
         ranges = ranges_from(parsed['epochs'], window)
         best = min(ranges, key=lambda r: r['average']) if ranges else None
-        latest = max(repo.rows(read.model_rows()), key=lambda m: (m.get('metadata_json') or {}).get('trained_at', ''), default=None)
+        latest = max(repo.models(), key=lambda m: (m.get('metadata_json') or {}).get('trained_at', ''), default=None)
         view = model_view(latest) if latest and not job else None
         return JSONResponse({'mode': 'live', 'live': live, **parsed, 'ranges': ranges, 'window': window, 'minimum': fewest,
                              'maximum': parsed['maximum'] or max(fewest, settings.max_epochs or fewest),

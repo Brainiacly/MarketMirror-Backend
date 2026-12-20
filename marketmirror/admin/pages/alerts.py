@@ -1,6 +1,5 @@
 # /marketmirror/admin/pages/alerts.py
-"""ALERTS (Figure 22): open alerts with CLEAR and CLEAR ALL ALERTS (after confirmation; the event records are kept),
-alert details and recent events. The operational logs are in Tests and logs."""
+"""ALERTS (Figure 22): open alerts with CLEAR and CLEAR ALL ALERTS (after confirmation; the event records are kept), alert details and recent events."""
 from fastapi import HTTPException, Request
 from marketmirror.admin import ui
 from marketmirror.admin.context import LOGS

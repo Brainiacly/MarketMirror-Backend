@@ -128,8 +128,7 @@ def execute_gate():
             lambda output: (verify_js(output, lcov, ROOT), verify_statements(statement_report, ROOT)) if js_coverage else verify_selected_js(output, disabled_js), javascript_summary)
         return [native, statements]
 
-    # Mandatory smoke suite is separate from rotating tests, so noncritical
-    # regressions are never silently treated as a passing critical gate.
+    # Mandatory smoke suite is separate from rotating tests, so noncritical regressions are never silently treated as a passing critical gate.
     critical_failure=None
     if group:
         critical_env=dict(env,MM_ACTIVE_TEST_SET='-1',MM_DISABLED_TESTS='',MM_NONCRITICAL_ONLY='0')
@@ -145,8 +144,7 @@ def execute_gate():
                 (reports/'startup-summary.txt').write_text('FINAL: BLOCKED\n'+js_smoke,encoding='utf8');append_history(reports/'test-history.log',js_smoke);raise RuntimeError(js_smoke)
             (reports/'startup-summary.txt').write_text('FINAL: PASS (critical backend and private admin checks passed)',encoding='utf8');return
         env['MM_NONCRITICAL_ONLY']='1'
-    # Python (including serial destructive test-schema checks) and JS are independent.
-    # Do not run multiple Python workers against the same disposable schema.
+    # Python (including serial destructive test-schema checks) and JS are independent. Do not run multiple Python workers against the same disposable schema.
     print('Running Python and JavaScript suites concurrently; database tests remain serial.', flush=True)
     with ThreadPoolExecutor(max_workers=2) as pool:
         python = pool.submit(python_tests)
@@ -239,8 +237,7 @@ def main():
     started = now()
     try:
         if '--test-only' not in sys.argv:
-            # Two-factor sign-in is always required (NFR-SEC-05); administrators set up their authenticator
-            # at first sign-in in the admin site. Make sure the key that encrypts authenticator keys exists in .env.
+            # Two-factor sign-in is always required (NFR-SEC-05); administrators set up their authenticator at first sign-in in the admin site.
             from marketmirror.security import enrollment
             enrollment.encryption_key()
         gate()

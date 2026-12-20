@@ -1,13 +1,11 @@
 # /marketmirror/database/read.py
 from sqlalchemy import select, bindparam, func
-from marketmirror.database.schema import sources, observations, events, models, forecasts, surveys
+from marketmirror.database.schema import sources, observations, events, models, surveys
 
 def source_rows(): return select(sources).order_by(sources.c.key)
 def all_observations(): return select(observations).order_by(observations.c.month)
 def series(): return select(observations.c.month,observations.c.value).where(observations.c.source==bindparam('key'),observations.c.region==bindparam('region')).order_by(observations.c.month)
 def recent_events(): return select(events).order_by(events.c.id.desc()).limit(30)
-def model_rows(): return select(models)
-def forecast_rows(): return select(forecasts).where(forecasts.c.model_id==bindparam('version'),forecasts.c.region==bindparam('city')).order_by(forecasts.c.month)
 def survey_count(): return select(func.count()).select_from(surveys)
 
 def integrity_checks():
@@ -30,8 +28,7 @@ def series_forecast_rows(*where):
 
 
 def evaluation_rows(*where):
-    """Forecast evaluations with the forecast value and the error worked out, not stored: percent error for prices
-    and rent, percentage points for stock returns."""
+    """Forecast evaluations with the forecast value and the error worked out, not stored: percent error for prices and rent, percentage points for stock returns."""
     from sqlalchemy import case, and_
     from marketmirror.database.schema import series_forecasts as sf, forecast_evaluations as fe
     error = case((fe.c.series == 'stock', func.abs(sf.c.value - fe.c.actual) * 100), else_=func.abs(sf.c.value / fe.c.actual - 1) * 100)

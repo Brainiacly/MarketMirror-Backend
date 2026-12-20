@@ -2,13 +2,11 @@ MARKET MIRROR - UPDATING AN EXISTING INSTALLATION
 
 1. STOP the application and the worker (Ctrl+C, or stop the service on the server). Leave MySQL running.
 2. BACK UP the project folder and the database. Keep .env, runtime/raw, runtime/models and runtime/backups.
-3. UPDATE THE FILES. Copy the new backend and frontend files over the old ones. Then, from the market-mirror folder, run:
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\cleanup-old-files.ps1
-   It lists the files that were removed from the application and deletes them after you confirm.
-4. FIX THE DATABASE. From the backend folder:
-      .venv\Scripts\python.exe scripts\fix_db.py --dry-run
-      .venv\Scripts\python.exe scripts\fix_db.py
-   It makes a backup first, adds missing tables, removes data sources and settings that are no longer used, and publishes the market data again.
+3. UPDATE THE FILES: git pull in the backend and frontend folders (files removed from the application are removed by Git).
+4. THE DATABASE upgrades itself when the application starts (step 6): it makes a backup first, adds missing tables and
+   columns, moves data into its third-normal-form tables, removes data sources and settings that are no longer used,
+   and publishes the market data again. To see the changes first, from the backend folder:
+      .venv\Scripts\python.exe -m marketmirror.database.upgrade --dry-run
 5. CHECK .env. Two-factor sign-in is required in every build. Remove any MM_DEV_AUTH_* or MM_ADMIN_TOTP_ENABLED lines; they have no effect.
    MM_AUTH_KEY is added automatically at the next start; it encrypts authenticator keys, so keep it with your secure .env backup.
 6. START the application as usual. Startup runs the critical tests and stops if any fail. Read runtime/quality/startup-summary.txt if it stops.

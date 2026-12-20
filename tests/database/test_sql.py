@@ -5,7 +5,7 @@ from marketmirror.database import schema,create,read,update,delete
 from marketmirror.core.config import database_url
 import pytest
 
-@pytest.mark.parametrize('module,functions',[(create,['add_source','add_observations','add_survey','add_event','add_model','add_forecasts']),(read,['source_rows','all_observations','series','recent_events','model_rows','forecast_rows','survey_count']),(update,['update_source','set_model_state']),(delete,['delete_source_observations','purge_events'])])
+@pytest.mark.parametrize('module,functions',[(create,['add_source','add_observations','add_survey','add_event']),(read,['source_rows','all_observations','series','recent_events','survey_count']),(update,['update_source','set_model_state']),(delete,['delete_source_observations','purge_events'])])
 def test_sql_compiles(module,functions):
     for name in functions: assert str(getattr(module,name)().compile(dialect=dialect()))
 def test_mysql_ddl():
@@ -18,27 +18,26 @@ def test_config(monkeypatch):
     with pytest.raises(ValueError):database_url(True)
 
 
-def test_install_sql_matches_sqlalchemy():
-    """Both bootstrap databases must have precisely the SQLAlchemy table definitions."""
-    from pathlib import Path
-    root=Path(__file__).resolve().parents[2]/'db'
-    for filename in ('bootstrap.sql','schema.sql'):
-        legacy=root.parent/'marketmirror'/'database'/filename
-        assert (root/filename).read_text().splitlines()[1:]==legacy.read_text().splitlines()[1:]
+def test_rebuild_sql_matches_the_code():
+    """db/01 and db/03 are exactly what scripts/generate_sql.py writes from schema.py and the estimate methods, and the db folder holds only the three rebuild scripts and its README."""
     import re
+    from pathlib import Path
+    from scripts import generate_sql
+    root=Path(__file__).resolve().parents[2]/'db'
+    assert sorted(p.name for p in root.iterdir())==['01_database_and_tables.sql','02_views_procedures.sql','03_seed.sql','README.md']
     def normalized(s):
-        # SQLAlchemy may emit equivalent table options in different orders across processes.
+        s=' '.join(line for line in s.splitlines() if not line.startswith('--'))
         s=' '.join(s.split())
         return re.sub(r'(?<=\))((?:(?:ENGINE=InnoDB|CHARSET=utf8mb4|COLLATE utf8mb4_0900_ai_ci) ?){3})',lambda m:' '.join(sorted(re.findall(r'ENGINE=InnoDB|CHARSET=utf8mb4|COLLATE utf8mb4_0900_ai_ci',m[1]))),s)
-    ddl=' '.join(normalized(str(CreateTable(t,if_not_exists=True).compile(dialect=dialect())))+';' for t in schema.metadata.sorted_tables)
-    standalone=normalized('\n'.join(line for line in (root/'schema.sql').read_text().splitlines() if not line.startswith('--')))
-    assert standalone==ddl
-    bootstrap=normalized('\n'.join(line for line in (root/'bootstrap.sql').read_text().splitlines() if not line.startswith('--')))
-    assert bootstrap.endswith('USE marketmirror; '+ddl+' USE marketmirror_test; '+ddl)
-    assert bootstrap.count('IDENTIFIED BY RANDOM PASSWORD')==2
-    assert 'GRANT ALL PRIVILEGES ON marketmirror_test.*' in bootstrap
-    assert 'GRANT ALL PRIVILEGES ON marketmirror.*' not in bootstrap
-    assert 'DROP TABLE' not in bootstrap and 'TRUNCATE TABLE' not in bootstrap
+    build=(root/'01_database_and_tables.sql').read_text()
+    expected=generate_sql.HEADER+generate_sql.database('marketmirror',generate_sql.ddl())+generate_sql.database('marketmirror_test',generate_sql.ddl())
+    assert normalized(build)==normalized(expected)
+    assert normalized((root/'03_seed.sql').read_text())==normalized(generate_sql.seed())
+    assert build.count('CREATE USER IF NOT EXISTS')==2 and build.count('IDENTIFIED BY RANDOM PASSWORD')==2
+    assert 'GRANT ALL PRIVILEGES ON marketmirror_test.*' in build and 'GRANT ALL PRIVILEGES ON marketmirror.*' not in build
+    assert build.count('CREATE TABLE')==2*len(schema.metadata.tables)
+    views=(root/'02_views_procedures.sql').read_text()
+    assert 'DROP TABLE' not in views and 'DELETE' not in views.upper().replace('ON DELETE','') and 'INSERT' not in views.upper()
     assert all(t.dialect_options['mysql']['engine']=='InnoDB' for t in schema.metadata.sorted_tables)
 
 

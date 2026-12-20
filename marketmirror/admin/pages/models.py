@@ -1,8 +1,5 @@
 # /marketmirror/admin/pages/models.py
-"""MODEL MANAGEMENT in the order it is used, each step with its own status: 1 DOWNLOAD THE DATA (verified data,
-link to Data updates), 2 TRAIN A NEW MODEL (TRAINING SETTINGS, SAVE SETTINGS, TRAIN MODEL with its output), 3 TEST THE
-MODEL AND APPROVE IT (RUN MODEL TESTS, REVIEW CANDIDATE, NOT ELIGIBLE, APPROVE MODEL / REJECT MODEL after confirmation),
-4 APPROVED MODEL in use with the method for each series, 5 MODEL HISTORY. Program tests are on Tests and logs."""
+"""MODEL MANAGEMENT in the order it is used, each step with its own status: 1 DOWNLOAD THE DATA (verified data, link to Data updates), 2 TRAIN A NEW MODEL (TRAINING SETTINGS, SAVE SETTINGS, TRAIN MODEL with its output), 3 TEST THE MODEL AND APPROVE IT (RUN MODEL TESTS, REVIEW CANDIDATE, NOT ELIGIBLE, APPROVE MODEL / REJECT MODEL after confirmation), 4 APPROVED MODEL in use with the method for each series, 5 MODEL HISTORY."""
 import re
 from fastapi import HTTPException, Request
 from filelock import FileLock, Timeout
@@ -38,6 +35,32 @@ def accuracy(meta, label=''):
     return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error (Table 10)', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
 
 
+def inputs_fieldset(repo):
+    """Model inputs: the five market series always; extra inputs only once their data has been downloaded."""
+    from marketmirror.data import indicators
+    from marketmirror.forecasting.five_series import TARGETS
+    have = indicators.choices(repo)
+    chosen = set(indicators.chosen(repo))
+    options = list(indicators.MARKET_EXTRAS) + list(indicators.KEYS)
+    items = ''
+    for key in options:
+        name = indicators.names([key])[0]
+        if key in have:
+            items += f'<li>{ui.check("input_" + key, name, key in chosen)}</li>'
+        else:
+            where = '<a href="/admin/data#tab-indicators">download it first</a>' if key in indicators.BY_KEY else 'no data yet'
+            items += f'<li class="unavailable"><span aria-hidden="true">✕</span> {ui.escape(name)} <small>(not available: {where})</small></li>'
+    approved = next((m for m in repo.models() if m['state'] == 'approved'), None)
+    using = (approved['metadata_json'].get('features') or [])[5:] if approved else None
+    current = ('' if approved is None else '<p class="note">The approved model uses: ' + ui.escape(', '.join(indicators.names(using)) if using else 'the five market series only') + '.</p>')
+    html = ('<fieldset class="model-inputs"><legend>Model inputs</legend>'
+            '<p class="message warn" role="note"><strong>Changing the inputs means training a completely new model.</strong> A model is built for the exact inputs it was trained with: '
+            'a saved model cannot be continued with different inputs, and testing checks the inputs the model was trained with. Inputs that have not been downloaded cannot be chosen.</p>'
+            f'<p class="note">Always used: {ui.escape(", ".join(("Home values (middle, lower, upper)", "rent", "stock returns")))}. Extra inputs help the model read the economy; they are never forecast for comparisons and never change a comparison\'s own calculations.</p>'
+            f'<ul class="input-list">{items}</ul>{current}</fieldset>')
+    return html, chosen
+
+
 def settings_form(repo, t, parts=False):
     """Training settings form: the basics, with every other setting under an expandable Advanced settings section."""
     from marketmirror.forecasting.training_settings import load_saved, FIELDS, EPOCHS, admin_defaults, ADVANCED, SAVED, form_value
@@ -58,13 +81,15 @@ def settings_form(repo, t, parts=False):
         else:
             fields += ui.field(label, control(name, 'number', None, kind, rest[0], rest[1]))
     changed = sum(values[name] != defaults[name] for name, *_ in ADVANCED)
+    inputs_html, inputs_chosen = inputs_fieldset(repo)
+    changed += bool(inputs_chosen)
     controls += (f'<details class="review advanced"><summary>Advanced settings{f" ({changed} changed)" if changed else ""}</summary>'
                  '<p class="note">Weight update method, layer activation, smart alpha, optimizer constants and the ranges for the random starting weights and biases. '
                  'Each weight and bias starts at its own random value within its range. The defaults suit most data. <a href="/admin/learn#settings">What each setting means</a></p>'
-                 f'<div class="fields three">{fields}</div></details>')
+                 f'<div class="fields three">{fields}</div>{inputs_html}</details>')
     form = ('<div class="settings-forms">' + ui.form('models/settings', t, 'Save settings', controls, 'secondary')
             + ui.form('models/settings/reset', t, 'Reset to defaults', '', 'secondary',
-                      confirm=('Reset the training settings?', 'Every training setting goes back to its recommended default. Saved models are not changed.', 'Reset to defaults', False))
+                      confirm=('Reset the training settings?', 'Every training setting goes back to its recommended default, and the model inputs go back to the five market series only. Saved models are not changed.', 'Reset to defaults', False))
             + '</div>')
     return (form, values, defaults) if parts else form
 
@@ -130,8 +155,7 @@ def register(router, ctx):
                                confirm=('Restore this model?', f'Model {version[:8]} replaces the approved model for all forecasts, and the data is republished.', 'Restore model', False),
                                disabled_reason=locked))
         if state != 'approved':
-            # Any model not in use can be deleted, tested or not, even while another job runs; only the model
-            # the running job is using is locked.
+            # Any model not in use can be deleted, tested or not, even while another job runs; only the model the running job is using is locked.
             busy_with_it = locked and version[:8] in str((ctx.running() or {}).get('label', ''))
             out.append(ui.form('models/delete', t, 'Delete model', ident, 'danger',
                                confirm=('Delete this model?', f'Model {version[:8]}, its forecasts and its files are deleted. This cannot be undone.', 'Delete model', True),
@@ -164,7 +188,7 @@ def register(router, ctx):
         row = ctx.require(request)
         repo = request.app.state.repo
         t = row['csrf']
-        models = sorted(repo.rows(read.model_rows()), key=lambda m: m['metadata_json'].get('trained_at', ''), reverse=True)
+        models = sorted(repo.models(), key=lambda m: m['metadata_json'].get('trained_at', ''), reverse=True)
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
         models = [dict(m, _repo=repo) for m in models]
         approved = [m for m in models if m['state'] == 'approved']
@@ -254,9 +278,12 @@ def register(router, ctx):
         from marketmirror.forecasting.training_settings import save_from_form
         try:
             save_from_form(request.app.state.repo, data)
+            from marketmirror.data import indicators
+            before = indicators.chosen(request.app.state.repo)
+            after = indicators.save_chosen(request.app.state.repo, [k[6:] for k, v in data.items() if k.startswith('input_') and v])
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        request.app.state.repo.event('settings', 'Training settings saved')
+        request.app.state.repo.event('settings', 'Training settings saved' + ('' if before == after else '; model inputs changed to ' + (', '.join(after) or 'the five market series only') + ' (train a new model to use them)'))
         return ctx.back(ctx.same_site(request, '/admin/models'))
 
     @router.post('/admin/models/test-settings')
@@ -284,7 +311,9 @@ def register(router, ctx):
         from marketmirror.forecasting.training_settings import KEY
         from marketmirror.operations import automation
         automation.save(request.app.state.repo, KEY, {})
-        request.app.state.repo.event('settings', 'Training settings reset to the defaults')
+        from marketmirror.data import indicators
+        automation.save(request.app.state.repo, indicators.INPUTS_KEY, {'extra': []})
+        request.app.state.repo.event('settings', 'Training settings reset to the defaults (model inputs: the five market series only)')
         return ctx.back(ctx.same_site(request, '/admin/models'))
 
     @router.post('/admin/models/continue')
@@ -318,7 +347,7 @@ def register(router, ctx):
         repo = request.app.state.repo
         if not re.fullmatch(r'[0-9a-f]{32}', version):
             raise HTTPException(404, 'Model not found')
-        m = next((x for x in repo.rows(read.model_rows()) if x['id'] == version), None)
+        m = next((x for x in repo.models() if x['id'] == version), None)
         if m is None:
             raise HTTPException(404, 'Model not found')
         return ctx.page(f'Model {version[:8]}', detail_page(m, row, repo), row, active='models')
@@ -336,6 +365,7 @@ def register(router, ctx):
                  ['Why training stopped', ui.escape(str(summary.get('stop_reason', '—')))], ['Total epochs', f'{int(meta.get("total_epochs", meta.get("epochs", 0)) or 0):,}'],
                  ['Chosen epoch', f'{summary.get("best_epoch", meta.get("best_epoch", "—"))} (middle of the best {summary.get("stable_window", "—")} consecutive epochs)'],
                  ['Validation loss at chosen epoch', f'{summary["best_validation_loss"]:.6f}' if isinstance(summary.get('best_validation_loss'), (int, float)) else '—'],
+                 ['Inputs', ui.escape(', '.join(__import__('marketmirror.data.indicators', fromlist=['names']).names((meta.get('features') or [])[5:])) or 'The five market series only')],
                  ['Learning rate (alpha)', ui.escape(str(meta.get('learning_rate', '—')))], ['Hidden units, layers, lookback', f'{meta.get("hidden", "—")}, {meta.get("layers", "—")}, {meta.get("lookback", "—")} months'],
                  ['Continued from', f'<a href="/admin/models/{ui.escape(meta["continued_from"])}">{ui.escape(meta["continued_from"][:8])}</a>' if meta.get('continued_from') else 'New model'],
                  ['Training time', f'{summary["duration_seconds"] / 60:.1f} minutes' if isinstance(summary.get('duration_seconds'), (int, float)) else '—']]
@@ -356,6 +386,20 @@ def register(router, ctx):
                             note='Training is split into ranges of consecutive epochs. A range with a low average and a narrow spread was consistently good, not lucky once. '
                                  'The saved model is the middle epoch of the best range. Validation loss is the balanced mean squared error on held-out months (lower is better). '
                                  '<a href="/admin/learn#training">Learn more</a>')
+        tests_in = meta.get('input_tests') or {}
+        extra = (meta.get('features') or [])[5:]
+        if extra or tests_in.get('inputs'):
+            from marketmirror.data import indicators
+            def effect(v):
+                return '—' if not isinstance(v, (int, float)) else f'{v:+.2f}'
+            rows = [[ui.escape(indicators.names([r['input']])[0]), f"{r['holdout_months_with_data']} of {r['holdout_months']}",
+                     'Yes' if r['available_now'] else 'No', effect(r['error_without_it_minus_with_it'].get('home')), effect(r['error_without_it_minus_with_it'].get('rent')),
+                     effect(r['error_without_it_minus_with_it'].get('stock')), ui.status_tag('Passed', 'ok') if r['passed'] else ui.status_tag('Failed', 'bad')]
+                    for r in tests_in.get('inputs', [])]
+            body += ui.card('Model inputs test', (ui.table(['Input', 'Holdout months with data', 'In today\'s data', 'Home: error change if hidden', 'Rent', 'Stock', 'Result'], rows, 'Model inputs test')
+                            if rows else ui.message('Trained with ' + ui.escape(', '.join(indicators.names(extra))) + '. Run the test to check these inputs.', 'info')), 'inputs',
+                            note='Testing checks the inputs this model was trained with. Each must have data in the holdout months and in today\'s data. '
+                                 'The error change is holdout error with the input hidden minus with it: positive means the input helps. To use different inputs, train a new model.')
         down = meta.get('downturn_evaluation') or {}
         if down:
             rows = [[ui.escape(SERIES.get(k, k)), f'{v["lstm"]:.2f}' if isinstance(v.get('lstm'), (int, float)) else '—', f'{v["statistical"]:.2f}' if isinstance(v.get('statistical'), (int, float)) else '—', 'Yes' if v.get('coverage_passed') else 'No'] for k, v in down.get('series', {}).items()]
@@ -398,7 +442,7 @@ def register(router, ctx):
                 if operation in ('approve', 'rollback'):
                     from marketmirror.forecasting.five_series import BASELINE_POLICY
                     from marketmirror.data.prepared_market import preflight_candidate, prepare
-                    target = next((m for m in repo.rows(read.model_rows()) if m['id'] == version), None)
+                    target = next((m for m in repo.models() if m['id'] == version), None)
                     meta = target['metadata_json'] if target else {}
                     if not target or meta.get('protocol') != 'five-v1' or meta.get('baseline_policy') != BASELINE_POLICY or not meta.get('admin_tested') or not meta.get('eligible'):
                         raise ValueError('Only tested models that passed Table 10 can be approved or restored.')

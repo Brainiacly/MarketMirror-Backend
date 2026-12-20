@@ -19,7 +19,7 @@ import webbrowser
 BACKEND = Path(__file__).resolve().parents[1]
 FRONTEND = BACKEND.parent / 'frontend'
 PREVIEW = 'http://127.0.0.1:5173'
-CONFIG = 'js/core/config.mjs'
+CONFIG = 'js/core/Config.mjs'
 API = 'http://127.0.0.1:8000'
 
 
@@ -33,7 +33,7 @@ def public_assets(source):
         folder = source / folder_name
         if folder.is_dir():
             names.update(path.relative_to(source).as_posix() for path in folder.rglob('*') if path.suffix.lower() in suffixes and not any(part.startswith('.') for part in path.relative_to(source).parts))
-    if not {'index.html', CONFIG, 'css/base.css'} <= names:
+    if not {'index.html', CONFIG, 'css/main.css'} <= names:
         raise ValueError('Incomplete public frontend repository')
     for name in names:
         asset_path(source, name)
@@ -53,10 +53,10 @@ def asset_path(source, name):
 
 def local_config(text):
     # Override only the served configuration, leaving the production file unchanged.
-    if not re.search(r'^export const STATIC_SITE = true;', text, re.M):
+    if not re.search(r'^export class Config \{', text, re.M):
         raise ValueError('Use the separated frontend repository, not the private template directory')
-    content, count = re.subn(r'^export const API_ORIGIN = [^;\r\n]+;',
-                             'export const API_ORIGIN = ' + json.dumps(API) + ';', text, flags=re.M)
+    content, count = re.subn(r'^(\s*)static API_ORIGIN = [^;\r\n]+;',
+                             lambda m: m[1] + 'static API_ORIGIN = ' + json.dumps(API) + ';', text, flags=re.M)
     if count != 1:
         raise ValueError('Unexpected frontend API configuration')
     return content

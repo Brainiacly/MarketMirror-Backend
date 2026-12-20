@@ -43,9 +43,9 @@ def copy_public_site(destination):
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(asset_path(source, name), target)
-    config_path = destination / 'js' / 'core' / 'config.mjs'
+    config_path = destination / 'js' / 'core' / 'Config.mjs'
     config_text = config_path.read_text(encoding='utf8')
-    config_text, count = re.subn(r'^export const API_ORIGIN = [^;\r\n]+;', 'export const API_ORIGIN = "https://api.example.test";', config_text, flags=re.M)
+    config_text, count = re.subn(r'^(\s*)static API_ORIGIN = [^;\r\n]+;', lambda m: m[1] + 'static API_ORIGIN = "https://api.example.test";', config_text, flags=re.M)
     assert count == 1
     config_path.write_text(config_text, encoding='utf8')
     return destination
@@ -74,7 +74,7 @@ def browser_sites(tmp_path,page_repo):
     origin=f'http://127.0.0.1:{http.server_port}'
     sock=socket.socket();sock.bind(('127.0.0.1',0));port=sock.getsockname()[1];base=f'http://127.0.0.1:{port}'
     # HTTP loopback origins are used ONLY for test fixtures; real configuration requires HTTPS.
-    p=pages/'js'/'core'/'config.mjs';p.write_text(p.read_text().replace('https://api.example.test',base))
+    p=pages/'js'/'core'/'Config.mjs';p.write_text(p.read_text().replace('https://api.example.test',base))
     app=create_app(page_repo);app.add_middleware(CORSMiddleware,allow_origins=[origin],allow_credentials=False,allow_methods=['GET','POST'],allow_headers=['Content-Type'])
     server=uvicorn.Server(uvicorn.Config(app,log_level='error',access_log=False));thread=threading.Thread(target=server.run,kwargs={'sockets':[sock]},daemon=True);thread.start();web=threading.Thread(target=http.serve_forever,daemon=True);web.start()
     for _ in range(100):

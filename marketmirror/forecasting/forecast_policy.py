@@ -59,8 +59,7 @@ def publication_policy(data):
 
 
 def operational_endpoint(policy, qualified_months=None):
-    """Forecast limit (Table 11): up to 10 years past the last verified data, and never past the
-    15-for-12 history ratio of the shortest required series. `qualified_months` is kept for callers."""
+    """Forecast limit (Table 11): up to 10 years past the last verified data, and never past the 15-for-12 history ratio of the shortest required series."""
     return policy['shared_through'] or None
 
 

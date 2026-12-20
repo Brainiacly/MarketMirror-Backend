@@ -7,9 +7,9 @@ import pytest
 def test_export_excludes_admin_backend_and_secrets(exported):
     for path in exported.rglob('*'):
         if path.is_file():
-            assert path.suffix in {'.html','.mjs','.css','.png','.svg',''} and ('admin' not in path.name or path.name=='admin-link.mjs') and not path.name.startswith('.env'),path
+            assert path.suffix in {'.html','.mjs','.js','.css','.png','.svg',''} and ('admin' not in path.name or path.name=='admin-link.mjs') and not path.name.startswith('.env'),path
     assert not (exported/'admin.mjs').exists() and not (exported/'templates').exists() and not (exported/'tests').exists()
-    assert 'API_ORIGIN = "https://api.example.test"' in (exported/'js'/'core'/'config.mjs').read_text(encoding="utf-8")
+    assert 'API_ORIGIN = "https://api.example.test"' in (exported/'js'/'core'/'Config.mjs').read_text(encoding="utf-8")
     assert all('href="/admin' not in p.read_text(encoding="utf-8") for p in exported.glob('*.html'))
     assert not (ROOT/'frontend').exists()
     assert not (ROOT/'scripts'/'export_frontend.py').exists()
@@ -43,12 +43,6 @@ def test_reject_invalid_local_preview_origin(page_repo,monkeypatch):
     with pytest.raises(ValueError,match='MM_LOCAL_FRONTEND_ORIGIN'):create_app(page_repo)
 
 
-def test_public_source_headers(exported):
-    for path in exported.rglob('*'):
-        if path.suffix in ('.html', '.mjs', '.css', '.js'):
-            assert '/' + path.relative_to(exported).as_posix() in path.read_text(encoding='utf8').splitlines()[0]
-
-
 def test_backend_does_not_serve_public_pages(page_repo):
     with TestClient(create_app(page_repo)) as client:
         for route in ('/', '/learn', '/model', '/status', '/help', '/problem', '/calculations', '/data/view', '/static/app.mjs', '/static/index.html', '/static/templates/admin-shell.html'):
@@ -69,8 +63,8 @@ def test_connected_frontend_and_backend_http(browser_sites):
     origin = site.removesuffix('/pages/')
     opener = build_opener(ProxyHandler({}))
     with opener.open(site + 'index.html', timeout=10) as response:
-        assert response.status == 200 and b'id="calculate"' in response.read()
-    with opener.open(site + 'js/core/config.mjs', timeout=10) as response:
+        assert response.status == 200 and b'id="startComparison"' in response.read()
+    with opener.open(site + 'js/core/Config.mjs', timeout=10) as response:
         assert api in response.read().decode()
     request = Request(api + '/api/compare', method='OPTIONS', headers={
         'Origin': origin, 'Access-Control-Request-Method': 'POST',

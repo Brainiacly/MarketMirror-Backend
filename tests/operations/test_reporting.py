@@ -58,13 +58,7 @@ not ok 2 - failure
 ok 3 - skipped # SKIP reason
 ok 4 - unfinished # TODO reason
 ok 5 - no time
-# tests 5
-# pass 1
-# fail 1
-# skipped 1
-# todo 1
-# cancelled 0
-# duration_ms 50
+# tests 5 pass 1 fail 1 skipped 1 todo 1 cancelled 0 duration_ms 50
 '''
     report=javascript_summary(output)
     assert 'PASS' in report and '0.004s' in report and 'first' in report

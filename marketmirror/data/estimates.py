@@ -1,12 +1,5 @@
 # /marketmirror/data/estimates.py
-"""Table 15 estimation methods for comparison calculations only (FR-MISS-01).
-
-- Linear interpolation fills short gaps up to the admin gap limit.
-- Index to dollars scales the FHFA index to the Zillow home value where both exist.
-- Rent backfill uses the mean published rent-to-home-value ratio.
-Estimates are labeled, never stored as observations and never used for model
-training, validation or testing.
-"""
+"""Table 15 estimation methods for comparison calculations only (FR-MISS-01)."""
 import math
 import pandas as pd
 
@@ -33,8 +26,7 @@ GAP_LABELS = {'linear': 'Linear interpolation', 'growth': 'Compound growth inter
 
 
 def linear(observed, source, limit, method='linear'):
-    """Fill gaps of at most `limit` consecutive missing months between published values: a straight line, steady
-    compound growth between the two months (better for prices, which grow by percent), or the last value repeated."""
+    """Fill gaps of at most `limit` consecutive missing months between published values: a straight line, steady compound growth between the two months (better for prices, which grow by percent), or the last value repeated."""
     estimates = {}
     months = sorted(observed)
     for left, right in zip(months, months[1:]):
@@ -106,12 +98,7 @@ def reconstruct(data, policy, progress=print):
 
 # FR-FC-05: future inflation from the ten-year compound annual growth rate of published CPI.
 def inflation_basis(observed):
-    """Newest complete ten-year same-month interval from published CPI only.
-
-    Search back up to eleven months if an annual anchor is missing, rather
-    than fabricating that anchor or abandoning otherwise available history.
-    Return the actual dates so comparison reports can disclose the basis.
-    """
+    """Newest complete ten-year same-month interval from published CPI only."""
     if not observed:return None
     latest=pd.Period(max(observed),'M')
     for offset in range(12):

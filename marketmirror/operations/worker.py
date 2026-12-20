@@ -1,9 +1,5 @@
 # /marketmirror/operations/worker.py
-"""Scheduled monthly data update (FR-DATA-01) and retraining after a successful load (Table 11).
-
-Runs only after the website is healthy and a startup grace period has passed.
-No model is ever approved automatically.
-"""
+"""Scheduled monthly data update (FR-DATA-01) and retraining after a successful load (Table 11)."""
 import time
 from urllib.request import urlopen
 from urllib.error import URLError

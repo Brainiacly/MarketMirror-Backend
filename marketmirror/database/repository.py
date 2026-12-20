@@ -6,6 +6,14 @@ from marketmirror.database import create
 from marketmirror.database import read
 from marketmirror.database import update
 from marketmirror.database import delete
+from marketmirror.database import model_store
+
+def series_key(message):
+    """The series a data-job message is about: data jobs start their messages with the key, for example 'home: ...'."""
+    from marketmirror.data.public_data import SERIES
+    from marketmirror.data.indicators import KEYS
+    head=message.split(':',1)[0].strip() if ':' in message[:41] else ''
+    return head if head in {s[0] for s in SERIES} or head in KEYS else None
 
 def now(): return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -31,8 +39,7 @@ class Repository:
                 c.execute(delete.delete_source_observations(),{'source_key':key})
             else: c.execute(create.add_source(),source)
             c.execute(create.add_observations(),rows)
-            # Compare the newly published actual with every previously approved forecast.
-            # A revised actual adds evidence; the previous recorded error is not overwritten.
+            # Compare the newly published actual with every previously approved forecast. A revised actual adds evidence; the previous recorded error is not overwritten.
             if key in ('home','home_lower','home_upper','rent','stock'):
                 published={(r['region'],r['month']):r['value'] for r in rows}
                 q=read.series_forecast_rows(schema.series_forecasts.c.series==key,schema.series_forecasts.c.model_id.in_(select(schema.models.c.id).where(schema.models.c.state.in_(['approved','retired']))))
@@ -45,9 +52,11 @@ class Repository:
                     if ident in seen:continue
                     entries.append(dict(model_id=f['model_id'],series=key,month=f['month'],method=f['method'],actual=actual,observed_at=now()));seen.add(ident)
                 if entries:c.execute(insert(schema.forecast_evaluations),entries)
-    def event(self,status,message):
+    def event(self,status,message,source=None):
+        if source is None:
+            source=series_key(message)
         with self.engine.begin() as c:
-            c.execute(create.add_event(),dict(created_at=now(),status=status,message=message))
+            c.execute(create.add_event(),dict(created_at=now(),status=status,message=message,source=source))
             c.execute(delete.purge_events(),dict(cutoff=now()-timedelta(days=90)))
         if status in ('failed','review','backup_failed'):
             from marketmirror.operations.notify import notify
@@ -55,12 +64,13 @@ class Repository:
     def survey(self,answer):
         with self.engine.begin() as c: c.execute(create.add_survey(),dict(answer=answer,created_at=now()))
     def candidate(self,record):
-        with self.engine.begin() as c: c.execute(create.add_model(),record)
-    def store_forecast(self,rows):
-        with self.engine.begin() as c: c.execute(create.add_forecasts(),rows)
+        with self.engine.begin() as c: model_store.add(c,record['id'],record['state'],record['artifact'],record.get('metadata_json') or {})
+    def models(self):
+        """Every saved model as {'id','state','artifact','metadata_json'} (see model_store)."""
+        with self.engine.connect() as c: return model_store.load(c)
     def transition(self,version,action):
         with self.engine.begin() as c:
-            records=list(c.execute(read.model_rows().with_for_update()).mappings())
+            records=model_store.load(c,lock=True)
             target=next((r for r in records if r['id']==version),None)
             if not target:
                 raise ValueError('Unknown model')
@@ -79,13 +89,13 @@ class Repository:
     def remove_rejected(self,version):
         """Only rejected database records may be removed; checkpoint files are retained."""
         with self.engine.begin() as c:
-            records=list(c.execute(read.model_rows().with_for_update()).mappings())
+            records=model_store.load(c,lock=True)
             rejected_ids={r['id'] for r in records if r['state']=='rejected'}
             if version not in rejected_ids:
                 raise ValueError('Only rejected candidates can be removed')
             if any(r['id']==version and r.get('metadata_json',{}).get('protocol')=='five-v1' for r in records):
                 c.execute(delete.delete_forecast_evaluations(),{'version':version});c.execute(delete.delete_series_forecasts(),{'version':version});c.execute(delete.delete_forecast_runs(),{'version':version})
-            c.execute(delete.delete_model_forecasts(),{'version':version})
+            model_store.delete_all_details(c,version)
             c.execute(delete.delete_rejected_model(),{'version':version})
 
     def verify_integrity(self):

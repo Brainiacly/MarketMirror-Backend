@@ -1,0 +1,177 @@
+# /marketmirror/data/indicators.py
+"""Economic indicators (Data updates > Economic indicators): optional extra inputs for training the forecasting model."""
+from dataclasses import dataclass
+
+FRED = 'https://fred.stlouisfed.org/graph/fredgraph.csv?id='
+
+
+@dataclass(frozen=True)
+class Indicator:
+    key: str
+    name: str
+    fred_id: str
+    area: str
+    unit: str
+    what: str
+    why: str
+    zero_ok: bool = False      # recession months are 0 or 1
+
+    @property
+    def url(self):
+        return FRED + self.fred_id
+
+    @property
+    def page(self):
+        return 'https://fred.stlouisfed.org/series/' + self.fred_id
+
+
+INDICATORS = (
+    Indicator('yield10', '10-year Treasury yield', 'GS10', 'U.S.', 'percent',
+              'The monthly average yield on 10-year U.S. Treasury notes (Federal Reserve, H.15).',
+              'Mortgage rates closely follow it, so it leads borrowing costs and home demand.'),
+    Indicator('unemployment_us', 'Unemployment rate (U.S.)', 'UNRATE', 'U.S.', 'percent',
+              'The share of the U.S. labor force without a job (Bureau of Labor Statistics).',
+              'A broad measure of how the economy is doing; rising unemployment tends to come before weaker prices and rents.'),
+    Indicator('unemployment_sd', 'Unemployment rate (San Diego)', 'SAND706UR', 'San Diego-Carlsbad metro', 'percent',
+              'The share of the San Diego-area labor force without a job (Bureau of Labor Statistics, smoothed seasonally adjusted).',
+              'Local jobs drive local rents and home demand more directly than national figures.'),
+    Indicator('recession', 'Recession months', 'USREC', 'U.S.', '1 = recession, 0 = expansion',
+              'Months inside official U.S. recessions as dated by the National Bureau of Economic Research (1 or 0).',
+              'Flags downturns, including the 2020 pandemic recession, so the model can learn how prices behave in them.', zero_ok=True),
+    Indicator('permits_sd', 'Building permits (San Diego)', 'SAND706BPPRIVSA', 'San Diego-Chula Vista-Carlsbad metro', 'housing units, seasonally adjusted',
+              'New private housing units authorized by building permits each month (U.S. Census Bureau).',
+              'New supply: more permits now usually means more homes later, which can slow price and rent growth.'),
+    Indicator('supply_new', 'Months of supply of new homes', 'MSACSR', 'U.S.', 'months',
+              'How many months it would take to sell the new homes for sale at the current pace (U.S. Census Bureau).',
+              'A high supply points to a cooling market; a low supply to a tight one.'),
+    Indicator('gas_west', 'Gas price (West Coast, incl. California)', 'GASREGWCM', 'West Coast (PADD 5)', 'dollars per gallon',
+              'The monthly average retail price of regular gasoline on the West Coast, including California (U.S. Energy Information Administration).',
+              'A household cost that rises and falls with the economy; already part of inflation, so its own effect on housing may be small.'),
+)
+BY_KEY = {i.key: i for i in INDICATORS}
+KEYS = tuple(BY_KEY)
+
+
+def adapters():
+    from marketmirror.data.providers import FredAdapter
+    return [FredAdapter(i.key, i.url) for i in INDICATORS]
+
+
+def check(rows, key):
+    """Every value finite, one per month, and positive (recession months may be 0)."""
+    import math
+    if not rows:
+        raise ValueError('The download had no values')
+    seen = set()
+    for r in rows:
+        v = r['value']
+        if r['source'] != key or r['month'] in seen or not math.isfinite(v) or (v < 0 if BY_KEY[key].zero_ok else v <= 0):
+            raise ValueError('Invalid or duplicate value')
+        seen.add(r['month'])
+
+
+def download(repo, progress=print, stop_requested=None, only=None, backup_fn=None):
+    """Download each indicator (or the ones in `only`), check it and store it."""
+    import os
+    from marketmirror.core.config import ROOT
+    if not os.getenv('MM_FRED_API_KEY', '').strip():
+        try:
+            from marketmirror.operations import automation
+            saved = (automation.load(repo, 'fred_api') or {}).get('key', '')
+            if isinstance(saved, str) and saved.strip():
+                os.environ['MM_FRED_API_KEY'] = saved.strip()
+        except Exception:
+            pass
+    if backup_fn is None:
+        from marketmirror.data.maintenance import backup as backup_fn
+    results, backed_up = {}, False
+    for adapter in adapters():
+        if only and adapter.key not in only:
+            continue
+        if stop_requested and stop_requested():
+            progress('Stopped; indicators downloaded so far are kept.')
+            break
+        name = BY_KEY[adapter.key].name
+        try:
+            raw = adapter.download()
+            rows = adapter.parse(raw)
+            check(rows, adapter.key)
+            record = adapter.record(raw)
+            sources, _ = repo.snapshot()
+            if any(x['key'] == adapter.key and x['sha256'] == record['sha256'] for x in sources):
+                repo.event('unchanged', f'{adapter.key}: {name} checked; no new data')
+                progress(f'{name}: no new data')
+                results[adapter.key] = len(rows)
+                continue
+            archive = ROOT / 'runtime' / 'raw'
+            archive.mkdir(parents=True, exist_ok=True)
+            (archive / (record['sha256'] + '.bin')).write_bytes(raw)
+            if not backed_up:
+                backup_fn()
+                backed_up = True
+            repo.replace(record, rows)
+            repo.event('loaded', f'{adapter.key}: {name} downloaded ({len(rows):,} months, {rows[0]["month"]} to {rows[-1]["month"]})')
+            progress(f'{name}: {len(rows):,} months, {rows[0]["month"]} to {rows[-1]["month"]}')
+            results[adapter.key] = len(rows)
+        except Exception as exc:   # report and continue with the next indicator; stored data is kept
+            detail = str(exc).replace('\r', ' ').replace('\n', ' ')[:300]
+            repo.event('failed', f'{adapter.key}: {name} download failed: {type(exc).__name__}: {detail}; stored data kept')
+            progress(f'{name}: failed ({type(exc).__name__}: {detail}); stored data kept')
+            results[adapter.key] = None
+    return results
+
+
+def available(repo):
+    """{key: {'months', 'first', 'last', 'retrieved_at', 'url', 'sha256'}} for indicators that have been downloaded."""
+    from sqlalchemy import select, func
+    from marketmirror.database.schema import observations, sources
+    out = {}
+    try:
+        counts = repo.rows(select(observations.c.source, func.count().label('n'), func.min(observations.c.month).label('first'), func.max(observations.c.month).label('last'))
+                           .where(observations.c.source.in_(KEYS)).group_by(observations.c.source))
+        info = {r['key']: r for r in repo.rows(select(sources).where(sources.c.key.in_(KEYS)))}
+    except Exception:
+        return {}
+    for r in counts:
+        if r['n']:
+            s = info.get(r['source'], {})
+            out[r['source']] = {'months': r['n'], 'first': r['first'], 'last': r['last'], 'retrieved_at': s.get('retrieved_at'), 'url': s.get('url'), 'sha256': s.get('sha256')}
+    return out
+
+
+# ---------- the inputs chosen for training (Training > Advanced settings > Model inputs) ----------
+INPUTS_KEY = 'training_inputs'
+MARKET_EXTRAS = {'rate30': '30-year mortgage rate', 'rate15': '15-year mortgage rate', 'cpi': 'Consumer Price Index'}
+
+
+def choices(repo):
+    """Every extra input that can be chosen now: market extras that have data, and downloaded indicators."""
+    from sqlalchemy import select, func
+    from marketmirror.database.schema import observations
+    have = {r['source'] for r in repo.rows(select(observations.c.source, func.count().label('n')).where(observations.c.source.in_(tuple(MARKET_EXTRAS))).group_by(observations.c.source)) if r['n']}
+    out = {k: name for k, name in MARKET_EXTRAS.items() if k in have}
+    out.update({k: BY_KEY[k].name for k in available(repo)})
+    return out
+
+
+def chosen(repo):
+    from marketmirror.operations import automation
+    saved = (automation.load(repo, INPUTS_KEY) or {}).get('extra') or []
+    return tuple(k for k in saved if k in MARKET_EXTRAS or k in BY_KEY)
+
+
+def save_chosen(repo, keys):
+    """Save the chosen extra inputs; only inputs that have data can be chosen."""
+    from marketmirror.operations import automation
+    allowed = choices(repo)
+    wrong = [k for k in keys if k not in allowed]
+    if wrong:
+        raise ValueError('These inputs have no downloaded data yet: ' + ', '.join(BY_KEY[k].name if k in BY_KEY else k for k in wrong)
+                         + '. Download them on Data updates > Economic indicators first.')
+    ordered = [k for k in list(MARKET_EXTRAS) + list(KEYS) if k in keys]
+    automation.save(repo, INPUTS_KEY, {'extra': ordered})
+    return tuple(ordered)
+
+
+def names(keys):
+    return [MARKET_EXTRAS.get(k) or (BY_KEY[k].name if k in BY_KEY else k) for k in keys]

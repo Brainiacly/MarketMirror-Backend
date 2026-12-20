@@ -128,8 +128,7 @@ def create_app(repo=None):
     def data():
         monthly=service.comparison_month_options(app.state.repo)
         from marketmirror.operations.notices import upcoming
-        # data_start, data_end and years drive the Comparison Inputs screen: every starting year from 1950,
-        # with estimates before the verified data and forecasts after it (finance/extend.py).
+        # data_start, data_end and years drive the Comparison Inputs screen: every starting year from 1950, with estimates before the verified data and forecasts after it (finance/extend.py).
         span=service.availability(monthly)
         return dict(maintenance=upcoming(app.state.repo),cities=list(service.CITIES),data_start=span['data_start'],data_end=span['data_end'],years=span['years'],**service.verified_range(app.state.repo),
                     coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,
@@ -146,8 +145,7 @@ def create_app(repo=None):
     @app.post('/api/compare')
     def compare(s:Scenario):
         try:
-            # Coverage Limitation (Figure 21): a period past the available data is answered with the
-            # range that is available, so the Review Assumptions screen can explain it.
+            # Coverage Limitation (Figure 21): a period past the available data is answered with the range that is available, so the Review Assumptions screen can explain it.
             limited=service.coverage_limit(app.state.repo,s)
             if limited:return limited
             return service.compare(app.state.repo,s)
@@ -161,8 +159,8 @@ def create_app(repo=None):
     @app.post('/api/problem',status_code=201)
     def problem(s:Problem):
         from marketmirror.operations.notify import notify
-        from marketmirror.admin.pages.messages import record
-        ident=notify(app.state.repo,'problem',s.category+': '+s.message,email_body='A new problem report is waiting in Admin > Messages.')
+        from marketmirror.admin.pages.messages import record, alert_text
+        ident=notify(app.state.repo,'problem',alert_text(s.category),email_body='A new problem report is waiting in Admin > Messages.')
         record(app.state.repo,s.category,s.message,ident)
         return {'saved':True}
     @app.post('/api/feedback',status_code=201)

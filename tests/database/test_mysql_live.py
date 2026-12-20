@@ -14,11 +14,13 @@ def reset_test_schema(repo):
     test_url=database_url(True)
     if repo.engine.url != test_url or not test_url.database.endswith("_test"):
         raise RuntimeError("Refusing to reset a non-test database")
-    # Legacy email verification had a foreign key to admins; remove it first.
+    # Drop every table, including ones from older versions that the code no longer knows (they may hold foreign keys).
+    from sqlalchemy import inspect
     with repo.engine.begin() as connection:
-        connection.exec_driver_sql("DROP TABLE IF EXISTS `verification_codes`")
-        connection.exec_driver_sql("DROP TABLE IF EXISTS `problem_reports`")
-    schema.metadata.drop_all(repo.engine)
+        connection.exec_driver_sql("SET FOREIGN_KEY_CHECKS=0")
+        for name in inspect(connection).get_table_names():
+            connection.exec_driver_sql(f"DROP TABLE `{name}`")
+        connection.exec_driver_sql("SET FOREIGN_KEY_CHECKS=1")
 
 
 @pytest.mark.mysql

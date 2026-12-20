@@ -52,9 +52,9 @@ Thumbs.db
 
 # Never commit arbitrary SQL dumps; only the tracked schema scripts.
 *.sql
-!db/schema.sql
-!db/bootstrap.sql
-!db/recreate.sql
+!db/01_database_and_tables.sql
+!db/02_views_procedures.sql
+!db/03_seed.sql
 
 # SQL compatibility copies checked against the canonical schema.
 !marketmirror/sql/schema.sql

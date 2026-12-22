@@ -24,6 +24,21 @@ export function initSidebar(doc, storage) {
   return true;
 }
 
+// The sidebar keeps its scroll position from page to page, so choosing a lower link does not jump the menu back to the top.
+export function initSidebarScroll(doc, storage, win = globalThis) {
+  const side = doc.getElementById('sidebar'), nav = doc.getElementById('sidebarNav');
+  if (!side) return false;
+  const boxes = [side, nav].filter(Boolean);
+  try {
+    const saved = JSON.parse(storage?.getItem('mm-admin-sidebar-scroll') || '[]');
+    boxes.forEach((box, i) => { if (Number.isFinite(saved[i])) box.scrollTop = saved[i]; });
+  } catch { /* storage unavailable */ }
+  const save = () => { try { storage?.setItem('mm-admin-sidebar-scroll', JSON.stringify(boxes.map(box => box.scrollTop))); } catch { /* storage unavailable */ } };
+  side.addEventListener('click', event => { if (event.target?.closest?.('a')) save(); });
+  win.addEventListener?.('pagehide', save);
+  return true;
+}
+
 // Forms with data-confirm ask first: the message names the item and the consequence; Cancel keeps everything.
 export function initConfirm(doc) {
   const dialog = doc.getElementById('confirmDialog');
@@ -299,6 +314,7 @@ export function watchJob(doc, fetcher = fetch, schedule = setTimeout, interval =
 
 if (typeof document !== 'undefined') {
   initSidebar(document, globalThis.localStorage);
+  initSidebarScroll(document, globalThis.sessionStorage);
   initConfirm(document);
   initCopy(document, globalThis.navigator?.clipboard);
   initClear(document);

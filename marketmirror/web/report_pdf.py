@@ -125,12 +125,12 @@ def render(result):
     monthly = result.get('monthly') or []
     if monthly:
         para('Appendix: data used, month by month', 'Heading2')
-        para('Each value is marked R (real, published in the downloaded file), E (estimated where no value was published) or '
+        para('Each value is marked H (historical, published in the downloaded file), E (estimated where no value was published) or '
              'F (forecast by the model). The mortgage rate is fixed for the life of the loan at the rate of the starting month.')
         rate = (monthly[0].get('market_provenance') or {}).get('rate') or {}
         if rate.get('value') is not None:
             para(f"Mortgage rate: {rate['value']:.2f}% ({rate.get('classification', 'Historical')}, as of {rate.get('as_of', monthly[0]['month'])}).")
-        mark = {'Historical': 'R', 'Estimated': 'E', 'Forecast': 'F'}
+        mark = {'Historical': 'H', 'Estimated': 'E', 'Forecast': 'F'}
         def cell(m, key, fmt):
             p = (m.get('market_provenance') or {}).get(key) or {}
             v = p.get('value')

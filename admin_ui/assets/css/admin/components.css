@@ -595,3 +595,11 @@ main .content [id] { scroll-margin-top: 84px; }
 .input-list li{min-width:0;overflow-wrap:anywhere}
 .input-list .unavailable{color:var(--muted)}
 .input-list .unavailable small{display:inline}
+
+/* Test settings: limits by horizon, one row per series. */
+.limits-grid { width: 100%; border-collapse: collapse; margin: .5rem 0 1rem; }
+.limits-grid caption { text-align: left; padding-bottom: .4rem; color: var(--muted, inherit); }
+.limits-grid th, .limits-grid td { padding: .35rem .4rem; border-bottom: 1px solid var(--line, rgba(127, 127, 127, .25)); vertical-align: top; text-align: left; }
+.limits-grid input { width: 6.5rem; }
+.limits-grid .hint { display: block; }
+@media (max-width: 760px) { .limits-grid { display: block; overflow-x: auto; } }

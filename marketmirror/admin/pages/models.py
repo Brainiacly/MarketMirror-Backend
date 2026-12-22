@@ -95,21 +95,35 @@ def settings_form(repo, t, parts=False):
 
 
 def test_settings_form(repo, t):
-    """Test settings: the pass rules (Table 10 limits, tolerance, how far ahead, downturn allowance), apart from training."""
+    """Test settings: the pass rules (Table 10 limits at each horizon, the baseline rule and margin, tolerance, downturn allowance), apart from training."""
     from marketmirror.forecasting import test_settings as tests_config
     current = tests_config.load(repo)
-    def control(name, low, high, step):
-        if name.startswith('horizon_'):
-            return f'<select name="{name}">' + ''.join(f'<option value="{h}"{" selected" if getattr(current, name) == h else ""}>{h} month{"s" if h != 1 else ""}</option>' for h in tests_config.HORIZONS) + '</select>'
-        return ui.number(name, low, high, f'{getattr(current, name):g}', step)
-    fields = ''.join(ui.field(label, control(name, low, high, step) + f'<small class="hint">{ui.escape(hint)}</small>') for name, label, hint, low, high, step in tests_config.FIELDS)
+    head = ''.join(f'<th scope="col">{h} months</th>' for h in tests_config.HORIZONS)
+    body = ''
+    for g in tests_config.GROUPS:
+        cells = ''
+        for h in tests_config.HORIZONS:
+            name = f'limit_{g}_{h}'
+            looser = current.looser_than_report(g, h)
+            cells += (f'<td>{ui.number(name, .5, 100, f"{getattr(current, name):g}", .1)}'
+                      f'<small class="hint">Report: {tests_config.REPORT_LIMITS[g][h]:g}{"" if not looser else " (yours is looser)"}</small></td>')
+        body += f'<tr><th scope="row">{tests_config.GROUP_NAMES[g]} ({"points" if g == "stock" else "%"})</th>{cells}</tr>'
+    grid = (f'<table class="limits-grid"><caption>Largest average error allowed at each horizon. A forecast is used only when it meets the report limit, '
+            f'even if your setting is looser.</caption><thead><tr><th scope="col">Series</th>{head}</tr></thead><tbody>{body}</tbody></table>')
+    others = ''.join(ui.field(label, ui.number(name, low, high, f'{getattr(current, name):g}', step) + f'<small class="hint">{ui.escape(hint)}</small>')
+                     for name, label, hint, low, high, step in tests_config.OTHER_FIELDS)
     beat = (f'<select name="beat_baseline"><option value="true"{" selected" if current.beat_baseline else ""}>Yes (report rule)</option>'
-            f'<option value="false"{"" if current.beat_baseline else " selected"}>No, the limit is enough</option></select>')
-    fields += ui.field('LSTM must beat the baseline', beat + '<small class="hint">Table 10: the LSTM is used only when it misses by less than the simple trend.</small>')
-    tag = ui.status_tag('Report values') if tests_config.is_default(current) else ui.status_tag('Your values saved', 'ok')
-    form = ('<div class="settings-forms">' + ui.form('models/test-settings', t, 'Save test settings', f'<div class="fields three">{fields}</div>', 'secondary')
+            f'<option value="false"{"" if current.beat_baseline else " selected"}>No, the limit is enough (does not meet the report)</option></select>')
+    others += ui.field('LSTM must beat the baseline', beat + '<small class="hint">Table 10: beating the baseline is the main test.</small>')
+    if tests_config.is_default(current):
+        tag = ui.status_tag('Report values')
+    elif tests_config.meets_report(current):
+        tag = ui.status_tag('Your values, within the report', 'ok')
+    else:
+        tag = ui.status_tag('Looser than the report', 'warn')
+    form = ('<div class="settings-forms">' + ui.form('models/test-settings', t, 'Save test settings', grid + f'<div class="fields three">{others}</div>', 'secondary')
             + ui.form('models/test-settings/reset', t, 'Reset to report values', '', 'secondary',
-                      confirm=('Reset the test settings?', 'The limits, tolerance and test reach go back to the report values (Table 10). Models already tested keep their results until tested again.', 'Reset', False))
+                      confirm=('Reset the test settings?', 'The limits, margin, tolerance and downturn allowance go back to the report values (Table 10). Models already tested keep their results until tested again.', 'Reset', False))
             + '</div>')
     return f'<h3>Test settings {tag}</h3>' + form, current
 
@@ -196,9 +210,10 @@ def register(router, ctx):
         from marketmirror.admin.pages.training import training_dashboard, testing_dashboard
         from marketmirror.admin.pages.settings import gaps_form
         test_form, rules = test_settings_form(repo, t)
-        rules_text = (f'A series uses the LSTM only when its tested error is {"below the baseline and " if rules.beat_baseline else ""}within the limit (with a {rules.tolerance:g}% tolerance): '
-                          f'{rules.limit_home:g}% for home values {rules.horizon_home} months ahead, {rules.limit_rent:g}% for rent {rules.horizon_rent} months ahead, and {rules.limit_stock:g} percentage points for stock returns {rules.horizon_stock} month{"s" if rules.horizon_stock != 1 else ""} ahead (Table 10 by default). '
-                          'A candidate is used only after its tests pass and you approve it.')
+        rules_text = (f'Beating the baseline is the main test. A series uses the LSTM only when its error is {rules.rule_text()} and within the 12-month limit: '
+                      f'{rules.effective_limit("home"):g}% for home values, {rules.effective_limit("rent"):g}% for rent and {rules.effective_limit("stock"):g} points for stock returns; '
+                      'otherwise the baseline is used if it meets the limit. Each forecast is supported as far ahead as every tested horizon (12, 24, 36, 60 and 120 months) passes. '
+                      'A candidate is used only after its tests pass and you approve it.')
         if part == 'library':
             body = ui.heading('Models', 'Every model in one place: the one in use, earlier versions and candidates. Select a version for its details, '
                               'restore an earlier approved version, continue training one, or delete models you no longer need.')

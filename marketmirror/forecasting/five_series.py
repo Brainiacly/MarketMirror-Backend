@@ -21,12 +21,11 @@ TARGETS=('home','rent','stock','home_lower','home_upper')
 from marketmirror.data.indicators import KEYS as INDICATOR_KEYS, BY_KEY as INDICATORS
 OPTIONAL=('rate15','rate30','cpi')+INDICATOR_KEYS
 BASELINE_POLICY='carry-forward-v1'
-# Table 10 acceptance: (forecast horizon in months, maximum error).
-TOLERANCE=.10
+TOLERANCE=0.0
 STALL_RANGES=5  # ranges past the minimum without a better one before training stops
 def within(error,limit,tolerance=TOLERANCE):return error is not None and limit is not None and error<=limit*(1+tolerance)
 from marketmirror.forecasting.test_settings import TestSettings
-ACCEPTANCE={'home':(12,5.0),'home_lower':(12,5.0),'home_upper':(12,5.0),'rent':(12,6.0),'stock':(1,4.0)}
+ACCEPTANCE={'home':(12,5.0),'home_lower':(12,5.0),'home_upper':(12,5.0),'rent':(12,6.0),'stock':(12,4.0)}
 CITY='San Diego, CA'
 
 class FiveOutputNet(nn.Module):
@@ -219,7 +218,8 @@ def validation_metrics(net,a,settings,mean,sd,tr,va):
     return out
 
 def recursive_errors(net,a,settings,mean,sd,base,start,end,h):
-    """Rolling-origin recursive h-month-ahead errors with every origin and target inside [start,end)."""
+    """Rolling-origin recursive h-month-ahead errors with every origin and target inside [start,end).
+    Home values and rent are scored on the change over the h months; stock returns on the return of month h itself (Table 10)."""
     origins=[i for i in range(max(start,settings.lookback),end-h+1)]
     out={k:(np.array([]),np.array([])) for k in TARGETS}
     if not origins:return out
@@ -234,6 +234,7 @@ def recursive_errors(net,a,settings,mean,sd,base,start,end,h):
     predicted=np.prod(1+np.stack(pred,axis=1),axis=1)-1
     actual=np.prod(1+np.stack([a[i:i+h,:5] for i in origins]),axis=1)-1
     reference=(1+base)**h-1
+    predicted[:,2]=pred[-1][:,2];actual[:,2]=np.array([a[i+h-1,2] for i in origins]);reference=reference.copy();reference[2]=base[2]
     for j,k in enumerate(TARGETS):
         mask=np.isfinite(actual[:,j])&np.isfinite(predicted[:,j])&np.isfinite(reference[j])
         out[k]=(errors(predicted[mask,j],actual[mask,j],j),errors(np.full(int(mask.sum()),reference[j]),actual[mask,j],j))
@@ -264,27 +265,51 @@ def input_tests(net,a,months,features,settings,mean,sd,tr,va,published):
     return {'inputs':rows,'passed':passed,'holdout_error_with_all_inputs':full,
             'note':'Positive numbers mean the holdout error gets worse when the input is hidden, so the input helps. An input fails when it has no data in the holdout months or is not in the current data.'}
 
+def horizon_results(net,a,settings,mean,sd,base,val_end,key,rules,method):
+    """Table 10 Forecast limit row: the qualifying method's held-out error at each tested horizon, and how far its support reaches."""
+    from marketmirror.forecasting.test_settings import HORIZONS
+    rows=[];supported=0;broken=False
+    for h in HORIZONS:
+        held=recursive_errors(net,a,settings,mean,sd,base,val_end,len(a),h)[key]
+        lstm=float(np.mean(held[0])) if len(held[0]) else None;stat=float(np.mean(held[1])) if len(held[1]) else None
+        limit=rules.effective_limit(key,h);chosen=lstm if method=='lstm' else stat
+        tested=chosen is not None
+        passed=bool(tested and chosen<=limit*rules.tolerance_factor and (method!='lstm' or rules.beats(lstm,stat)))
+        if passed and not broken:supported=h
+        else:broken=True
+        rows.append({'horizon_months':h,'origins':int(len(held[0])),'lstm_error':lstm,'baseline_error':stat,'limit':limit,'setting_limit':rules.limit(key,h),'tested':tested,'passed':passed})
+    return rows,supported
+
 def score(net,a,settings,mean,sd,train_end,val_end,series,legacy=False,test=None):
+    """Table 10: each series is judged on held-out months. Beating the baseline is the main test; the LSTM is used only when it beats the
+    baseline (or is within the margin, if that option is on) and is within the 12-month limit. Otherwise the baseline is used if it is within
+    the limit; otherwise the forecast is unavailable (FR-MISS-02). The supported period is the longest horizon that passes with every shorter one."""
     rules=test or TestSettings();tol=rules.tolerance/100
     pred=predict_rows(net,a,settings.lookback,mean,sd);base=baseline(a,train_end);results={}
     for j,key in enumerate(TARGETS):
         actual=a[:,j];val=(np.arange(len(a))>=train_end)&(np.arange(len(a))<val_end)&np.isfinite(actual)&np.isfinite(pred[:,j]);test=(np.arange(len(a))>=val_end)&np.isfinite(actual)&np.isfinite(pred[:,j]);fit=np.isfinite(actual[(0 if legacy else settings.lookback):train_end]).sum()
         def avg(values):return float(np.mean(values)) if len(values) else None
         ve=errors(pred[val,j],actual[val],j);vb=errors(base[j],actual[val],j);te=errors(pred[test,j],actual[test],j);tb=errors(base[j],actual[test],j)
-        record={'lstm_validation':avg(ve),'baseline_validation':avg(vb),'lstm_error':avg(te),'baseline_error':avg(tb),'test_months':int(test.sum()),'validation_months':int(val.sum()),'training_targets':int(fit),'verified_months':len(series[key]),'method':'none','reason':'Insufficient verified data','error_limit':None,'residual_quantile':None,'lstm_residual_quantile':None,'baseline_residual_quantile':None,'lstm_eligible':False,'baseline_eligible':False}
+        record={'lstm_validation':avg(ve),'baseline_validation':avg(vb),'lstm_error':avg(te),'baseline_error':avg(tb),'test_months':int(test.sum()),'validation_months':int(val.sum()),'training_targets':int(fit),'verified_months':len(series[key]),'method':'none','reason':'Insufficient verified data','error_limit':None,'residual_quantile':None,'lstm_eligible':False,'baseline_eligible':False,'supported_months':0,'horizons':[],'qualify_rule':rules.rule_text()}
         if fit>=24 and val.sum()>=12 and test.sum()>=12 and len(series[key])>=48 and np.isfinite(base[j]):
-            # Table 10: a series uses the LSTM only when its error is lower than the baseline and within the series' maximum error; otherwise the baseline only if it meets the same limit; otherwise the forecast is unavailable (FR-MISS-02).
-            horizon,limit=rules.acceptance(key);record.update(error_limit=limit,error_allowance=round(limit*(1+tol),6),horizon_months=horizon,tolerance=rules.tolerance)
+            horizon,setting_limit=rules.acceptance(key);limit=rules.effective_limit(key,horizon);looser=rules.looser_than_report(key,horizon)
+            record.update(error_limit=limit,setting_limit=setting_limit,report_limit=rules.report_limit(key,horizon),error_allowance=round(limit*(1+tol),6),horizon_months=horizon,tolerance=rules.tolerance,report_standard=not looser and rules.tolerance==0)
             held=recursive_errors(net,a,settings,mean,sd,base,val_end,len(a),horizon)[key];checked=recursive_errors(net,a,settings,mean,sd,base,train_end,val_end,horizon)[key]
             record.update(lstm_error=avg(held[0]),baseline_error=avg(held[1]),lstm_validation=avg(checked[0]),baseline_validation=avg(checked[1]),test_origins=int(len(held[0])))
             lstm_ok=len(series[key])>=120 if key.startswith('home') else True
             enough=len(held[0])>=1 and record['lstm_error'] is not None and record['baseline_error'] is not None
-            # One-step validation residuals size the forecast range (widened by horizon).
             record.update(lstm_residual_quantile=float(np.quantile(ve,.9)),baseline_residual_quantile=float(np.quantile(vb,.9)))
-            record.update(lstm_eligible=bool(enough and lstm_ok and within(record['lstm_error'],limit,tol) and (record['lstm_error']<record['baseline_error'] or not rules.beat_baseline)),baseline_eligible=bool(enough and within(record['baseline_error'],limit,tol)))
-            if record['lstm_eligible']:record.update(method='lstm',reason=f'LSTM {horizon}-month error is within the {limit:g} limit ({rules.tolerance:g}% tolerance: {limit*(1+tol):g}) and '+('lower than the baseline' if rules.beat_baseline else 'the baseline rule is off'),residual_quantile=record['lstm_residual_quantile'])
-            elif record['baseline_eligible']:record.update(method='statistical',reason=f'LSTM did not qualify; baseline {horizon}-month error is within the {limit:g} limit ({rules.tolerance:g}% tolerance: {limit*(1+tol):g})',residual_quantile=record['baseline_residual_quantile'])
-            else:record['reason']=f'Neither method met the Table 10 limit of {limit:g} (with {rules.tolerance:g}% tolerance, {limit*(1+tol):g}) on {horizon}-month-ahead held-out forecasts'
+            lstm_in_limit=within(record['lstm_error'],limit,tol);beats=rules.beats(record['lstm_error'],record['baseline_error'])
+            record.update(lstm_eligible=bool(enough and lstm_ok and lstm_in_limit and beats),baseline_eligible=bool(enough and within(record['baseline_error'],limit,tol)),
+                          lstm_meets_setting=bool(enough and lstm_ok and within(record['lstm_error'],setting_limit,tol) and beats))
+            unit='points' if key=='stock' else '%'
+            if record['lstm_eligible']:record.update(method='lstm',reason=f'LSTM {horizon}-month error {record["lstm_error"]:.2f} is within the {limit:g} {unit} limit and {rules.rule_text()} ({record["baseline_error"]:.2f})',residual_quantile=record['lstm_residual_quantile'])
+            elif record['baseline_eligible']:
+                why='it meets your setting but not the report standard' if record['lstm_meets_setting'] else (f'its error {record["lstm_error"]:.2f} is not {rules.rule_text()} ({record["baseline_error"]:.2f})' if not beats else f'its error {record["lstm_error"]:.2f} is over the {limit:g} {unit} limit')
+                record.update(method='statistical',reason=f'Baseline in use, not the AI model: the LSTM did not qualify because {why}; the baseline {horizon}-month error {record["baseline_error"]:.2f} is within the {limit:g} {unit} limit',residual_quantile=record['baseline_residual_quantile'])
+            else:record['reason']=f'Unavailable: neither method met the {limit:g} {unit} limit on {horizon}-month-ahead held-out forecasts (LSTM {record["lstm_error"]:.2f}, baseline {record["baseline_error"]:.2f})'
+            if record['method']!='none':
+                record['horizons'],record['supported_months']=horizon_results(net,a,settings,mean,sd,base,val_end,key,rules,record['method'])
         results[key]=record
     return results,base
 

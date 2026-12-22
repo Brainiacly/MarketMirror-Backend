@@ -143,7 +143,7 @@ def training_dashboard(ctx, request, row):
 <article class="lab-panel wide"><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=6"></script>'''
+<script type="module" src="/static/training.mjs?v=7"></script>'''
 
 
 def testing_dashboard(ctx, request, row):
@@ -164,7 +164,7 @@ def testing_dashboard(ctx, request, row):
 <label>Model <select id="testModel" data-model-select><option value="">Newest model</option>{_choices(models, selected)}</select></label>
 <div class="lab-buttons">{controls}</div>
   </div>
-  <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Series passing")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
+  <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts available")}{_ring("lstm", "Using the AI model")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <div class="lab-grid">
 <article class="lab-panel"><h3>Accuracy against the limits</h3><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="260"></canvas></article>
 <article class="lab-panel"><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="260"></canvas></article>
@@ -172,7 +172,7 @@ def testing_dashboard(ctx, request, row):
 <article class="lab-panel wide"><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=6"></script>'''
+<script type="module" src="/static/training.mjs?v=7"></script>'''
 
 
 def register(router, ctx):

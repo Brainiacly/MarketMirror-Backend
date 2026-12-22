@@ -10,12 +10,12 @@ def _terms(rows, topic):
 
 def guide(ctx):
     from marketmirror.data.maintenance import REVISION_LIMIT, STOCK_REVISION_LIMIT
-    from marketmirror.forecasting.five_series import ACCEPTANCE, TOLERANCE, STALL_RANGES
+    from marketmirror.forecasting.five_series import STALL_RANGES
+    from marketmirror.forecasting.test_settings import REPORT_LIMITS, HORIZONS
     from marketmirror.forecasting.training_settings import admin_defaults, EPOCHS, DEFAULT_MOST
     d = admin_defaults()
-    limits = ''.join(f'<li><strong>{name}</strong>: {ACCEPTANCE[key][1]:g}{unit} or less, {ACCEPTANCE[key][0]}-month-ahead forecasts '
-                     f'(accepted up to {ACCEPTANCE[key][1] * (1 + TOLERANCE):g}{unit}).</li>'
-                     for key, name, unit in (('home', 'Home values (MAPE)', '%'), ('rent', 'Rent (MAPE)', '%'), ('stock', 'Stock returns (MAE)', ' percentage points')))
+    limits = ''.join(f'<li><strong>{name}</strong>: ' + ', '.join(f'{REPORT_LIMITS[key][h]:g}{unit} at {h} months' for h in HORIZONS) + '.</li>'
+                     for key, name, unit in (('home', 'Home values (MAPE)', '%'), ('rent', 'Rent (MAPE)', '%'), ('stock', 'Stock returns (MAE)', ' points')))
     contents = ''.join(f'<li><a href="#{k}">{t}</a></li>' for k, t in (
         ('purpose', 'What Market Mirror does'), ('pages', 'What each page is for'), ('week', 'What to do each week'),
         ('data', 'Where the numbers come from'), ('estimates', 'Estimates: filling missing months'), ('revisions', 'Held revisions'),
@@ -111,12 +111,14 @@ def guide(ctx):
         '<p><strong>Why longer forecasts are harder.</strong> The model learns to predict one month ahead, but it is tested 12 months ahead by feeding its own predictions back in, '
         'so small errors add up. The lower and upper home tiers move more than the middle tier, so they usually show larger errors.</p>'), 'prepare')
     body += ui.card('Testing and accuracy', (
-        '<p>Testing measures each series on the held-back test months, forecasting 12 months ahead (1 month for stock returns), and compares the LSTM with a simple <strong>baseline</strong> trend forecast. '
-        'A series uses the LSTM only if it beats the baseline and is within the Table 10 limit; otherwise it uses the baseline if that is within the limit, or it is not forecast.</p>'
+        '<p>Testing measures each series on the held-back test months and compares the LSTM with a simple <strong>baseline</strong> forecast. '
+        'Beating the baseline is the main test: a series uses the LSTM only if it beats the baseline and is within the 12-month limit; otherwise it uses the baseline if that is within the limit, or it is not forecast. '
+        'Each series is then checked at 24, 36, 60 and 120 months ahead, and its forecast is supported as far as every horizon up to it passes. '
+        'Stock returns are scored on the return of that single month, so their limit does not grow.</p>'
         f'<ul>{limits}</ul>'
-        f'<p>Limits are applied with a {TOLERANCE:.0%} tolerance, so a result like 5.007% against a 5% limit still passes.</p>'
+        '<p>There is no extra tolerance by default. A limit you loosen on the Testing page labels results as meeting your setting, but a forecast is only used when it also meets the report limit.</p>'
         '<p><strong>Training settings and test settings are separate.</strong> Training settings (Training, step 2) shape how the model learns. '
-        'Test settings (Testing page) are the pass rules above: the limits, the tolerance, how many months ahead each test forecast reaches, and the downturn allowance. '
+        'Test settings (Testing page) are the pass rules above: the limits at each horizon, the optional baseline margin, the tolerance and the downturn allowance. '
         'The values listed here are the report defaults; Reset to report values puts them back.</p>')
         + _terms([
             ['MAPE (mean absolute percentage error)', 'The average forecast miss, in percent of the real value.', 'Home values and rent'],

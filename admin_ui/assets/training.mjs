@@ -246,14 +246,16 @@ export function render(doc, data, hover = null) {
   const accuracy = data.accuracy || [];
   const tested = accuracy.filter((a) => a.lstm !== null && a.lstm !== undefined);
   const using = accuracy.filter((a) => a.method && a.method !== "none").length;
-  meter(root, "passing", tested.length ? using / accuracy.length : 0, tested.length ? `${using} / ${accuracy.length}` : "—", using ? COLORS.pass : COLORS.fail);
+  const ai = accuracy.filter((a) => a.method === "lstm").length;
+  meter(root, "passing", tested.length ? using / accuracy.length : 0, tested.length ? `${using} / ${accuracy.length}` : "—", using ? (ai === using ? COLORS.pass : COLORS.warn) : COLORS.fail);
+  meter(root, "lstm", tested.length ? ai / accuracy.length : 0, tested.length ? `${ai} / ${accuracy.length}` : "—", ai ? COLORS.pass : COLORS.fail);
   for (const key of ["home", "rent", "stock"]) {
     const a = accuracy.find((x) => x.key === key);
     const err = a && (a.method === "statistical" ? a.baseline : a.lstm);
     const allow = a && (a.allowance || a.limit);
-    const ok = a && a.method && a.method !== "none";
-    meter(root, key, err !== null && err !== undefined && allow ? err / allow : 0,
-      err !== null && err !== undefined ? `${fmt(err, 2)}${a.unit === "pts" ? " pts" : "%"}${allow ? ` / ${fmt(allow, 2)}` : ""}` : "—", ok ? COLORS.pass : COLORS.fail);
+    const color = !a || !a.method || a.method === "none" ? COLORS.fail : a.method === "lstm" ? COLORS.pass : COLORS.warn;
+    const label = err !== null && err !== undefined ? `${fmt(err, 2)}${a.unit === "pts" ? " pts" : "%"}${allow ? ` / ${fmt(allow, 2)}` : ""}${a.method === "statistical" ? " baseline" : ""}` : "—";
+    meter(root, key, err !== null && err !== undefined && allow ? err / allow : 0, label, color);
   }
   if (doc.getElementById("lossChart")) drawLoss(doc.getElementById("lossChart"), data, hover);
   if (doc.getElementById("rangeChart")) drawRanges(doc.getElementById("rangeChart"), data);

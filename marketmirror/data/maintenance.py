@@ -61,7 +61,8 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
                 continue
             held=[]
             if revisions:
-                suspicious=[r for r in previous if (r['region'],r['month']) in current and suspicious_revision(adapter.key,r['value'],current[(r['region'],r['month'])])]
+                limits=revision_limits(repo)
+                suspicious=[r for r in previous if (r['region'],r['month']) in current and suspicious_revision(adapter.key,r['value'],current[(r['region'],r['month'])],limits)]
                 if suspicious:
                     # FR-DATA-02: hold suspicious revisions for administrator review and keep the verified value in use; valid revisions in the same update load normally.
                     known=held_keys(repo,adapter.key);kept={(r['region'],r['month']):r['value'] for r in suspicious}
@@ -86,10 +87,42 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
 # Revisions larger than this share of the stored value (or 10 percentage points for stock returns) are suspicious and held for administrator review (FR-DATA-02).
 REVISION_LIMIT = .5
 STOCK_REVISION_LIMIT = .1
+LIMITS_KEY = 'revision_limits'
 
 
-def suspicious_revision(key, old, new):
-    return abs(new - old) > max(abs(old) * REVISION_LIMIT, STOCK_REVISION_LIMIT if key == 'stock' else 0)
+def revision_limits(repo=None):
+    """The hold limits an administrator set on Held revisions (FR-ADM-07), or the defaults: 50% of the old value, 10 points for stock returns."""
+    limits = {'share': REVISION_LIMIT, 'stock_points': STOCK_REVISION_LIMIT}
+    if repo is None:
+        return limits
+    try:
+        from marketmirror.operations import automation
+        saved = automation.load(repo, LIMITS_KEY) or {}
+    except Exception:
+        return limits
+    for key in limits:
+        value = saved.get(key)
+        if isinstance(value, (int, float)) and value > 0:
+            limits[key] = float(value)
+    return limits
+
+
+def save_revision_limits(repo, data):
+    from marketmirror.operations import automation
+    try:
+        share = float(data.get('share_percent', REVISION_LIMIT * 100)) / 100
+        points = float(data.get('stock_points', STOCK_REVISION_LIMIT * 100)) / 100
+    except (TypeError, ValueError):
+        raise ValueError('Hold limits must be numbers.') from None
+    if not .01 <= share <= 5 or not .001 <= points <= 1:
+        raise ValueError('Hold changes larger than 1% to 500% of the old value, and 0.1 to 100 points for stock returns.')
+    automation.save(repo, LIMITS_KEY, {'share': round(share, 6), 'stock_points': round(points, 6)})
+    return revision_limits(repo)
+
+
+def suspicious_revision(key, old, new, limits=None):
+    limits = limits or revision_limits()
+    return abs(new - old) > max(abs(old) * limits['share'], limits['stock_points'] if key == 'stock' else 0)
 
 
 def held_keys(repo, source):

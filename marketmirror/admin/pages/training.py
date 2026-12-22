@@ -1,5 +1,5 @@
 # /marketmirror/admin/pages/training.py
-"""TRAINING CENTER: one dashboard to set up, train, continue, test and watch models."""
+"""TRAINING CENTER: one dashboard to set up, train, test and watch models."""
 import re
 import time
 from fastapi import HTTPException, Request
@@ -114,20 +114,19 @@ def _stop(t):
 
 
 def training_dashboard(ctx, request, row):
-    """Step 2's live dashboard: train or continue a model and watch epochs, loss, alpha and ranges as they happen."""
+    """Step 2's live dashboard: train a new model and watch epochs, loss, alpha and ranges as they happen."""
     models = request.app.state.repo.models()
-    locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
+    from marketmirror.operations.pipeline import held_message
+    waiting = held_message(request.app.state.repo)
+    locked = waiting or ('Another job is running. Wait for it to finish.' if ctx.busy() else None)
     t = row['csrf']
     selected = request.query_params.get('model', '')
-    pick = '<input type="hidden" name="version" value="" data-selected-model>'
-    controls = (ui.form('job/train', t, 'Train new model', disabled_reason=locked)
-                + (ui.form('models/continue', t, 'Continue selected model', pick, 'secondary', disabled_reason=locked,
-                           confirm=('Continue training the selected model?', 'Training starts from its weights and runs another round. The result is saved and tested as a new candidate.', 'Continue training', False)) if models else '')
-                + _stop(t))
-    return f'''
+    controls = ui.form('job/train', t, 'Train new model', disabled_reason=locked) + _stop(t)
+    notice = ui.message(waiting + ' <a href="/admin/held">Go to Held revisions</a>', 'warn') if waiting else ''
+    return notice + f'''
 <section class="lab" id="lab" data-url="/admin/training/data" data-selected="{ui.escape(selected)}">
   <header class="lab-top">
-<div><h2 class="lab-title">Training dashboard</h2><p>Train a new model or continue one, and watch every epoch as it happens. <a href="/admin/learn#training">How training works</a></p></div>
+<div><h2 class="lab-title">Training dashboard</h2><p>Train a new model and watch every epoch as it happens. Select a saved model to see how its training went. <a href="/admin/learn#training">How training works</a></p></div>
 <div class="lab-status"><span class="lab-pill" id="labPill">Idle</span><span id="labJob">No job is running.</span></div>
   </header>
   <div class="lab-controls">
@@ -149,7 +148,9 @@ def training_dashboard(ctx, request, row):
 def testing_dashboard(ctx, request, row):
     """Step 3's live dashboard: test a model and watch each stage, the accuracy against the limits and the downturn result."""
     models = request.app.state.repo.models()
-    locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
+    from marketmirror.operations.pipeline import held_message
+    waiting = held_message(request.app.state.repo)
+    locked = waiting or ('Another job is running. Wait for it to finish.' if ctx.busy() else None)
     t = row['csrf']
     selected = request.query_params.get('model', '')
     pick = '<input type="hidden" name="version" value="" data-selected-model>'

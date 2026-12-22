@@ -47,29 +47,34 @@ def publish(repo, progress=print):
         prepare(repo, progress=progress)
 
 
-def train(repo, epochs=None, progress=print, stop_requested=None, continue_from=None):
+def held_message(repo):
+    """Why training must wait, or None: a model is never trained on data that has revisions waiting for a decision (FR-ADM-06)."""
+    from marketmirror.data.maintenance import pending_revisions
+    waiting = len(pending_revisions(repo))
+    if not waiting:
+        return None
+    return (f'{waiting} data revision' + (' is' if waiting == 1 else 's are') + ' held for review. Accept or reject '
+            + ('it' if waiting == 1 else 'them') + ' in Held revisions before training, so the model learns from settled data.')
+
+
+def train(repo, epochs=None, progress=print, stop_requested=None):
     """Train a new candidate on a copy of the verified data (FR-ADM-03, NFR-MOD-05) with the saved training settings."""
+    waiting = held_message(repo)
+    if waiting:
+        raise ValueError(waiting)
     from marketmirror.forecasting.five_series import train_candidate
     from marketmirror.forecasting.training_settings import load_saved
     settings, saved_epochs = load_saved(repo)
     epochs = epochs or saved_epochs
     with lock():
         progress('Training started: ' + datetime.now(timezone.utc).isoformat() + f' ({epochs} epochs)')
-        record = None
-        if continue_from:
-            if not re.fullmatch(r'[0-9a-f]{32}', str(continue_from)):
-                raise ValueError('Invalid model version')
-            record = next((m for m in repo.models() if m['id'] == continue_from), None)
-            if record is None:
-                raise ValueError('Choose a saved model to continue')
         from marketmirror.data import indicators
-        optional = () if record is not None else indicators.chosen(repo)
+        optional = indicators.chosen(repo)
         have = indicators.choices(repo)
         missing = [k for k in optional if k not in have]
         if missing:
             raise ValueError('Chosen inputs have no downloaded data: ' + ', '.join(indicators.names(missing)) + '. Download them on Data updates > Economic indicators, or untick them in Training > Advanced settings > Model inputs.')
-        version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested,
-                                  **({'continue_from': record} if record is not None else {}))
+        version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested)
         progress('Training finished: candidate ' + version)
         # Download, train, test: the new candidate is tested against Table 10 straight away, so it is ready to approve or reject when training ends.
         from marketmirror.forecasting.five_series import test_candidate

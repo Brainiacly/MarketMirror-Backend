@@ -55,7 +55,7 @@ def inputs_fieldset(repo):
     current = ('' if approved is None else '<p class="note">The approved model uses: ' + ui.escape(', '.join(indicators.names(using)) if using else 'the five market series only') + '.</p>')
     html = ('<fieldset class="model-inputs"><legend>Model inputs</legend>'
             '<p class="message warn" role="note"><strong>Changing the inputs means training a completely new model.</strong> A model is built for the exact inputs it was trained with: '
-            'a saved model cannot be continued with different inputs, and testing checks the inputs the model was trained with. Inputs that have not been downloaded cannot be chosen.</p>'
+            'a saved model always keeps the inputs it was trained with, and testing checks those inputs. Inputs that have not been downloaded cannot be chosen.</p>'
             f'<p class="note">Always used: {ui.escape(", ".join(("Home values (middle, lower, upper)", "rent", "stock returns")))}. Extra inputs help the model read the economy; they are never forecast for comparisons and never change a comparison\'s own calculations.</p>'
             f'<ul class="input-list">{items}</ul>{current}</fieldset>')
     return html, chosen
@@ -154,16 +154,10 @@ def register(router, ctx):
                 f'{ui.actions(*buttons) if buttons else ""}</article>')
 
     def manage_buttons(m, t, locked):
-        """Continue training (another round from these weights), Restore (an earlier approved version) and Delete."""
-        from marketmirror.forecasting.training_settings import load_saved
+        """Restore (an earlier approved version) and Delete. Every model is trained from the start; none is continued from another."""
         version, state = m['id'], m['state']
         ident = ui.hidden(version=version)
-        _, epochs = load_saved(m.get('_repo')) if m.get('_repo') is not None else (None, 1000)
         out = []
-        if m['metadata_json'].get('protocol') == 'five-v1':
-            out.append(ui.form('models/continue', t, f'Continue training ({epochs:,} more epochs)', ident, 'secondary',
-                               confirm=('Continue training this model?', f'Training starts from model {version[:8]} and runs {epochs:,} more epochs. The result is saved and tested as a new candidate; this model is kept until you delete it.', 'Continue training', False),
-                               disabled_reason=locked))
         if state == 'retired':
             out.append(ui.form('models/transition', t, 'Restore model', ident + ui.hidden(action='rollback'), 'secondary',
                                confirm=('Restore this model?', f'Model {version[:8]} replaces the approved model for all forecasts, and the data is republished.', 'Restore model', False),
@@ -175,6 +169,121 @@ def register(router, ctx):
                                confirm=('Delete this model?', f'Model {version[:8]}, its forecasts and its files are deleted. This cannot be undone.', 'Delete model', True),
                                disabled_reason='The running job is using this model.' if busy_with_it else None))
         return out
+
+    def files_card(repo, t, locked):
+        """Sizes, export, import, bulk delete, files with no model record, and the automatic cleanup."""
+        from marketmirror.forecasting import model_files as mf
+        stock = mf.inventory(repo)
+        token = f'<input type="hidden" name="token" value="{ui.escape(t)}">'
+        rows = []
+        for m in stock['models']:
+            pick = (f'<input type="checkbox" name="pick_{ui.escape(m["id"])}" value="1" aria-label="Select model {ui.escape(m["id"][:8])}">')
+            rows.append([pick, f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(m["id"][:8])}</a>', ui.status_tag(*STATES.get(m['state'], (m['state'], 'neutral'))),
+                         ui.escape(mf.readable(m['bytes'])) if not m['missing'] else ui.status_tag('Files missing', 'bad'),
+                         ui.status_tag('Kept: in use or previous', 'ok') if m['protected'] else '—'])
+        bulk = (f'<form method="post" action="/admin/models/files/export">{token}'
+                + (ui.table(['Select', 'Version', 'Status', 'Size on disk', 'Protected'], rows, 'Model files') if rows else '<p>No models yet.</p>')
+                + f'<p><strong>Total model storage: {ui.escape(mf.readable(stock["total"]))}</strong></p>'
+                + ui.check('confirm_delete', 'I understand deleting removes the selected models, their forecasts and their files, and cannot be undone', False)
+                + '<div class="actions"><button class="btn btn-secondary">Export selected (.zip)</button>'
+                + '<button class="btn btn-danger" formaction="/admin/models/files/delete">Delete selected</button></div></form>')
+        orphans = ''
+        if stock['orphans']:
+            orows = [[f'<input type="checkbox" name="orphan_{i}" value="{ui.escape(o["name"])}" aria-label="Select {ui.escape(o["name"])}">', ui.escape(o['name']), ui.escape(mf.readable(o['bytes']))]
+                     for i, o in enumerate(stock['orphans'])]
+            orphans = (f'<h3>Files with no model record</h3><p class="hint">These folders are left from deleted or failed models. No page or forecast uses them.</p>'
+                       f'<form method="post" action="/admin/models/files/orphans">{token}' + ui.table(['Select', 'Folder', 'Size'], orows, 'Files with no model record')
+                       + '<div class="actions"><button class="btn btn-danger">Delete selected folders</button></div></form>')
+        importer = (f'<h3>Import models</h3><form method="post" action="/admin/models/files/import" enctype="multipart/form-data">{token}'
+                    + ui.field('Market Mirror model export (.zip)', '<input type="file" name="file" accept=".zip,application/zip" required>',
+                               'Each model is checked against its checksums and saved as a candidate. It must pass the model tests again before it can be approved.')
+                    + '<div class="actions"><button class="btn btn-secondary">Import</button></div></form>')
+        settings = mf.cleanup_settings(repo)
+        cleanup = (f'<h3>Automatic cleanup</h3><form method="post" action="/admin/models/files/cleanup">{token}'
+                   + '<div class="fields two">'
+                   + ui.field('Automatic cleanup', f'<select name="enabled"><option value="false"{"" if settings["enabled"] else " selected"}>Off</option>'
+                              f'<option value="true"{" selected" if settings["enabled"] else ""}>On</option></select>')
+                   + ui.field('Always keep this many of the newest other models', ui.number('keep', 1, 500, settings['keep']))
+                   + ui.field('Delete only models older than (days)', ui.number('older_than_days', 1, 3650, settings['older_than_days']))
+                   + ui.field('Run every (days)', ui.number('every_days', 1, 365, settings['every_days']))
+                   + '</div>'
+                   + f'<p class="hint">Last run: {ui.when(settings["last_run"]) if settings.get("last_run") else "never"}. The model in use and the previous approved model are never removed.</p>'
+                   + '<div class="actions"><button class="btn btn-primary">Save cleanup settings</button></div></form>')
+        return ui.card('3. Model files', bulk + orphans + importer + cleanup, 'files',
+                       note='How much space each model uses. Export models to a .zip, for example to keep on a USB drive, and import them again later. '
+                            'Delete several models at once, remove files no model uses, or turn on the automatic cleanup (off unless you turn it on).',
+                       status=(mf.readable(stock['total']), 'neutral'))
+
+    def picked(data):
+        return [k[5:] for k, v in data.items() if k.startswith('pick_') and v]
+
+    @router.post('/admin/models/files/export')
+    async def files_export(request: Request):
+        _, data = await ctx.protected(request)
+        from fastapi.responses import Response
+        from marketmirror.forecasting import model_files as mf
+        try:
+            payload = mf.export_zip(request.app.state.repo, picked(data))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        name = 'market-mirror-models-' + mf.datetime.now(mf.timezone.utc).strftime('%Y-%m-%d') + '.zip'
+        request.app.state.repo.event('admin', f'Exported {len(picked(data))} model(s)')
+        return Response(payload, media_type='application/zip', headers={'Content-Disposition': f'attachment; filename="{name}"', 'Cache-Control': 'no-store'})
+
+    @router.post('/admin/models/files/delete')
+    async def files_delete(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.forecasting import model_files as mf
+        versions = picked(data)
+        if not data.get('confirm_delete'):
+            raise HTTPException(422, 'Tick the box to confirm that deleting cannot be undone.')
+        running = str((ctx.running() or {}).get('label', ''))
+        if any(v[:8] in running for v in versions):
+            raise HTTPException(409, 'The running job is using one of these models. Wait for it to finish.')
+        try:
+            mf.delete_many(request.app.state.repo, versions)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('admin', f'Deleted {len(versions)} model(s): ' + ', '.join(v[:8] for v in versions))
+        return ctx.back('/admin/model-library#files')
+
+    @router.post('/admin/models/files/orphans')
+    async def files_orphans(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.forecasting import model_files as mf
+        names = [v for k, v in data.items() if k.startswith('orphan_') and v]
+        removed = mf.remove_orphan_folders(request.app.state.repo, names)
+        request.app.state.repo.event('admin', f'Removed {len(removed)} model folder(s) with no model record')
+        return ctx.back('/admin/model-library#files')
+
+    @router.post('/admin/models/files/import')
+    async def files_import(request: Request):
+        import secrets as _secrets
+        from marketmirror.forecasting import model_files as mf
+        row = ctx.require(request)
+        form = await request.form(max_files=1, max_fields=4, max_part_size=mf.MAX_IMPORT_BYTES)
+        if not _secrets.compare_digest(str(form.get('token', '')), row['csrf']):
+            raise HTTPException(403, 'This form has expired. Reload the page and try again.')
+        upload = form.get('file')
+        if upload is None or not hasattr(upload, 'read'):
+            raise HTTPException(422, 'Choose a model export (.zip) to import.')
+        try:
+            versions = mf.import_zip(request.app.state.repo, await upload.read())
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('admin', f'Imported {len(versions)} model(s) as candidates: ' + ', '.join(v[:8] for v in versions))
+        return ctx.back('/admin/testing#candidates')
+
+    @router.post('/admin/models/files/cleanup')
+    async def files_cleanup(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.forecasting import model_files as mf
+        try:
+            values = mf.save_cleanup(request.app.state.repo, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', 'Automatic model cleanup ' + ('on' if values['enabled'] else 'off'))
+        return ctx.back('/admin/model-library#files')
 
     @router.get('/admin/models')
     def models_page(request: Request):
@@ -216,7 +325,7 @@ def register(router, ctx):
                       'A candidate is used only after its tests pass and you approve it.')
         if part == 'library':
             body = ui.heading('Models', 'Every model in one place: the one in use, earlier versions and candidates. Select a version for its details, '
-                              'restore an earlier approved version, continue training one, or delete models you no longer need.')
+                              'restore an earlier approved version, export or import model files, or delete models you no longer need.')
         elif part == 'training':
             body = ui.heading('Training', 'Set how the model learns, then train. Training uses the verified data from Data updates. Training stops early once it is past the fewest epochs and has not improved for a while; '
                               'the new model is then tested (you can turn that off below) and you approve it on <a href="/admin/testing">Testing</a>. <a href="/admin/learn#training">Learn how training works</a>')
@@ -238,6 +347,11 @@ def register(router, ctx):
         flow = ui.form('models/flow', t, 'Save', '<div class="fields two">' + ui.field('When training finishes', '<select name="auto_test">'
                        f'<option value="true"{" selected" if auto_test else ""}>Test the new model automatically</option>'
                        f'<option value="false"{"" if auto_test else " selected"}>Stop; I will test it on the Testing page</option></select>') + '</div>', 'secondary')
+        from marketmirror.forecasting import settings_sweep as _sweep
+        sweep_state = _sweep.state().get('status', 'idle')
+        tbody += ui.card('Settings sweep', '<p>Let Market Mirror try training settings and input combinations in the background and keep the best result so far. '
+                         '<a class="btn btn-secondary" href="/admin/sweep">Open the settings sweep</a></p>', 'sweep',
+                         status={'running': ('Running', 'ok'), 'paused': ('Paused', 'warn'), 'finished': ('Finished', 'ok')}.get(sweep_state))
         tbody += ui.card('2. Train a model', flow + training_dashboard(ctx, request, row), 'train-model',
                         note=('When training finishes, the new model is tested automatically: the bar at the top switches to "Testing model …" and follows its five steps.'
                               if auto_test else 'When training finishes, the new model waits on the Testing page until you test it.'), status=train_status)
@@ -279,10 +393,10 @@ def register(router, ctx):
                           for state, label, kind in (('approved', 'In use', 'ok'), ('candidate', 'Candidates', 'warn'), ('retired', 'Earlier versions', 'neutral'), ('rejected', 'Rejected', 'bad')))
         lbody += ui.card('2. All models', f'<div class="model-counts">{summary}</div>'
                          + (ui.table(['Version', 'Status', 'Trained', 'Tested', 'Passed Table 10', 'Series using the LSTM', 'Epochs', 'Actions'], history, 'All models') if history else '<p>No models yet.</p>'),
-                         'history', note='Select a version to see its details. Restore puts an earlier approved version back in use; Continue trains a model further; Delete removes a model that is not in use.',
+                         'history', note='Select a version to see its details. Restore puts an earlier approved version back in use; Delete removes a model that is not in use.',
                          status=(f'{len(models)} version{"s" if len(models) != 1 else ""}', 'neutral'))
         if part == 'library':
-            return ctx.page('Models', body + lbody, row, active='library')
+            return ctx.page('Models', body + lbody + files_card(repo, t, locked), row, active='library')
         if part == 'training':
             return ctx.page('Training', body + tbody, row, active='models')
         return ctx.page('Testing', body + xbody, row, active='testing')
@@ -330,15 +444,6 @@ def register(router, ctx):
         automation.save(request.app.state.repo, indicators.INPUTS_KEY, {'extra': []})
         request.app.state.repo.event('settings', 'Training settings reset to the defaults (model inputs: the five market series only)')
         return ctx.back(ctx.same_site(request, '/admin/models'))
-
-    @router.post('/admin/models/continue')
-    async def model_continue(request: Request):
-        _, data = await ctx.protected(request)
-        version = data.get('version', '')
-        if not re.fullmatch(r'[0-9a-f]{32}', version):
-            raise HTTPException(422, 'Choose a saved model.')
-        ctx.start_job(f'Model training (continue {version[:8]})', ['train', '-', version], stoppable=True)
-        return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
 
     @router.post('/admin/models/delete')
     async def model_delete(request: Request):

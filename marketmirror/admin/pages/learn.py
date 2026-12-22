@@ -20,7 +20,7 @@ def guide(ctx):
         ('purpose', 'What Market Mirror does'), ('pages', 'What each page is for'), ('week', 'What to do each week'),
         ('data', 'Where the numbers come from'), ('estimates', 'Estimates: filling missing months'), ('revisions', 'Held revisions'),
         ('model', 'The forecasting model'), ('prepare', 'How the data is prepared'), ('training', 'Training a model'), ('settings', 'Training settings explained'),
-        ('accuracy', 'Testing and accuracy'), ('approve', 'Approving, restoring, continuing and deleting'), ('tests', 'System tests and model tests'),
+        ('accuracy', 'Testing and accuracy'), ('approve', 'Approving, restoring and deleting'), ('tests', 'System tests and model tests'),
         ('security', 'Sign-in and accounts')))
     body = ui.heading('Learn', 'How Market Mirror works and how to run it. Each term is shown with its official name and what it means.')
     body += ui.card('Contents', f'<ol class="toc">{contents}</ol>')
@@ -67,7 +67,7 @@ def guide(ctx):
             ['Forecast trend extension', 'Past the end of the model\'s forecast, values continue its trend, with a widening range.', 'Comparison results']], 'estimates')
         + '<p>A dash (—) in a table means there is no value for that cell yet, usually because that source has not been downloaded or that model has not been tested. Run Update data or Run model tests to fill it.</p>', 'estimates')
     body += ui.card('Held revisions', (
-        f'<p>Sources sometimes change values they published before. Small corrections load normally. A change of more than {REVISION_LIMIT:.0%} of the old value '
+        f'<p>Sources sometimes change values they published before. Small corrections load normally. A change of more than {REVISION_LIMIT:.0%} of the old value (you can change this on Held revisions) '
         f'(or {STOCK_REVISION_LIMIT * 100:g} percentage points for stock returns) is <strong>held</strong>: the old verified value stays in use until you decide (FR-DATA-02).</p>'
         '<p><strong>Accept</strong> when the source genuinely corrected its data. <strong>Reject</strong> when it looks like a mistake; the same value is not held again. '
         'After accepting, run Update data so the change is published. Held values are never estimated: the verified value stays until you accept.</p>'), 'revisions')
@@ -84,7 +84,7 @@ def guide(ctx):
         'whose <em>average</em> validation loss is lowest, so it was good consistently. Open a model to see <em>Where training did well</em>.</p>'
         '<p><strong>Smart alpha</strong>: at the end of each range, if validation stopped improving, the learning rate doubles to move faster; if it got worse, it is cut. '
         'If a step ever produces an invalid number, training goes back to the last good weights with a smaller learning rate.</p>'
-        '<p>When training ends, the new model (a <strong>candidate</strong>) is tested straight away. <strong>Continue training</strong> runs another round from a model\'s weights and saves the result as a new candidate.</p>'), 'training')
+        '<p>When training ends, the new model (a <strong>candidate</strong>) is tested straight away. Every model is trained from the start; a model is never continued from another one.</p>'), 'training')
     body += ui.card('Training settings explained', _terms([
         ['Epoch', 'One full pass over the training data.', f'Fewest epochs ({EPOCHS:,}) and Most epochs ({DEFAULT_MOST:,})'],
         ['Learning rate (alpha, α)', f'How big each correction is. Small is slow but steady. Default {d.learning_rate:g}.', 'Basic settings'],
@@ -126,11 +126,10 @@ def guide(ctx):
             ['Baseline (statistical benchmark)', 'A simple trend forecast the LSTM must beat to be used.', 'Accuracy table'],
             ['Housing downturn test (NFR-MOD-03)', 'The model is refit on earlier data and checked on a real housing decline it never saw. Home values must pass it.', 'Model details'],
             ['Eligible', 'Every required check passed; the candidate can be approved.', 'Testing']], 'testing'), 'accuracy')
-    body += ui.card('Approving, restoring, continuing and deleting', (
+    body += ui.card('Approving, restoring and deleting', (
         '<ul><li><strong>Approve</strong> puts an eligible candidate in use; forecasts are republished. The previous model is kept.</li>'
         '<li><strong>Reject</strong> keeps a candidate out of use.</li>'
         '<li><strong>Restore</strong> puts an earlier approved model back in use.</li>'
-        '<li><strong>Continue training</strong> runs another round from a model\'s weights as a new candidate.</li>'
         '<li><strong>Delete</strong> removes a model that is not in use, with its files. The approved model cannot be deleted.</li></ul>'), 'approve')
     body += ui.card('System tests and model tests', (
         '<p><strong>System tests</strong> (Tests and logs) check that the program works: pages, calculations, data checks and security. They also run every time the server starts, '

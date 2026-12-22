@@ -1,7 +1,7 @@
 # /marketmirror/admin/pages/dashboard.py
 """ADMIN DASHBOARD (Figure 22): one card per window with its current condition, the two background jobs (UPDATE DATA, TRAIN MODEL) and their live output."""
 from datetime import datetime
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from marketmirror.operations import automation
 from marketmirror.database import read
@@ -88,6 +88,10 @@ def register(router, ctx):
     @router.post('/admin/job/train')
     async def job_train(request: Request):
         await ctx.protected(request)
+        from marketmirror.operations.pipeline import held_message
+        waiting = held_message(request.app.state.repo)
+        if waiting:
+            raise HTTPException(409, waiting)
         ctx.start_job('Model training (new candidate)', ['train'], stoppable=True)
         return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
 

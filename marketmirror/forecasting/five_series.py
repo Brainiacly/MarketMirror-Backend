@@ -422,40 +422,17 @@ def qualify(methods,downturn,test=None):
 
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 
-def continuation(record):
-    """Weights, optimizer state, settings and epoch count of a saved model, to continue training it."""
-    meta=record['metadata_json'];weights=model_path(ROOT,record['artifact'])
-    if not weights.is_file():raise ValueError('The saved model files are missing, so it cannot be continued. Train a new model.')
-    frozen=json.loads(model_path(ROOT,meta['training_data_path']).read_text()) if meta.get('training_data_path') else {}
-    settings=TrainingSettings(**frozen['settings']) if frozen.get('settings') else None
-    optimizer=None
-    points=sorted((weights.parent/'checkpoints').glob('epoch-*.pt'))
-    if points:
-        saved=torch.load(points[-1],map_location='cpu',weights_only=True);optimizer=saved.get('optimizer')
-    return torch.load(weights,map_location='cpu',weights_only=True),optimizer,settings,int(meta.get('total_epochs',meta.get('epochs',0)) or 0)
-
-def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,stop_requested=None,continue_from=None):
+def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,stop_requested=None):
     """Train a new candidate on a copy of the verified data; the approved model stays in use (NFR-MOD-05)."""
-    initial=initial_optimizer=None;earlier=0
-    if continue_from is not None:
-        initial,initial_optimizer,kept,earlier=continuation(continue_from)
-        if kept is not None:settings=replace(kept,learning_rate=(settings or kept).learning_rate,patience=(settings or kept).patience)
     settings=replace(settings or TrainingSettings(),bias_init=0.)
-    if continue_from is not None:
-        # A continued model keeps exactly the inputs it was trained with.
-        optional=tuple((continue_from['metadata_json'].get('features') or list(TARGETS))[5:])
     _,rows=repo.snapshot();months,a,series,features=prepare(rows,optional);tr,va=split(a,settings.lookback)
-    if initial is not None and initial['lstm.weight_ih_l0'].shape[1]!=2*a.shape[1]:
-        raise ValueError('The data now has different inputs than this model was trained on, so it cannot be continued. Train a new model.')
     if features[5:]:progress('Extra inputs: '+', '.join(features[5:])+' (a model trained with different inputs is a different model)')
     version=uuid.uuid4().hex;started=datetime.now(timezone.utc);folder=ROOT/'runtime'/'models'/ (started.strftime('%Y-%m-%d_%H-%M-%S_UTC')+'_'+version);folder.mkdir(parents=True,exist_ok=False)
-    if continue_from is not None:progress(f"Continuing model {continue_from['id'][:8]} ({earlier:,} epochs so far) as candidate {version[:8]} for {epochs:,} more epochs.")
-    else:progress('Training five-output candidate '+version[:8]+'; no historical estimates are training targets.')
-    seed=new_seed() if initial is None else None
-    if seed is not None:progress(f'Training seed: {seed}')
+    progress('Training five-output candidate '+version[:8]+'; no historical estimates are training targets.')
+    seed=new_seed();progress(f'Training seed: {seed}')
     diag={}
     try:
-        net,mean,sd,best=fit_model(a[:va],settings,epochs,tr,va,seed=seed,progress=progress,stop_requested=stop_requested,checkpoint_folder=folder/'checkpoints',diagnostics=diag,initial=initial,initial_optimizer=initial_optimizer)
+        net,mean,sd,best=fit_model(a[:va],settings,epochs,tr,va,seed=seed,progress=progress,stop_requested=stop_requested,checkpoint_folder=folder/'checkpoints',diagnostics=diag)
     except Exception as exc:
         write_report(folder,'TrainingSummary.txt',{'error':f'{type(exc).__name__}: {exc}','settings':str(settings),'data':split_report(a,months,features,settings.lookback,tr,va)});raise
     if not diag['history']:
@@ -467,7 +444,7 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
     methods={k:{'lstm_error':None,'baseline_error':None,'method':'none','reason':'Awaiting independent testing','lstm_validation':v['lstm'],'baseline_validation':v['statistical']} for k,v in diag['validation'].items()};predictions=[]
     from dataclasses import asdict
     frozen=folder/'training-data.json';weights=folder/'weights.pt';frozen.write_text(json.dumps({'months':months,'series':series,'features':list(features),'settings':asdict(settings),'epochs':epochs,'seed':seed,'split':[tr,va]},allow_nan=False),encoding='utf8');torch.save(net.state_dict(),weights)
-    meta={'protocol':'five-v1','baseline_policy':BASELINE_POLICY,'diagnostic_version':4,'output_head':settings.output_head,'precision':'float64','training_summary':{k:v for k,v in diag.items() if k!='data'},'evaluation_policy':{'test_months':months[va:]},'features':list(features),'first_month':months[0],'last_month':months[-1],'train_through':months[tr-1],'validation_through':months[va-1],'started_at':started.isoformat(),'trained_at':datetime.now(timezone.utc).isoformat(),'data_coverage':{k:{'first':min(v) if v else None,'last':max(v) if v else None,'verified_months':len(v)} for k,v in series.items()},'training_data_path':str(frozen.relative_to(ROOT)),'best_epoch':best,'epochs':epochs,'total_epochs':earlier+diag.get('epochs_completed',epochs),'continued_from':continue_from['id'] if continue_from is not None else None,'seed':seed,'learning_rate':settings.learning_rate,'hidden':settings.hidden,'layers':settings.layers,'lookback':settings.lookback,'mean':mean.tolist(),'sd':sd.tolist(),'methods':methods,'admin_tested':False,'eligible':False,'reason':'Five-output candidate saved; independent testing and approval required.','artifact_sha256':sha(weights),'training_data_sha256':sha(frozen),'range_note':'Illustrative one-step residual ranges, widened by square root of horizon; not calibrated ten-year prediction intervals.'}
+    meta={'protocol':'five-v1','baseline_policy':BASELINE_POLICY,'diagnostic_version':4,'output_head':settings.output_head,'precision':'float64','training_summary':{k:v for k,v in diag.items() if k!='data'},'evaluation_policy':{'test_months':months[va:]},'features':list(features),'first_month':months[0],'last_month':months[-1],'train_through':months[tr-1],'validation_through':months[va-1],'started_at':started.isoformat(),'trained_at':datetime.now(timezone.utc).isoformat(),'data_coverage':{k:{'first':min(v) if v else None,'last':max(v) if v else None,'verified_months':len(v)} for k,v in series.items()},'training_data_path':str(frozen.relative_to(ROOT)),'best_epoch':best,'epochs':epochs,'total_epochs':diag.get('epochs_completed',epochs),'continued_from':None,'seed':seed,'learning_rate':settings.learning_rate,'hidden':settings.hidden,'layers':settings.layers,'lookback':settings.lookback,'mean':mean.tolist(),'sd':sd.tolist(),'methods':methods,'admin_tested':False,'eligible':False,'reason':'Five-output candidate saved; independent testing and approval required.','artifact_sha256':sha(weights),'training_data_sha256':sha(frozen),'range_note':'Illustrative one-step residual ranges, widened by square root of horizon; not calibrated ten-year prediction intervals.'}
     (folder/'metadata.json').write_text(json.dumps(meta,indent=2,allow_nan=False),encoding='utf8')
     with repo.engine.begin() as c:
         # Every completed candidate is independently retained until explicitly archived.

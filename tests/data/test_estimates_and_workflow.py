@@ -101,7 +101,13 @@ def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     # Training is followed straight away by the Table 10 test of the new candidate.
     tested = []
     monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress: tested.append(row['id']) or {'eligible': True, 'reason': 'ok'})
+    from marketmirror.data import maintenance
     repo = Mock(); repo.models.return_value = [{'id': 'a' * 32}]
+    monkeypatch.setattr(maintenance, 'pending_revisions', lambda repo: [{'id': 1}, {'id': 2}])
+    with pytest.raises(ValueError, match='2 data revisions are held for review'):
+        pipeline.train(repo, 3, calls.append)
+    assert trained == []
+    monkeypatch.setattr(maintenance, 'pending_revisions', lambda repo: [])
     assert pipeline.train(repo, 3, calls.append) == 'a' * 32
     assert pipeline.train(repo, None, calls.append) == 'a' * 32
     assert trained == [(3, 16), (80, 16)] and tested == ['a' * 32] * 2
@@ -121,7 +127,7 @@ def test_pipeline_cli(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(pipeline_cli, 'database_url', lambda: 'sqlite://')
     done = []
     monkeypatch.setattr(pipeline, 'update_data', lambda r, p, s, force=False: done.append('update-force' if force else 'update'))
-    monkeypatch.setattr(pipeline, 'train', lambda r, e, p, s, continue_from=None: done.append(('train', e) if continue_from is None else ('continue', e, continue_from)))
+    monkeypatch.setattr(pipeline, 'train', lambda r, e, p, s: done.append(('train', e)))
     monkeypatch.setattr(pipeline, 'test', lambda r, v, p: done.append(('test', v)))
     marker = tmp_path / 'stop.flag'
     marker.write_text('')

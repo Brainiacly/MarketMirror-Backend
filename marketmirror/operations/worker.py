@@ -35,13 +35,29 @@ def tick(repo, ready_at, progress):
     after = automation.fingerprint(repo, TARGETS)
     state = dict(state, checked_at=automation.utcnow().isoformat(), fingerprint=after)
     automation.save(repo, 'state', state)
-    if settings['train'] and after != before:
+    if settings['train'] and after != before and pipeline.held_message(repo):
+        progress('Scheduled training waits: ' + pipeline.held_message(repo))
+    elif settings['train'] and after != before:
         pipeline.train(repo, None, progress)
         state['trained_at'] = automation.utcnow().isoformat()
         automation.save(repo, 'state', state)
     else:
         progress('Scheduled training skipped: disabled or verified data unchanged')
     return True
+
+
+def background(repo, progress):
+    """Keeps a settings sweep going after a restart and runs the model cleanup when it is turned on and due."""
+    from marketmirror.forecasting import settings_sweep, model_files
+    if settings_sweep.ensure_running():
+        progress('Settings sweep resumed after a restart')
+    try:
+        removed = model_files.run_cleanup(repo)
+    except ValueError as exc:
+        progress(f'Model cleanup skipped: {exc}')
+        return
+    if removed:
+        progress(f'Model cleanup deleted {len(removed)} model(s)')
 
 
 def run():
@@ -61,6 +77,7 @@ def run():
             try:
                 if website_ready():
                     tick(repo, ready_at, progress)
+                    background(repo, progress)
             except Timeout:
                 progress('Another job is running; retry later')
             except Exception as exc:

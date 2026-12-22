@@ -257,3 +257,21 @@ def test_supported_period_stops_at_the_first_failing_horizon(monkeypatch):
     loose = TestSettings(limit_home_36=12.0)
     rows, supported = five.horizon_results(None, np.zeros((5, 5)), None, None, None, None, 0, 'home', loose, 'lstm')
     assert rows[2]['setting_limit'] == 12.0 and rows[2]['limit'] == 10.0 and supported == 24
+
+
+def test_revision_hold_limits_are_an_administrator_setting():
+    from sqlalchemy import create_engine
+    from marketmirror.database.repository import Repository
+    from marketmirror.data import maintenance
+    repo = Repository(create_engine('sqlite://'))
+    repo.initialize()
+    assert maintenance.revision_limits(repo) == {'share': .5, 'stock_points': .1}
+    assert maintenance.suspicious_revision('home', 100, 160, maintenance.revision_limits(repo))
+    maintenance.save_revision_limits(repo, {'share_percent': '75', 'stock_points': '20'})
+    limits = maintenance.revision_limits(repo)
+    assert limits == {'share': .75, 'stock_points': .2}
+    assert not maintenance.suspicious_revision('home', 100, 160, limits) and maintenance.suspicious_revision('home', 100, 180, limits)
+    assert not maintenance.suspicious_revision('stock', .01, .2, limits)
+    import pytest
+    with pytest.raises(ValueError):
+        maintenance.save_revision_limits(repo, {'share_percent': '0', 'stock_points': '10'})

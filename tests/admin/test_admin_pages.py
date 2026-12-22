@@ -280,17 +280,18 @@ def test_model_management(repo, client, processes):
     automation.save(repo, 'training_settings', {'epochs': 500, 'learning_rate': .003})
     settings, epochs = load_saved(repo)
     assert epochs == 1000 and settings.learning_rate == .0001
-    # Each model has a details page; models not in use can be continued or deleted, earlier versions restored.
+    # Each model has a details page; models not in use can be deleted and earlier versions restored. Models are never continued from another model.
     page = client.get('/admin/model-library').text
-    assert f'href="/admin/models/{"e" * 32}"' in page and 'Restore model' in page and 'Delete model' in page and 'Continue training (1,000 more epochs)' in page
+    assert f'href="/admin/models/{"e" * 32}"' in page and 'Restore model' in page and 'Delete model' in page and 'Continue training' not in page
     detail = client.get('/admin/models/' + 'b' * 32)
     assert detail.status_code == 200 and 'Accuracy against Table 10' in detail.text and 'Total epochs' in detail.text
     assert client.get('/admin/models/' + 'z' * 32).status_code == 404
     for done in processes:
         done.returncode = 0
     processes.clear()
-    assert client.post('/admin/models/continue', data={'token': token, 'version': 'b' * 32}, follow_redirects=False).status_code == 303
-    assert processes[0].args[0][-3:] == ['train', '-', 'b' * 32]
+    assert client.post('/admin/models/continue', data={'token': token, 'version': 'b' * 32}).status_code in (404, 405)
+    assert client.post('/admin/models/test', data={'token': token, 'version': 'b' * 32}, follow_redirects=False).status_code == 303
+    assert processes[0].args[0][-2:] == ['test', 'b' * 32]
     # While that job runs, an untested model it is not using can still be deleted; the one it uses cannot.
     assert client.post('/admin/models/delete', data={'token': token, 'version': 'c' * 32}, follow_redirects=False).status_code == 303
     assert client.post('/admin/models/delete', data={'token': token, 'version': 'b' * 32}).status_code == 409
@@ -451,7 +452,7 @@ def test_training_center(repo, client, processes):
     testing = client.get('/admin/testing')
     assert testing.status_code == 200 and 'Advanced settings' not in testing.text and 'lossChart' not in testing.text
     both = page.text + testing.text
-    for text in ('Training dashboard', 'Testing dashboard', 'lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model', 'Continue selected model',
+    for text in ('Training dashboard', 'Testing dashboard', 'lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model',
                  'Test selected model', 'Advanced settings', 'Reset to defaults', '/static/training.mjs', 'Testing'):
         assert text in both, text
     from marketmirror.admin.pages import training
@@ -720,3 +721,72 @@ def test_visitor_reports_arrive_in_the_messages_inbox(client):
     assert client.post('/admin/messages/delete', data={'token': token, 'id': str(other['id'])}, follow_redirects=False).status_code == 303
     page = client.get('/admin/messages').text
     assert 'The rent for March looks wrong' not in page and 'All (1)' in page   # hidden, and not copied back from its alert
+
+
+def test_training_waits_while_revisions_are_held(repo, client, processes, monkeypatch):
+    token = sign_in(client)
+    monkeypatch.setattr(maintenance, 'pending_revisions', lambda repo: [{'id': 1, 'source': 'home'}])
+    page = client.get('/admin/models').text
+    assert '1 data revision is held for review' in page and 'href="/admin/held"' in page
+    refused = client.post('/admin/job/train', data={'token': token})
+    assert refused.status_code == 409 and 'Held revisions' in refused.text and not processes
+    monkeypatch.setattr(maintenance, 'pending_revisions', lambda repo: [])
+    assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).status_code == 303 and processes
+
+
+def test_settings_sweep_page_start_pause_resume_stop_and_use(repo, client, processes, monkeypatch):
+    from marketmirror.forecasting import settings_sweep as sweep
+    from marketmirror.forecasting.training_settings import TrainingSettings, load_saved
+    from dataclasses import asdict
+    token = sign_in(client)
+    assert 'Open the settings sweep' in client.get('/admin/models').text
+    page = client.get('/admin/sweep').text
+    assert 'Start a sweep' in page and 'This can take weeks or longer' in page and 'name="vary_inputs"' in page and 'Not started' in page
+    started = client.post('/admin/sweep/start', data={'token': token, 'vary_hidden': '1', 'vary_bias': '1', 'epochs': '20'}, follow_redirects=False)
+    assert started.status_code == 303 and sweep.state()['status'] == 'running' and sweep.state()['total'] == 4 + 2 + 8
+    assert any('settings_sweep' in ' '.join(map(str, p.args[0])) for p in processes)
+    page = client.get('/admin/sweep').text
+    assert 'Running' in page and '0 of 14 trials' in page and 'Start a sweep' not in page
+    assert client.post('/admin/sweep/start', data={'token': token, 'vary_bias': '1', 'epochs': '20'}).status_code == 422
+    assert client.post('/admin/sweep/pause', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'paused'
+    assert client.post('/admin/sweep/pause', data={'token': token}).status_code == 409
+    assert client.post('/admin/sweep/resume', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'running'
+    winner = asdict(TrainingSettings(hidden=128, max_epochs=0))
+    sweep.write_json(sweep.folder() / sweep.BEST, {'index': 2, 'score': .9, 'settings': winner, 'inputs': [], 'changes': {'hidden': 128},
+                                                   'validation': {'home': {'lstm': 1.0, 'statistical': 2.0}}})
+    page = client.get('/admin/sweep').text
+    assert 'Best result so far' in page and 'beats the baseline' in page and 'Use these settings' in page
+    assert client.post('/admin/sweep/use', data={'token': token}, follow_redirects=False).status_code == 303
+    assert load_saved(repo)[0].hidden == 128 and repo.models() == []
+    assert client.post('/admin/sweep/stop', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'stopped'
+    assert 'Start a sweep' in client.get('/admin/sweep').text
+
+
+def test_model_files_card_export_delete_and_cleanup(repo, client, processes):
+    token = sign_in(client)
+    model(repo, 'a' * 32, 'approved')
+    model(repo, 'c' * 32, 'candidate')
+    page = client.get('/admin/model-library').text
+    assert '3. Model files' in page and 'Total model storage' in page and 'Import models' in page and 'Automatic cleanup' in page
+    assert 'Kept: in use or previous' in page and 'Files missing' in page
+    assert client.post('/admin/models/files/delete', data={'token': token, 'pick_' + 'c' * 32: '1'}).status_code == 422
+    assert client.post('/admin/models/files/delete', data={'token': token, 'pick_' + 'a' * 32: '1', 'confirm_delete': '1'}).status_code == 422
+    assert client.post('/admin/models/files/delete', data={'token': token, 'pick_' + 'c' * 32: '1', 'confirm_delete': '1'}, follow_redirects=False).status_code == 303
+    assert [m['id'] for m in repo.models()] == ['a' * 32]
+    assert client.post('/admin/models/files/export', data={'token': token, 'pick_' + 'a' * 32: '1'}).status_code == 422
+    assert client.post('/admin/models/files/cleanup', data={'token': token, 'enabled': 'true', 'keep': '3', 'older_than_days': '30', 'every_days': '7'},
+                       follow_redirects=False).status_code == 303
+    assert '<option value="true" selected>On</option>' in client.get('/admin/model-library').text
+    bad = client.post('/admin/models/files/import', files={'file': ('m.zip', b'not a zip', 'application/zip')}, data={'token': token})
+    assert bad.status_code == 422 and 'not a Market Mirror' in bad.text
+    assert client.post('/admin/models/files/import', files={'file': ('m.zip', b'x', 'application/zip')}, data={'token': 'wrong'}).status_code == 403
+
+
+def test_hold_limits_form_on_held_revisions(repo, client):
+    token = sign_in(client)
+    page = client.get('/admin/held').text
+    assert 'Hold limits' in page and 'name="share_percent"' in page and 'value="50"' in page
+    assert client.post('/admin/held/limits', data={'token': token, 'share_percent': '600', 'stock_points': '10'}).status_code == 422
+    assert client.post('/admin/held/limits', data={'token': token, 'share_percent': '30', 'stock_points': '5'}, follow_redirects=False).status_code == 303
+    assert maintenance.revision_limits(repo) == {'share': .3, 'stock_points': .05}
+    assert 'value="30"' in client.get('/admin/held').text

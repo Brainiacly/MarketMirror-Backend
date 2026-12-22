@@ -82,7 +82,7 @@ def indicators_tab(repo, t, events, sources, locked):
     body += ui.card('Indicators', ui.table(['Indicator', 'Why it may help', 'Source', 'Latest download', 'Data', 'Latest check', 'Used for training', 'Download'], rows, 'Economic indicators'),
                     note='These are optional inputs for training the forecasting model. Once an indicator is downloaded you can choose it in '
                          '<a href="/admin/models#train">Training</a> under Advanced settings &gt; Model inputs; indicators that have not been downloaded cannot be chosen. '
-                         '<strong>Changing the inputs means training a completely new model</strong>: a saved model always keeps the inputs it was trained with and cannot be continued with different ones.')
+                         '<strong>Changing the inputs means training a completely new model</strong>: a saved model always keeps the inputs it was trained with.')
     body += ui.message('Indicators are context for the forecasts only. They are never part of a comparison\'s own calculations, and they do not replace the inflation (CPI) or mortgage rate data the calculator uses. '
                        'San Diego unemployment is a metro-area figure; the Treasury yield is national and gas prices cover the West Coast. ' + ui.escape(indicators.RETIRED_NOTE), 'info')
     return body
@@ -177,6 +177,13 @@ def register(router, ctx):
                         ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for review.', 'ok'), 'held',
                         note='After accepting a revision, run Update data in Data updates to publish it.')
+        from marketmirror.data.maintenance import revision_limits
+        limits = revision_limits(request.app.state.repo)
+        body += ui.card('Hold limits', ui.form('held/limits', row['csrf'], 'Save hold limits',
+                        '<div class="fields two">' + ui.field('Hold a change larger than (% of the old value)', ui.number('share_percent', 1, 500, f"{limits['share'] * 100:g}", 'any'))
+                        + ui.field('For stock returns, hold a change larger than (percentage points)', ui.number('stock_points', .1, 100, f"{limits['stock_points'] * 100:g}", 'any')) + '</div>'),
+                        'limits', note='A revised past value larger than these limits waits here; smaller corrections load normally. The defaults are 50% and 10 points. '
+                                       'A change applies from the next data update.')
         from marketmirror.data.prepared_market import published
         prepared = published(request.app.state.repo)
         body += ui.card('Missing months are not revisions', coverage_chart(prepared.get('verified', {}), prepared.get('estimates', {})),
@@ -184,6 +191,17 @@ def register(router, ctx):
                              '(amber above); see them on <a href="/admin/data">Data updates</a> and choose how they are filled under Missing data points on '
                              '<a href="/admin/models#train">Training, step 2</a>.')
         return ctx.page('Held revisions', body, row, active='held')
+
+    @router.post('/admin/held/limits')
+    async def save_limits(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.data.maintenance import save_revision_limits
+        try:
+            limits = save_revision_limits(request.app.state.repo, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', f"Revision hold limits set to {limits['share'] * 100:g}% and {limits['stock_points'] * 100:g} points for stock returns")
+        return ctx.back('/admin/held#limits')
 
     @router.get('/admin/data/{key}')
     def source_page(key: str, request: Request):

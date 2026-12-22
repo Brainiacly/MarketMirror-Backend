@@ -114,15 +114,14 @@ def register(router, ctx):
                              'Visitors see the change the next time a page loads. Use the preview under Site layout to see a view before saving it.',
                         status={'classic': ('Classic', 'warn'), 'week1': ('Week 1 proposal', 'warn')}.get(view, ('As it is now', 'ok')))
         groups['layout'] += layout_card(repo, t, view)
-        saved_key = (_auto.load(repo, 'fred_api') or {}).get('key', '')
-        import os as _os
-        env_key = bool(_os.getenv('MM_FRED_API_KEY', '').strip())
-        key_state = ('Set on the server', 'ok') if env_key else (('Saved', 'ok') if saved_key else ('Not set', 'warn'))
-        groups['data'] += ui.card('Data sources', ui.form('settings/fred-key', t, 'Save key', ui.field('FRED API key', '<input name="key" type="password" autocomplete="off" maxlength="64" '
-                        f'placeholder="{"•••• " + ui.escape(saved_key[-4:]) if saved_key else "32 letters and numbers"}">'
-                        '<small class="hint">Free from fred.stlouisfed.org (sign in, then My Account, API Keys). Leave empty and save to remove it.</small>'), 'secondary'), 'fred',
-                        note='FRED (mortgage rates, CPI and the FHFA index) refuses plain downloads from some servers. With a key, Update data uses the official FRED API instead.',
-                        status=key_state)
+        from marketmirror.core import secrets as _secrets
+        key_ready = _secrets.is_set(_secrets.FRED_KEY)
+        groups['data'] += ui.card('Data sources', '<p>The FRED key is kept only in the server\'s settings file, never in the database or on this page. '
+                                  'To add or replace it, sign in to the server and run <code>python api/fred_key.py</code> from the backend folder. '
+                                  'The script asks for the key without showing it, tests it with FRED and saves it; downloads use the new key right away.</p>'
+                                  '<p class="hint">Get a free key at fred.stlouisfed.org: sign in, then My Account, then API Keys.</p>', 'fred',
+                                  note='FRED supplies the mortgage rates, CPI, the FHFA index and the economic indicators.',
+                                  status=('All set', 'ok') if key_ready else ('Needs setup', 'warn'))
         groups['calc'] += calculations_card(repo, t)
         e = email_settings(repo)
         groups['alerts'] += ui.card('Notifications', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send alerts by email', e['enabled'] and e['alerts']))
@@ -143,7 +142,7 @@ def register(router, ctx):
         picks = '<ul class="input-list">' + ''.join(f'<li>{ui.check("reset_" + name, label, on)}</li>' for name, label, _, on in advanced.RESET_GROUPS) + '</ul>'
         groups['advanced'] += ui.card('Reset settings to defaults', ui.form('settings/advanced/reset', t, 'Reset chosen settings', picks + ui.security_fields(), 'secondary',
                                       confirm=('Reset the chosen settings?', 'The chosen settings go back to their defaults, as on a new installation. The database is backed up first. '
-                                               'Accounts, authenticators, recovery codes, the FRED API key, notices and all data are not changed.', 'Reset settings', True), disabled_reason=locked), 'reset',
+                                               'Accounts, authenticators, recovery codes, notices and all data are not changed. Service keys live in the server settings file and are never touched here.', 'Reset settings', True), disabled_reason=locked), 'reset',
                                       note='Choose which settings go back to their defaults. Models already trained are not changed; a reset of the training settings or model inputs applies the next time a model is trained.')
         counts = advanced.model_counts(repo)
         total = sum(counts.values())
@@ -221,18 +220,6 @@ def register(router, ctx):
     @router.post('/admin/settings/schedule')
     async def save_schedule(request: Request):
         return await saved(request, automation.save_policy, 'Schedule changed', 'schedule')
-
-    @router.post('/admin/settings/fred-key')
-    async def save_fred_key(request: Request):
-        _, data = await ctx.protected(request)
-        key = str(data.get('key', '')).strip().lower()
-        import re as _re
-        if key and not _re.fullmatch(r'[a-z0-9]{32}', key):
-            raise HTTPException(422, 'A FRED API key is 32 letters and numbers.')
-        from marketmirror.operations import automation as _auto
-        _auto.save(request.app.state.repo, 'fred_api', {'key': key})
-        request.app.state.repo.event('settings', 'FRED API key ' + ('saved' if key else 'removed'))
-        return ctx.back('/admin/settings#fred')
 
     @router.post('/admin/settings/view')
     async def save_view(request: Request):

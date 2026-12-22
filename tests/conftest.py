@@ -13,6 +13,9 @@ def test_authenticator(monkeypatch):
     monkeypatch.setenv('MM_DATABASE_TARGET','local')
     monkeypatch.setenv('MM_DEV_AUTH_ENABLED','false')
     monkeypatch.setenv('MM_DEV_AUTH_CODE','')
+    # The developer's own .env can point the site at a local preview; tests always start from the published site.
+    monkeypatch.delenv('MM_PUBLIC_SITE_URL',raising=False)
+    monkeypatch.delenv('MM_LOCAL_FRONTEND_ORIGIN',raising=False)
     # Simulate a 30-second step between independent test requests while keeping generation and verification within the accepted adjacent time window.
     counter=[60000000]
     def clock():
@@ -21,6 +24,27 @@ def test_authenticator(monkeypatch):
     monkeypatch.setattr(totp,'counter_now',clock)
 
 
+def link_into(link, target):
+    # Windows only allows symbolic links with Developer Mode or an administrator shell,
+    # so folders fall back to a directory junction and files to a hard link or a copy.
+    import os
+    import shutil
+    if not target.exists():
+        return
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+        return
+    except OSError:
+        if os.name != 'nt':
+            raise
+    if target.is_dir():
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+        return
+    try:
+        os.link(target, link)
+    except OSError:
+        shutil.copy2(target, link)
 
 
 @pytest.fixture(autouse=True)
@@ -33,7 +57,7 @@ def isolated_runtime(tmp_path_factory, monkeypatch):
     real = Path(__file__).resolve().parents[1]
     root = tmp_path_factory.mktemp('root')
     for name in ('admin_ui', 'docs', 'start.py', 'marketmirror', 'scripts'):
-        (root / name).symlink_to(real / name)
+        link_into(root / name, real / name)
     for module in (config, api, prepared_market):
         monkeypatch.setattr(module, 'ROOT', root)
     return root

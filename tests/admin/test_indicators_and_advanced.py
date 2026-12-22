@@ -45,18 +45,25 @@ def test_download_stores_indicators_and_one_failure_does_not_stop_others(repo, m
     class Broken(FakeAdapter):
         def download(self):
             raise OSError('FRED refused')
-    fake(monkeypatch, [Broken('yield10', []), FakeAdapter('recession', [('2020-03', 1), ('2020-04', 1), ('2020-05', 0)]), FakeAdapter('gas_west', [('2020-03', 3.4)])])
+    fake(monkeypatch, [Broken('yield10', []), FakeAdapter('unemployment_sd', [('2020-03', 4.1), ('2020-04', 14.2), ('2020-05', 13.0)]), FakeAdapter('gas_west', [('2020-03', 3.4)])])
     backups = []
-    out = indicators.download(repo, progress=lambda _: None, backup_fn=lambda: backups.append(1))
-    assert out == {'yield10': None, 'recession': 3, 'gas_west': 1} and backups == [1]
+    out = indicators.download(repo, progress=lambda _: None, backup_fn=lambda: backups.append(1), force=True)
+    assert out == {'yield10': None, 'unemployment_sd': 3, 'gas_west': 1} and backups == [1]
     have = indicators.available(repo)
-    assert set(have) == {'recession', 'gas_west'} and have['recession']['first'] == '2020-03'
-    again = indicators.download(repo, progress=lambda _: None, backup_fn=lambda: backups.append(1))
-    assert again['recession'] == 3 and backups == [1]   # unchanged files: no new backup, nothing replaced
-    assert 'yield10' not in indicators.choices(repo) and 'recession' in indicators.choices(repo)
+    assert set(have) == {'unemployment_sd', 'gas_west'} and have['unemployment_sd']['first'] == '2020-03'
+    again = indicators.download(repo, progress=lambda _: None, backup_fn=lambda: backups.append(1), force=True)
+    assert again['unemployment_sd'] == 3 and backups == [1]
+    assert 'yield10' not in indicators.choices(repo) and 'unemployment_sd' in indicators.choices(repo)
     with pytest.raises(ValueError, match='no downloaded data'):
         indicators.save_chosen(repo, ['yield10'])
-    assert indicators.save_chosen(repo, ['gas_west', 'recession']) == ('recession', 'gas_west')
+    assert indicators.save_chosen(repo, ['gas_west', 'unemployment_sd']) == ('unemployment_sd', 'gas_west')
+
+
+def test_retired_indicators_are_not_downloaded_or_offered():
+    keys = [a.key for a in indicators.adapters()]
+    assert keys == ['yield10', 'unemployment_sd', 'gas_west']
+    assert not {'unemployment_us', 'recession', 'permits_sd', 'supply_new'} & set(indicators.ACTIVE_KEYS)
+    assert 'rate15' not in indicators.MARKET_EXTRAS and indicators.names(['rate15']) == ['15-year mortgage rate']
 
 
 def test_training_accepts_indicators_and_keeps_zero_recession_months():

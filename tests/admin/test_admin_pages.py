@@ -524,14 +524,17 @@ def test_training_and_testing_are_separate(client):
     assert testing.index('1. Test settings') < testing.index('2. Test a model') < testing.index('Testing dashboard') < testing.index('accuracyChart') < testing.index('3. Approve or reject')
     assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Report values' in testing
     assert '/static/training.mjs' in testing and 'href="/admin/testing"' in training
-    assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home': '7', 'limit_rent': '6', 'limit_stock': '4', 'tolerance': '5',
-                       'horizon_home': '6', 'horizon_rent': '12', 'horizon_stock': '1', 'downturn_allowance': '20', 'beat_baseline': 'true'}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '4.5', 'limit_home_24': '9', 'margin': '0', 'tolerance': '0',
+                       'downturn_allowance': '0', 'beat_baseline': 'true'}, follow_redirects=False).status_code == 303
     from marketmirror.forecasting import test_settings
     saved = test_settings.load(client.app.state.repo)
-    assert saved.limit_home == 7 and saved.horizon_home == 6 and saved.acceptance('home_lower') == (6, 7) and saved.tolerance_factor == 1.05
+    assert saved.limit('home_lower') == 4.5 and saved.effective_limit('home', 24) == 8 and saved.looser_than_report('home', 24) and saved.acceptance('home_lower') == (12, 4.5)
     page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
-    assert 'Your values saved' in page and '7% for home values 6 months ahead' in page
-    assert client.post('/admin/models/test-settings', data={'token': token, 'horizon_home': '5'}).status_code == 422
+    assert 'Looser than the report' in page and '4.5% for home values' in page and 'yours is looser' in page
+    assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '500'}).status_code == 422
+    assert client.post('/admin/models/test-settings', data={'token': token, 'margin': '5', 'beat_baseline': 'true'}, follow_redirects=False).status_code == 303
+    margin = test_settings.load(client.app.state.repo)
+    assert margin.beats(5.2, 5.0) and not margin.beats(5.3, 5.0) and test_settings.meets_report(margin) and not test_settings.DEFAULTS.beats(5.0, 5.0)
     assert client.post('/admin/models/test-settings/reset', data={'token': token}, follow_redirects=False).status_code == 303
     assert test_settings.load(client.app.state.repo) == test_settings.DEFAULTS
 
@@ -626,16 +629,17 @@ def test_sidebar_numbers_the_workflow(client):
         assert at < page.index(f'<span class="label">{label}</span>', at)
 
 
-def test_fred_api_key_setting(client, monkeypatch):
+def test_fred_key_is_status_only_on_settings(client, monkeypatch, tmp_path):
+    from marketmirror.core import secrets
     monkeypatch.delenv('MM_FRED_API_KEY', raising=False)
+    monkeypatch.setattr(secrets, 'ROOT', tmp_path)
     token = sign_in(client)
-    assert 'FRED API key' in client.get('/admin/settings').text
-    assert client.post('/admin/settings/fred-key', data={'token': token, 'key': 'short'}).status_code == 422
-    assert client.post('/admin/settings/fred-key', data={'token': token, 'key': 'a' * 32}, follow_redirects=False).status_code == 303
-    from marketmirror.operations import automation
-    assert automation.load(client.app.state.repo, 'fred_api') == {'key': 'a' * 32}
     page = client.get('/admin/settings').text
-    assert 'a' * 32 not in page and '•••• aaaa' in page
+    assert 'Needs setup' in page and 'api/fred_key.py' in page and 'name="key"' not in page
+    assert client.post('/admin/settings/fred-key', data={'token': token, 'key': 'a' * 32}).status_code in (404, 405)
+    secrets.write(secrets.FRED_KEY, 'e' * 32, root=tmp_path)
+    page = client.get('/admin/settings').text
+    assert 'All set' in page and 'e' * 32 not in page and 'eeee' not in page
 
 
 def test_models_page_lists_every_model(repo, client):

@@ -11,7 +11,8 @@ def test_default_loan_and_market_reference_prices():
         assert result['defaults']['home']==300000 and result['scenario']['price_override']==270000
         assert client.post('/api/compare',json=payload|{'year':2006}).json()['coverage_counts']['Estimated']>0
         assert client.post('/api/compare',json=payload|{'years':3}).json()['coverage_counts']['Forecast']>0
-        assert client.post('/api/compare',json=payload|{'term':20}).status_code==200
+        assert client.post('/api/compare',json=payload|{'term':15}).status_code==200
+        assert client.post('/api/compare',json=payload|{'term':20}).status_code==422
         assert client.post('/api/compare',json=payload|{'cash':500}).status_code in (200,422)
         assert client.post('/api/report.pdf',json=payload).status_code==200
 

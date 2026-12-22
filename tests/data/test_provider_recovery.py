@@ -38,18 +38,57 @@ def test_model_paths_portable_and_confined(tmp_path):
 
 
 
-def test_fred_403_uses_the_api_key_when_set(monkeypatch):
-    blocked=Mock(status_code=403);error=requests.HTTPError(response=blocked);blocked.raise_for_status.side_effect=error
+def test_fred_uses_the_api_key_first_when_set(monkeypatch, tmp_path):
+    from marketmirror.core import secrets
+    monkeypatch.setattr(secrets, 'ROOT', tmp_path)
+    secrets.write(secrets.FRED_KEY, 'a' * 32, root=tmp_path)
+    monkeypatch.setattr('marketmirror.data.providers.FRED_SPACING', 0)
     api=Mock(status_code=200);api.json.return_value={'observations':[{'date':'2026-01-01','value':'6.1'},{'date':'2026-01-08','value':'.'}]}
-    monkeypatch.setenv('MM_FRED_API_KEY','abc123')
-    with patch('marketmirror.data.providers.requests.get',side_effect=[blocked,api]) as get:
+    with patch('marketmirror.data.providers.requests.get',return_value=api) as get:
         adapter=FredAdapter('rate30',URL);assert adapter.parse(adapter.download())[0]['value']==6.1
-    assert get.call_args.kwargs['params']['series_id']=='MORTGAGE30US' and get.call_args.kwargs['params']['api_key']=='abc123'
+    assert get.call_count==1 and get.call_args.kwargs['params']['series_id']=='MORTGAGE30US' and get.call_args.kwargs['params']['api_key']=='a'*32
 
 
-def test_fred_403_without_key_tries_curl_with_the_program_name(monkeypatch):
+def test_fred_failure_names_every_route_and_hides_the_key(monkeypatch, tmp_path):
+    from marketmirror.core import secrets
+    from marketmirror.data.providers import ProviderError
+    monkeypatch.setattr(secrets, 'ROOT', tmp_path)
+    secrets.write(secrets.FRED_KEY, 'b' * 32, root=tmp_path)
+    monkeypatch.setattr('marketmirror.data.providers.FRED_SPACING', 0)
+    rejected=Mock(status_code=400,url='https://api.stlouisfed.org/x?api_key='+'b'*32);rejected.raise_for_status.side_effect=requests.HTTPError('400 for url ?api_key='+'b'*32,response=rejected)
+    with patch('marketmirror.data.providers.requests.get',return_value=rejected),patch('marketmirror.data.providers.shutil.which',return_value=None):
+        with pytest.raises(ProviderError) as caught:FredAdapter('rate30',URL).download()
+    text=str(caught.value)
+    assert 'FRED API: HTTP 400, key rejected' in text and 'graph download: HTTP 400' in text and 'IPv4 curl' in text and 'b'*32 not in text
+
+
+def test_fred_without_key_says_so_and_tries_curl_with_the_program_name(monkeypatch, tmp_path):
+    from marketmirror.core import secrets
+    monkeypatch.setattr(secrets, 'ROOT', tmp_path)
     monkeypatch.delenv('MM_FRED_API_KEY',raising=False)
+    monkeypatch.setattr('marketmirror.data.providers.FRED_SPACING', 0)
     blocked=Mock(status_code=403);blocked.raise_for_status.side_effect=requests.HTTPError(response=blocked)
     with patch('marketmirror.data.providers.requests.get',return_value=blocked),patch('marketmirror.data.providers.shutil.which',return_value='/usr/bin/curl'),patch('marketmirror.data.providers.subprocess.run',return_value=Mock(stdout=RAW)) as curl:
         adapter=FredAdapter('rate30',URL);assert adapter.parse(adapter.download())[0]['value']==6.1
     assert '-A' in curl.call_args.args[0]
+
+
+def test_recent_sources_are_not_downloaded_again(monkeypatch):
+    from datetime import datetime,timezone
+    from marketmirror.data import maintenance
+    repo=Mock();repo.snapshot.return_value=([{'key':'rate30','retrieved_at':datetime.now(timezone.utc).replace(tzinfo=None),'sha256':'x'}],[])
+    adapter=Mock(key='rate30')
+    monkeypatch.setattr(maintenance,'active_adapters',lambda:[adapter])
+    maintenance.refresh(repo,backup_fn=Mock())
+    adapter.download.assert_not_called();assert repo.event.call_args.args[0]=='skipped'
+
+
+def test_new_key_takes_effect_without_restart(tmp_path, monkeypatch):
+    from marketmirror.core import secrets
+    import os
+    monkeypatch.delenv('MM_FRED_API_KEY',raising=False)
+    secrets.write(secrets.FRED_KEY,'c'*32,root=tmp_path)
+    assert secrets.fred_key(tmp_path)=='c'*32
+    secrets.write(secrets.FRED_KEY,'d'*32,root=tmp_path)
+    assert secrets.fred_key(tmp_path)=='d'*32 and 'MM_FRED_API_KEY' not in os.environ
+    assert (tmp_path/'.env').read_text().count('MM_FRED_API_KEY=')==1

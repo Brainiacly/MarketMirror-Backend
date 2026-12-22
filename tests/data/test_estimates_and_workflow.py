@@ -80,7 +80,7 @@ def test_gap_policy_settings():
 def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, 'LOCK', tmp_path / 'lock')
     calls = []
-    monkeypatch.setattr(pipeline, 'refresh', lambda repo, progress, stop_requested=None: calls.append('refresh'))
+    monkeypatch.setattr(pipeline, 'refresh', lambda repo, progress, stop_requested=None, force=False: calls.append('refresh'))
     monkeypatch.setattr(prepared_market, 'prepare', lambda repo, progress, stop_requested=None: calls.append('prepare'))
     pipeline.update_data(Mock(), calls.append)
     assert calls[1:] == ['refresh', 'prepare', 'Data update finished']
@@ -120,7 +120,7 @@ def test_pipeline_cli(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(pipeline_cli, 'Repository', Mock(connect=Mock(return_value=repo)))
     monkeypatch.setattr(pipeline_cli, 'database_url', lambda: 'sqlite://')
     done = []
-    monkeypatch.setattr(pipeline, 'update_data', lambda r, p, s: done.append('update'))
+    monkeypatch.setattr(pipeline, 'update_data', lambda r, p, s, force=False: done.append('update-force' if force else 'update'))
     monkeypatch.setattr(pipeline, 'train', lambda r, e, p, s, continue_from=None: done.append(('train', e) if continue_from is None else ('continue', e, continue_from)))
     monkeypatch.setattr(pipeline, 'test', lambda r, v, p: done.append(('test', v)))
     marker = tmp_path / 'stop.flag'
@@ -128,8 +128,9 @@ def test_pipeline_cli(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv('MM_TRAIN_STOP_FILE', str(marker))
     assert pipeline_cli.main(['update']) == 0 and not marker.exists()
     monkeypatch.delenv('MM_TRAIN_STOP_FILE')
+    assert pipeline_cli.main(['update', 'force']) == 0
     assert pipeline_cli.main(['train', '7']) == 0 and pipeline_cli.main(['test', 'x']) == 0
-    assert done == ['update', ('train', 7), ('test', 'x')]
+    assert done == ['update', 'update-force', ('train', 7), ('test', 'x')]
     assert pipeline_cli.main(['unknown']) == 1 and 'Job failed' in capsys.readouterr().out
     repo.event.assert_called_once()
     monkeypatch.setattr('sys.argv', ['cli', 'nothing'])

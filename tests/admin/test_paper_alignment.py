@@ -170,7 +170,7 @@ def test_table_10_acceptance_and_downturn_rules(monkeypatch):
         out['method'] = 'lstm' if out['lstm_eligible'] else 'statistical' if out['baseline_eligible'] else 'none'
         out['reason'] = 'held-out'
         return out
-    assert five.ACCEPTANCE == {'home': (12, 5.0), 'home_lower': (12, 5.0), 'home_upper': (12, 5.0), 'rent': (12, 6.0), 'stock': (1, 4.0)}
+    assert five.ACCEPTANCE == {'home': (12, 5.0), 'home_lower': (12, 5.0), 'home_upper': (12, 5.0), 'rent': (12, 6.0), 'stock': (12, 4.0)}
     methods = {'home': record(3, 4, 'home'), 'home_lower': record(3, 4, 'home_lower'), 'home_upper': record(6, 7, 'home_upper'), 'rent': record(5, 4), 'stock': record(2, 3, 'stock')}
     down = {'series': {
         'home': {'coverage_passed': True, 'lstm': 4.0, 'statistical': 9.0},
@@ -245,3 +245,15 @@ def test_cash_check_endpoint():
         assert result['warning'] and not result['blocked']
         # Years before the data are estimated, so the check still runs (no limit on data).
         assert c.post('/api/cash-check', json=body | {'year': 1990}).status_code == 200
+
+
+def test_supported_period_stops_at_the_first_failing_horizon(monkeypatch):
+    from marketmirror.forecasting.test_settings import TestSettings
+    errors = {12: (4.0, 6.0), 24: (7.0, 9.0), 36: (11.0, 12.0), 60: (9.0, 20.0), 120: (1.0, 2.0)}
+    monkeypatch.setattr(five, 'recursive_errors', lambda net, a, s, m, sd, b, start, end, h: {'home': (np.array([errors[h][0]]), np.array([errors[h][1]]))})
+    rows, supported = five.horizon_results(None, np.zeros((5, 5)), None, None, None, None, 0, 'home', TestSettings(), 'lstm')
+    assert [r['passed'] for r in rows] == [True, True, False, True, True] and supported == 24
+    assert [r['limit'] for r in rows] == [5.0, 8.0, 10.0, 15.0, 25.0]
+    loose = TestSettings(limit_home_36=12.0)
+    rows, supported = five.horizon_results(None, np.zeros((5, 5)), None, None, None, None, 0, 'home', loose, 'lstm')
+    assert rows[2]['setting_limit'] == 12.0 and rows[2]['limit'] == 10.0 and supported == 24

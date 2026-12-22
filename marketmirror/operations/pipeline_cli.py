@@ -17,10 +17,11 @@ def main(argv=None):
     try:
         repo.initialize()
         action = argv[0]
+        force = 'force' in argv[1:]
         if action == 'update':
-            pipeline.update_data(repo, progress, stop)
+            pipeline.update_data(repo, progress, stop, force=force)
         elif action == 'indicators':
-            pipeline.update_indicators(repo, progress, stop)
+            pipeline.update_indicators(repo, progress, stop, force=force)
         elif action == 'train':
             pipeline.train(repo, int(argv[1]) if len(argv) > 1 and argv[1] != '-' else None, progress, stop,
                            continue_from=argv[2] if len(argv) > 2 else None)

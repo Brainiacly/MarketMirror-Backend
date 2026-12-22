@@ -11,20 +11,32 @@ class DownloadCancelled(RuntimeError):
     pass
 
 
-def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=None):
+RECENT_HOURS=24
+
+
+def recently_downloaded(repo,key,hours=RECENT_HOURS):
+    """True when this source was downloaded successfully within the last `hours`, so a repeat click does not call the provider again."""
+    from datetime import timedelta
+    try:
+        sources,_=repo.snapshot()
+    except Exception:
+        return False
+    when=next((s.get('retrieved_at') for s in sources if s.get('key')==key),None)
+    if not isinstance(when,datetime):return False
+    return datetime.now(timezone.utc).replace(tzinfo=None)-when<timedelta(hours=hours)
+
+
+def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=None,force=False):
+    """Downloads, checks and loads each market source. Sources downloaded in the last 24 hours are skipped unless force is set."""
     selected=list(providers if providers is not None else active_adapters())
-    # FRED API key saved in Settings (Data sources) is used when the server's .env has none.
-    import os
-    if not os.getenv('MM_FRED_API_KEY','').strip():
-        try:
-            from marketmirror.operations import automation
-            saved=(automation.load(repo,'fred_api') or {}).get('key','')
-            if isinstance(saved,str) and saved.strip():os.environ['MM_FRED_API_KEY']=saved.strip()
-        except Exception:pass
     for index,adapter in enumerate(selected,1):
         if stop_requested and stop_requested():raise DownloadCancelled('Download stopped safely; previously verified data retained')
         if progress is not None:progress(f'Source {index}/{len(selected)}')
         try:
+            if not force and providers is None and recently_downloaded(repo,adapter.key):
+                repo.event('skipped',f'{adapter.key}: downloaded in the last {RECENT_HOURS} hours; not requested again')
+                if progress is not None:progress(f'SKIPPED {adapter.key}: downloaded in the last {RECENT_HOURS} hours (use Download now to force)')
+                continue
             if progress is not None: progress(f"Checking {adapter.key}")
             raw=adapter.download(); rows=adapter.parse(raw); validate(rows,adapter.key,allow_gaps=True); record=adapter.record(raw)
             if stop_requested and stop_requested():raise DownloadCancelled("Download stopped safely before saving source")
@@ -67,8 +79,6 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
             detail=str(exc).replace('\r',' ').replace('\n',' ')[:300] or 'No additional details'
             repo.event('failed',f'{adapter.key}: {type(exc).__name__}: {detail}; retained verified data')
             if progress is not None: progress(f'FAILED {adapter.key}: {type(exc).__name__}: {str(exc)[:250]}; retained verified data')
-            if progress is not None and 'FRED' in str(exc) and not os.getenv('MM_FRED_API_KEY','').strip():
-                progress('FRED is refusing downloads from this server. Add a free FRED API key in Settings > Data sources to download through the official FRED API.')
 
 
 

@@ -15,12 +15,12 @@ def lock():
     return FileLock(str(LOCK), timeout=0)
 
 
-def update_data(repo, progress=print, stop_requested=None):
+def update_data(repo, progress=print, stop_requested=None, force=False):
     """FR-DATA-01..06: download, check, back up and load; then publish prepared market data."""
     from marketmirror.data.prepared_market import prepare
     with lock():
         progress('Data update started: ' + datetime.now(timezone.utc).isoformat())
-        refresh(repo, progress=progress, stop_requested=stop_requested)
+        refresh(repo, progress=progress, stop_requested=stop_requested, force=force)
         if stop_requested and stop_requested():
             progress('Data update stopped safely; verified data retained')
             return
@@ -28,12 +28,12 @@ def update_data(repo, progress=print, stop_requested=None):
         progress('Data update finished')
 
 
-def update_indicators(repo, progress=print, stop_requested=None):
+def update_indicators(repo, progress=print, stop_requested=None, force=False):
     """Download the economic indicators (Data updates > Economic indicators). Market data and forecasts are not changed."""
     from marketmirror.data import indicators
     with lock():
         progress('Economic indicators download started: ' + datetime.now(timezone.utc).isoformat())
-        results = indicators.download(repo, progress=progress, stop_requested=stop_requested)
+        results = indicators.download(repo, progress=progress, stop_requested=stop_requested, force=force)
         ok = sum(1 for v in results.values() if v)
         progress(f'Economic indicators download finished: {ok} of {len(results)} downloaded')
         if results and not ok:

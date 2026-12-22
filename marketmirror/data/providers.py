@@ -17,41 +17,99 @@ HEADERS={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) MarketMirror/1.0 (+https:
          'Accept':'text/csv,text/plain,application/json;q=0.9,*/*;q=0.8'}
 
 
-def fred_api(url, key):
-    """The official FRED API (needs a free key in MM_FRED_API_KEY), returned in the same CSV shape as the graph download."""
+FRED_API='https://api.stlouisfed.org/fred/series/observations'
+FRED_SPACING=0.6
+_last_fred_call=[0.0]
+
+
+class ProviderError(requests.ConnectionError):
+    """A download that failed on every route; the message names each route and why it failed, with no key in it."""
+
+
+def reason(exc):
+    """A short plain reason for a failed request, safe to show to an administrator."""
+    from marketmirror.core import secrets
+    if isinstance(exc,requests.HTTPError) and exc.response is not None:
+        code=exc.response.status_code
+        text={400:'key rejected or series not found',401:'key rejected',403:'refused by the provider',404:'series not found',
+              429:'too many requests; wait a minute and try again'}.get(code,'provider server error' if code>=500 else 'request refused')
+        return f'HTTP {code}, {text}'
+    if isinstance(exc,requests.Timeout) or isinstance(exc,subprocess.TimeoutExpired):return 'timed out'
+    if isinstance(exc,requests.ConnectionError):return 'could not connect'
+    if isinstance(exc,subprocess.CalledProcessError):return f'curl exit code {exc.returncode}'
+    if isinstance(exc,(KeyError,ValueError)):return 'unexpected reply format'
+    return secrets.scrub(f'{type(exc).__name__}: {exc}')[:120]
+
+
+def fred_series(url):
     series=parse_qs(urlparse(url).query).get('id',[''])[0]
     if not re.fullmatch(r'[A-Z0-9]{1,30}',series):raise ValueError('Unknown FRED series')
-    response=requests.get('https://api.stlouisfed.org/fred/series/observations',params={'series_id':series,'api_key':key,'file_type':'json'},headers=HEADERS,timeout=(5,20))
+    return series
+
+
+def pace_fred():
+    """Keeps FRED requests at least FRED_SPACING seconds apart and counts them for the Data updates page."""
+    import time
+    wait=_last_fred_call[0]+FRED_SPACING-time.monotonic()
+    if wait>0:time.sleep(wait)
+    _last_fred_call[0]=time.monotonic()
+    try:
+        from marketmirror.data import fred_usage
+        fred_usage.count()
+    except Exception:
+        pass
+
+
+def fred_api(url, key):
+    """The official FRED API with the key from the server's .env file, returned in the same CSV shape as the graph download."""
+    series=fred_series(url)
+    pace_fred()
+    response=requests.get(FRED_API,params={'series_id':series,'api_key':key,'file_type':'json'},headers=HEADERS,timeout=(5,20))
     response.raise_for_status()
-    rows=['observation_date,'+series]+[f"{o['date']},{'' if o.get('value') in ('.',None) else o['value']}" for o in response.json().get('observations',[])]
+    rows=['observation_date,'+series]+[f"{o['date']},{'' if o.get('value') in ('.',None) else o['value']}" for o in response.json()['observations']]
     out=requests.Response();out.status_code=200;out._content=('\n'.join(rows)+'\n').encode();out.url=url
     return out
 
 
+def fred_graph(url):
+    pace_fred()
+    response=requests.get(url,headers=HEADERS,timeout=(5,15))
+    response.raise_for_status()
+    return response
+
+
+def fred_curl(url):
+    curl=shutil.which('curl')
+    if not curl:raise requests.ConnectionError('curl is not installed')
+    result=subprocess.run([curl,'-q','-4','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https','-A',HEADERS['User-Agent'],'--connect-timeout','5','--max-time','20','--max-filesize','16777216',url],capture_output=True,check=True,timeout=25)
+    response=requests.Response();response.status_code=200;response._content=result.stdout;response.url=url
+    return response
+
+
+def fetch_fred(url):
+    """FRED routes in order: the official API when a key is set, the public graph download, then IPv4 curl. Every failed route is reported."""
+    from marketmirror.core import secrets
+    key=secrets.fred_key()
+    routes=([('FRED API',lambda:fred_api(url,key))] if key else [])+[('graph download',lambda:fred_graph(url)),('IPv4 curl',lambda:fred_curl(url))]
+    failures=[] if key else ['FRED API: no key set on the server (run backend/api/fred_key.py)']
+    for name,route in routes:
+        try:
+            return route()
+        except (requests.RequestException,subprocess.SubprocessError,OSError,ValueError,KeyError) as exc:
+            failures.append(f'{name}: {reason(exc)}')
+    raise ProviderError(secrets.scrub('FRED download failed. '+'; '.join(failures)))
+
+
 def fetch_provider(url):
-    # Named requests; for FRED, the official API when a key is set, then a bounded IPv4 curl fallback.
-    import os
-    fred=urlparse(url).hostname == 'fred.stlouisfed.org'
+    """Downloads one provider file with the program named in the request."""
+    if urlparse(url).hostname=='fred.stlouisfed.org':
+        return fetch_fred(url)
     try:
-        response=requests.get(url,headers=HEADERS,timeout=(5,15) if fred else (10,45))
+        response=requests.get(url,headers=HEADERS,timeout=(10,45))
         response.raise_for_status()
         return response
-    except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as exc:
-        if not fred or isinstance(exc,requests.HTTPError) and exc.response is not None and exc.response.status_code not in (403,408,429,500,502,503,504):
-            raise
-        key=os.getenv('MM_FRED_API_KEY','').strip()
-        if key:
-            try:return fred_api(url,key)
-            except (requests.RequestException,ValueError,KeyError):pass
-        curl=shutil.which('curl')
-        if not curl:raise
-        # A fixed, public HTTPS provider URL; no shell, secrets or unbounded retries.
-        try:
-            result=subprocess.run([curl,'-q','-4','--fail','--silent','--show-error','--location','--proto','=https','--proto-redir','=https','-A',HEADERS['User-Agent'],'--connect-timeout','5','--max-time','20','--max-filesize','16777216',url],capture_output=True,check=True,timeout=25)
-        except (subprocess.SubprocessError,OSError) as fallback:
-            raise requests.ConnectionError(f'FRED request failed ({type(exc).__name__}); IPv4 curl fallback failed ({type(fallback).__name__})') from fallback
-        response=requests.Response();response.status_code=200;response._content=result.stdout;response.url=url
-        return response
+    except requests.RequestException as exc:
+        raise ProviderError(f'{urlparse(url).hostname}: {reason(exc)}') from exc
 
 
 def fred_columns(adapter, raw):

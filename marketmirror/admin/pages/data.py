@@ -9,7 +9,26 @@ SERIES = {'home': 'Home values (middle)', 'home_lower': 'Home values (lower)', '
           'stock': 'Stock returns', 'rate30': '30-year mortgage rate', 'rate15': '15-year mortgage rate', 'cpi': 'Consumer Price Index',
           'fhfa': 'FHFA House Price Index'}
 RESULTS = {'loaded': ('Downloaded, checked and loaded', 'ok'), 'unchanged': ('Checked; no new data', 'ok'), 'review': ('Revision held for review', 'warn'),
-           'failed': ('Failed', 'bad')}
+           'skipped': ('Skipped; downloaded in the last 24 hours', 'neutral'), 'failed': ('Failed', 'bad')}
+
+
+FORCE_BOX = ui.check('force', 'Download again even if downloaded in the last 24 hours', False)
+
+
+def result_cell(last):
+    """The latest result for one source, with the reason when it failed."""
+    if not last:
+        return ui.status_tag('No result yet')
+    tag = ui.status_tag(*RESULTS[last['status']])
+    if last['status'] != 'failed':
+        return tag
+    message = str(last.get('message') or '')
+    for marker in ('Error: ', 'error: '):
+        if marker in message:
+            message = message.split(marker, 1)[1]
+            break
+    message = message.replace('; retained verified data', '').replace('; stored data kept', '')
+    return f'{tag}<br><small class="hint">{ui.escape(message[:300])}</small>'
 
 
 def latest_events(repo, limit=200):
@@ -27,10 +46,10 @@ def coverage_chart(verified, estimates):
     rows = [(SERIES[k], len(verified.get(k, {})), len(estimates.get(k, {}))) for k in SERIES]
     most = max([real + est for _, real, est in rows] + [1])
     bars = ''.join(f'<div class="cov-row"><span class="cov-name">{ui.escape(name)}</span><span class="cov-bar">'
-                   f'<span class="cov-real" style="width:{real / most * 100:.1f}%" title="{real} real months"></span>'
+                   f'<span class="cov-real" style="width:{real / most * 100:.1f}%" title="{real} historical months"></span>'
                    f'<span class="cov-est" style="width:{est / most * 100:.1f}%" title="{est} estimated months"></span></span>'
-                   f'<span class="cov-num">{real:,} real · {est:,} est.</span></div>' for name, real, est in rows)
-    return f'<div class="coverage" role="img" aria-label="Real and estimated months by series">{bars}</div><p class="note"><span class="cov-key cov-real"></span> Real &nbsp; <span class="cov-key cov-est"></span> Estimated</p>'
+                   f'<span class="cov-num">{real:,} historical · {est:,} est.</span></div>' for name, real, est in rows)
+    return f'<div class="coverage" role="img" aria-label="Historical and estimated months by series">{bars}</div><p class="note"><span class="cov-key cov-real"></span> Historical &nbsp; <span class="cov-key cov-est"></span> Estimated</p>'
 
 
 def indicators_tab(repo, t, events, sources, locked):
@@ -41,9 +60,11 @@ def indicators_tab(repo, t, events, sources, locked):
     mine = [e for e in events if e.get('source') in indicators.BY_KEY]
     rows = []
     for i in indicators.INDICATORS:
+        if i.retired:
+            continue
         info = have.get(i.key)
         last = next((e for e in mine if e.get('source') == i.key), None)
-        result = ui.status_tag(*RESULTS[last['status']]) if last else ui.status_tag('Not downloaded yet')
+        result = result_cell(last) if last else ui.status_tag('Not downloaded yet')
         rows.append([f'<strong>{ui.escape(i.name)}</strong><br><small>{ui.escape(i.what)}</small>', ui.escape(i.why),
                      f'<a href="{ui.escape(i.page)}" target="_blank" rel="noopener">FRED {ui.escape(i.fred_id)}</a><br><small>{ui.escape(i.area)}; {ui.escape(i.unit)}</small>',
                      ui.when(info['retrieved_at']) if info else 'Not downloaded',
@@ -52,15 +73,15 @@ def indicators_tab(repo, t, events, sources, locked):
                      f'<a href="/admin/data/indicators/{i.key}.csv" download>CSV</a>' if info else '—'])
     newest = mine[0]['created_at'] if mine else None
     last_check = f'<p class="last-check"><strong>Last check:</strong> {ui.when(newest) if newest else "not run yet"}</p>'
-    body = ui.card('Download economic indicators', ui.actions(ui.form('job/indicators', t, 'Download indicators', disabled_reason=locked), last_check),
-                   note='Downloads the seven indicators below from FRED (Federal Reserve Bank of St. Louis) and checks them. Market data, published forecasts and comparisons do not change. '
+    body = ui.card('Download economic indicators', ui.actions(ui.form('job/indicators', t, 'Download indicators', FORCE_BOX, disabled_reason=locked), last_check),
+                   note='Downloads the three indicators below from FRED (Federal Reserve Bank of St. Louis) and checks them. Market data, published forecasts and comparisons do not change. '
                         'One failed download does not stop the others.')
     body += ui.card('Indicators', ui.table(['Indicator', 'Why it may help', 'Source', 'Latest download', 'Data', 'Latest check', 'Used for training', 'Download'], rows, 'Economic indicators'),
                     note='These are optional inputs for training the forecasting model. Once an indicator is downloaded you can choose it in '
                          '<a href="/admin/models#train">Training</a> under Advanced settings &gt; Model inputs; indicators that have not been downloaded cannot be chosen. '
                          '<strong>Changing the inputs means training a completely new model</strong>: a saved model always keeps the inputs it was trained with and cannot be continued with different ones.')
     body += ui.message('Indicators are context for the forecasts only. They are never part of a comparison\'s own calculations, and they do not replace the inflation (CPI) or mortgage rate data the calculator uses. '
-                       'The recession indicator also marks the 2020 pandemic recession. Building permits and unemployment for San Diego are metro-area figures; the others are U.S. or West Coast figures.', 'info')
+                       'San Diego unemployment is a metro-area figure; the Treasury yield is national and gas prices cover the West Coast. ' + ui.escape(indicators.RETIRED_NOTE), 'info')
     return body
 
 
@@ -97,7 +118,7 @@ def register(router, ctx):
         for key, name in SERIES.items():
             values = verified.get(key, {})
             last = next((e for e in events if e.get('source') == key), None)
-            result = ui.status_tag(*RESULTS[last['status']]) if last else ui.status_tag('No result yet')
+            result = result_cell(last)
             waiting = sum(1 for h in held if h['source'] == key)
             info = PROVIDERS.get(key)
             where = (f'<a href="{ui.escape(info[1])}" target="_blank" rel="noopener">{ui.escape(info[0])}</a><br><small>{ui.escape(info[2])}</small>') if info else '—'
@@ -116,14 +137,16 @@ def register(router, ctx):
                           + (f' <span class="hint">({ui.escape(", ".join(parts))})</span>' if parts else '') + '</p>')
         else:
             last_check = '<p class="last-check"><strong>Last check:</strong> not run yet</p>'
-        market = ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', disabled_reason=locked), last_check),
+        from marketmirror.data import fred_usage
+        market = ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', FORCE_BOX, disabled_reason=locked), last_check),
                         note='Downloads and checks every source, backs up the database and republishes the data. '
-                             'Large changes to past values are held for review in <a href="/admin/held">Held revisions</a>.')
+                             'A source downloaded in the last 24 hours is not requested again unless you tick the box, which protects the FRED key from overuse. '
+                             'Large changes to past values are held for review in <a href="/admin/held">Held revisions</a>. ' + ui.escape(fred_usage.summary()))
         body += ctx.job_panel(row)
         market += ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Latest download', 'Date range', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
                         note='Where each series is downloaded from, how far it reaches, and how many months are estimated. Select a series for its details.')
-        market += ui.card('Real and estimated months', coverage_chart(verified, estimates),
-                        note='Each bar is one series: green months are real downloaded values, amber months are filled in (estimated). The method is set under Missing data points on Training, step 2.')
+        market += ui.card('Historical and estimated months', coverage_chart(verified, estimates),
+                        note='Each bar is one series: green months are historical values from the downloaded files, amber months are filled in (estimated). The method is set under Missing data points on Training, step 2.')
         body += ui.tabs('dataTabs', [('tab-market', 'Market data', market), ('tab-indicators', 'Economic indicators', indicators_tab(repo, t, everything, sources, locked))], 'Data')
         return ctx.page('Data updates', body, row, active='data')
 

@@ -73,14 +73,16 @@ def register(router, ctx):
 
     @router.post('/admin/job/update')
     async def job_update(request: Request):
-        await ctx.protected(request)
-        ctx.start_job('Data update', ['update'], stoppable=True)
-        return ctx.back(ctx.same_site(request, '/admin') + '#job')
+        _, data = await ctx.protected(request)
+        force = data.get('force') == '1'
+        ctx.start_job('Data update' + (' (download again)' if force else ''), ['update', 'force'] if force else ['update'], stoppable=True)
+        return ctx.back(ctx.same_site(request, '/admin/data') + '#job')
 
     @router.post('/admin/job/indicators')
     async def job_indicators(request: Request):
-        await ctx.protected(request)
-        ctx.start_job('Economic indicators download', ['indicators'], stoppable=True)
+        _, data = await ctx.protected(request)
+        force = data.get('force') == '1'
+        ctx.start_job('Economic indicators download', ['indicators', 'force'] if force else ['indicators'], stoppable=True)
         return ctx.back(ctx.same_site(request, '/admin/data') + '#job')
 
     @router.post('/admin/job/train')

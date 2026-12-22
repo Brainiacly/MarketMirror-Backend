@@ -34,7 +34,10 @@ def result_cell(last):
 def latest_events(repo, limit=200):
     from sqlalchemy import select
     from marketmirror.database.schema import events
-    return repo.rows(select(events).where(events.c.status.in_(tuple(RESULTS))).order_by(events.c.id.desc()).limit(limit))
+    from marketmirror.database.repository import series_key
+    found = repo.rows(select(events).where(events.c.status.in_(tuple(RESULTS))).order_by(events.c.id.desc()).limit(limit))
+    # Results saved before every message carried its series name are matched by the message itself.
+    return [dict(e, source=e.get('source') or series_key(e.get('message'))) for e in found]
 
 
 from marketmirror.data.public_data import SERIES as _PUBLIC

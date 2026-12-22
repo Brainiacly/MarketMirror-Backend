@@ -12,7 +12,8 @@ def series_key(message):
     """The series a data-job message is about: data jobs start their messages with the key, for example 'home: ...'."""
     from marketmirror.data.public_data import SERIES
     from marketmirror.data.indicators import KEYS
-    head=message.split(':',1)[0].strip() if ':' in message[:41] else ''
+    message=str(message or '')
+    head=message.split(':',1)[0].strip() if ':' in message[:41] else message.strip()
     return head if head in {s[0] for s in SERIES} or head in KEYS else None
 
 def now(): return datetime.now(timezone.utc).replace(tzinfo=None)

@@ -56,7 +56,7 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
                 rows=rows+[{'source':adapter.key,'region':r['region'],'month':r['month'],'value':r['value']} for r in previous if (r['region'],r['month']) not in current]
             revisions=sum(current[(r['region'],r['month'])]!=r['value'] for r in previous if (r['region'],r['month']) in current)
             if any(s['key']==adapter.key and s['sha256']==record['sha256'] for s in sources):
-                repo.event('unchanged',adapter.key)
+                repo.event('unchanged',f'{adapter.key}: checked; no new data')
                 if progress is not None: progress(f'UNCHANGED {adapter.key}')
                 continue
             held=[]
@@ -67,7 +67,7 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
                     known=held_keys(repo,adapter.key);kept={(r['region'],r['month']):r['value'] for r in suspicious}
                     rows=[dict(row,value=kept[(row['region'],row['month'])]) if (row['region'],row['month']) in kept else row for row in rows]
                     held=[dict(source=adapter.key,region=r['region'],month=r['month'],old_value=r['value'],new_value=current[(r['region'],r['month'])]) for r in suspicious if (r['region'],r['month'],current[(r['region'],r['month'])]) not in known]
-            backup_fn(); repo.replace(record,rows); repo.event('loaded',adapter.key)
+            backup_fn(); repo.replace(record,rows); repo.event('loaded',f'{adapter.key}: downloaded, checked and loaded ({len(rows):,} observations)')
             if held:
                 hold(repo,held)
                 repo.event('review',f'{adapter.key}: {len(held)} revisions exceed the revision limit and are held for administrator review; verified values retained')

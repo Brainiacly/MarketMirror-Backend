@@ -92,3 +92,30 @@ def test_new_key_takes_effect_without_restart(tmp_path, monkeypatch):
     secrets.write(secrets.FRED_KEY,'d'*32,root=tmp_path)
     assert secrets.fred_key(tmp_path)=='d'*32 and 'MM_FRED_API_KEY' not in os.environ
     assert (tmp_path/'.env').read_text().count('MM_FRED_API_KEY=')==1
+
+
+def test_every_result_names_its_series_so_the_data_page_can_show_it(tmp_path,monkeypatch):
+    from marketmirror.database.repository import series_key
+    monkeypatch.setattr('marketmirror.data.maintenance.ROOT',tmp_path)
+    adapter=FredAdapter('rate30',URL);repo=Mock();repo.snapshot.return_value=([],[])
+    with patch.object(FredAdapter,'download',return_value=RAW):refresh(repo,[adapter],Mock())
+    status,message=repo.event.call_args.args[:2]
+    assert status=='loaded' and series_key(message)=='rate30' and '1 observations' in message
+    repo.snapshot.return_value=([adapter.record(RAW)],[])
+    with patch.object(FredAdapter,'download',return_value=RAW):refresh(repo,[adapter],Mock())
+    status,message=repo.event.call_args.args[:2]
+    assert status=='unchanged' and series_key(message)=='rate30'
+    assert series_key('home')=='home' and series_key('Database checked') is None and series_key(None) is None
+
+
+def test_data_page_reads_results_saved_with_only_the_series_name():
+    from sqlalchemy import create_engine,insert
+    from marketmirror.database.repository import Repository,now
+    from marketmirror.database.schema import events
+    from marketmirror.admin.pages.data import latest_events,result_cell
+    repo=Repository(create_engine('sqlite://'));repo.initialize()
+    with repo.engine.begin() as c:
+        c.execute(insert(events),[dict(created_at=now(),status='failed',message='rate30: HTTPError; retained verified data',source='rate30'),
+                                  dict(created_at=now(),status='loaded',message='rate30',source=None)])
+    newest=next(e for e in latest_events(repo) if e['source']=='rate30')
+    assert newest['status']=='loaded' and 'Downloaded, checked and loaded' in result_cell(newest)

@@ -16,6 +16,13 @@ NAMES = {'home': 'Home values', 'home_lower': 'Home values (lower)', 'home_upper
 
 
 MARKS = {'Historical': 'H', 'Estimated': 'E', 'Forecast': 'F'}
+KEY = ('How to read the letters: H = historical, published in the downloaded file. E = estimated, filled in where no value was published. '
+       'F = forecast, not real data yet. Yearly values are calculated from these monthly figures.')
+METHOD_NAMES = {'lstm': 'LSTM forecast model', 'statistical': 'statistical baseline (follows the recent trend; the method that passed testing)',
+                'blend': 'blend of the LSTM forecast model and the statistical baseline',
+                'ten-year published cpi average assumption': 'assumption: inflation keeps its ten-year published average',
+                'last published rate assumption': 'assumption: the last published rate is held steady'}
+SERIES = (('home', 'Home values'), ('rent', 'Rent'), ('stock', 'Stock returns'), ('cpi', 'Consumer Price Index'), ('rate', 'Mortgage rate'))
 
 
 def marked(provenance, fmt):
@@ -30,6 +37,21 @@ def marked(provenance, fmt):
 
 def money(value):
     return f'${value:,.0f}'
+
+
+def forecast_methods(monthly):
+    """Each series that has forecast months, with the method that made them, e.g. ('Rent', 'statistical baseline ...', 'November 2026 to December 2026')."""
+    out = []
+    for key, name in SERIES:
+        months = [(m['month'], (m.get('market_provenance') or {}).get(key) or {}) for m in monthly]
+        fc = [(month, p) for month, p in months if p.get('classification') == 'Forecast']
+        if not fc:
+            continue
+        method = next((p.get('method') for _, p in fc if p.get('method')), '')
+        words = METHOD_NAMES.get(str(method).strip().lower(), str(method) or 'forecast method not recorded')
+        span = fc[0][0] if len(fc) == 1 else f'{fc[0][0]} to {fc[-1][0]}'
+        out.append((name, words, span))
+    return out
 
 
 def assumption(key, value):
@@ -94,6 +116,10 @@ def render(result):
     para('Results', 'Heading2')
     table([['', 'Buying', 'Renting and investing'], ['Ending wealth', money(result['final']['buy']), money(result['final']['rent'])],
            ['Monthly mortgage payment', money(result['mortgage_payment']), ''], ['Closing costs and down payment', f"{money(result['closing_cost'])} and {money(result['down_payment'])}", '']], [170, 150, 150])
+    methods = forecast_methods(result.get('monthly') or [])
+    para(KEY)
+    if methods:
+        para('Forecast months in this report come from: ' + '; '.join(f'{name}, {words} ({span})' for name, words, span in methods) + '.')
     p = result.get('monthly_picture')
     if p:
         para('Monthly breakdown', 'Heading3')
@@ -140,7 +166,14 @@ def render(result):
     if monthly:
         para('Appendix: data used, month by month', 'Heading2')
         para('Each value is marked H (historical, published in the downloaded file), E (estimated where no value was published) or '
-             'F (forecast by the model). The mortgage rate is fixed for the life of the loan at the rate of the starting month.')
+             'F (forecast, not real data yet; the method for each series is listed below). The mortgage rate is fixed for the life of the loan at the rate of the starting month.')
+        if methods:
+            rows = [['Series', 'Forecast method', 'Forecast months']] + [[name, Paragraph(escape(words), styles['BodyText']), span] for name, words, span in methods]
+            t = Table(rows, colWidths=[110, 250, 110], repeatRows=1)
+            t.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e8eef3')), ('GRID', (0, 0), (-1, -1), .3, colors.grey),
+                                   ('VALIGN', (0, 0), (-1, -1), 'TOP'), ('FONTSIZE', (0, 0), (-1, -1), 8.5)]))
+            story.append(t)
+            story.append(Spacer(1, 6))
         rate = (monthly[0].get('market_provenance') or {}).get('rate') or {}
         if rate.get('value') is not None:
             para(f"Mortgage rate: {rate['value']:.2f}% ({rate.get('classification', 'Historical')}, as of {rate.get('as_of', monthly[0]['month'])}).")

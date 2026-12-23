@@ -210,7 +210,7 @@ def test_plain_story_names_estimated_and_forecast_months():
     for i,(m,kind) in enumerate([('2014-11','Estimated'),('2014-12','Estimated'),('2015-01','Historical'),('2026-11','Forecast')]):
         rows.append(dict(month=m,wealth_difference=-100+i*80,renter_contribution=50 if i<2 else 0,owner_contribution=0 if i<2 else 40,home=100000+i,
                          mortgage_insurance=10 if i<2 else 0,interest_paid=300,property_tax=100,upkeep_insurance=80,
-                         market_provenance={'rent':{'classification':kind,'method':'Mean rent-to-home-value ratio'} if kind!='Historical' else {'classification':'Historical'},
+                         market_provenance={'rent':{'classification':kind,'method':'statistical' if kind=='Forecast' else 'Mean rent-to-home-value ratio'} if kind!='Historical' else {'classification':'Historical'},
                                             'home':{'classification':'Historical'},'stock':{'classification':'Historical'},'cpi':{'classification':'Historical','value':100+i},
                                             'rate':{'classification':'Calculated'}}))
     result=dict(monthly=rows,final=dict(rows[-1],buy=120000,rent=100000,home=200000,loan=90000,selling_cost=12000,buyer_investment=22000),
@@ -219,8 +219,18 @@ def test_plain_story_names_estimated_and_forecast_months():
     text={x['title']:x['text'] for x in story(result)}
     where=text['Where these numbers came from']
     assert 'We estimated the rent for 2 months (November 2014 to December 2014) because they were not published; the estimate was made from home values' in where
-    assert 'The rent for November 2026 is a forecast from our model' in where
+    assert 'The rent for November 2026 is a forecast from a simple statistical baseline' in where
+    assert 'our model' not in where and 'LSTM' not in where
     assert 'worked out from that month\'s real 15- and 30-year rates' in where
     assert 'The lead changed hands once. Buying took the lead for good in January 2015.' in text['Who was ahead, and when']
     assert 'Mortgage insurance was charged for 2 months' in text['Costs that are easy to forget']
     assert 'Prices in general rose about 3%' in text['Inflation']
+
+
+def test_plain_story_says_our_model_only_for_lstm_forecasts():
+    from marketmirror.finance.plain_story import forecast_words
+    assert forecast_words('lstm') == 'from our LSTM forecast model'
+    assert forecast_words('statistical').startswith('from a simple statistical baseline')
+    assert 'LSTM' in forecast_words('blend') and 'baseline' in forecast_words('blend')
+    assert forecast_words('Ten-year published CPI average assumption') == 'from an assumption that inflation keeps its ten-year published average'
+    assert forecast_words('something new') == '' and forecast_words(None) == ''

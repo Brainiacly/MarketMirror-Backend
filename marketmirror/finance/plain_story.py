@@ -14,6 +14,17 @@ ONE = {'home': 'The home value', 'rent': 'The rent', 'stock': 'The stock return'
 METHODS = {'mean rent-to-home-value ratio': 'from home values, using the usual ratio of rent to home value in the years that do have rent data',
            'estimated backward from the compound growth of the first ten years of data': 'by running the growth of the first ten years of data backward',
            'estimated backward from the average of the first ten years of data': 'from the average of the first ten years of data'}
+# Which method made a forecast, in everyday words. Only an LSTM forecast is "our model"; a baseline or an assumption is named as what it is.
+FORECAST_METHODS = {'lstm': 'from our LSTM forecast model',
+                    'statistical': 'from a simple statistical baseline that follows the recent trend (the method that passed testing for this series)',
+                    'blend': 'from a mix of our LSTM forecast model and a simple statistical baseline',
+                    'ten-year published cpi average assumption': 'from an assumption that inflation keeps its ten-year published average',
+                    'last published rate assumption': 'from the last published rate, held steady'}
+
+
+def forecast_words(method):
+    """How a forecast was made, for a sentence: 'from a simple statistical baseline ...', or '' when the method is not known."""
+    return FORECAST_METHODS.get(str(method or '').strip().lower(), '')
 
 
 def money(n):
@@ -179,6 +190,9 @@ def story(result):
                 notes.append('The mortgage rate is the one you entered.')
             elif p.get('classification') == 'Estimated':
                 notes.append(f'We estimated the mortgage rate for {month_name(rows[0]["month"])} because it was not published.')
+            elif p.get('classification') == 'Forecast':
+                how = forecast_words(p.get('method'))
+                notes.append(f'The mortgage rate for {month_name(rows[0]["month"])} is a forecast' + (f' {how}' if how else '') + ', not a published rate.')
             continue
         if est:
             method = next((p.get('method') for m, p in info if p.get('classification') == 'Estimated' and p.get('method')), '')
@@ -187,7 +201,9 @@ def story(result):
             notes.append(f'We estimated {what} {span_of(est)} because {"it was" if len(est) == 1 else "they were"} not published'
                          + (f'; the estimate was made {METHODS.get(method.lower(), "(" + method.lower() + ")")}' if method else '') + '.')
         if fc:
-            notes.append(f'{ONE[key] if len(fc) == 1 else label} {span_of(fc)} {"is a forecast" if len(fc) == 1 else "are forecasts"} from our model, not real data yet.')
+            how = forecast_words(next((p.get('method') for m, p in info if p.get('classification') == 'Forecast' and p.get('method')), ''))
+            notes.append(f'{ONE[key] if len(fc) == 1 else label} {span_of(fc)} {"is a forecast" if len(fc) == 1 else "are forecasts"}'
+                         + (f' {how}' if how else '') + ', not real data yet.')
     honest = ' '.join(notes) if notes else 'Every month in this comparison uses real, published numbers.'
     sections.append({'title': 'Where these numbers came from', 'text': ' '.join(used) + ' ' + honest
                      + ' Estimated and forecast months are labeled in every chart and table, and the further a month is from real data, the less certain it is.'})

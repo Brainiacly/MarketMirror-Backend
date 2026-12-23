@@ -150,3 +150,18 @@ def test_pdf_appendix_marks_each_value_by_its_label():
         forecast = [m for m in result['monthly'] if m['market_provenance']['home']['classification'] == 'Forecast']
         assert forecast and all(marked(m['market_provenance']['home'], money).endswith('F') for m in forecast)
         assert f'Market data used for {len(result["monthly"]) + 1} months (the starting month plus {len(result["monthly"])} months' in result['notice']
+
+
+def test_pdf_names_each_forecast_method_and_explains_the_letters():
+    from marketmirror.web.report_pdf import forecast_methods, KEY
+    monthly = [{'month': '2026-10', 'market_provenance': {'home': {'classification': 'Historical'}, 'rent': {'classification': 'Historical'}}},
+               {'month': '2026-11', 'market_provenance': {'home': {'classification': 'Forecast', 'method': 'statistical'}, 'rent': {'classification': 'Forecast', 'method': 'lstm'}}},
+               {'month': '2026-12', 'market_provenance': {'home': {'classification': 'Forecast', 'method': 'statistical'}, 'rent': {'classification': 'Forecast', 'method': 'lstm'},
+                                                          'cpi': {'classification': 'Forecast', 'method': 'Ten-year published CPI average assumption'}}}]
+    found = {name: (words, span) for name, words, span in forecast_methods(monthly)}
+    assert found['Home values'] == ('statistical baseline (follows the recent trend; the method that passed testing)', '2026-11 to 2026-12')
+    assert found['Rent'][0] == 'LSTM forecast model'
+    assert found['Consumer Price Index'] == ('assumption: inflation keeps its ten-year published average', '2026-12')
+    assert 'Stock returns' not in found
+    assert 'H = historical' in KEY and 'E = estimated' in KEY and 'F = forecast' in KEY
+    assert forecast_methods([]) == []

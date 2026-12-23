@@ -94,7 +94,7 @@ def register(router, ctx):
         if active:
             model_line = (f'<a href="/admin/models/{ui.escape(active["id"])}">{ui.escape(full_name(active))}</a>: the LSTM qualified for {used("lstm")} of 5 forecasts'
                           + (f', {used("blend")} use a blend' if used('blend') else '') + (f', {used("statistical")} use the baseline' if used('statistical') else ''))
-        facts = [['Running now', ui.escape(job['label']) if job['running'] else 'Nothing is running. <a href="/admin/data">Update data</a> · <a href="/admin/models#train-model">Train a model</a>'],
+        facts = [['Running now', ui.escape(job['label']) if job['running'] else 'Nothing is running. <a href="/admin/data">Update data</a> · <a href="/admin/models#train-model">Train a model</a> · <a href="/admin/testing">Test and approve</a>'],
                  ['Model in use', model_line],
                  ['Latest published data', ui.when(prepared.get('created_at')) if prepared.get('created_at') else 'Not yet'],
                  ['Next scheduled update', ui.when(due.isoformat()) if due else 'Monthly update is off'],

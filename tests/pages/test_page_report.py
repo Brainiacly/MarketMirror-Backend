@@ -134,3 +134,18 @@ def test_loan_terms_follow_the_admin_setting(monkeypatch):
             with pytest.raises(ValueError):
                 loan_terms.parse(bad)
         assert loan_terms.parse('50 5')==[5,50]
+
+
+
+def test_pdf_appendix_marks_each_value_by_its_label():
+    from marketmirror.web.report_pdf import marked
+    money = lambda v: f'${v:,.0f}'
+    assert marked({'value': 917844, 'classification': 'Forecast', 'method': 'statistical'}, money) == '$917,844 F'
+    assert marked({'value': 917844, 'classification': 'Forecast', 'method': 'blend'}, money) == '$917,844 F (blend)'
+    assert marked({'value': 1, 'classification': 'Historical'}, money) == '$1 H' and marked({'value': 2, 'classification': 'Estimated'}, money) == '$2 E'
+    assert marked({}, money) == '—'
+    with TestClient(create_app(FixtureRepo())) as client:
+        result = client.post('/api/compare', json=dict(city='San Diego, CA', year=2020, cash=80000, years=3)).json()
+        forecast = [m for m in result['monthly'] if m['market_provenance']['home']['classification'] == 'Forecast']
+        assert forecast and all(marked(m['market_provenance']['home'], money).endswith('F') for m in forecast)
+        assert f'Market data used for {len(result["monthly"]) + 1} months (the starting month plus {len(result["monthly"])} months' in result['notice']

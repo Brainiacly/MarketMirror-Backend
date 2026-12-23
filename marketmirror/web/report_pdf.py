@@ -14,6 +14,20 @@ NAMES = {'home': 'Home values', 'home_lower': 'Home values (lower)', 'home_upper
          'stock': 'Stock returns', 'fhfa': 'FHFA House Price Index'}
 
 
+
+MARKS = {'Historical': 'H', 'Estimated': 'E', 'Forecast': 'F'}
+
+
+def marked(provenance, fmt):
+    """One appendix cell: the value and the letter for where it came from, taken from the same label the Data used page shows."""
+    value = provenance.get('value')
+    if value is None:
+        return '—'
+    letter = MARKS.get(provenance.get('classification'), '')
+    if provenance.get('classification') == 'Forecast' and provenance.get('method') == 'blend':
+        letter = 'F (blend)'
+    return f'{fmt(value)} {letter}'.strip()
+
 def money(value):
     return f'${value:,.0f}'
 
@@ -130,11 +144,8 @@ def render(result):
         rate = (monthly[0].get('market_provenance') or {}).get('rate') or {}
         if rate.get('value') is not None:
             para(f"Mortgage rate: {rate['value']:.2f}% ({rate.get('classification', 'Historical')}, as of {rate.get('as_of', monthly[0]['month'])}).")
-        mark = {'Historical': 'H', 'Estimated': 'E', 'Forecast': 'F'}
         def cell(m, key, fmt):
-            p = (m.get('market_provenance') or {}).get(key) or {}
-            v = p.get('value')
-            return '—' if v is None else f"{fmt(v)} {mark.get(p.get('classification'), '')}".strip()
+            return marked((m.get('market_provenance') or {}).get(key) or {}, fmt)
         rows = [['Month', 'Home value', 'Rent', 'Stock return', 'CPI']]
         for m in monthly:
             rows.append([m['month'], cell(m, 'home', money), cell(m, 'rent', money), cell(m, 'stock', lambda v: f'{v * 100:.2f}%'), cell(m, 'cpi', lambda v: f'{v:.1f}')])

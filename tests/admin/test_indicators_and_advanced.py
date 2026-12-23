@@ -150,3 +150,33 @@ def test_settings_advanced_reset_and_clear_models(repo, client, monkeypatch):
     done = client.post('/admin/settings/advanced/clear-models', data={'token': t, 'confirm': '1', 'password': PASSWORD, 'code': fresh_code()}, follow_redirects=False)
     assert done.status_code == 303 and done.headers['location'].endswith('#tab-advanced')
     assert repo.rows(select(schema.models)) == [] and published == [1] and backups == [1, 1]
+
+
+def test_every_reset_box_starts_unchecked_and_the_purge_keeps_only_sign_in(repo, client, monkeypatch, tmp_path):
+    import marketmirror.operations.backup_tools as bt
+    from marketmirror.admin import advanced
+    from marketmirror.core import config
+    monkeypatch.setattr(advanced, 'ROOT', tmp_path)
+    dump = tmp_path / 'before.sql'
+    dump.write_bytes(b'CREATE TABLE x;\n-- Dump completed on 2026-12-22')
+    monkeypatch.setattr(bt, 'backup', lambda: dump)
+    t = sign_in(client)
+    page = client.get('/admin/settings').text
+    assert 'Check the items you want to set back to defaults.' in page and 'name="reset_loans"' in page
+    resets = page[page.index('Check the items you want to set back to defaults.'):page.index('Reset chosen settings')]
+    assert ' checked>' not in resets and ' checked ' not in resets.replace('the checked items', '')
+    assert 'Danger zone' in page and 'Purge the application database' in page and 'Kept (sign-in)' in page
+    automation.save(repo, 'loan_terms', {'offered': [20]})
+    repo.event('admin', 'Something happened')
+    model(repo, 'a' * 32, 'approved')
+    (tmp_path / 'runtime' / 'models' / 'run').mkdir(parents=True)
+    plan = advanced.purge_plan(repo)
+    assert plan['emptied'] > 0 and plan['model_folders'] == 1
+    form = {'token': t, 'confirm': '1', 'password': PASSWORD, 'code': fresh_code()}
+    assert client.post('/admin/settings/advanced/purge-database', data=form | {'word': 'purge'}).status_code == 422
+    done = client.post('/admin/settings/advanced/purge-database', data=form | {'word': 'PURGE', 'code': fresh_code()}, follow_redirects=False)
+    assert done.status_code == 303
+    assert repo.models() == [] and automation.load(repo, 'loan_terms') == {} and not (tmp_path / 'runtime' / 'models' / 'run').exists()
+    assert len(repo.rows(select(schema.admins))) == 1 and client.get('/admin/settings').status_code == 200
+    events = repo.rows(select(schema.events))
+    assert len(events) == 1 and 'purged the application database (backup before.sql)' in events[0]['message']

@@ -192,7 +192,9 @@ def compare(repo,scenario):
                       +(f' Housing cost more than the budget in {p["short_months_buyer"]} months when buying and {p["short_months_renter"]} months when renting; those shortfalls came out of investments, so values can be negative.' if p['short_months_buyer'] or p['short_months_renter'] else ''))
     if duration<requested:notice.append(f'Requested {requested} months; comparison shortened to {duration} months ({periods[-1]}) due to selected stay.')
     counts={label:sum(row['label']==label for row in rows) for label in ('Historical','Estimated','Forecast')}
-    notice.append(f'Market data used: {counts["Historical"]} historical, {counts["Estimated"]} estimated and {counts["Forecast"]} forecast months.')
+    total=sum(counts.values())
+    notice.append(f'Market data used for {total} months (the starting month plus {total-1} months of the comparison): {counts["Historical"]} published, {counts["Estimated"]} estimated and {counts["Forecast"]} forecast. '
+                  'A month counts as forecast if any of its values is a forecast, and as estimated if any value is estimated and none is a forecast, so each month is counted once.')
     if used_estimates:
         backward=[e for e in used_estimates if str(e.get('method','')).startswith('Estimated backward')]
         notice.append(f'{len(used_estimates)} {"value is" if len(used_estimates) == 1 else "values are"} estimated, not published: {"it is" if len(used_estimates) == 1 else "they are"} labeled and never used to train the model.')

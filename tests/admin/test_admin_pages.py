@@ -924,3 +924,17 @@ def test_working_keeps_you_signed_in_but_a_sign_in_still_ends(repo, client):
     set_end(-1)
     assert client.get('/admin', follow_redirects=False).status_code in (302, 303, 401)
     assert auth.touch(repo, None) is None and auth.touch(repo, 'unknown') is None
+
+
+def test_dashboard_lists_what_needs_attention_first(repo, client):
+    sign_in(client)
+    page = client.get('/admin').text
+    assert page.index('Needs attention') < page.index('Right now') < page.index('Admin pages') and 'Go to' not in page
+    assert 'No data has been published yet' in page and 'Nothing is running' in page and 'No runs yet' in page
+    from marketmirror.admin.pages.messages import record
+    record(repo, 'general', 'The chart is blank', None)
+    from marketmirror.operations.notify import notify
+    notify(repo, 'failed', 'FRED download failed. The earlier data was kept.')
+    model(repo, 'a' * 32, 'approved', display_name='Spring run')
+    page = client.get('/admin').text
+    assert '1 new problem report from visitors' in page and 'FRED download failed' in page and 'Spring run (aaaaaaaa)' in page and 'the LSTM qualified for 1 of 5 forecasts' in page

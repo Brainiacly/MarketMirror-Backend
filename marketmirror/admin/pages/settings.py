@@ -1,6 +1,7 @@
 # /marketmirror/admin/pages/settings.py
 """SETTINGS and ACCOUNTS (Figure 22)."""
 import os
+from pathlib import Path
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
 from marketmirror.operations import automation
@@ -148,7 +149,8 @@ def register(router, ctx):
         groups['help'] += ui.card('Server guides', '<ul class="links">' + ''.join(f'<li><a href="/admin/instructions/{d}">{d}</a></li>' for d in DOCS) + '</ul>')
         from marketmirror.admin import advanced
         locked = 'Another data or model job is running. Wait for it to finish.' if ctx.busy() else None
-        picks = '<ul class="input-list">' + ''.join(f'<li>{ui.check("reset_" + name, label, on)}</li>' for name, label, _, on in advanced.RESET_GROUPS) + '</ul>'
+        picks = ('<p><strong>Check the items you want to set back to defaults.</strong> Only the checked items are reset.</p><ul class="input-list">'
+                 + ''.join(f'<li>{ui.check("reset_" + name, label, on)}</li>' for name, label, _, on in advanced.RESET_GROUPS) + '</ul>')
         groups['advanced'] += ui.card('Reset settings to defaults', ui.form('settings/advanced/reset', t, 'Reset chosen settings', picks + ui.security_fields(), 'secondary',
                                       confirm=('Reset the chosen settings?', 'The chosen settings go back to their defaults, as on a new installation. The database is backed up first. '
                                                'Accounts, authenticators, recovery codes, notices and all data are not changed. Service keys live in the server settings file and are never touched here.', 'Reset settings', True), disabled_reason=locked), 'reset',
@@ -164,6 +166,23 @@ def register(router, ctx):
                                       disabled_reason=locked or (None if total else 'There are no saved models.')), 'clear-models',
                                       note=f'Saved models now: {ui.escape(summary)}. Use this to start over, for example after changing the model inputs. Downloaded data and settings are kept. '
                                            'To remove one model instead, use Delete on <a href="/admin/model-library">Models</a>.')
+        plan = advanced.purge_plan(repo)
+        scope = ui.table(['Table', 'Rows now', 'After the purge'], [[ui.escape(name), f'{n:,}', ui.status_tag('Kept (sign-in)', 'ok') if keep else ui.status_tag('Emptied', 'bad')]
+                                                                    for name, n, keep in plan['tables']], 'What the purge changes')
+        purge = ('<div class="danger-zone"><h3>Purge the application database</h3>'
+                 f'<p>Every table is emptied except administrator sign-in (accounts, authenticators, recovery codes and sessions): {plan["emptied"]:,} rows in all, '
+                 f'plus {plan["model_folders"]:,} model folders, the Best settings scan results and job output. Settings go back to their defaults. Backup files are kept.</p>'
+                 '<p><strong>What visitors see afterward:</strong> the public site has no market data and no forecasts, so comparisons cannot run until you update data on '
+                 'Data updates, then train, test and approve a model.</p>'
+                 f'<details class="review"><summary>See every table and what happens to it</summary>{scope}</details>'
+                 + ui.form('settings/advanced/purge-database', t, 'Purge the application database',
+                           ui.check('confirm', 'I understand every table except sign-in is emptied, including the model in use and all market data', False)
+                           + ui.field('Type PURGE to confirm', '<input name="word" autocomplete="off" required pattern="PURGE">') + ui.security_fields(), 'danger',
+                           confirm=('Purge the application database?', 'A backup is made and checked first. Then every table except administrator sign-in is emptied, model files are deleted '
+                                    'and settings go back to their defaults. The public site has no data or forecasts until you update data and approve a model.', 'Purge database', True),
+                           disabled_reason=locked) + '</div>')
+        groups['advanced'] += ui.card('Danger zone', purge, 'purge',
+                                      note='Kept apart from everyday actions on purpose. To undo a purge, restore the backup made just before it on Backup and restore.')
         body = head + ui.tabs('settingsTabs', [('tab-site', 'Public site', groups['site']), ('tab-layout', 'Site layout (beta)', groups['layout']),
                                                ('tab-data', 'Data and schedule', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
                                                ('tab-alerts', 'Notifications', groups['alerts']), ('tab-help', 'Server guides', groups['help']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
@@ -368,6 +387,32 @@ def register(router, ctx):
         except Timeout:
             raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.') from None
         repo.event('settings', f'{row["username"]} cleared all models ({removed} deleted); market data republished without model forecasts')
+        return ctx.back('/admin/settings#tab-advanced')
+
+    @router.post('/admin/settings/advanced/purge-database')
+    async def advanced_purge_database(request: Request):
+        row, data, repo = await account_change(request)
+        if data.get('confirm') != '1' or data.get('word', '').strip() != 'PURGE':
+            raise HTTPException(422, 'Tick the box and type PURGE to confirm the purge.')
+        from marketmirror.admin import advanced
+        from marketmirror.operations import pipeline
+        from marketmirror.operations.backup_tools import backup
+        from filelock import Timeout
+        if ctx.busy():
+            raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.')
+        from marketmirror.forecasting import settings_sweep
+        if settings_sweep.state().get('status') in ('running', 'paused'):
+            raise HTTPException(409, 'Stop the Best settings scan first, then purge.')
+        try:
+            with pipeline.lock():
+                made = backup()
+                text = Path(made).read_bytes()
+                if b'Dump completed' not in text[-400:]:
+                    raise HTTPException(500, 'The backup before the purge looks incomplete, so nothing was purged.')
+                result = advanced.purge_database(repo, row['username'])
+        except Timeout:
+            raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.') from None
+        repo.event('settings', f'{row["username"]} purged the application database (backup {Path(made).name}); {result["admins"]} administrator account(s) kept')
         return ctx.back('/admin/settings#tab-advanced')
 
     @router.post('/admin/settings/accounts/add')

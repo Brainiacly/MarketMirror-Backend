@@ -22,6 +22,8 @@ STATE = 'state.json'
 BEST = 'best.json'
 RESULTS = 'results.jsonl'
 RUNNER_LOCK = 'runner.lock'
+DONE = 'done.bin'
+ORDERS = ('plan', 'random')
 FINALISTS = 3
 DEFAULT_EPOCHS = 300
 MIN_TRIAL_EPOCHS = 10
@@ -94,6 +96,110 @@ def results(root=None, limit=None):
         except ValueError:
             continue
     return rows[-limit:] if limit else rows
+
+
+class Finished:
+    """Which trials of the plan have finished, one bit each, shared by both orders. Survives pause, stop and restart."""
+
+    def __init__(self, path, total):
+        self.path, self.total = path, int(total)
+        size = (self.total + 7) // 8
+        if not path.is_file() or path.stat().st_size != size:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open('wb') as f:
+                f.truncate(size)
+
+    def has(self, index):
+        with self.path.open('rb') as f:
+            f.seek(index // 8)
+            byte = f.read(1)
+        return bool(byte and byte[0] >> (index % 8) & 1)
+
+    def add(self, index):
+        with self.path.open('r+b') as f:
+            f.seek(index // 8)
+            byte = f.read(1)[0]
+            f.seek(index // 8)
+            f.write(bytes([byte | 1 << (index % 8)]))
+
+    def mark_first(self, count):
+        """Mark trials 0 to count-1 finished (a scan started before this file existed ran them in plan order)."""
+        whole, rest = divmod(int(count), 8)
+        with self.path.open('r+b') as f:
+            f.write(b'\xff' * whole)
+            if rest:
+                f.write(bytes([(1 << rest) - 1]))
+
+    def count(self):
+        with self.path.open('rb') as f:
+            return sum(bin(b).count('1') for chunk in iter(lambda: f.read(1 << 16), b'') for b in chunk)
+
+
+def shuffled(position, total, seed):
+    """The trial at a position of the scan's random order: every trial exactly once, the same order every time for the same seed."""
+    import hashlib
+    bits = max(2, (int(total) - 1).bit_length())
+    half = (bits + 1) // 2
+    mask = (1 << half) - 1
+    key = str(seed).encode()
+
+    def mix(value, step):
+        return int.from_bytes(hashlib.blake2b(key + step.to_bytes(1, 'big') + value.to_bytes(8, 'big'), digest_size=8).digest(), 'big') & mask
+    x = int(position)
+    while True:
+        left, right = x >> half, x & mask
+        for step in range(4):
+            left, right = right, left ^ mix(right, step)
+        x = left << half | right
+        if x < total:
+            return x
+
+
+def next_trial(current, done):
+    """The next untried trial for the order now chosen, and the state to save once it finishes. None when every trial has finished."""
+    total = int(current['total'])
+    if done.count() >= total:
+        return None, {}
+    if current.get('order') == 'random':
+        step = int(current.get('random_step', 0))
+        while step < total:
+            index = shuffled(step, total, current['random_seed'])
+            if not done.has(index):
+                return index, {'random_step': step + 1}
+            step += 1
+        current['random_step'] = 0
+    cursor = int(current.get('cursor', 0))
+    while cursor < total and done.has(cursor):
+        cursor += 1
+    if cursor >= total:
+        cursor = next((i for i in range(total) if not done.has(i)), total)
+    return (cursor, {'cursor': cursor + 1}) if cursor < total else (None, {})
+
+
+def finished_trials(root=None):
+    """The completion record for the scan in the state file, made on first use; older scans count their first trials as done."""
+    current = state(root)
+    if not current.get('total'):
+        return None
+    path = folder(root) / DONE
+    fresh = not path.is_file()
+    done = Finished(path, current['total'])
+    if fresh and int(current.get('index', 0)):
+        done.mark_first(int(current['index']))
+    return done
+
+
+def set_order(mode, root=None):
+    """Switch between plan order and random order at any time; only the choice of the next untried trial changes."""
+    if mode not in ORDERS:
+        raise ValueError('Choose plan order or random order.')
+    current = state(root)
+    if not current.get('total'):
+        raise ValueError('Start a scan first.')
+    current.setdefault('random_seed', __import__('secrets').randbits(63))
+    current.update(order=mode, updated_at=utcnow().isoformat())
+    write_json(folder(root) / STATE, current)
+    return current
 
 
 def input_sets(extras):
@@ -234,7 +340,7 @@ def ordered(chosen, order):
     return sorted((c for c in chosen if c in CHOICES), key=key)
 
 
-def start(repo, vary, epochs, root=None, launch=True):
+def start(repo, vary, epochs, root=None, launch=True, order='plan'):
     """Begin a new sweep. Earlier results are moved aside so the best result belongs to this plan."""
     current = state(root)
     if current.get('status') in ('running', 'pausing'):
@@ -245,11 +351,16 @@ def start(repo, vary, epochs, root=None, launch=True):
     place = folder(root)
     place.mkdir(parents=True, exist_ok=True)
     stamp = utcnow().strftime('%Y-%m-%d_%H-%M-%S')
-    for name in (RESULTS, BEST):
+    if order not in ORDERS:
+        raise ValueError('Choose plan order or random order.')
+    for name in (RESULTS, BEST, DONE):
         if (place / name).is_file():
             (place / name).replace(place / f'{stamp}_{name}')
     from marketmirror.core.initialization import new_seed
+    import secrets as _secrets
+    Finished(place / DONE, plan.total)
     write_json(place / STATE, {'status': 'running', 'plan': plan.as_dict(), 'index': 0, 'total': plan.total, 'seed': new_seed(),
+                               'order': order, 'cursor': 0, 'random_step': 0, 'random_seed': _secrets.randbits(63),
                                'started_at': utcnow().isoformat(), 'updated_at': utcnow().isoformat(), 'epoch_seconds': None, 'finalists_checked': False})
     if launch:
         spawn(root)
@@ -365,8 +476,9 @@ def run(root=None, repo=None, progress=print):
                     progress(f"Best settings scan {current.get('status', 'idle')}")
                     return 0
                 plan = Plan.from_dict(current['plan'])
-                index = int(current.get('index', 0))
-                if index >= plan.total:
+                done = finished_trials(root)
+                index, advance = next_trial(current, done)
+                if index is None:
                     if not current.get('finalists_checked'):
                         check_finalists(rows, plan, current['seed'], root, progress)
                     current = state(root)
@@ -391,10 +503,14 @@ def run(root=None, repo=None, progress=print):
                 if result.get('score') is not None and (leader is None or result['score'] < leader['score']):
                     write_json(place / BEST, result)
                     progress(f"Trial {index + 1:,}: new best score {result['score']:.4f}")
+                done.add(index)
                 current = state(root)
                 if current.get('status') in ('running', 'paused', 'stopped'):
                     per_epoch = result['seconds'] / result['epochs'] if result.get('seconds') and result.get('epochs') else current.get('epoch_seconds')
-                    current.update(index=index + 1, updated_at=utcnow().isoformat(), epoch_seconds=per_epoch)
+                    # Only the pointer of the order that picked this trial moves; the other order keeps its place and skips finished trials.
+                    if current.get('order', 'plan') == ('random' if 'random_step' in advance else 'plan'):
+                        current.update(advance)
+                    current.update(index=done.count(), updated_at=utcnow().isoformat(), epoch_seconds=per_epoch)
                     write_json(place / STATE, current)
         finally:
             if own_repo:

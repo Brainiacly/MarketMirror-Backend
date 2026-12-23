@@ -49,8 +49,14 @@ def live_cards(repo, t):
         buttons.append(ui.form('scan/stop', t, 'Stop scan', style='danger',
                                confirm=('Stop the best settings scan?', 'The trial in progress is not kept. The best result so far stays on this page. A new scan starts over.', 'Stop scan', True)))
     order = ', '.join(sweep.LABELS.get(k, k) for k in (current.get('plan') or {}).get('vary', []))
+    mode = current.get('order', 'plan')
+    if total and status in ('running', 'paused', 'stopped'):
+        other = 'plan' if mode == 'random' else 'random'
+        buttons.append(ui.form('scan/order', t, 'Switch to plan order' if mode == 'random' else 'Switch to random order', ui.hidden(mode=other), 'secondary'))
     state_body = (f'<p><strong>{ui.escape(progress)}</strong>' + (f'. {ui.escape(remaining)}' if remaining else '') + '</p>'
-                  + (f'<p class="hint">Order: {ui.escape(order)}.</p>' if order else '')
+                  + (f'<p class="hint">Trying in {"random order: the same trials, shuffled, none twice" if mode == "random" else "plan order"}. '
+                     'Switching only changes which untried trial comes next; finished trials are never repeated and all results stay in one history.</p>' if total else '')
+                  + (f'<p class="hint">Settings order: {ui.escape(order)}.</p>' if order else '')
                   + (f'<p class="hint">Started {ui.when(current.get("started_at"))}; last update {ui.when(current.get("updated_at"))}.</p>' if current.get('started_at') else '')
                   + (ui.actions(*buttons) if buttons else ''))
     out = ui.card('Scan status', state_body, 'status', status=STATUS.get(status, (status, 'neutral')),
@@ -96,7 +102,8 @@ def start_card(repo, t):
                                                     'Each trial trains this many epochs. More epochs rank trials closer to a real training run but take longer.') + '</div>'
             + f'<p class="hint" id="sweepEstimate" role="status" aria-live="polite">{ui.escape(text)} '
             f'The first {singles:,} trials change one thing at a time; the rest try every combination.</p>'
-            '<button class="btn btn-primary">Start scan</button></form>')
+            + ui.check('random_order', 'Random order: try the same trials shuffled instead of in plan order (no trial twice; you can switch while it runs)', False)
+            + '<button class="btn btn-primary">Start scan</button></form>')
     return ui.card('Start a scan', body, 'start', note='The estimate updates as you tick boxes or change the epochs. Starting a new scan sets the earlier results aside; they are kept in the runtime folder.')
 
 
@@ -137,7 +144,7 @@ def register(router, ctx):
                 pass
         vary = sweep.ordered([key for key in sweep.CHOICES if data.get(f'vary_{key}')], order)
         try:
-            plan = sweep.start(request.app.state.repo, vary, int(data.get('epochs', sweep.DEFAULT_EPOCHS)))
+            plan = sweep.start(request.app.state.repo, vary, int(data.get('epochs', sweep.DEFAULT_EPOCHS)), order='random' if data.get('random_order') else 'plan')
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('admin', f'Best settings scan started: {plan.total:,} trials of {plan.epochs:,} epochs')
@@ -153,6 +160,16 @@ def register(router, ctx):
             request.app.state.repo.event('admin', f'Best settings scan {name}')
             return ctx.back('/admin/scan#status')
         return handler
+
+    @router.post('/admin/scan/order')
+    async def scan_order(request: Request):
+        _, data = await ctx.protected(request)
+        try:
+            sweep.set_order(data.get('mode', ''))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('admin', 'Best settings scan now tries ' + ('random order' if data.get('mode') == 'random' else 'plan order'))
+        return ctx.back('/admin/scan#status')
 
     for name in ('pause', 'resume', 'stop'):
         router.add_api_route(f'/admin/scan/{name}', change(name), methods=['POST'])

@@ -57,6 +57,26 @@ def backward(key, values, first=FIRST):
     return out
 
 
+def rate_from_treasury(rates, treasury, first=FIRST):
+    """Mortgage rates before Freddie Mac's data begin (1971), estimated from that month's long-term Treasury rate plus the typical gap
+    between the two over the first ten years both exist. Empty when the Treasury series does not reach back before the rate data."""
+    if not rates or not treasury:
+        return {}
+    start = min(rates)
+    overlap = [m for m in sorted(rates) if m in treasury and _ordinal(m) < _ordinal(start) + TREND_MONTHS]
+    if len(overlap) < 12:
+        return {}
+    spread = sum(rates[m] - treasury[m] for m in overlap) / len(overlap)
+    out = {}
+    for o in range(_ordinal(first), _ordinal(start)):
+        m = _month(o)
+        if m in treasury:
+            out[m] = dict(value=max(.5, treasury[m] + spread), source='treasury_long', anchor=start,
+                          method=f'Estimated from the long-term Treasury rate that month ({treasury[m]:.2f}%) plus the typical gap to mortgage rates '
+                                 f'({spread:+.2f} points over the first ten years of Freddie Mac data)')
+    return out
+
+
 def forward(key, values, observed_end, forecast_info, last=LAST):
     """Forecast values after the last known month, continuing the approved forecast's trend."""
     months = sorted(values)

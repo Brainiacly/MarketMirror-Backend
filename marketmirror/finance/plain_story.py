@@ -69,7 +69,8 @@ def story(result):
                   f'still owed on the loan and {money(final["selling_cost"])} in selling costs, plus {money(final["buyer_investment"])} in investments. '
                   f'The renter would end with {money(rent)} in investments.')
     sections.append({'title': 'The bottom line', 'text': bottom + ' Both paths started with the same '
-                     f'{money(scenario.get("cash"))} and spent the same amount each month, so the difference comes only from the choice to buy or to rent.'})
+                     f'{money(scenario.get("cash"))} and spent the same amount each month. The difference comes from buying instead of renting over these dates and under these assumptions; '
+                     'other dates or assumptions can give a different answer.'})
 
     # 2. Who was ahead, and when
     months = [r['month'] for r in rows]

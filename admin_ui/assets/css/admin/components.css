@@ -622,7 +622,6 @@ main .content [id] { scroll-margin-top: 84px; }
 td .actions { gap: 6px; align-items: flex-start; }
 td .btn { min-width: 0; white-space: nowrap; }
 td .actions form:has(.btn-danger) { margin-left: auto; }
-td:last-child { width: 1%; }
 
 /* Raw output is folded away by default and scrolls inside a clearly framed box, so the page scroll is not captured. */
 details.output { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--surface); }
@@ -657,6 +656,17 @@ details.row-action[open] > form { margin-top: 8px; padding: 10px; border: 1px so
 .bulk-restore > summary::-webkit-details-marker { display: none; }
 .bulk-restore[open] { flex-basis: 100%; order: 9; }
 .bulk-restore[open] > form { margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.attention { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.attention li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+/* Dashboard: tile groups. Needs attention appears only when something does; every tile opens the page that handles it. */
+.dash-group { margin: 18px 0; }
+.dash-group > h2 { font-size: 1.05rem; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+.dash-group .count { display: inline-grid; place-items: center; min-width: 1.6em; height: 1.6em; padding: 0 6px; border-radius: 999px; background: var(--gold); color: #17344d; font-size: .85rem; }
+.attention-group { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-blue); }
+.stat-detail { display: block; margin-top: 4px; font-size: .82rem; color: var(--muted); font-weight: 500; }
+.all-clear { margin: 14px 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); font-weight: 650; }
+.quick-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 6px; }
 .danger-zone { display: grid; gap: 10px; padding: 14px; border: 2px solid var(--line-red, #e3a1a1); border-radius: 10px; background: var(--surface-red, #fdf2f2); }
+
+/* An action that needs extra fields opens under the row at full width instead of squeezing them into the column. */
+td details.row-action[open] { display: block; min-width: min(28rem, 80vw); }
+td details.row-action[open] > form .fields { grid-template-columns: minmax(0, 1fr); }
+details.row-action > summary.btn-danger { color: var(--red); }

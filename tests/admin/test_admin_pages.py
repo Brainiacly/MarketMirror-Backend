@@ -522,10 +522,10 @@ def test_training_and_testing_are_separate(client):
     """Training and Testing are separate pages: training settings and the training dashboard on one, test settings and the testing dashboard on the other."""
     token = sign_in(client)
     training, testing = client.get('/admin/models').text, client.get('/admin/testing').text
-    assert 'Download the data' not in training and training.index('1. Training settings') < training.index('2. Train a model') < training.index('Training dashboard') < training.index('lossChart')
+    assert 'Download the data' not in training and training.index('Train a model') < training.index('Training dashboard') < training.index('lossChart') < training.index('Training settings') and 'Saved recipe:' in training
     assert 'Test settings' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
-    assert testing.index('1. Test settings') < testing.index('2. Test a model') < testing.index('Testing dashboard') < testing.index('accuracyChart') < testing.index('3. Approve or reject')
-    assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Report values' in testing
+    assert testing.index('Test a model') < testing.index('Testing dashboard') < testing.index('accuracyChart') < testing.index('Approve or reject') < testing.index('Show and change the pass rules')
+    assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Default values' in testing and 'Report values' not in testing
     assert '/static/training.mjs' in testing and 'href="/admin/testing"' in training
     assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '4.5', 'limit_home_24': '9', 'margin': '0', 'tolerance': '0',
                        'downturn_allowance': '0', 'beat_baseline': 'true'}, follow_redirects=False).status_code == 303
@@ -763,7 +763,7 @@ def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, c
     token = sign_in(client)
     assert 'Open the Best settings scan' in client.get('/admin/models').text and 'tries them for you' in client.get('/admin/models').text
     page = client.get('/admin/scan').text
-    assert 'Start a scan' in page and 'This can take weeks or longer' in page and 'name="vary_inputs"' in page and 'Not started' in page
+    assert 'name="random_order"' in page and 'Start a scan' in page and 'This can take weeks or longer' in page and 'name="vary_inputs"' in page and 'Not started' in page
     assert 'id="sweepEstimate"' in page and '/static/sweep.mjs' in page and 'name="order_hidden"' in page and 'data-values="4"' in page
     started = client.post('/admin/scan/start', data={'token': token, 'vary_hidden': '1', 'vary_bias': '1', 'order_bias': '1', 'order_hidden': '2', 'epochs': '20'},
                           follow_redirects=False)
@@ -772,7 +772,11 @@ def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, c
     assert any('settings_sweep' in ' '.join(map(str, p.args[0])) for p in processes)
     page = client.get('/admin/scan').text
     assert 'Running' in page and '0 of 14 trials' in page and 'Start a scan' not in page and 'data-status="running"' in page
-    assert 'Order: ' in page
+    assert 'Settings order: ' in page and 'Trying in plan order' in page and 'Switch to random order' in page and 'name="random_order"' not in page
+    assert client.post('/admin/scan/order', data={'token': token, 'mode': 'random'}, follow_redirects=False).status_code == 303 and sweep.state()['order'] == 'random'
+    assert 'Switch to plan order' in client.get('/admin/scan').text and 'random order: the same trials, shuffled' in client.get('/admin/scan').text
+    assert client.post('/admin/scan/order', data={'token': token, 'mode': 'x'}).status_code == 422
+    assert client.post('/admin/scan/order', data={'token': token, 'mode': 'plan'}, follow_redirects=False).status_code == 303
     live = client.get('/admin/scan/live')
     assert live.headers['X-Scan-Status'] == 'running' and '0 of 14 trials' in live.text and '<html' not in live.text and 'Start a scan' not in live.text
     assert 'is running: 0 of 14 trials' in client.get('/admin/models').text
@@ -929,12 +933,15 @@ def test_working_keeps_you_signed_in_but_a_sign_in_still_ends(repo, client):
 def test_dashboard_lists_what_needs_attention_first(repo, client):
     sign_in(client)
     page = client.get('/admin').text
-    assert page.index('Needs attention') < page.index('Right now') < page.index('Admin pages') and 'Go to' not in page
-    assert 'No data has been published yet' in page and 'Nothing is running' in page and 'No runs yet' in page
+    needs = page[page.index('Needs attention'):page.index('Model and data')]
+    assert 'Not published yet' in needs and page.index('Model and data') < page.index('Site and system') and '<table' not in page[page.index('Needs attention'):]
+    assert '>Dashboard</h1>' in page and 'href="/admin/models#train-model"' in page and 'Train a model' in page and 'href="/admin/testing"' in page
     from marketmirror.admin.pages.messages import record
     record(repo, 'general', 'The chart is blank', None)
     from marketmirror.operations.notify import notify
     notify(repo, 'failed', 'FRED download failed. The earlier data was kept.')
     model(repo, 'a' * 32, 'approved', display_name='Spring run')
     page = client.get('/admin').text
-    assert '1 new problem report from visitors' in page and 'FRED download failed' in page and 'Spring run (aaaaaaaa)' in page and 'the LSTM qualified for 1 of 5 forecasts' in page
+    needs = page[page.index('Needs attention'):page.index('Model and data')]
+    assert '1 new report' in needs and 'FRED download failed' in needs and 'Not published yet' in needs and 'href="/admin/messages"' in needs
+    assert 'Spring run (aaaaaaaa)' in page and 'LSTM qualified for 1 of 5' in page

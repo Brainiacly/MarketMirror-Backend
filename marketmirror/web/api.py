@@ -75,7 +75,7 @@ def create_app(repo=None):
         if repo is None and live_preview() and (request.url.path.startswith('/admin') or request.url.path in ('/api/problem','/api/feedback')):
             from fastapi.responses import JSONResponse
             return JSONResponse({'detail':'Live database preview is read-only. Switch to local for administrator access or feedback.'},status_code=403,headers={'Cache-Control':'no-store'})
-        if request.method=='POST' and request.url.path in {'/api/compare','/api/cash-check','/api/defaults','/api/report.pdf','/api/problem','/api/feedback'}:
+        if request.url.path in {'/api/basic/seen'} or (request.method=='POST' and request.url.path in {'/api/compare','/api/cash-check','/api/defaults','/api/report.pdf','/api/problem','/api/feedback','/api/basic/compare'}):
             from fastapi.responses import JSONResponse
             if not limiter.allow((request.client.host if request.client else 'unknown',request.url.path)):
                 return JSONResponse({'detail':'Too many requests. Please try again in a minute.'},status_code=429,headers={'Retry-After':'60','Cache-Control':'no-store'})
@@ -163,6 +163,43 @@ def create_app(repo=None):
             result=service.compare(app.state.repo,s)
         except ValueError as e: raise HTTPException(422,str(e)) from e
         return Response(render(result),media_type='application/pdf',headers={'Content-Disposition':'attachment; filename=MarketMirror.pdf','Cache-Control':'no-store'})
+    @app.get('/api/basic/compare')
+    def basic_form():
+        from marketmirror.web import basic
+        from marketmirror.admin.ui import public_site
+        monthly=service.comparison_month_options(app.state.repo);span=service.availability(monthly)
+        return basic.page('Compare buying and renting',basic.form(span,loan_terms.offered(app.state.repo)),public_site())
+    @app.post('/api/basic/compare')
+    async def basic_compare(request:Request):
+        from marketmirror.web import basic
+        from marketmirror.admin.ui import public_site
+        from pydantic import ValidationError
+        raw=await request.body()
+        monthly=service.comparison_month_options(app.state.repo);span=service.availability(monthly);terms=loan_terms.offered(app.state.repo)
+        values=basic.read_form(raw[:8192])
+        try:
+            s=Scenario(**values)
+            loan_terms.check(app.state.repo,s.term)
+            limited=service.coverage_limit(app.state.repo,s)
+            if limited:
+                raise ValueError(f"There is not enough data for that period. The data covers {limited['data_start']} to {limited['data_end']}; choose an earlier year or fewer years.")
+            check=service.cash_check_scenario(app.state.repo,s)
+            if check.get('blocked'):raise ValueError(check['blocked'])
+            result=service.compare(app.state.repo,s)
+        except ValidationError as e:
+            names={'year':'Starting year','cash':'Total available cash','years':'Years to compare','term':'Loan term','loan':'Loan type','price_tier':'Home price level','city':'City'}
+            problems=[f"{names.get(str(err['loc'][-1]),str(err['loc'][-1]))}: {err['msg'].replace('Input should be','should be')}" for err in e.errors()]
+            return basic.page('Compare buying and renting',basic.form(span,terms,values,problems),public_site(),status=422)
+        except ValueError as e:
+            return basic.page('Compare buying and renting',basic.form(span,terms,values,[str(e)]),public_site(),status=422)
+        app.state.repo.event('fallback',basic.REASONS['basic-used'],source='public')
+        return basic.page('Results',basic.results(result,check,public_site())+'<h2>Run another</h2>'+basic.form(span,terms,values),public_site())
+    @app.get('/api/basic/seen')
+    def basic_seen(reason:str='',page:str=''):
+        from marketmirror.web import basic
+        if reason in basic.REASONS and reason!='basic-used' and page in basic.PAGES:
+            app.state.repo.event('fallback',f'{basic.REASONS[reason]} on the {page} page; the visitor was offered the basic comparison',source='public')
+        return Response(basic.PIXEL,media_type='image/gif',headers={'Cache-Control':'no-store'})
     @app.post('/api/problem',status_code=201)
     def problem(s:Problem):
         from marketmirror.operations.notify import notify

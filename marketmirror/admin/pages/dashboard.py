@@ -39,72 +39,80 @@ def register(router, ctx):
         accounts = len(list(enrollment.overview(repo)))
         settings = automation.policy(repo)
         model_text = (ui.escape(active['id'][:8]) if active else 'None approved') + (f' · {len(waiting)} to review' if waiting else '')
-        cards = [
-            ('Data updates', ui.when(prepared.get('created_at'), True) if prepared.get('created_at') else 'Not yet', 'neutral', '/admin/data'),
-            ('Held revisions', f'{held} waiting', 'warn' if held else 'ok', '/admin/held'),
-            ('Models', model_text, 'ok' if active and not waiting else 'warn', '/admin/model-library'),
-            ('Tests and logs', test_text, test_kind, '/admin/tests'),
-            ('Alerts', f'{alerts} open', 'bad' if alerts else 'ok', '/admin/alerts'),
-            ('Messages', f'{unread} new' if unread else 'No new reports', 'warn' if unread else 'neutral', '/admin/messages'),
-            ('Settings', f"Monthly update on day {settings['month_day']}" if settings['download'] else 'Monthly update off', 'neutral', '/admin/settings'),
-            ('Accounts', f'{accounts} administrator' + ('s' if accounts != 1 else ''), 'neutral', '/admin/accounts'),
-            ('Backup and restore', ui.when(datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(), True) if backups else 'No backups yet', 'neutral', '/admin/backups'),
-        ]
-        if upcoming:
-            cards.append(('Scheduled maintenance', f'{len(upcoming)} planned', 'neutral', '/admin/settings#notices'))
         from marketmirror.admin.pages.models import candidate_state
+        from marketmirror.admin.pages.recovery import backup_check
         ready = [m for m in waiting if candidate_state(m['metadata_json'])[0] == 'Ready to approve']
         open_alerts = repo.rows(select(notifications).where(notifications.c.acknowledged.is_(None)).order_by(notifications.c.id.desc()).limit(3))
-        attention = []
-        if held:
-            attention.append(f'<li>{ui.status_tag("Blocks training", "warn")} {held} data revision{"s" if held != 1 else ""} held for review. '
-                             '<a href="/admin/held">Review held revisions</a></li>')
-        for m in ready:
-            attention.append(f'<li>{ui.status_tag("Decision", "warn")} {ui.escape(full_name(m))} passed its tests and is ready to approve or reject. '
-                             '<a href="/admin/testing#candidates">Open Testing</a></li>')
-        for a in open_alerts:
-            title = str(a['message']).split('. ')[0][:90]
-            attention.append(f'<li>{ui.status_tag(ui.escape(str(a["category"]).replace("_", " ").capitalize()), "bad")} {ui.escape(title)} '
-                             f'<span class="hint">{ui.when(a["created_at"])}</span> <a href="/admin/alerts">Open Alerts</a></li>')
-        if alerts > len(open_alerts):
-            attention.append(f'<li>{alerts - len(open_alerts)} more open alert{"s" if alerts - len(open_alerts) != 1 else ""}. <a href="/admin/alerts">See all alerts</a></li>')
-        if unread:
-            attention.append(f'<li>{ui.status_tag("Message", "warn")} {unread} new problem report{"s" if unread != 1 else ""} from visitors. <a href="/admin/messages">Open Messages</a></li>')
-        if last_test and last_test['passed'] == 0:
-            attention.append(f'<li>{ui.status_tag("Failed", "bad")} The last {ui.escape(last_test["kind"])} system test run failed. <a href="/admin/tests">Open Tests and logs</a></li>')
-        try:
-            stale = bool(prepared.get('created_at')) and (datetime.now() - datetime.fromisoformat(str(prepared['created_at'])[:19])).days > 45
-        except ValueError:
-            stale = False
-        if stale or not prepared.get('created_at'):
-            attention.append(f'<li>{ui.status_tag("Data", "warn")} ' + ('The published data is more than 45 days old.' if stale else 'No data has been published yet.')
-                             + ' <a href="/admin/data">Open Data updates</a></li>')
-        body = ui.heading('Dashboard', 'What needs attention first, then what is running and how things stand, then a card for each Admin page.')
-        body += ui.card('Needs attention', f'<ul class="attention">{"".join(attention)}</ul>' if attention else ui.message('Nothing needs attention right now.', 'ok'), 'attention',
-                        status=(f'{len(attention)} item{"s" if len(attention) != 1 else ""}', 'warn') if attention else ('All clear', 'ok'))
-        job = ctx.job_status()
         methods = (active['metadata_json'].get('methods') or {}) if active else {}
         used = lambda name: sum(1 for v in methods.values() if isinstance(v, dict) and v.get('method') == name)
         try:
             due = automation.due_at(settings, state or {}, automation.utcnow())
         except (TypeError, ValueError):
             due = None
-        from marketmirror.admin.pages.recovery import backup_check, created
-        model_line = 'None approved yet'
-        if active:
-            model_line = (f'<a href="/admin/models/{ui.escape(active["id"])}">{ui.escape(full_name(active))}</a>: the LSTM qualified for {used("lstm")} of 5 forecasts'
-                          + (f', {used("blend")} use a blend' if used('blend') else '') + (f', {used("statistical")} use the baseline' if used('statistical') else ''))
-        facts = [['Running now', ui.escape(job['label']) if job['running'] else 'Nothing is running. <a href="/admin/data">Update data</a> · <a href="/admin/models#train-model">Train a model</a> · <a href="/admin/testing">Test and approve</a>'],
-                 ['Model in use', model_line],
-                 ['Latest published data', ui.when(prepared.get('created_at')) if prepared.get('created_at') else 'Not yet'],
-                 ['Next scheduled update', ui.when(due.isoformat()) if due else 'Monthly update is off'],
-                 ['Latest backup', (created(backups[0]) + ' ' + backup_check(backups[0])) if backups else 'No backups yet'],
-                 ['Last system tests', f'{ui.escape(last_test["kind"].capitalize())} run, {ui.when(last_test["started_at"])}: {test_text}' if last_test
-                  else 'No runs yet. <a href="/admin/tests">Run system tests</a>']]
-        body += ui.card('Right now', ui.table(['Item', 'Now'], facts, 'Where things stand'), 'now')
-        body += ui.card('Admin pages', '<div class="cards">' + ''.join(f'<a class="stat {kind}" href="{href}"><span class="stat-label">{label}</span><strong>{value}</strong></a>'
-                                                                   for label, value, kind, href in cards) + '</div>'
-                        + f'<p class="hint"><a href="{ui.escape(ui.public_site())}" data-keep-theme>Main site</a></p>', 'pages')
+        try:
+            stale = bool(prepared.get('created_at')) and (datetime.now() - datetime.fromisoformat(str(prepared['created_at'])[:19])).days > 45
+        except ValueError:
+            stale = False
+        job = ctx.job_status()
+
+        def tile(label, value, kind, href, detail=''):
+            return (f'<a class="stat {kind}" href="{href}"><span class="stat-label">{ui.escape(label)}</span><strong>{value}</strong>'
+                    + (f'<span class="stat-detail">{detail}</span>' if detail else '') + '</a>')
+
+        # 1. Needs attention: only what asks for a decision or a fix, each tile opening the page that handles it.
+        attention = []
+        if held:
+            attention.append(tile('Held revisions', f'{held} to review', 'warn', '/admin/held', 'Training waits until they are decided'))
+        for m in ready:
+            attention.append(tile('Ready to approve', ui.escape(full_name(m)), 'warn', '/admin/testing#candidates', 'Passed its tests'))
+        for a in open_alerts:
+            attention.append(tile(str(a['category']).replace('_', ' ').capitalize() + ' alert', ui.escape(str(a['message']).split('. ')[0][:60]), 'bad', '/admin/alerts',
+                                  ui.when(a['created_at'])))
+        if alerts > len(open_alerts):
+            attention.append(tile('More alerts', f'{alerts - len(open_alerts)} open', 'bad', '/admin/alerts'))
+        if unread:
+            attention.append(tile('Messages', f'{unread} new report{"s" if unread != 1 else ""}', 'warn', '/admin/messages', 'From Report a problem'))
+        if last_test and last_test['passed'] == 0:
+            attention.append(tile('System tests', 'Last run failed', 'bad', '/admin/tests', f'{ui.escape(last_test["kind"].capitalize())} run, {ui.when(last_test["started_at"])}'))
+        if stale or not prepared.get('created_at'):
+            attention.append(tile('Data', 'More than 45 days old' if stale else 'Not published yet', 'warn', '/admin/data', 'Update data'))
+
+        # 2. Model and data, in workflow order.
+        model_value = ui.escape(full_name(active)) if active else 'None approved'
+        model_detail = (f'LSTM qualified for {used("lstm")} of 5' + (f', {used("blend")} blend' if used('blend') else '') + (f', {used("statistical")} baseline' if used('statistical') else '')) if active else 'Train, test and approve one'
+        workflow = [
+            tile('Data updates', ui.when(prepared.get('created_at'), True) if prepared.get('created_at') else 'Not yet', 'warn' if stale else 'neutral', '/admin/data', 'Latest published data'),
+            tile('Held revisions', f'{held} waiting', 'warn' if held else 'ok', '/admin/held'),
+            tile('Running now', ui.escape(job.get('title') or 'Working') if job['running'] else 'Nothing', 'warn' if job['running'] else 'neutral', '/admin/models#train-model',
+                 ui.escape(job['label']) if job['running'] else 'Train a model'),
+            tile('Testing', f'{len(waiting)} to review' if waiting else 'No candidates', 'warn' if ready else 'neutral', '/admin/testing', 'Test and approve'),
+            tile('Model in use', model_value, 'ok' if active else 'warn', '/admin/model-library', model_detail),
+            tile('Next update', ui.when(due.isoformat()) if due else 'Off', 'neutral', '/admin/settings#tab-data', 'Monthly schedule'),
+        ]
+        # 3. Site and system.
+        system = [
+            tile('Alerts', f'{alerts} open', 'bad' if alerts else 'ok', '/admin/alerts'),
+            tile('Messages', f'{unread} new' if unread else 'No new reports', 'warn' if unread else 'neutral', '/admin/messages'),
+            tile('Tests and logs', test_text, test_kind, '/admin/tests', f'{ui.escape(last_test["kind"].capitalize())} run, {ui.when(last_test["started_at"], True)}' if last_test else 'No runs yet'),
+            tile('Backup and restore', ui.when(datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(), True) if backups else 'No backups yet', 'neutral', '/admin/backups',
+                 backup_check(backups[0]) if backups else ''),
+            tile('Settings', f"Update on day {settings['month_day']}" if settings['download'] else 'Monthly update off', 'neutral', '/admin/settings'),
+            tile('Accounts', f'{accounts} administrator' + ('s' if accounts != 1 else ''), 'neutral', '/admin/accounts'),
+        ]
+        if upcoming:
+            system.append(tile('Scheduled maintenance', f'{len(upcoming)} planned', 'neutral', '/admin/settings#notices'))
+        quick = ('<div class="quick-links">'
+                 '<a class="btn btn-secondary" href="/admin/data">⇅ Update data</a>'
+                 '<a class="btn btn-secondary" href="/admin/models#train-model">◈ Train a model</a>'
+                 '<a class="btn btn-secondary" href="/admin/testing">◎ Test and approve</a>'
+                 f'<a class="btn btn-secondary" href="{ui.escape(ui.public_site())}" data-keep-theme>⌂ Main site</a></div>')
+        body = ui.heading('Dashboard', 'Anything that needs you comes first. Select a tile to open its page.') + quick
+        if attention:
+            body += f'<section class="dash-group attention-group" aria-labelledby="needsHeading"><h2 id="needsHeading">Needs attention <span class="count">{len(attention)}</span></h2><div class="cards">{"".join(attention)}</div></section>'
+        else:
+            body += '<p class="all-clear">✓ Nothing needs attention right now.</p>'
+        body += f'<section class="dash-group" aria-labelledby="workHeading"><h2 id="workHeading">Model and data</h2><div class="cards">{"".join(workflow)}</div></section>'
+        body += f'<section class="dash-group" aria-labelledby="systemHeading"><h2 id="systemHeading">Site and system</h2><div class="cards">{"".join(system)}</div></section>'
         return ctx.page('Dashboard', body, row, active='dashboard')
 
     # Addresses used before the sections matched Figure 22.

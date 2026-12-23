@@ -203,18 +203,24 @@ def register(router, ctx):
             if name == row['username']:
                 actions = '<span class="note">This is you</span>'
             else:
+                # Each action shows its password and code boxes only after it is chosen, so the list stays easy to scan.
                 actions = ui.actions(
-                    ui.form('settings/accounts/reset', t, 'Reset sign-in', ui.hidden(username=name) + ui.security_fields(), 'secondary',
-                            confirm=(f'Reset sign-in for {name}?', f'{name} gets a new temporary password and must set up a new password and authenticator. Their old phone and recovery codes stop working.', 'Reset sign-in', True)),
-                    ui.form('settings/accounts/remove', t, 'Remove account', ui.hidden(username=name) + ui.security_fields(), 'danger',
-                            confirm=(f'Remove {name}?', f'{name} can no longer sign in. This cannot be undone.', 'Remove account', True)))
+                    '<details class="row-action"><summary class="btn btn-secondary">Reset sign-in…</summary>'
+                    + ui.form('settings/accounts/reset', t, 'Reset sign-in', ui.hidden(username=name) + ui.security_fields(), 'secondary',
+                              confirm=(f'Reset sign-in for {name}?', f'{name} gets a new temporary password and must set up a new password and authenticator. Their old phone and recovery codes stop working.', 'Reset sign-in', True))
+                    + '</details>',
+                    '<details class="row-action"><summary class="btn btn-danger">Remove…</summary>'
+                    + ui.form('settings/accounts/remove', t, 'Remove account', ui.hidden(username=name) + ui.security_fields(), 'danger',
+                              confirm=(f'Remove {name}?', f'{name} can no longer sign in. This cannot be undone. At least one other administrator who can sign in should remain.', 'Remove account', True))
+                    + '</details>')
             rows.append([ui.escape(name), ui.status_tag(labels[status], 'ok' if status == 'active' else 'warn'), actions])
         add = ui.form('settings/accounts/add', t, 'Add administrator', ui.field('Username (3–32 lowercase letters, digits or underscores)',
                       '<input name="username" pattern="[a-z][a-z0-9_]{2,31}" maxlength="32" autocomplete="off" required>') + ui.security_fields(), 'primary',
                       confirm=('Add an administrator?', 'Market Mirror creates a temporary password and shows it once. Give the username and temporary password to the new administrator in person.', 'Add administrator', False))
-        body += ui.card('Administrator accounts', ui.table(['Username', 'Status', 'Actions'], rows, 'Administrator accounts') + add, 'accounts',
+        body += ui.card('Administrator accounts', '<div class="stack-on-phone">' + ui.table(['Username', 'Status', 'Actions'], rows, 'Administrator accounts') + '</div>', 'accounts',
                         note=f'Each administrator has their own password, authenticator and recovery codes. A new or reset account signs in with a temporary password '
                              f'(valid {enrollment.TEMPORARY_HOURS} hours) and then sets up their own password and authenticator. Use Reset sign-in for a lost phone or forgotten password.')
+        body += ui.card('Add an administrator', add, 'add-account', note='The new administrator gets a temporary password, shown once, and sets up their own password and authenticator on first sign-in.')
         body += ui.card('Recovery codes', ui.form('settings/recovery-codes', t, 'Create recovery codes', ui.security_fields(), 'secondary',
                         confirm=('Create new recovery codes?', 'All unused codes stop working. The new codes are shown once.', 'Create recovery codes', True)),
                         'codes', note=f'{left} unused codes remain. Each code works once if the authenticator device is lost. Sign-in always needs the password and a code; see <a href="/admin/instructions/Authenticator.txt">Authenticator.txt</a>.')

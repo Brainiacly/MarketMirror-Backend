@@ -32,7 +32,8 @@ def fake(monkeypatch, which):
 
 
 def test_indicator_list_uses_fred_ids_and_new_keys():
-    assert [i.fred_id for i in indicators.INDICATORS] == ['GS10', 'UNRATE', 'SAND706UR', 'USREC', 'SAND706BPPRIVSA', 'MSACSR', 'GASREGWCM']
+    assert [i.fred_id for i in indicators.INDICATORS if i.source == 'fred'] == ['GS10', 'UNRATE', 'SAND706UR', 'USREC', 'SAND706BPPRIVSA', 'MSACSR', 'GASREGWCM']
+    assert [i.key for i in indicators.INDICATORS if i.source == 'shiller'] == ['treasury_long', 'cape', 'dividend_yield']
     from marketmirror.database.upgrade import RETIRED_SOURCES, KEEP_SETTINGS
     assert not set(indicators.KEYS) & set(RETIRED_SOURCES), 'startup clean-up would delete them'
     assert {'training_inputs', 'calculation_settings'} <= set(KEEP_SETTINGS)
@@ -61,7 +62,7 @@ def test_download_stores_indicators_and_one_failure_does_not_stop_others(repo, m
 
 def test_retired_indicators_are_not_downloaded_or_offered():
     keys = [a.key for a in indicators.adapters()]
-    assert keys == ['yield10', 'unemployment_sd', 'gas_west']
+    assert keys == ['yield10', 'unemployment_sd', 'gas_west', 'treasury_long', 'cape', 'dividend_yield']
     assert not {'unemployment_us', 'recession', 'permits_sd', 'supply_new'} & set(indicators.ACTIVE_KEYS)
     assert 'rate15' not in indicators.MARKET_EXTRAS and indicators.names(['rate15']) == ['15-year mortgage rate']
 

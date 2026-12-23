@@ -69,7 +69,7 @@ def indicators_tab(repo, t, events, sources, locked):
         last = next((e for e in mine if e.get('source') == i.key), None)
         result = result_cell(last) if last else ui.status_tag('Not downloaded yet')
         rows.append([f'<strong>{ui.escape(i.name)}</strong><br><small>{ui.escape(i.what)}</small>', ui.escape(i.why),
-                     f'<a href="{ui.escape(i.page)}" target="_blank" rel="noopener">FRED {ui.escape(i.fred_id)}</a><br><small>{ui.escape(i.area)}; {ui.escape(i.unit)}</small>',
+                     f'<a href="{ui.escape(i.page)}" target="_blank" rel="noopener">{"Shiller data" if i.source == "shiller" else "FRED " + ui.escape(i.fred_id)}</a><br><small>{ui.escape(i.area)}; {ui.escape(i.unit)}</small>',
                      ui.when(info['retrieved_at']) if info else 'Not downloaded',
                      f"{info['months']:,} months<br><small>{ui.when(info['first'])} to {ui.when(info['last'])}</small>" if info else 'No data', result,
                      ('Yes' if i.key in chosen else 'No'),
@@ -77,7 +77,8 @@ def indicators_tab(repo, t, events, sources, locked):
     newest = mine[0]['created_at'] if mine else None
     last_check = f'<p class="last-check"><strong>Last check:</strong> {ui.when(newest) if newest else "not run yet"}</p>'
     body = ui.card('Download economic indicators', ui.actions(ui.form('job/indicators', t, 'Download indicators', FORCE_BOX, disabled_reason=locked), last_check),
-                   note='Downloads the three indicators below from FRED (Federal Reserve Bank of St. Louis) and checks them. Market data, published forecasts and comparisons do not change. '
+                   note='Downloads the indicators below, from FRED (Federal Reserve Bank of St. Louis) and from Robert Shiller\'s stock market data, and checks them. Market data and published forecasts do not change; '
+                        'comparisons that start before 1971 use the long-term Treasury rate, once downloaded, to estimate the mortgage rate of the time. '
                         'One failed download does not stop the others.')
     body += ui.card('Indicators', ui.table(['Indicator', 'Why it may help', 'Source', 'Latest download', 'Data', 'Latest check', 'Used for training', 'Download'], rows, 'Economic indicators'),
                     note='These are optional inputs for training the forecasting model. Once an indicator is downloaded you can choose it in '

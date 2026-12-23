@@ -6,7 +6,7 @@ from marketmirror.finance.simulation import simulate
 from marketmirror.data.providers import CITIES
 
 TARGETS=('home','rent','stock')
-SOURCE_KEYS=('home','home_lower','home_upper','rent','rate30','rate15','cpi','stock','fhfa')
+SOURCE_KEYS=('home','home_lower','home_upper','rent','rate30','rate15','cpi','stock','fhfa','treasury_long')
 
 def keymap(city,term,price_tier):
     return {'home':('home' if price_tier=='middle' else 'home_'+price_tier,city),'rent':('rent',city),'stock':('stock','US'),'rate':('rate'+str(term),'US'),'cpi':('cpi','US')}
@@ -34,19 +34,35 @@ def _published_context(repo,city,term,price_tier):
     model={'id':p['model_id']} if p.get('model_id') else None
     return data,gaps,forecasts,model,p
 
+def treasury_rates(repo):
+    """The long-term Treasury rate from Shiller's data, when it has been downloaded (Data updates > Economic indicators)."""
+    try:return {r['month']:r['value'] for r in repo.rows(read.series(),dict(key='treasury_long',region='US'))}
+    except Exception:return {}
+
+def early_rates(data,gaps,treasury):
+    """Replace the flat early-rate estimate with one that follows the actual interest rates of the time, where they are known."""
+    from marketmirror.finance import extend
+    published={m:v for m,v in data.get('rate',{}).items() if isinstance(v,(int,float))}
+    better=extend.rate_from_treasury(published,treasury)
+    for m,entry in better.items():
+        if m not in published and str(gaps.get('rate',{}).get(m,{}).get('method','')).startswith('Estimated backward'):
+            gaps['rate'][m]=entry
+
 def context(repo,city,term,price_tier='middle'):
     """Market values for every month from 1950 to 2100: verified data, Table 15 estimates, approved forecasts, estimates before the data and forecasts extended past the published forecast (extend.py)."""
     from marketmirror.finance import extend
     from marketmirror.data.prepared_market import published
-    term=int(term);p=published(repo)
-    key=(p.get('version') if p else None,city,term,price_tier)
+    term=int(term);p=published(repo);treasury=treasury_rates(repo)
+    key=(p.get('version') if p else None,city,term,price_tier,len(treasury),max(treasury) if treasury else None)
     if p and key in _CACHE:return _CACHE[key]
     base=15 if term==15 else 30
     data,gaps,forecasts,model,p=_published_context(repo,city,base,price_tier)
     extend.extend(data,gaps,forecasts)
+    early_rates(data,gaps,treasury)
     if term not in (15,30):
         other=_published_context(repo,city,15,price_tier)
         extend.extend(*other[:3])
+        early_rates(other[0],other[1],treasury)
         rate15={m:v for m,v in extend._known(*other[:3],'rate').items()}
         rate30=extend._known(data,gaps,forecasts,'rate')
         data['rate']={};gaps['rate']=extend.term_rate(rate15,rate30,term)

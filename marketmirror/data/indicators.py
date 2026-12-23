@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 FRED = 'https://fred.stlouisfed.org/graph/fredgraph.csv?id='
+SHILLER = 'https://shillerdata.com/'
 
 
 @dataclass(frozen=True)
@@ -16,14 +17,16 @@ class Indicator:
     why: str
     zero_ok: bool = False
     retired: bool = False
+    source: str = 'fred'
+    field: str = ''
 
     @property
     def url(self):
-        return FRED + self.fred_id
+        return SHILLER if self.source == 'shiller' else FRED + self.fred_id
 
     @property
     def page(self):
-        return 'https://fred.stlouisfed.org/series/' + self.fred_id
+        return SHILLER if self.source == 'shiller' else 'https://fred.stlouisfed.org/series/' + self.fred_id
 
 
 INDICATORS = (
@@ -48,6 +51,17 @@ INDICATORS = (
     Indicator('gas_west', 'Gas price (West Coast, incl. California)', 'GASREGWCM', 'West Coast (PADD 5)', 'dollars per gallon',
               'The monthly average retail price of regular gasoline on the West Coast, including California (U.S. Energy Information Administration).',
               'A household cost that rises and falls with the economy; already part of inflation, so its own effect on housing may be small.'),
+    Indicator('treasury_long', 'Long-term Treasury rate (since 1871)', '', 'U.S.', 'percent',
+              "The 10-year U.S. Treasury rate in Robert Shiller's stock market data, monthly back to 1871 (Federal Reserve figures from 1953).",
+              'Comparisons that start before 1971, when Freddie Mac mortgage rates begin, use it to estimate the mortgage rate of the time. '
+              'As a training input it covers the same ground as the 10-year Treasury yield.', source='shiller', field='gs10'),
+    Indicator('cape', 'Stock valuation (CAPE)', '', 'U.S. (S&P 500)', 'ratio',
+              "Shiller's cyclically adjusted price-to-earnings ratio: the S&P 500 price over the average of ten years of inflation-adjusted earnings.",
+              'Starting valuation is the best-studied signal for stock returns over five to ten years; it may help the long stock forecasts. Its signal is weak and has varied over time.',
+              source='shiller', field='cape'),
+    Indicator('dividend_yield', 'Stock dividend yield', '', 'U.S. (S&P 500)', 'percent',
+              "The S&P 500 dividend over its price, from Shiller's data.",
+              'Another long-range valuation signal for stock returns, measured differently from CAPE.', source='shiller', field='dividend_yield'),
 )
 BY_KEY = {i.key: i for i in INDICATORS}
 KEYS = tuple(BY_KEY)
@@ -57,8 +71,8 @@ RETIRED_NOTE = ('U.S. unemployment, recession months, months of supply of new ho
 
 
 def adapters():
-    from marketmirror.data.providers import FredAdapter
-    return [FredAdapter(i.key, i.url) for i in INDICATORS if not i.retired]
+    from marketmirror.data.providers import FredAdapter, ShillerFieldAdapter
+    return [ShillerFieldAdapter(i.key, i.field) if i.source == 'shiller' else FredAdapter(i.key, i.url) for i in INDICATORS if not i.retired]
 
 
 def check(rows, key):

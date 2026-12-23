@@ -136,3 +136,56 @@ def test_plan_size_matches_the_plan():
     assert singles + combos == sweep.Plan(['hidden', 'bias'], {}, (), 20).total
     assert sweep.plan_size([]) == (0, 0)
     assert sweep.warning_text('X.').startswith('This can take weeks or longer. X.')
+
+
+def test_random_order_visits_every_trial_once_and_the_same_way_each_time():
+    for total in (1, 2, 7, 64, 1000, 12345):
+        order = [sweep.shuffled(i, total, 99) for i in range(total)]
+        assert sorted(order) == list(range(total))
+    assert [sweep.shuffled(i, 1000, 99) for i in range(20)] == [sweep.shuffled(i, 1000, 99) for i in range(20)]
+    assert [sweep.shuffled(i, 1000, 99) for i in range(20)] != [sweep.shuffled(i, 1000, 7) for i in range(20)]
+    assert sweep.shuffled(10 ** 8 - 1, 3 * 10 ** 8, 5) < 3 * 10 ** 8
+
+
+def test_switching_order_mid_scan_never_repeats_or_rewinds(tmp_path, monkeypatch):
+    repo = make_repo()
+    monkeypatch.setattr(sweep, 'spawn', lambda root=None: False)
+    monkeypatch.setattr(sweep, 'check_finalists', lambda *a, **k: [])
+    seen = []
+
+    def trial(rows, plan, index, seed, stop_requested=None):
+        seen.append(index)
+        if len(seen) == 3:
+            sweep.set_order('random', tmp_path)
+        if len(seen) == 6:
+            sweep.command('pause', tmp_path)
+        if len(seen) == 9:
+            sweep.set_order('plan', tmp_path)
+        return {'index': index, 'changes': {}, 'inputs': [], 'settings': {}, 'score': 1.0 + len(seen) / 100, 'seconds': 1.0, 'epochs': plan.epochs}
+    monkeypatch.setattr(sweep, 'run_trial', trial)
+    plan = sweep.start(repo, ['hidden', 'layers'], 20, root=tmp_path, launch=False)
+    assert sweep.state(tmp_path)['order'] == 'plan'
+    sweep.run(root=tmp_path, repo=repo, progress=lambda _: None)
+    assert seen[:3] == [0, 1, 2] and sweep.state(tmp_path)['status'] == 'paused'
+    kept = [r['index'] for r in sweep.results(tmp_path)]
+    assert len(kept) == 5 and len(set(kept)) == 5
+    sweep.command('resume', tmp_path)
+    sweep.run(root=tmp_path, repo=repo, progress=lambda _: None)
+    finished = [r['index'] for r in sweep.results(tmp_path)]
+    assert sweep.state(tmp_path)['status'] == 'finished' and sorted(finished) == list(range(plan.total))
+    assert sweep.state(tmp_path)['index'] == plan.total and sweep.finished_trials(tmp_path).count() == plan.total
+    assert len(seen) == plan.total + 1 and seen.count(seen[5]) == 2
+    with pytest.raises(ValueError):
+        sweep.set_order('sideways', tmp_path)
+
+
+def test_a_scan_from_before_the_completion_record_keeps_its_progress(tmp_path):
+    sweep.write_json(sweep.folder(tmp_path) / sweep.STATE, {'status': 'paused', 'total': 20, 'index': 11, 'plan': {}})
+    done = sweep.finished_trials(tmp_path)
+    assert done.count() == 11 and done.has(10) and not done.has(11)
+    index, advance = sweep.next_trial(sweep.state(tmp_path) | {'cursor': 11}, done)
+    assert index == 11 and advance == {'cursor': 12}
+    current = sweep.set_order('random', tmp_path)
+    index, advance = sweep.next_trial(current, done)
+    assert index >= 11 and 'random_step' in advance
+    assert sweep.finished_trials(tmp_path / 'nothing') is None

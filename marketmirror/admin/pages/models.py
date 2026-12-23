@@ -124,7 +124,7 @@ def test_settings_form(repo, t):
             f'<option value="false"{"" if current.beat_baseline else " selected"}>No, the limit is enough (below the standard)</option></select>')
     others += ui.field('LSTM must beat the baseline', beat + '<small class="hint">Beating the baseline is the main test.</small>')
     if tests_config.is_default(current):
-        tag = ui.status_tag('Report values')
+        tag = ui.status_tag('Default values')
     elif tests_config.meets_report(current):
         tag = ui.status_tag('Your values, within the standard limits', 'ok')
     else:
@@ -369,19 +369,29 @@ def register(router, ctx):
         job = ctx.running()
         training = bool(job) and 'train' in str(job.get('label', '')).lower()
         train_status = ('Training now', 'warn') if training else (('Waiting for another job', 'warn') if locked else ('Ready to train', 'ok'))
-        tbody += ui.card('1. Training settings',
-                        '<h3>How the model learns ' + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</h3>'
-                        + form + gaps_form(repo, t), 'train',
-                        note='Training settings shape how the model learns. They are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
-                             'Training uses a copy of the verified data and never uses estimated values.')
         from marketmirror.operations import automation as _auto
         auto_test = (_auto.load(repo, 'training_flow') or {}).get('auto_test', True)
         flow = ui.form('models/flow', t, 'Save', '<div class="fields two">' + ui.field('When training finishes', '<select name="auto_test">'
                        f'<option value="true"{" selected" if auto_test else ""}>Test the new model automatically</option>'
                        f'<option value="false"{"" if auto_test else " selected"}>Stop; I will test it on the Testing page</option></select>') + '</div>', 'secondary')
-        tbody += ui.card('2. Train a model', flow + training_dashboard(ctx, request, row), 'train-model',
+        lr = values.get('learning_rate') if isinstance(values, dict) else None
+        recipe = ', '.join(x for x in (
+            f'{values.get("layers")} layer{"s" if values.get("layers") != 1 else ""}' if isinstance(values, dict) and values.get('layers') else '',
+            f'{values.get("hidden")} units' if isinstance(values, dict) and values.get('hidden') else '',
+            f'{values.get("lookback")}-month lookback' if isinstance(values, dict) and values.get('lookback') else '',
+            f'learning rate {float(lr):.6g}' if isinstance(lr, (int, float, str)) and str(lr).replace('.', '', 1).replace('e-', '', 1).isdigit() else '') if x)
+        summary = (f'<p class="recipe"><strong>Saved recipe:</strong> {ui.escape(recipe) or "the default settings"} '
+                   + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok'))
+                   + ' <a href="#train">Change the settings</a></p>')
+        tbody += ui.card('Train a model', summary + flow + training_dashboard(ctx, request, row), 'train-model',
                         note=('When training finishes, the new model is tested automatically: the bar at the top switches to "Testing model …" and follows its five steps.'
                               if auto_test else 'When training finishes, the new model waits on the Testing page until you test it.'), status=train_status)
+        tbody += ui.card('Training settings',
+                        '<details class="review" id="trainSettings"><summary>Show and change how the model learns '
+                        + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</summary>'
+                        + form + gaps_form(repo, t) + '</details>', 'train',
+                        note='Training settings shape how the model learns. They are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
+                             'Training uses a copy of the verified data and never uses estimated values.')
         # 3. Test and approve candidates
         states = [candidate_state(m['metadata_json']) for m in candidates]
         if not candidates:
@@ -393,13 +403,14 @@ def register(router, ctx):
         else:
             review_status = ('Not eligible', 'bad')
         testing = bool(job) and 'test' in str(job.get('label', '')).lower() and 'training' not in str(job.get('label', '')).lower()
-        xbody = ui.card('1. Test settings', test_form, 'test-settings',
-                        note='Test settings decide whether a model is good enough to use; they do not change how it learns. After you change one, select Test selected model to judge a model by the new rules.')
-        xbody += ui.card('2. Test a model', testing_dashboard(ctx, request, row), 'test-model',
-                         note='Each new model is tested automatically when training finishes. Model tests are here, not on Tests and logs. This page refreshes when a test finishes.',
-                         status=('Testing now', 'warn') if testing else None)
-        xbody += ui.card('3. Approve or reject', ''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Train a model on <a href="/admin/models">Training</a> to create one.</p>',
-                         'candidates', note='Review each candidate against the test settings, then approve it to put it in use or reject it.', status=review_status)
+        xbody = ui.card('Test a model', testing_dashboard(ctx, request, row), 'test-model',
+                        note='Each new model is tested automatically when training finishes. Model tests are here, not on Tests and logs. This page refreshes when a test finishes.',
+                        status=('Testing now', 'warn') if testing else None)
+        xbody += ui.card('Approve or reject', ''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Train a model on <a href="/admin/models">Training</a> to create one.</p>',
+                         'candidates', note='Review each candidate against the test settings, then approve it to put it in use or reject it. Approving changes the forecasts visitors see.',
+                         status=review_status)
+        xbody += ui.card('Test settings', f'<details class="review"><summary>Show and change the pass rules</summary>{test_form}</details>', 'test-settings',
+                         note='Test settings decide whether a model is good enough to use; they do not change how it learns. After you change one, select Test selected model to judge a model by the new rules.')
         # Models page: the model in use and every version
         lbody = ''
         lbody += ui.card('1. Model in use', ''.join(model_card(m, t, locked) for m in approved) or '<p>No model is approved yet. Train a model, test it and approve it.</p>',

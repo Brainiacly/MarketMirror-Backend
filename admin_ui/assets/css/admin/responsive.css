@@ -113,3 +113,15 @@
   input[type="datetime-local"], input[type="date"], input[type="time"] { width: 100%; min-width: 0; }
   label.field, .field { display: grid; min-width: 0; }
 }
+
+/* Phones: a table marked stack-on-phone shows each row as a block, with its actions on their own full-width line, so nothing slides off to the right. */
+@media (max-width: 700px) {
+  .stack-on-phone .table-wrap { overflow: visible; }
+  .stack-on-phone thead { display: none; }
+  .stack-on-phone tbody tr { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
+  .stack-on-phone tbody td { overflow-wrap: anywhere; border-bottom: 0; }
+  .stack-on-phone tbody td:first-child { font-weight: 700; padding-bottom: 2px; }
+  .stack-on-phone tbody tr { border-bottom: 1px solid var(--line); }
+  .stack-on-phone tbody td:last-child { grid-column: 1 / -1; border-top: 0; padding-top: 0; }
+  .stack-on-phone td details.row-action[open] { min-width: 0; }
+}

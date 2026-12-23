@@ -164,6 +164,25 @@ def quarterly_fill(values):
             if m not in values:out[m]=value
     return out
 
+def shiller_columns(df):
+    """Find the long-term Treasury rate and CAPE columns by their headings, so a reordered workbook is read correctly or refused."""
+    heads={}
+    for col in df.columns:
+        text=' '.join(str(df.iat[r,col]) for r in range(min(12,len(df))) if isinstance(df.iat[r,col],str)).replace('\n',' ')
+        heads[col]=' '.join(text.split())
+    gs10=next((c for c,h in heads.items() if 'GS10' in h.upper()),None)
+    cape=next((c for c,h in heads.items() if 'CAPE' in h.upper() and 'TR ' not in h.upper() and 'TR\xa0' not in h.upper() and 'EXCESS' not in h.upper() and 'TOTAL RETURN' not in h.upper()),None)
+    return {'gs10':gs10,'cape':cape}
+
+
+def shiller_month(value):
+    """Shiller dates are year.month (1871.01, 1871.1 for October); None when the cell is not a date."""
+    try:
+        d=float(value);year=int(d);month=round((d-year)*100)
+    except (TypeError,ValueError,OverflowError):return None
+    return f'{year:04}-{month:02}' if 1800<=year<=2100 and 1<=month<=12 else None
+
+
 class ShillerAdapter(Adapter):
     def download(self):
         # The supplied LSTM discovers the current workbook at the author's official site.
@@ -188,6 +207,27 @@ class ShillerAdapter(Adapter):
             if previous and pd.Period(period,'M')-pd.Period(previous[0],'M')==pd.offsets.MonthEnd(1): out.append(self.row('US',period,(p+dividend/12)/previous[1]-1))
             previous=(period,p)
         return out
+
+class ShillerFieldAdapter(ShillerAdapter):
+    """One more column of the same Shiller workbook: the long-term Treasury rate (percent), CAPE, or the dividend yield (percent, dividend over price)."""
+    def __init__(self,key,field):
+        super().__init__(key,'https://shillerdata.com/');object.__setattr__(self,'field',field)
+    def parse(self,raw):
+        df=pd.read_excel(BytesIO(raw),sheet_name='Data',header=None);out=[];seen=set()
+        cols=shiller_columns(df)
+        if self.field in ('gs10','cape') and cols[self.field] is None:raise ValueError(f'Shiller workbook has no {"long-term interest rate (GS10)" if self.field=="gs10" else "CAPE"} column')
+        for r in range(len(df)):
+            month=shiller_month(df.iat[r,0])
+            if month is None or month in seen:continue
+            try:
+                if self.field=='dividend_yield':
+                    price=float(df.iat[r,1]);dividend=float(df.iat[r,2]);value=dividend/price*100 if price>0 else math.nan
+                else:value=float(df.iat[r,cols[self.field]])
+            except (TypeError,ValueError,ZeroDivisionError):continue
+            if math.isfinite(value) and value>0:
+                out.append(self.row('US',month,value));seen.add(month)
+        return out
+
 
 def adapters():
     """Table 15 sources only."""

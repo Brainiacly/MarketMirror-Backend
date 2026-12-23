@@ -205,7 +205,7 @@ def test_dashboard_and_jobs(repo, client, processes):
     assert status['running'] and 'In progress: Data update' in status['label'] and '=== Data update started' in status['log']
     busy = client.get('/admin/data').text
     assert 'progress' in status and status['title'] == 'Data update'
-    assert 'data-running="true"' in busy and 'Stop job' in busy and 'Another job is running' in busy and 'disabled' in busy
+    assert 'data-running="true"' in busy and 'Stop download' in busy and 'Stop job' not in busy and 'Another job is running' in busy and 'disabled' in busy
     assert client.post('/admin/job/train', data={'token': token}).status_code == 409
     assert client.post('/admin/job/stop', data={'token': token}, follow_redirects=False).status_code == 303
     processes[0].returncode = 0
@@ -213,7 +213,7 @@ def test_dashboard_and_jobs(repo, client, processes):
     assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/models#job'
     assert processes[1].args[0][-1] == 'train'
     processes[1].returncode = 1
-    assert 'stopped or failed' in client.get('/admin/job').json()['label']
+    assert 'failed. See the output below.' in client.get('/admin/job').json()['label']
     with FileLock(lock_path(client)):
         assert client.post('/admin/job/update', data={'token': token}).status_code == 409
 
@@ -286,7 +286,7 @@ def test_model_management(repo, client, processes):
     page = client.get('/admin/model-library').text
     assert f'href="/admin/models/{"e" * 32}"' in page and 'Restore model' in page and 'Delete model' in page and 'Continue training' not in page
     detail = client.get('/admin/models/' + 'b' * 32)
-    assert detail.status_code == 200 and 'Accuracy against Table 10' in detail.text and 'Total epochs' in detail.text
+    assert detail.status_code == 200 and 'Accuracy against the test rules' in detail.text and 'Table 10' not in detail.text and 'Total epochs' in detail.text
     assert client.get('/admin/models/' + 'z' * 32).status_code == 404
     for done in processes:
         done.returncode = 0
@@ -484,7 +484,7 @@ def test_calculation_settings_and_gap_methods(repo, client):
     from marketmirror.data import estimates, gap_policy
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    for text in ('Calculations', 'Report defaults (Table 13)', 'Higher costs (cautious)', 'Reset to report values', 'Adjust each value'):
+    for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', 'Adjust each value', 'name="terms" value="15, 30"'):
         assert text in page, text
     models_page = client.get('/admin/models').text
     assert 'How gaps are filled' in models_page and 'Steady growth' in models_page and 'Missing data points' in models_page
@@ -533,7 +533,7 @@ def test_training_and_testing_are_separate(client):
     saved = test_settings.load(client.app.state.repo)
     assert saved.limit('home_lower') == 4.5 and saved.effective_limit('home', 24) == 8 and saved.looser_than_report('home', 24) and saved.acceptance('home_lower') == (12, 4.5)
     page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
-    assert 'Looser than the report' in page and '4.5% for home values' in page and 'yours is looser' in page
+    assert 'Looser than the standard limits' in page and '4.5% for home values' in page and 'yours is looser' in page and 'Table 10' not in page
     assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '500'}).status_code == 422
     assert client.post('/admin/models/test-settings', data={'token': token, 'margin': '5', 'beat_baseline': 'true'}, follow_redirects=False).status_code == 303
     margin = test_settings.load(client.app.state.repo)
@@ -832,3 +832,10 @@ def test_hold_limits_form_on_held_revisions(repo, client):
     assert client.post('/admin/held/limits', data={'token': token, 'share_percent': '30', 'stock_points': '5'}, follow_redirects=False).status_code == 303
     assert maintenance.revision_limits(repo) == {'share': .3, 'stock_points': .05}
     assert 'value="30"' in client.get('/admin/held').text
+
+
+def test_stop_buttons_name_what_they_stop():
+    from marketmirror.admin.context import stop_button
+    assert 'Stop training' in stop_button('t', 'Model training (new candidate)') and 'partial model and checkpoints are deleted' in stop_button('t', 'Model training (new candidate)')
+    assert 'Stop testing' in stop_button('t', 'Testing model b45a91a2 · step 3 of 5') and 'No score is saved' in stop_button('t', 'Model tests for b45a91a2')
+    assert 'Stop download' in stop_button('t', 'Data update')

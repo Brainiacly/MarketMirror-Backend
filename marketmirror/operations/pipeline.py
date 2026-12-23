@@ -86,14 +86,18 @@ def train(repo, epochs=None, progress=print, stop_requested=None):
         if not auto_test:
             progress('Automatic testing is off (Training settings). Test this model on the Testing page.')
             return version
+        if stop_requested and stop_requested():
+            from marketmirror.forecasting.five_series import delete_model, Canceled
+            delete_model(repo, version)
+            raise Canceled('Training canceled as it finished. The new model was deleted; no candidate was saved and no test will run.')
         row = next(m for m in repo.models() if m['id'] == version)
         progress('Model testing started: ' + version)
-        meta = test_candidate(repo, row, progress)
+        meta = test_candidate(repo, row, progress, stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible') + '. ' + str(meta.get('reason', '')))
         return version
 
 
-def test(repo, version, progress=print):
+def test(repo, version, progress=print, stop_requested=None):
     """Independent testing of a saved candidate against Table 10 (FR-ADM-01)."""
     from marketmirror.forecasting.five_series import test_candidate
     if not re.fullmatch(r'[0-9a-f]{32}', str(version)):
@@ -103,6 +107,6 @@ def test(repo, version, progress=print):
         raise ValueError('Choose a saved candidate to test')
     with lock():
         progress('Model testing started: ' + version)
-        meta = test_candidate(repo, row, progress)
+        meta = test_candidate(repo, row, progress, stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible'))
         return meta

@@ -125,12 +125,12 @@ class TestSettings:
 DEFAULTS = TestSettings()
 
 LIMIT_FIELDS = tuple(
-    (_limit_field(g, h), f'{GROUP_NAMES[g]}, {h} months ahead', f'Largest average miss allowed{" (Table 10: " + format(REPORT_LIMITS[g][h], "g") + UNITS[g].strip() + ")"}.', .5, 100, .1)
+    (_limit_field(g, h), f'{GROUP_NAMES[g]}, {h} months ahead', f'Largest average miss allowed{" (default " + format(REPORT_LIMITS[g][h], "g") + UNITS[g].strip() + ")"}.', .5, 100, .1)
     for g in GROUPS for h in HORIZONS)
 OTHER_FIELDS = (
     ('margin', 'Baseline margin (%)', 'Off at 0. Above 0, the LSTM may qualify when its error is within this share of the baseline error instead of below it. Every test records the rule it used.', 0, 50, .5),
-    ('tolerance', 'Tolerance (%)', 'Extra room on every limit; 0 follows Table 10 exactly. Results that need it are labeled as not meeting the report standard.', 0, 50, 1),
-    ('downturn_allowance', 'Downturn allowance (%)', 'In the housing downturn test, how much worse than the baseline the LSTM may be. 0 follows the report.', 0, 100, 1),
+    ('tolerance', 'Tolerance (%)', 'Extra room on every limit; 0 follows the standard limits exactly. Results that need it are labeled as not meeting the standard limits.', 0, 50, 1),
+    ('downturn_allowance', 'Downturn allowance (%)', 'In the housing downturn test, how much worse than the baseline the LSTM may be. 0 is the standard.', 0, 100, 1),
 )
 FIELDS = LIMIT_FIELDS + OTHER_FIELDS
 

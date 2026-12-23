@@ -100,7 +100,7 @@ def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(training_settings, 'load_saved', lambda repo: (TrainingSettings(hidden=16), 80))
     # Training is followed straight away by the Table 10 test of the new candidate.
     tested = []
-    monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress: tested.append(row['id']) or {'eligible': True, 'reason': 'ok'})
+    monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress, stop_requested=None: tested.append(row['id']) or {'eligible': True, 'reason': 'ok'})
     from marketmirror.data import maintenance
     repo = Mock(); repo.models.return_value = [{'id': 'a' * 32}]
     monkeypatch.setattr(maintenance, 'pending_revisions', lambda repo: [{'id': 1}, {'id': 2}])
@@ -111,9 +111,14 @@ def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     assert pipeline.train(repo, 3, calls.append) == 'a' * 32
     assert pipeline.train(repo, None, calls.append) == 'a' * 32
     assert trained == [(3, 16), (80, 16)] and tested == ['a' * 32] * 2
+    deleted = []
+    monkeypatch.setattr(five_series, 'delete_model', lambda repo, version: deleted.append(version))
+    with pytest.raises(five_series.Canceled, match='no candidate was saved'):
+        pipeline.train(repo, 3, calls.append, stop_requested=lambda: True)
+    assert deleted == ['a' * 32] and tested == ['a' * 32] * 2
     repo = Mock()
     repo.models.return_value = [{'id': 'b' * 32, 'state': 'candidate', 'metadata_json': {'protocol': 'five-v1'}}]
-    monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress: {'eligible': True})
+    monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress, stop_requested=None: {'eligible': True})
     assert pipeline.test(repo, 'b' * 32, calls.append) == {'eligible': True} and calls[-1].endswith('eligible for approval')
     with pytest.raises(ValueError):
         pipeline.test(repo, 'bad')
@@ -128,7 +133,7 @@ def test_pipeline_cli(monkeypatch, tmp_path, capsys):
     done = []
     monkeypatch.setattr(pipeline, 'update_data', lambda r, p, s, force=False: done.append('update-force' if force else 'update'))
     monkeypatch.setattr(pipeline, 'train', lambda r, e, p, s: done.append(('train', e)))
-    monkeypatch.setattr(pipeline, 'test', lambda r, v, p: done.append(('test', v)))
+    monkeypatch.setattr(pipeline, 'test', lambda r, v, p, s=None: done.append(('test', v)))
     marker = tmp_path / 'stop.flag'
     marker.write_text('')
     monkeypatch.setenv('MM_TRAIN_STOP_FILE', str(marker))
@@ -137,8 +142,14 @@ def test_pipeline_cli(monkeypatch, tmp_path, capsys):
     assert pipeline_cli.main(['update', 'force']) == 0
     assert pipeline_cli.main(['train', '7']) == 0 and pipeline_cli.main(['test', 'x']) == 0
     assert done == ['update', 'update-force', ('train', 7), ('test', 'x')]
+    from marketmirror.forecasting.five_series import Canceled
+    def canceled(*args):
+        raise Canceled('Training canceled.')
+    monkeypatch.setattr(pipeline, 'train', canceled)
+    assert pipeline_cli.main(['train']) == pipeline_cli.CANCELED == 3
+    assert 'Canceled: Training canceled.' in capsys.readouterr().out
     assert pipeline_cli.main(['unknown']) == 1 and 'Job failed' in capsys.readouterr().out
-    repo.event.assert_called_once()
+    assert [c.args[0] for c in repo.event.call_args_list] == ['admin', 'failed']
     monkeypatch.setattr('sys.argv', ['cli', 'nothing'])
     assert pipeline_cli.main() == 1
 
@@ -178,3 +189,23 @@ def test_pdf_report_contents():
     assert pdf.startswith(b'%PDF') and len(pdf) > 2000
     assert any('Not included' in line for line in report_pdf.factors(result))
     assert report_pdf.assumption('tax', .012) == '1.20%' and report_pdf.assumption('insurance', 1800) == '$1,800 per year'
+
+
+def test_a_canceled_run_is_discarded_and_a_canceled_test_keeps_the_model(tmp_path, monkeypatch):
+    from marketmirror.forecasting import five_series
+    monkeypatch.setattr(five_series, 'ROOT', tmp_path)
+    run = tmp_path / 'runtime' / 'models' / 'run-1'
+    (run / 'checkpoints').mkdir(parents=True)
+    (run / 'checkpoints' / 'epoch-000001.pt').write_bytes(b'x')
+    outside = tmp_path / 'keep'
+    outside.mkdir()
+    five_series._discard(outside)
+    five_series._discard(tmp_path / 'runtime' / 'models')
+    assert outside.is_dir() and (tmp_path / 'runtime' / 'models').is_dir()
+    five_series._discard(run)
+    assert not run.exists()
+    record = {'id': 'f' * 32, 'artifact': 'runtime/models/none/weights.pt', 'metadata_json': {}}
+    monkeypatch.setattr(five_series, '_test_candidate', lambda *a: (_ for _ in ()).throw(five_series.Canceled('Testing canceled.')))
+    with pytest.raises(five_series.Canceled):
+        five_series.test_candidate(None, record, print, lambda: True)
+    assert not (tmp_path / 'runtime' / 'models' / 'none').exists()

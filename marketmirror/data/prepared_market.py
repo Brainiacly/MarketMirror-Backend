@@ -101,7 +101,7 @@ def path_check(path,a):
 
 def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
     meta=record['metadata_json'];
-    if meta.get('baseline_policy')!=five.BASELINE_POLICY:raise ValueError('Model was tested under an earlier baseline policy; retrain and independently test it under the Table 10 carry-forward baseline')
+    if meta.get('baseline_policy')!=five.BASELINE_POLICY:raise ValueError('Model was tested under an earlier baseline policy; retrain and independently test it under the carry-forward baseline')
     methods,allowed=qualified_methods(meta);net,settings,frozen,a,tr,va,mean,sd,base=read_projection_model(record)
     context={k:dict(data[k])|{m:e['value'] for m,e in estimates.get(k,{}).items() if m not in data[k]} for k in data}
     # Economic indicators the model was trained with are fed in as published (verified values only).
@@ -128,10 +128,10 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
         return out
     history=np.array([vector(str(m)) for m in pd.period_range(start-settings.lookback+1,start,freq='M')]);actual=np.array([vector(m) for m in dates])
     # A series needs complete verified seed inputs for the recursive forecast.
-    failed={k:'Not qualified under Table 10' for k,v in methods.items() if v=='none'}
+    failed={k:'Did not qualify under the test rules' for k,v in methods.items() if v=='none'}
     for j,k in enumerate(five.TARGETS):
         if not np.isfinite(history[:,j]).all() and methods[k]!='none':methods[k]='none';failed[k]='Missing verified seed months'
-    if all(v=='none' for v in methods.values()):raise ValueError('No series qualified under Table 10, so there is nothing to forecast')
+    if all(v=='none' for v in methods.values()):raise ValueError('No series qualified under the test rules, so there is nothing to forecast')
     path=recursive(net,history,settings,mean,sd,methods,base,len(dates),actual)
     _,stress=path_check(path,a)  # recorded for review only; not an acceptance rule in Table 10
     switches=[];back={}
@@ -163,7 +163,7 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
             v=last_value*(1+basis[0])**((pd.Period(m,'M').ordinal-pd.Period(end,'M').ordinal)/12) if basis else last_value
             projections[k][m]={'value':v,'method':'Ten-year published CPI average assumption' if basis else 'Last published rate assumption','model':None,'as_of':end,'generated_at':stamp}
     progress(f'Prepared {horizon} months after {latest}; no user assumptions used')
-    return projections,{'methods':methods,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':'Forecasts run 30 years past today using the methods qualified under Table 10. Uncertainty grows with distance; the range widens with the square root of the horizon.'}
+    return projections,{'methods':methods,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':'Forecasts run 30 years past today using the methods that qualified in testing. Uncertainty grows with distance; the range widens with the square root of the horizon.'}
 
 def preflight_candidate(repo,record,progress=print):
     """Read-only check of the actual publication pipeline before changing model state."""

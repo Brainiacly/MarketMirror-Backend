@@ -238,7 +238,7 @@ def register(router, ctx):
                   'Published value' if m in values else ui.escape(str(estimated[m].get('method', 'Estimated'))) if isinstance(estimated.get(m), dict) else 'Estimated'] for m in months]
         body += ui.card('Values by month', (f'<details class="review"><summary>Show all {len(months):,} months</summary>' + ui.table(['Month', 'Value', 'Type', 'How it was found'], table, 'Values by month') + '</details>')
                         if months else '<p>No values yet. Run Update data to download this source.</p>', 'values',
-                        note='Verified values are published by the source. Estimated values fill gaps for comparisons only (Table 15) and are never used to train the model.')
+                        note='Verified values are published by the source. Estimated values fill gaps for comparisons only and are never used to train the model.')
         body += ui.card('Recent results', ui.table(['Time', 'Result', 'Details'], [[ui.when(e['created_at']), ui.status_tag(*RESULTS[e['status']]), ui.escape(e['message'])] for e in history], 'Recent results')
                         if history else '<p>No results recorded yet.</p>')
         return ctx.page(SERIES[key], body, row, active='data')

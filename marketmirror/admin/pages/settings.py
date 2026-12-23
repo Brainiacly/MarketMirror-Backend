@@ -39,7 +39,7 @@ def layout_card(repo, t, view):
 
 
 def calculations_card(repo, t):
-    """Settings > Calculations: every cost and loan rule the comparison uses, a preset list and Reset to report values."""
+    """Settings > Calculations: every cost and loan rule the comparison uses, a preset list and Restore defaults."""
     from marketmirror.finance import calc_settings
     values = calc_settings.load(repo)
     current = calc_settings.matching_preset(values)
@@ -54,25 +54,34 @@ def calculations_card(repo, t):
         return f'{v * 100:g}%' if unit == 'fraction' else f'${v:,.0f}'
     fields = ''.join(ui.field(f'{label} ({unit_text(unit)})',
                               f'<input name="{name}" inputmode="decimal" value="{shown(name, unit)}{"%" if unit == "fraction" else ""}" required>'
-                              f'<span class="hint">{ui.escape(help_)} Report value: {report_value(name, unit)}.</span>')
+                              f'<span class="hint">{ui.escape(help_)} Default: {report_value(name, unit)}.</span>')
                      for name, (label, unit, _, __, ___, help_) in calc_settings.FIELDS.items())
     presets = ''.join(f'<option value="{k}"{" selected" if k == current else ""}>{ui.escape(v[0])}</option>' for k, v in calc_settings.PRESETS.items())
     preset_form = ui.form('settings/calculations', t, 'Use this preset', '<div class="fields two">' + ui.field('Preset', f'<select name="preset">{presets}</select>') + '</div>', 'secondary',
                           confirm=('Use this preset?', 'Every calculation value is replaced with the preset. Visitors see the new starting values on their next comparison.', 'Use preset', False))
-    reset = ui.form('settings/calculations', t, 'Reset to report values', ui.hidden(preset='report'), 'secondary',
-                    confirm=('Reset the calculation settings?', 'Every value goes back to the report value (Table 13).', 'Reset', False))
+    reset = ui.form('settings/calculations', t, 'Restore defaults', ui.hidden(preset='report'), 'secondary',
+                    confirm=('Reset the calculation settings?', 'Every value goes back to its default.', 'Restore defaults', False))
     custom = settings_form('settings/calculations', t, 'Save calculation settings', f'<div class="fields three">{fields}</div>')
     status = ui.status_tag(calc_settings.PRESETS[current][0], 'ok' if current == 'report' else 'neutral') if current else ui.status_tag('Custom values', 'warn')
+    from marketmirror.finance import loan_terms
+    offered = ', '.join(str(x) for x in loan_terms.offered(repo))
+    terms = settings_form('settings/loan-terms', t, 'Save loan terms',
+                          '<div class="fields two">' + ui.field('Loan terms visitors can choose (years)',
+                                                                f'<input name="terms" value="{ui.escape(offered)}" inputmode="numeric" required>'
+                                                                f'<span class="hint">Any whole number of years from {loan_terms.LOWEST} to {loan_terms.HIGHEST}, separated by commas, at most {loan_terms.MOST}. '
+                                                                'The default is 15 and 30, the fixed-rate terms Freddie Mac publishes. Other terms use a rate calculated from the 15- and 30-year rates, '
+                                                                'and Results says so.</span>') + '</div>')
     return ui.card('Calculations', f'<p>Current: {status}</p>' + ui.actions(preset_form, reset)
-                   + f'<details class="review"><summary>Adjust each value</summary>{custom}</details>', 'calculations',
+                   + f'<details class="review" open><summary>Adjust each value</summary>{custom}</details>'
+                   + f'<h3>Loan terms</h3><p>Offered now: {ui.status_tag(offered + " years", "ok" if offered == "15, 30" else "warn")}</p>{terms}', 'calculations',
                    note='The costs and loan rules every comparison uses. Visitors can still change the costs for their own comparison; these are the starting values. '
-                        'Choose a preset, adjust any value, or reset to the report values. Percent values can be typed with or without %.')
+                        'Choose a preset, adjust any value, or restore the defaults. Percent values can be typed with or without %.')
 
 
 def gaps_form(repo, t):
     """Missing data points: chosen with the training settings because it decides which months are estimated."""
     gp = gap_policy.load(repo)
-    return ('<h3>Missing data points</h3><p class="hint">Filled months are labeled Estimated and are never used to train or test the model (Table 15). '
+    return ('<h3>Missing data points</h3><p class="hint">Filled months are labeled Estimated and are never used to train or test the model. '
             'Longer gaps stay missing. Steady growth usually fits prices and rents better than a straight line. Run Update data to apply a change.</p>'
             + ui.form('settings/gaps', t, 'Save missing data settings', '<div class="fields two">'
                       + ui.field('Longest gap filled (months, 0–12)', ui.number('consecutive', 0, gap_policy.MAXIMUM, gp.consecutive))
@@ -104,11 +113,11 @@ def register(router, ctx):
         view = (_auto.load(repo, 'site_view') or {}).get('view', 'modern')
         choices = (('modern', 'As it is now: Day/Night/Eye comfort switch, button rows, sliders, chart types'),
                    ('week1', 'Week 1 proposal: the layout proposed in Week 1'),
-                   ('classic', 'Classic: the look described in the report'))
+                   ('classic', 'Classic: the original look'))
         groups['site'] += ui.card('Public site view', settings_form('settings/view', t, 'Save view', ui.field('How the public site looks', '<select name="view">' + ''.join(
                         f'<option value="{k}"{" selected" if view == k else ""}>{ui.escape(v)}</option>' for k, v in choices) + '</select>')), 'view',
-                        note='Classic shows the public site as described in the report: day mode only, drop-down lists instead of button rows and sliders, '
-                             'line charts only, the report home title, and the page you are on highlighted in the links. '
+                        note='Classic shows the public site in its original look: day mode only, drop-down lists instead of button rows and sliders, '
+                             'line charts only, the original home title, and the page you are on highlighted in the links. '
                              'Week 1 proposal is Classic arranged as proposed in Week 1: Help, Status and Report a problem in the header, Admin sign in alone in the footer, '
                              'and the four details in one row. Every calculation and feature is the same in all three views. '
                              'Visitors see the change the next time a page loads. Use the preview under Site layout to see a view before saving it.',
@@ -215,6 +224,17 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', 'Calculation settings changed' + (f" to the {data['preset']} preset" if data.get('preset') else ''))
+        return ctx.back('/admin/settings#calculations')
+
+    @router.post('/admin/settings/loan-terms')
+    async def save_loan_terms(request: Request):
+        from marketmirror.finance import loan_terms
+        _, data = await ctx.protected(request)
+        try:
+            terms = loan_terms.save(request.app.state.repo, data.get('terms', ''))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', 'Loan terms offered to visitors: ' + ', '.join(str(x) for x in terms) + ' years')
         return ctx.back('/admin/settings#calculations')
 
     @router.post('/admin/settings/schedule')

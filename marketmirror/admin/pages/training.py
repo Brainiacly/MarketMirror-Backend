@@ -109,8 +109,9 @@ def _choices(models, picked):
                    f'{ui.escape((candidate_state(m["metadata_json"]) if m["state"] == "candidate" else STATES.get(m["state"], (m["state"], "")))[0])}</option>' for m in models)
 
 
-def _stop(t):
-    return ui.form('job/stop', t, 'Stop', style='danger', confirm=('Stop the current job?', 'The job stops safely at its next epoch. Models already saved are not changed.', 'Stop job', True))
+def _stop(t, kind):
+    from marketmirror.admin.context import stop_button
+    return stop_button(t, 'Model training' if kind == 'training' else 'Model tests')
 
 
 def training_dashboard(ctx, request, row):
@@ -121,7 +122,7 @@ def training_dashboard(ctx, request, row):
     locked = waiting or ('Another job is running. Wait for it to finish.' if ctx.busy() else None)
     t = row['csrf']
     selected = request.query_params.get('model', '')
-    controls = ui.form('job/train', t, 'Train new model', disabled_reason=locked) + _stop(t)
+    controls = ui.form('job/train', t, 'Train new model', disabled_reason=locked) + _stop(t, 'training')
     notice = ui.message(waiting + ' <a href="/admin/held">Go to Held revisions</a>', 'warn') if waiting else ''
     return notice + f'''
 <section class="lab" id="lab" data-url="/admin/training/data" data-selected="{ui.escape(selected)}">
@@ -154,7 +155,7 @@ def testing_dashboard(ctx, request, row):
     t = row['csrf']
     selected = request.query_params.get('model', '')
     pick = '<input type="hidden" name="version" value="" data-selected-model>'
-    controls = (ui.form('models/test', t, 'Test selected model', pick, disabled_reason=locked) if models else '<p class="lab-note">Train a model first.</p>') + _stop(t)
+    controls = (ui.form('models/test', t, 'Test selected model', pick, disabled_reason=locked) if models else '<p class="lab-note">Train a model first.</p>') + _stop(t, 'testing')
     return f'''
 <section class="lab lab-test" id="testLab">
   <header class="lab-top">
@@ -165,7 +166,7 @@ def testing_dashboard(ctx, request, row):
 <label>Model <select id="testModel" data-model-select><option value="">Newest model</option>{_choices(models, selected)}</select></label>
 <div class="lab-buttons">{controls}</div>
   </div>
-  <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts available")}{_ring("lstm", "Using the AI model")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
+  <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts available")}{_ring("lstm", "Using the Prediction Engine")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <div class="lab-grid">
 <article class="lab-panel"><h3>Accuracy against the limits</h3><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="260"></canvas></article>
 <article class="lab-panel"><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="260"></canvas></article>

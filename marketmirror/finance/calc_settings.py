@@ -23,7 +23,7 @@ FIELDS = {
 }
 REPORT = {k: v[2] for k, v in FIELDS.items()}
 PRESETS = {
-    'report': ('Report defaults (Table 13)', dict(REPORT)),
+    'report': ('Market Mirror defaults', dict(REPORT)),
     'higher': ('Higher costs (cautious)', dict(REPORT, closing=.04, selling=.06, tax=.0125, maintenance=.015, insurance=2400., renter_insurance=300., conventional_pmi=.0075)),
     'lower': ('Lower costs (optimistic)', dict(REPORT, closing=.02, selling=.05, tax=.011, maintenance=.0075, insurance=1500., renter_insurance=180., conventional_pmi=.003)),
 }

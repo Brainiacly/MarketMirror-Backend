@@ -300,7 +300,7 @@ def ensure_running(root=None):
 
 
 def score_of(validation):
-    """Lower is better: the AI's validation error divided by the baseline's, averaged over the five forecast series. Below 1 beats the baseline."""
+    """Lower is better: the LSTM's validation error divided by the baseline's, averaged over the five forecast series. Below 1 beats the baseline."""
     ratios = [v['lstm'] / v['statistical'] for v in validation.values() if v.get('lstm') is not None and v.get('statistical')]
     return float(sum(ratios) / len(ratios)) if ratios else None
 

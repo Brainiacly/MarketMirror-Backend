@@ -107,3 +107,30 @@ def test_browser_survey_response(browser_sites):
         page.locator('#answer').select_option('partly'); page.locator('#feedback button[type=submit]').click()
         page.get_by_text('Thank you. Your response was recorded.').wait_for()
         assert [r['answer'] for r in repo.rows(select(feedback))] == ['partly']
+
+
+def test_loan_terms_follow_the_admin_setting(monkeypatch):
+    from marketmirror.finance import loan_terms
+    from marketmirror.operations import automation
+    import pytest
+    store={}
+    monkeypatch.setattr(automation,'load',lambda repo,key:store.get(key,{}))
+    monkeypatch.setattr(automation,'save',lambda repo,key,payload:store.__setitem__(key,payload))
+    repo=FixtureRepo()
+    repo.engine=None
+    with TestClient(create_app(repo)) as client:
+        payload=dict(city='San Diego, CA',year=2020,cash=80000,years=2)
+        assert client.get('/api/data').json()['loan_terms']==[15,30]
+        assert loan_terms.save(repo,'30, 20 20')==[20,30]
+        assert client.get('/api/data').json()['loan_terms']==[20,30]
+        done=client.post('/api/compare',json=payload|{'term':20})
+        assert done.status_code==200,done.text
+        assert done.json()['scenario']['term']==20
+        refused=client.post('/api/compare',json=payload|{'term':15})
+        assert refused.status_code==422 and '20 or 30 years' in refused.text
+        assert client.post('/api/compare',json=payload|{'term':4}).status_code==422
+        assert client.post('/api/defaults',json=payload|{'term':15}).status_code==422
+        for bad in ('', '4', 'ten', '5 6 7 8 9 10 11 12 13'):
+            with pytest.raises(ValueError):
+                loan_terms.parse(bad)
+        assert loan_terms.parse('50 5')==[5,50]

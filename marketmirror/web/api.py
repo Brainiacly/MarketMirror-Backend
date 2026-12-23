@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel,Field,ConfigDict
 from marketmirror.core.config import ROOT,database_url,live_preview
 from marketmirror.database.repository import Repository
-from marketmirror.finance import comparison as service
+from marketmirror.finance import comparison as service, loan_terms
 from marketmirror.database import read
 from marketmirror.admin.router import admin_router
 
@@ -24,7 +24,7 @@ class Scenario(BaseModel):
     duration_months:int|None=Field(default=None,ge=1,le=600)
     years_in_home:int|None=Field(default=None,ge=1,le=50)
     price_tier:Literal['lower','middle','upper']='middle'
-    loan:Literal['conventional','fha','va']='conventional'; term:Literal[15,30]=30
+    loan:Literal['conventional','fha','va']='conventional'; term:int=Field(default=30,ge=5,le=50)
     closing:float|None=Field(default=None,ge=0,le=.2); selling:float|None=Field(default=None,ge=0,le=.2); tax:float|None=Field(default=None,ge=0,le=.1); maintenance:float|None=Field(default=None,ge=0,le=.1)
     insurance:float|None=Field(default=None,ge=0,le=100000); renter_insurance:float|None=Field(default=None,ge=0,le=100000)
     price_override:float|None=Field(default=None,gt=0,le=100_000_000); rent_override:float|None=Field(default=None,gt=0,le=100000); rate_override:float|None=Field(default=None,ge=0,le=30)
@@ -130,21 +130,26 @@ def create_app(repo=None):
         from marketmirror.operations.notices import upcoming
         # data_start, data_end and years drive the Comparison Inputs screen: every starting year from 1950, with estimates before the verified data and forecasts after it (finance/extend.py).
         span=service.availability(monthly)
-        return dict(maintenance=upcoming(app.state.repo),cities=list(service.CITIES),data_start=span['data_start'],data_end=span['data_end'],years=span['years'],**service.verified_range(app.state.repo),
+        return dict(maintenance=upcoming(app.state.repo),cities=list(service.CITIES),loan_terms=loan_terms.offered(app.state.repo),data_start=span['data_start'],data_end=span['data_end'],years=span['years'],**service.verified_range(app.state.repo),
                     coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,
                     sources=[source for source in app.state.repo.rows(read.source_rows()) if source['key'] in service.SOURCE_KEYS])
     @app.post('/api/defaults')
     def defaults(s:Scenario):
-        try: return service.defaults(app.state.repo,s.city,s.year,s.term,s.price_tier,s.start_month)
+        try:
+            loan_terms.check(app.state.repo,s.term)
+            return service.defaults(app.state.repo,s.city,s.year,s.term,s.price_tier,s.start_month)
         except ValueError as e: raise HTTPException(422,str(e)) from e
     @app.post('/api/cash-check')
     def cash_check(s:Scenario):
         # FR-CALC-05: shown before the comparison runs; the user may continue past a warning.
-        try: return service.cash_check_scenario(app.state.repo,s)
+        try:
+            loan_terms.check(app.state.repo,s.term)
+            return service.cash_check_scenario(app.state.repo,s)
         except ValueError as e: raise HTTPException(422,str(e)) from e
     @app.post('/api/compare')
     def compare(s:Scenario):
         try:
+            loan_terms.check(app.state.repo,s.term)
             # Coverage Limitation (Figure 21): a period past the available data is answered with the range that is available, so the Review Assumptions screen can explain it.
             limited=service.coverage_limit(app.state.repo,s)
             if limited:return limited
@@ -153,7 +158,9 @@ def create_app(repo=None):
     @app.post('/api/report.pdf')
     def pdf(s:Scenario):
         from marketmirror.web.report_pdf import render
-        try: result=service.compare(app.state.repo,s)
+        try:
+            loan_terms.check(app.state.repo,s.term)
+            result=service.compare(app.state.repo,s)
         except ValueError as e: raise HTTPException(422,str(e)) from e
         return Response(render(result),media_type='application/pdf',headers={'Content-Disposition':'attachment; filename=MarketMirror.pdf','Cache-Control':'no-store'})
     @app.post('/api/problem',status_code=201)

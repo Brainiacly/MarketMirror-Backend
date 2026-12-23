@@ -18,6 +18,16 @@ from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.core.initialization import new_seed, resolve_seed, random_initial_parameters, parameter_checksum
 
 TARGETS=('home','rent','stock','home_lower','home_upper')
+
+
+class Canceled(RuntimeError):
+    """An administrator stopped the job. Training leaves nothing behind; testing leaves the trained model as it was."""
+
+
+def _discard(folder):
+    import shutil
+    root=(ROOT/'runtime'/'models').resolve()
+    if folder.resolve().is_relative_to(root) and folder.resolve()!=root:shutil.rmtree(folder,ignore_errors=True)
 from marketmirror.data.indicators import KEYS as INDICATOR_KEYS, BY_KEY as INDICATORS
 OPTIONAL=('rate15','rate30','cpi')+INDICATOR_KEYS
 BASELINE_POLICY='carry-forward-v1'
@@ -305,8 +315,8 @@ def score(net,a,settings,mean,sd,train_end,val_end,series,legacy=False,test=None
             unit='points' if key=='stock' else '%'
             if record['lstm_eligible']:record.update(method='lstm',reason=f'LSTM {horizon}-month error {record["lstm_error"]:.2f} is within the {limit:g} {unit} limit and {rules.rule_text()} ({record["baseline_error"]:.2f})',residual_quantile=record['lstm_residual_quantile'])
             elif record['baseline_eligible']:
-                why='it meets your setting but not the report standard' if record['lstm_meets_setting'] else (f'its error {record["lstm_error"]:.2f} is not {rules.rule_text()} ({record["baseline_error"]:.2f})' if not beats else f'its error {record["lstm_error"]:.2f} is over the {limit:g} {unit} limit')
-                record.update(method='statistical',reason=f'Baseline in use, not the AI model: the LSTM did not qualify because {why}; the baseline {horizon}-month error {record["baseline_error"]:.2f} is within the {limit:g} {unit} limit',residual_quantile=record['baseline_residual_quantile'])
+                why='it meets your setting but not the standard limits' if record['lstm_meets_setting'] else (f'its error {record["lstm_error"]:.2f} is not {rules.rule_text()} ({record["baseline_error"]:.2f})' if not beats else f'its error {record["lstm_error"]:.2f} is over the {limit:g} {unit} limit')
+                record.update(method='statistical',reason=f'Baseline in use, not the Prediction Engine: the LSTM did not qualify because {why}; the baseline {horizon}-month error {record["baseline_error"]:.2f} is within the {limit:g} {unit} limit',residual_quantile=record['baseline_residual_quantile'])
             else:record['reason']=f'Unavailable: neither method met the {limit:g} {unit} limit on {horizon}-month-ahead held-out forecasts (LSTM {record["lstm_error"]:.2f}, baseline {record["baseline_error"]:.2f})'
             if record['method']!='none':
                 record['horizons'],record['supported_months']=horizon_results(net,a,settings,mean,sd,base,val_end,key,rules,record['method'])
@@ -435,6 +445,8 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
         net,mean,sd,best=fit_model(a[:va],settings,epochs,tr,va,seed=seed,progress=progress,stop_requested=stop_requested,checkpoint_folder=folder/'checkpoints',diagnostics=diag)
     except Exception as exc:
         write_report(folder,'TrainingSummary.txt',{'error':f'{type(exc).__name__}: {exc}','settings':str(settings),'data':split_report(a,months,features,settings.lookback,tr,va)});raise
+    if stop_requested and stop_requested():
+        _discard(folder);raise Canceled('Training canceled. The partial model and its checkpoints were deleted; no candidate was saved and no test will run.')
     if not diag['history']:
         write_report(folder,'TrainingSummary.txt',{'incomplete':True,**diag});raise ValueError('Training stopped before any new epoch completed')
     history=diag.pop('history');diag.update(started_at=started.isoformat(),finished_at=datetime.now(timezone.utc).isoformat(),settings=__import__('dataclasses').asdict(settings),seed=seed,validation=validation_metrics(net,a,settings,mean,sd,tr,va),data=split_report(a,months,features,settings.lookback,tr,va),notice='No holdout metrics used to fit or rank checkpoints.')
@@ -446,6 +458,8 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
     frozen=folder/'training-data.json';weights=folder/'weights.pt';frozen.write_text(json.dumps({'months':months,'series':series,'features':list(features),'settings':asdict(settings),'epochs':epochs,'seed':seed,'split':[tr,va]},allow_nan=False),encoding='utf8');torch.save(net.state_dict(),weights)
     meta={'protocol':'five-v1','baseline_policy':BASELINE_POLICY,'diagnostic_version':4,'output_head':settings.output_head,'precision':'float64','training_summary':{k:v for k,v in diag.items() if k!='data'},'evaluation_policy':{'test_months':months[va:]},'features':list(features),'first_month':months[0],'last_month':months[-1],'train_through':months[tr-1],'validation_through':months[va-1],'started_at':started.isoformat(),'trained_at':datetime.now(timezone.utc).isoformat(),'data_coverage':{k:{'first':min(v) if v else None,'last':max(v) if v else None,'verified_months':len(v)} for k,v in series.items()},'training_data_path':str(frozen.relative_to(ROOT)),'best_epoch':best,'epochs':epochs,'total_epochs':diag.get('epochs_completed',epochs),'continued_from':None,'seed':seed,'learning_rate':settings.learning_rate,'hidden':settings.hidden,'layers':settings.layers,'lookback':settings.lookback,'mean':mean.tolist(),'sd':sd.tolist(),'methods':methods,'admin_tested':False,'eligible':False,'reason':'Five-output candidate saved; independent testing and approval required.','artifact_sha256':sha(weights),'training_data_sha256':sha(frozen),'range_note':'Illustrative one-step residual ranges, widened by square root of horizon; not calibrated ten-year prediction intervals.'}
     (folder/'metadata.json').write_text(json.dumps(meta,indent=2,allow_nan=False),encoding='utf8')
+    if stop_requested and stop_requested():
+        _discard(folder);raise Canceled('Training canceled. The partial model and its checkpoints were deleted; no candidate was saved and no test will run.')
     with repo.engine.begin() as c:
         # Every completed candidate is independently retained until explicitly archived.
         model_store.add(c,version,'candidate',str(weights.relative_to(ROOT)),meta)
@@ -469,7 +483,10 @@ def compatibility_check(series,methods,stored,published):
             except (ValueError,KeyError,TypeError,OverflowError) as exc:compatibility_details[home]=f'{type(exc).__name__}: {exc}'
     return available,compatible,compatibility_details
 
-def _test_candidate(repo,record,progress=print):
+def _test_candidate(repo,record,progress=print,stop_requested=None):
+    def stage(text):
+        if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
+        progress(text)
     version=record['id'];meta=dict(record['metadata_json']);
     if meta.get('baseline_policy')!=BASELINE_POLICY and meta.get('admin_tested'):
         raise ValueError('Previously tested legacy baseline candidate: train a new candidate for the revised baseline; existing artifacts preserved')
@@ -482,9 +499,9 @@ def _test_candidate(repo,record,progress=print):
     from marketmirror.forecasting import test_settings as tests_config
     from dataclasses import asdict as _asdict
     test=tests_config.load(repo);progress('Test settings: '+', '.join(f'{k}={v}' for k,v in _asdict(test).items()))
-    progress('Testing 1/5: scoring verified holdout observations and baselines')
+    stage('Testing 1/5: scoring verified holdout observations and baselines')
     methods,base=score(net,a,settings,mean,sd,tr,va,series,legacy=meta.get('diagnostic_version',0)<3,test=test)
-    progress('Testing 2/5: generating and reproducing frozen forecasts')
+    stage('Testing 2/5: generating and reproducing frozen forecasts')
     expected=all_forecasts(net,months,a,series,settings,mean,sd,methods,base,version)
     stored=repo.rows(read.series_forecast_rows(series_forecasts.c.model_id==version))
     # On first independent test, replay a separately loaded copy of the exact frozen weights. On later tests, also compare against the immutable stored forecast rows.
@@ -494,19 +511,20 @@ def _test_candidate(repo,record,progress=print):
         stored=all_forecasts(replay,months,a,series,settings,mean,sd,methods,base,version)
     actual={(r['series'],r['month'],r['method']):r for r in stored}
     reproduced=bool(expected) and len(expected)==len(actual) and all((r['series'],r['month'],r['method']) in actual and all(math.isclose(r[k],actual[(r['series'],r['month'],r['method'])][k],rel_tol=1e-6,abs_tol=1e-7) for k in ('value','low','high')) for r in expected)
-    progress('Testing 3/5: independent downturn evaluation')
+    stage('Testing 3/5: independent downturn evaluation')
     downturn=downturn_test(a,series,months,settings,data['epochs'],progress,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test);qualify(methods,downturn,test)
     _,published=repo.snapshot()
-    progress('Testing 4/5: current data and output compatibility')
+    stage('Testing 4/5: current data and output compatibility')
     available,compatible,compatibility_details=compatibility_check(series,methods,stored,published)
     for k in TARGETS:
         if k not in available:methods[k]['method']='none'
     inputs=input_tests(net,a,months,features,settings,mean,sd,tr,va,published)
     for r in inputs['inputs']:progress(f"Input {r['input']}: {r['holdout_months_with_data']}/{r['holdout_months']} holdout months with data; {'in' if r['available_now'] else 'NOT in'} today's data")
     eligible=bool(reproduced and inputs['passed'] and any(v['method']!='none' for v in methods.values()))
-    progress('Testing 5/5: cumulative diagnostics and saving evidence')
+    stage('Testing 5/5: cumulative diagnostics and saving evidence')
     write_report(weights.parent,'TestingSummary.txt',{'model':version,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'inputs':inputs,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
     meta.update(methods=methods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
+    if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
     with repo.engine.begin() as c:
         latest=model_store.load(c,lock=True,ident=version)
         meta.pop('display_name',None)
@@ -519,8 +537,9 @@ def _test_candidate(repo,record,progress=print):
     progress(meta['reason']);return meta
 
 
-def test_candidate(repo,record,progress=print):
-    try:return _test_candidate(repo,record,progress)
+def test_candidate(repo,record,progress=print,stop_requested=None):
+    try:return _test_candidate(repo,record,progress,stop_requested)
+    except Canceled:raise
     except Exception as exc:
         path=model_path(ROOT,record['artifact']).parent
         if path.is_relative_to((ROOT/'runtime'/'models').resolve()) and path.is_dir() and record['id'] in path.name:

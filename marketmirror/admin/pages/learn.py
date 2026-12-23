@@ -57,7 +57,7 @@ def guide(ctx):
         ['Stock returns', 'S&P 500 total return (Shiller data)', 'How much the stock market gained or lost each month, with dividends.']], 'Sources')
         + '<p>A value published by the source is <strong>Verified</strong>. Only verified values are used to train the model.</p>', 'data')
     body += ui.card('Estimates: filling missing months', (
-        '<p>When a month has no published value, Market Mirror estimates it so comparisons can still run. Estimates are always labeled and are <strong>never used to train the model</strong> (Table 15). '
+        '<p>When a month has no published value, Market Mirror estimates it so comparisons can still run. Estimates are always labeled and are <strong>never used to train the model</strong>. '
         'Open a source in Data updates to see every month, its value and how it was found.</p>')
         + _terms([
             ['Linear interpolation', 'A short gap is filled with a straight line between the months on either side. The gap limit in Settings sets how many missing months in a row are allowed.', 'Data updates → source → Values by month'],
@@ -68,7 +68,7 @@ def guide(ctx):
         + '<p>A dash (—) in a table means there is no value for that cell yet, usually because that source has not been downloaded or that model has not been tested. Run Update data or Run model tests to fill it.</p>', 'estimates')
     body += ui.card('Held revisions', (
         f'<p>Sources sometimes change values they published before. Small corrections load normally. A change of more than {REVISION_LIMIT:.0%} of the old value (you can change this on Held revisions) '
-        f'(or {STOCK_REVISION_LIMIT * 100:g} percentage points for stock returns) is <strong>held</strong>: the old verified value stays in use until you decide (FR-DATA-02).</p>'
+        f'(or {STOCK_REVISION_LIMIT * 100:g} percentage points for stock returns) is <strong>held</strong>: the old verified value stays in use until you decide.</p>'
         '<p><strong>Accept</strong> when the source genuinely corrected its data. <strong>Reject</strong> when it looks like a mistake; the same value is not held again. '
         'After accepting, run Update data so the change is published. Held values are never estimated: the verified value stays until you accept.</p>'), 'revisions')
     body += ui.card('The forecasting model', (
@@ -116,15 +116,15 @@ def guide(ctx):
         'Each series is then checked at 24, 36, 60 and 120 months ahead, and its forecast is supported as far as every horizon up to it passes. '
         'Stock returns are scored on the return of that single month, so their limit does not grow.</p>'
         f'<ul>{limits}</ul>'
-        '<p>There is no extra tolerance by default. A limit you loosen on the Testing page labels results as meeting your setting, but a forecast is only used when it also meets the report limit.</p>'
+        '<p>There is no extra tolerance by default. A limit you loosen on the Testing page labels results as meeting your setting, but a forecast is only used when it also meets the standard limit.</p>'
         '<p><strong>Training settings and test settings are separate.</strong> Training settings (Training, step 2) shape how the model learns. '
         'Test settings (Testing page) are the pass rules above: the limits at each horizon, the optional baseline margin, the tolerance and the downturn allowance. '
-        'The values listed here are the report defaults; Reset to report values puts them back.</p>')
+        'The values listed here are the defaults; Restore defaults puts them back.</p>')
         + _terms([
             ['MAPE (mean absolute percentage error)', 'The average forecast miss, in percent of the real value.', 'Home values and rent'],
             ['MAE (mean absolute error)', 'The average forecast miss, in percentage points.', 'Stock returns'],
             ['Baseline (statistical benchmark)', 'A simple trend forecast the LSTM must beat to be used.', 'Accuracy table'],
-            ['Housing downturn test (NFR-MOD-03)', 'The model is refit on earlier data and checked on a real housing decline it never saw. Home values must pass it.', 'Model details'],
+            ['Housing downturn test', 'The model is refit on earlier data and checked on a real housing decline it never saw. Home values must pass it.', 'Model details'],
             ['Eligible', 'Every required check passed; the candidate can be approved.', 'Testing']], 'testing'), 'accuracy')
     body += ui.card('Approving, restoring and deleting', (
         '<ul><li><strong>Approve</strong> puts an eligible candidate in use; forecasts are republished. The previous model is kept.</li>'
@@ -134,9 +134,9 @@ def guide(ctx):
     body += ui.card('System tests and model tests', (
         '<p><strong>System tests</strong> (Tests and logs) check that the program works: pages, calculations, data checks and security. They also run every time the server starts, '
         'and the site does not start if a required one fails.</p>'
-        '<p><strong>Model tests</strong> (Testing page) check forecast accuracy against Table 10. They run automatically after training.</p>'), 'tests')
+        '<p><strong>Model tests</strong> (Testing page) check forecast accuracy against the test rules. They run automatically after training.</p>'), 'tests')
     body += ui.card('Sign-in and accounts', (
-        '<p>Every sign-in needs your password and a 6-digit code from your authenticator app (two-factor sign-in, NFR-SEC-05). '
+        '<p>Every sign-in needs your password and a 6-digit code from your authenticator app (two-factor sign-in). '
         'A new administrator signs in with a temporary password, then chooses their own, scans the QR code and saves ten recovery codes. '
         'A recovery code works once if a phone is lost. Accounts are managed only in Accounts.</p>'), 'security')
     return body

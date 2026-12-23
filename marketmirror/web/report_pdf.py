@@ -100,7 +100,7 @@ def render(result):
     para('Value of each path by year', 'Heading3')
     rows = [['Year (month)', 'Buying', 'Renting', 'Figures']] + [[f"{r['year']} ({r['month']})", money(r['buy']), money(r['rent']), r['label']] for r in result['yearly']]
     table(rows, [110, 110, 110, 140])
-    para('Each figure is labeled Historical, Forecast, Estimated, User-entered or Calculated (Table 10). Yearly values are Calculated from the labeled market data shown.')
+    para('Each figure is labeled Historical, Forecast, Estimated, User-entered or Calculated. Yearly values are Calculated from the labeled market data shown.')
     ranges = result.get('forecast_ranges', [])
     if ranges:
         para('Forecast ranges', 'Heading3')

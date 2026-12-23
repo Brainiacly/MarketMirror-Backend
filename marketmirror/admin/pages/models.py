@@ -33,7 +33,7 @@ def accuracy(meta, label=''):
               'Stock returns use <strong>MAE</strong> (mean absolute error: the average miss, in percentage points). Lower is better. '
               'The <strong>baseline</strong> is a simple trend forecast; the LSTM is used only when it beats the baseline and is within the allowed error. '
               '<a href="/admin/learn#accuracy">Learn more</a></p>')
-    return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error (Table 10)', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
+    return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
 
 
 def inputs_fieldset(repo):
@@ -107,24 +107,24 @@ def test_settings_form(repo, t):
             name = f'limit_{g}_{h}'
             looser = current.looser_than_report(g, h)
             cells += (f'<td>{ui.number(name, .5, 100, f"{getattr(current, name):g}", .1)}'
-                      f'<small class="hint">Report: {tests_config.REPORT_LIMITS[g][h]:g}{"" if not looser else " (yours is looser)"}</small></td>')
+                      f'<small class="hint">Default: {tests_config.REPORT_LIMITS[g][h]:g}{"" if not looser else " (yours is looser)"}</small></td>')
         body += f'<tr><th scope="row">{tests_config.GROUP_NAMES[g]} ({"points" if g == "stock" else "%"})</th>{cells}</tr>'
-    grid = (f'<table class="limits-grid"><caption>Largest average error allowed at each horizon. A forecast is used only when it meets the report limit, '
+    grid = (f'<table class="limits-grid"><caption>Largest average error allowed at each horizon. A forecast is used only when it meets the standard limit, '
             f'even if your setting is looser.</caption><thead><tr><th scope="col">Series</th>{head}</tr></thead><tbody>{body}</tbody></table>')
     others = ''.join(ui.field(label, ui.number(name, low, high, f'{getattr(current, name):g}', step) + f'<small class="hint">{ui.escape(hint)}</small>')
                      for name, label, hint, low, high, step in tests_config.OTHER_FIELDS)
     beat = (f'<select name="beat_baseline"><option value="true"{" selected" if current.beat_baseline else ""}>Yes (report rule)</option>'
-            f'<option value="false"{"" if current.beat_baseline else " selected"}>No, the limit is enough (does not meet the report)</option></select>')
-    others += ui.field('LSTM must beat the baseline', beat + '<small class="hint">Table 10: beating the baseline is the main test.</small>')
+            f'<option value="false"{"" if current.beat_baseline else " selected"}>No, the limit is enough (below the standard)</option></select>')
+    others += ui.field('LSTM must beat the baseline', beat + '<small class="hint">Beating the baseline is the main test.</small>')
     if tests_config.is_default(current):
         tag = ui.status_tag('Report values')
     elif tests_config.meets_report(current):
-        tag = ui.status_tag('Your values, within the report', 'ok')
+        tag = ui.status_tag('Your values, within the standard limits', 'ok')
     else:
-        tag = ui.status_tag('Looser than the report', 'warn')
+        tag = ui.status_tag('Looser than the standard limits', 'warn')
     form = ('<div class="settings-forms">' + ui.form('models/test-settings', t, 'Save test settings', grid + f'<div class="fields three">{others}</div>', 'secondary')
-            + ui.form('models/test-settings/reset', t, 'Reset to report values', '', 'secondary',
-                      confirm=('Reset the test settings?', 'The limits, margin, tolerance and downturn allowance go back to the report values (Table 10). Models already tested keep their results until tested again.', 'Reset', False))
+            + ui.form('models/test-settings/reset', t, 'Restore defaults', '', 'secondary',
+                      confirm=('Reset the test settings?', 'The limits, margin, tolerance and downturn allowance go back to the defaults. Models already tested keep their results until tested again.', 'Reset', False))
             + '</div>')
     return f'<h3>Test settings {tag}</h3>' + form, current
 
@@ -143,7 +143,7 @@ def register(router, ctx):
             ready = meta.get('eligible') and meta.get('admin_tested') and meta.get('baseline_policy') == BASELINE_POLICY
             buttons.append(ui.form('models/transition', t, 'Approve model', ident + ui.hidden(action='approve'), 'primary',
                                    confirm=('Approve this model?', f'{full_name(m)} replaces the approved model for all forecasts, and the data is republished. The current model is kept as a previous version you can restore.', 'Approve model', False),
-                                   disabled_reason=None if ready else 'Available after the model tests pass (Table 10).'))
+                                   disabled_reason=None if ready else 'Available after the model tests pass.'))
             buttons.append(ui.form('models/transition', t, 'Reject model', ident + ui.hidden(action='reject'), 'danger',
                                    confirm=('Reject this model?', f'{full_name(m)} will not be used. The approved model stays in use.', 'Reject model', True)))
         details = (f'<p>Trained {ui.when(meta.get("trained_at"))}. Data {ui.escape(str(meta.get("first_month", "?")))} to {ui.escape(str(meta.get("last_month", "?")))}.</p>'
@@ -388,7 +388,7 @@ def register(router, ctx):
         # Models page: the model in use and every version
         lbody = ''
         lbody += ui.card('1. Model in use', ''.join(model_card(m, t, locked) for m in approved) or '<p>No model is approved yet. Train a model, test it and approve it.</p>',
-                        'approved', note='Forecasts use this model. Each series shows the method it uses (Table 10).',
+                        'approved', note='Forecasts use this model. Each series shows the method it uses.',
                         status=('In use', 'ok') if approved else ('None approved', 'warn'))
         def lstm_count(meta):
             methods = meta.get('methods') or {}
@@ -404,7 +404,7 @@ def register(router, ctx):
         summary = ''.join(f'<span class="model-count">{ui.status_tag(label, kind)} <strong>{counts.get(state, 0)}</strong></span>'
                           for state, label, kind in (('approved', 'In use', 'ok'), ('candidate', 'Candidates', 'warn'), ('retired', 'Earlier versions', 'neutral'), ('rejected', 'Rejected', 'bad')))
         lbody += ui.card('2. All models', f'<div class="model-counts">{summary}</div>'
-                         + (ui.table(['Model', 'Status', 'Trained', 'Tested', 'Passed Table 10', 'Series using the LSTM', 'Epochs', 'Actions'], history, 'All models') if history else '<p>No models yet.</p>'),
+                         + (ui.table(['Model', 'Status', 'Trained', 'Tested', 'Passed the tests', 'Series using the LSTM', 'Epochs', 'Actions'], history, 'All models') if history else '<p>No models yet.</p>'),
                          'history', note='Select a model to see its details or give it a name. Restore puts an earlier approved version back in use; Delete removes a model that is not in use.',
                          status=(f'{len(models)} version{"s" if len(models) != 1 else ""}', 'neutral'))
         if part == 'library':
@@ -443,7 +443,7 @@ def register(router, ctx):
         _, _ = await ctx.protected(request)
         from marketmirror.forecasting import test_settings as tests_config
         tests_config.reset(request.app.state.repo)
-        request.app.state.repo.event('settings', 'Model test settings reset to the report values')
+        request.app.state.repo.event('settings', 'Model test settings restored to the defaults')
         return ctx.back(ctx.same_site(request, '/admin/models') + '#candidates')
 
     @router.post('/admin/models/settings/reset')
@@ -521,7 +521,7 @@ def register(router, ctx):
                          'secondary')
         body += ui.card('Name', rename, 'name')
         body += ui.card('Summary', ui.table(['Item', 'Value'], facts, 'Model summary') + ui.actions(*manage_buttons(dict(m, _repo=repo), row['csrf'], 'Another job is running. Wait for it to finish.' if ctx.busy() else None)), 'summary')
-        body += ui.card('Accuracy against Table 10', accuracy(meta) if meta.get('protocol') == 'five-v1' else '<p>Older model format.</p>', 'accuracy',
+        body += ui.card('Accuracy against the test rules', accuracy(meta) if meta.get('protocol') == 'five-v1' else '<p>Older model format.</p>', 'accuracy',
                         note=ui.escape(str(meta.get('reason', ''))))
         ranges = summary.get('ranges') or []
         if ranges:
@@ -553,7 +553,7 @@ def register(router, ctx):
         down = meta.get('downturn_evaluation') or {}
         if down:
             rows = [[ui.escape(SERIES.get(k, k)), f'{v["lstm"]:.2f}' if isinstance(v.get('lstm'), (int, float)) else '—', f'{v["statistical"]:.2f}' if isinstance(v.get('statistical'), (int, float)) else '—', 'Yes' if v.get('coverage_passed') else 'No'] for k, v in down.get('series', {}).items()]
-            body += ui.card('Housing downturn test (NFR-MOD-03)', ui.table(['Series', 'LSTM error', 'Baseline error', 'Enough data'], rows, 'Downturn test'), 'downturn',
+            body += ui.card('Housing downturn test', ui.table(['Series', 'LSTM error', 'Baseline error', 'Enough data'], rows, 'Downturn test'), 'downturn',
                             note=f'{ui.escape(str(down.get("first", "?")))} to {ui.escape(str(down.get("last", "?")))}, with the model refit on earlier data only.')
         try:
             folder = model_path(ctx.root, m['artifact']).parent
@@ -575,7 +575,7 @@ def register(router, ctx):
         version = data.get('version', '')
         if not re.fullmatch(r'[0-9a-f]{32}', version):
             raise HTTPException(422, 'Choose a saved candidate.')
-        ctx.start_job(f'Model tests for {version[:8]}', ['test', version])
+        ctx.start_job(f'Model tests for {version[:8]}', ['test', version], stoppable=True)
         return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
 
     @router.post('/admin/models/transition')
@@ -595,7 +595,7 @@ def register(router, ctx):
                     target = next((m for m in repo.models() if m['id'] == version), None)
                     meta = target['metadata_json'] if target else {}
                     if not target or meta.get('protocol') != 'five-v1' or meta.get('baseline_policy') != BASELINE_POLICY or not meta.get('admin_tested') or not meta.get('eligible'):
-                        raise ValueError('Only tested models that passed Table 10 can be approved or restored.')
+                        raise ValueError('Only tested models that passed the tests can be approved or restored.')
                     preflight_candidate(repo, target, progress=lambda message: None)
                     repo.transition(version, operation)
                     prepare(repo, progress=lambda message: None)

@@ -195,7 +195,7 @@ def compare(repo,scenario):
     notice.append(f'Market data used: {counts["Historical"]} historical, {counts["Estimated"]} estimated and {counts["Forecast"]} forecast months.')
     if used_estimates:
         backward=[e for e in used_estimates if str(e.get('method','')).startswith('Estimated backward')]
-        notice.append(f'{len(used_estimates)} values are estimated (Table 15), not historical: they are labeled and never used to train the model.')
+        notice.append(f'{len(used_estimates)} {"value is" if len(used_estimates) == 1 else "values are"} estimated, not published: {"it is" if len(used_estimates) == 1 else "they are"} labeled and never used to train the model.')
         if backward:notice.append(f'{len(backward)} come from before the market data begins and are estimated from the trend of its first ten years; the further back, the less reliable they are.')
     if used_forecasts:
         notice.append('Future values are forecasts from the approved LSTM model or its baseline, not guarantees. Uncertainty increases over longer forecast periods. Future inflation uses the ten-year CPI growth rate and the mortgage rate stays at the last published rate.')

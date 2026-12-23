@@ -26,7 +26,7 @@ def validation_rows(result):
     for key, v in (result.get('validation') or {}).items():
         lstm, base = v.get('lstm'), v.get('statistical')
         rows.append([ui.escape(names.get(key, key)), f'{lstm:.3f}' if lstm is not None else '—', f'{base:.3f}' if base is not None else '—',
-                     ui.status_tag('AI better', 'ok') if lstm is not None and base and lstm < base else ui.status_tag('Baseline better', 'warn')])
+                     ui.status_tag('LSTM better', 'ok') if lstm is not None and base and lstm < base else ui.status_tag('Baseline better', 'warn')])
     return rows
 
 
@@ -57,9 +57,9 @@ def live_cards(repo, t):
                   note='This part refreshes on its own. Pause, resume and stop survive a restart: a scan left running starts again on its own when Market Mirror restarts.')
     if leader:
         best_body = (f'<p>Trial {leader["index"] + 1:,}. Score {ui.escape(score_text(leader.get("score")))}. '
-                     'The score is the AI error divided by the baseline error on the validation months, averaged over the five series; lower is better and below 1 beats the baseline.</p>'
+                     'The score is the LSTM error divided by the baseline error on the validation months, averaged over the five series; lower is better and below 1 beats the baseline.</p>'
                      f'<p>{ui.escape(sweep.describe(leader))}</p>'
-                     + ui.table(['Series', 'AI validation error', 'Baseline validation error', 'Better'], validation_rows(leader), 'Best trial by series')
+                     + ui.table(['Series', 'LSTM validation error', 'Baseline validation error', 'Better'], validation_rows(leader), 'Best trial by series')
                      + ui.actions(ui.form('scan/use', t, 'Use these settings',
                                           confirm=('Use these settings in Training?', 'The training settings and model inputs are replaced with this trial\'s values. Nothing is trained or approved; train, test and approve as usual.', 'Use these settings', False))))
         out += ui.card('Best result so far', best_body, 'best', status=('Saved after every trial', 'ok'))

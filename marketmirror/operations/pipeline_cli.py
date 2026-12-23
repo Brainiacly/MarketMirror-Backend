@@ -6,6 +6,9 @@ from pathlib import Path
 from marketmirror.core.config import database_url
 from marketmirror.database.repository import Repository
 from marketmirror.operations import pipeline
+from marketmirror.forecasting.five_series import Canceled
+
+CANCELED = 3
 
 
 def main(argv=None):
@@ -25,9 +28,13 @@ def main(argv=None):
         elif action == 'train':
             pipeline.train(repo, int(argv[1]) if len(argv) > 1 and argv[1] != '-' else None, progress, stop)
         elif action == 'test':
-            pipeline.test(repo, argv[1], progress)
+            pipeline.test(repo, argv[1], progress, stop)
         else:
             raise ValueError('Unknown job')
+    except Canceled as exc:
+        progress(f'Canceled: {exc}')
+        repo.event('admin', f'Administrator job {argv[0] if argv else ""} canceled')
+        return CANCELED
     except Exception as exc:
         progress(f'Job failed: {type(exc).__name__}: {exc}')
         repo.event('failed', f'Administrator job {argv[0] if argv else ""} failed: {type(exc).__name__}')

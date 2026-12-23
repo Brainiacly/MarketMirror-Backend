@@ -56,6 +56,20 @@ def progress_of(log):
     return None
 
 
+def stop_button(token, title):
+    """The Stop button, named for what it stops, with the consequence in the confirm box."""
+    text = title.lower()
+    if text.startswith('testing model') or ('test' in text and 'train' not in text):
+        return ui.form('job/stop', token, 'Stop testing', style='danger',
+                       confirm=('Stop testing?', 'The test stops at its next step. No score is saved, and the model stays exactly as it was so you can test it again.', 'Stop testing', True))
+    if 'train' in text:
+        return ui.form('job/stop', token, 'Stop training', style='danger',
+                       confirm=('Stop and discard this training run?', 'Training stops at the next epoch, and this run\'s partial model and checkpoints are deleted. '
+                                'No candidate is saved and no test runs. Models already saved and the model in use are not changed.', 'Stop and discard', True))
+    return ui.form('job/stop', token, 'Stop download', style='danger',
+                   confirm=('Stop the download?', 'The download stops safely. Data already verified stays in use.', 'Stop download', True))
+
+
 class Context:
     def __init__(self, root):
         self.root = root
@@ -183,13 +197,14 @@ class Context:
         last = self.jobs.get('job')
         label = 'No job is running.'
         if last:
-            label = f"Last job: {last['label']} — " + ('completed successfully.' if last['process'].returncode == 0 else 'stopped or failed. See the output below.')
-        return {'running': False, 'label': label, 'log': self.tail('jobs', 3000)}
+            code = last['process'].returncode
+            label = f"Last job: {last['label']} — " + ('completed successfully.' if code == 0 else 'canceled. Nothing from it was kept.' if code == 3 and 'train' in last['label'].lower()
+                                                     else 'canceled. No score was saved.' if code == 3 else 'failed. See the output below.')
+        return {'running': False, 'label': label, 'log': self.tail('jobs', 3000), 'canceled': bool(last) and last['process'].returncode == 3}
 
     def job_panel(self, row):
         status = self.job_status()
-        stop = ui.form('job/stop', row['csrf'], 'Stop job', style='danger',
-                       confirm=('Stop the current job?', 'The job stops safely at its next checkpoint. Data and models already in use are not changed.', 'Stop job', True)) if status['running'] else ''
+        stop = stop_button(row['csrf'], status.get('title') or '') if status['running'] else ''
         return (f'<section class="card" id="job" data-job-url="/admin/job" data-running="{str(status["running"]).lower()}">'
                 f'<div class="card-head"><h2>Operation output</h2><p id="job-label" role="status" aria-live="polite">{ui.escape(status["label"])}</p></div>'
                 f'{ui.output("job-log", status["log"], "Progress and messages")}{ui.actions(stop) if stop else ""}</section>')

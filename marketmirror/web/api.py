@@ -66,8 +66,6 @@ def create_app(repo=None):
         if local_origin!='http://127.0.0.1:5173':
             raise ValueError('MM_LOCAL_FRONTEND_ORIGIN must be http://127.0.0.1:5173')
         origins.append(local_origin)
-    if origins:
-        app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=['GET','POST'],allow_headers=['Content-Type'],max_age=600)
     from marketmirror.web.rate_limit import RateLimiter
     limiter=RateLimiter(limit=60)
     @app.middleware('http')
@@ -79,10 +77,22 @@ def create_app(repo=None):
             from fastapi.responses import JSONResponse
             if not limiter.allow((request.client.host if request.client else 'unknown',request.url.path)):
                 return JSONResponse({'detail':'Too many requests. Please try again in a minute.'},status_code=429,headers={'Retry-After':'60','Cache-Control':'no-store'})
-        response=await call_next(request)
+        try:
+            response=await call_next(request)
+        except Exception as exc:
+            # A public request that fails inside the server still gets a readable reply, so the site can say what happened instead of reporting an outage.
+            if not request.url.path.startswith('/api/'):raise
+            import logging
+            logging.getLogger('marketmirror').exception('Public request failed: %s',request.url.path)
+            from fastapi.responses import JSONResponse
+            return JSONResponse({'detail':'Market Mirror could not finish that request. Please try again in a minute.'},status_code=500,headers={'Cache-Control':'no-store'})
         if request.url.path.startswith('/api/') or request.url.path.startswith('/admin'):
             response.headers['Cache-Control']='no-store'
         return response
+    # Added last so it wraps everything above: every reply to the public site, including "too many requests" and server errors, carries the
+    # cross-site header. Without it the browser hides the reply and the site cannot tell a busy or failing request from a server that is down.
+    if origins:
+        app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=['GET','POST'],allow_headers=['Content-Type'],max_age=600)
     from starlette.exceptions import HTTPException as StarletteHTTPException
     from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
     from fastapi.exception_handlers import http_exception_handler

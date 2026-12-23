@@ -765,6 +765,10 @@ def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, c
     page = client.get('/admin/scan').text
     assert 'name="random_order"' in page and 'Start a scan' in page and 'This can take weeks or longer' in page and 'name="vary_inputs"' in page and 'Not started' in page
     assert 'id="sweepEstimate"' in page and '/static/sweep.mjs' in page and 'name="order_hidden"' in page and 'data-values="4"' in page
+    assert 'name="auto_candidate" value="1" checked' in page and 'Save a qualifying winner as a candidate' in page
+    assert 'never made live automatically' in page and 'value="1001"' in page
+    refused = client.post('/admin/scan/start', data={'token': token, 'vary_bias': '1', 'epochs': '20', 'auto_candidate': '1'})
+    assert refused.status_code == 422 and 'at least 1,001 epochs' in refused.text and sweep.state().get('status') != 'running'
     started = client.post('/admin/scan/start', data={'token': token, 'vary_hidden': '1', 'vary_bias': '1', 'order_bias': '1', 'order_hidden': '2', 'epochs': '20'},
                           follow_redirects=False)
     assert started.status_code == 303 and sweep.state()['status'] == 'running' and sweep.state()['total'] == 4 + 2 + 8
@@ -792,6 +796,15 @@ def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, c
     page = client.get('/admin/scan').text
     assert 'Best result so far' in page and 'beats the baseline' in page and 'Use these settings' in page
     assert 'Best result so far' in client.get('/admin/scan/live').text
+    from marketmirror.forecasting import scan_winners
+    scan_winners.write(sweep.folder(), [{'id': 'w1', 'trial': 3, 'snapshot': 's' * 64, 'status': 'candidate', 'version': 'd' * 32, 'epochs_completed': 1500,
+                                          'comparison': {'trial': {'validation_loss': 0.1}, 'live': {'id': 'e' * 32, 'validation_loss': 0.2}},
+                                          'official': {'lstm_qualified': 5}, 'note': 'Saved as a candidate.'},
+                                         {'id': 'w2', 'trial': 7, 'snapshot': 's' * 64, 'status': 'not_qualified', 'epochs_completed': 1200,
+                                          'comparison': {'trial': {'validation_loss': 0.15}, 'live': None}, 'official': {'lstm_qualified': 3}, 'note': '3 of 5 forecasts qualified'}])
+    page = client.get('/admin/scan').text
+    assert 'Winners kept for the official test' in page and '0.100000 vs 0.200000' in page and '5 of 5' in page and '3 of 5' in page
+    assert 'href="/admin/models/' + 'd' * 32 + '"' in page and 'Qualified: saved as a candidate for review' in page and 'copies the recipe only' in page
     assert client.post('/admin/scan/use', data={'token': token}, follow_redirects=False).status_code == 303
     assert load_saved(repo)[0].hidden == 128 and repo.models() == []
     assert client.post('/admin/scan/stop', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'stopped'

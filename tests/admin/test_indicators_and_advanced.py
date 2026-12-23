@@ -144,8 +144,9 @@ def test_data_tab_training_inputs_and_csv(repo, client, monkeypatch):
     assert indicators.chosen(repo) == ()
 
 
-def test_training_refuses_chosen_inputs_without_data(repo):
+def test_training_refuses_chosen_inputs_without_data(repo, monkeypatch):
     from marketmirror.operations import pipeline
+    monkeypatch.setattr(pipeline, 'download_due', lambda repo: False)
     automation.save(repo, indicators.INPUTS_KEY, {'extra': ['yield10']})
     with pytest.raises(ValueError, match='no downloaded data'):
         pipeline.train(repo, 1000, progress=lambda _: None)

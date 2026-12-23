@@ -88,8 +88,8 @@
 .content, .card { grid-template-columns: minmax(0, 1fr); }
 .top, .account, .lab-top, .output-buttons { flex-wrap: wrap; }
 @media (max-width: 599px) {
-  .head-tools { position: static; justify-content: flex-end; margin-bottom: 6px; }
-  .page-intro { margin-right: 0; }
+  .head-label { display: none; }
+  .head-btn { width: 36px; height: 36px; padding: 0; justify-content: center; }
   .top .brand small { display: none; }
 }
 @media (max-width: 599px) {

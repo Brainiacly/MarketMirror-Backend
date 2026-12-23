@@ -130,8 +130,9 @@ export function initArrange(doc, storage, path = globalThis.location?.pathname |
   const areas = panels.length ? panels.map(panel => [panel, `mm-admin-layout:${path}#${panel.id}`]) : [[content, `mm-admin-layout:${path}`]];
   for (const [area, storeKey] of areas) arrangeIn(doc, area, storeKey, storage);
   const reset = doc.createElement('button');
-  reset.type = 'button'; reset.className = 'head-btn layout-reset'; reset.textContent = '⟲';
-  reset.title = 'Reset page layout'; reset.setAttribute('aria-label', 'Reset page layout');
+  reset.type = 'button'; reset.className = 'head-btn layout-reset';
+  reset.innerHTML = '<span class="head-icon" aria-hidden="true">⟲</span><span class="head-label">Reset layout</span>';
+  reset.title = 'Put the sections of this page back in their original order'; reset.setAttribute('aria-label', 'Reset page layout');
   reset.addEventListener('click', () => { try { for (const [, key] of areas) storage?.removeItem(key); } catch { /* ignore */ } globalThis.location?.reload(); });
   headTools(doc, storage, path).appendChild(reset);
   return true;
@@ -228,15 +229,20 @@ export function initTabs(doc, storage, path = globalThis.location?.pathname || '
 }
 
 // The page's intro message can be closed (×) and opened again with the ⓘ button; the choice is kept per page.
+// On Model pages they sit in the numbered workflow bar, right after the last tab; elsewhere beside the page title. Same place either way.
 function headTools(doc, storage, path) {
-  const head = doc.querySelector('main .content .page-head');
-  let tools = head?.querySelector('.head-tools');
-  if (head && !tools) {
-    tools = doc.createElement('div');
-    tools.className = 'head-tools';
-    head.appendChild(tools);
-  }
-  return tools || doc.createElement('div');
+  const existing = doc.querySelector('.head-tools');
+  if (existing) return existing;
+  const tools = doc.createElement('div');
+  tools.className = 'head-tools';
+  tools.setAttribute('role', 'toolbar');
+  tools.setAttribute('aria-label', 'Page tools');
+  const bar = doc.querySelector('main .content .workflow-tabs');
+  const title = doc.querySelector('.top .top-title');
+  if (bar) bar.appendChild(tools);
+  else if (title) { tools.classList.add('in-top'); title.after(tools); }
+  else (doc.querySelector('main .content .page-head') || doc.createElement('div')).appendChild(tools);
+  return tools;
 }
 
 // Links to a section (#name) land on the same spot every time: after sections are rearranged, below the
@@ -272,10 +278,12 @@ export function initIntro(doc, storage, path = globalThis.location?.pathname || 
   close.title = 'Hide this message'; close.setAttribute('aria-label', 'Hide this message');
   intro.appendChild(close);
   const open = doc.createElement('button');
-  open.type = 'button'; open.className = 'head-btn intro-open'; open.textContent = 'ⓘ';
-  open.title = 'About this page'; open.setAttribute('aria-controls', intro.id);
+  open.type = 'button'; open.className = 'head-btn intro-open';
+  open.innerHTML = '<span class="head-icon" aria-hidden="true">ⓘ</span><span class="head-label">About this page</span>';
+  open.title = 'Show or hide what this page is for'; open.setAttribute('aria-controls', intro.id);
   const show = (visible) => {
     intro.hidden = !visible;
+    head.classList.toggle('intro-hidden', !visible);
     open.setAttribute('aria-expanded', String(visible));
     open.setAttribute('aria-label', visible ? 'Hide the page description' : 'Show the page description');
     try { visible ? storage?.removeItem(key) : storage?.setItem(key, 'hidden'); } catch { /* storage unavailable */ }

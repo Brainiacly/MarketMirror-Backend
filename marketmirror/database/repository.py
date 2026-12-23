@@ -59,7 +59,7 @@ class Repository:
         with self.engine.begin() as c:
             c.execute(create.add_event(),dict(created_at=now(),status=status,message=message,source=source))
             c.execute(delete.purge_events(),dict(cutoff=now()-timedelta(days=90)))
-        if status in ('failed','review','backup_failed'):
+        if status in ('failed','review','backup_failed','candidate'):
             from marketmirror.operations.notify import notify
             notify(self,status,message)
     def survey(self,answer):

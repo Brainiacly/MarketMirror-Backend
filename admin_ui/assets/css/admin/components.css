@@ -524,15 +524,20 @@ dl.facts dt {
 .drag-handle { position: static; width: 30px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); cursor: grab; font-size: 1rem; line-height: 1; }
 .drag-handle:active { cursor: grabbing; }
 .arrangeable.dragging { opacity: .5; outline: 2px dashed var(--blue); outline-offset: 4px; }
-/* Page intro: closable (×), reopened with ⓘ; reset layout is the ⟲ symbol beside it. */
+/* Page description and page tools. The tools (About this page, Reset layout) sit at the far right of the numbered workflow bar on
+   Model pages, and beside the page title in the top bar on other pages, so they stay in one place whether the description is open or not. */
 .page-head { position: relative; }
-.head-tools { position: absolute; top: 0; right: 0; display: flex; gap: 6px; }
-.head-btn { width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); font-size: 1rem; line-height: 1; cursor: pointer; }
-.head-btn:hover, .head-btn[aria-expanded="true"] { color: var(--blue); border-color: var(--blue); }
-.page-intro { position: relative; margin: 0 84px 0 0; padding: 10px 40px 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.head-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.head-tools.in-top { flex: 0 0 auto; margin-left: 4px; }
+.head-tools.in-top .head-label { display: none; }
+.head-tools.in-top .head-btn { width: 32px; padding: 0; justify-content: center; color: inherit; background: transparent; border-color: color-mix(in srgb, currentColor 40%, transparent); }
+.head-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--muted); font: inherit; font-size: .85rem; font-weight: 600; line-height: 1; cursor: pointer; white-space: nowrap; }
+.head-icon { font-size: 1rem; line-height: 1; }
+.head-btn:hover, .head-btn:focus-visible, .head-btn[aria-expanded="true"] { color: var(--blue); border-color: var(--blue); }
+.page-intro { position: relative; margin: 0; padding: 10px 40px 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .intro-close { position: absolute; top: 6px; right: 8px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer; }
 .intro-close:hover { color: var(--text); background: var(--surface-grey); }
-.page-head:has(.page-intro[hidden]) { min-height: 32px; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--blue); text-decoration: underline; cursor: pointer; font: inherit; }
 .arrangeable > .card-head { padding-right: 110px; }
 
@@ -572,7 +577,8 @@ main .content [id] { scroll-margin-top: 84px; }
 .tab-panel[hidden] { display: none; }
 
 /* Model workflow tabs: 1 Data updates → 5 Models, across the top of each step's page. */
-.workflow-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--line); }
+.workflow-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 0 0; margin-bottom: 6px; border-bottom: 2px solid var(--line); }
+.workflow-tabs > .head-tools { align-self: center; margin: 0 0 6px auto; padding-left: 12px; }
 .workflow-tabs .wf-step { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; margin-bottom: -2px; border: 1px solid transparent;
   border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); font-weight: 600; text-decoration: none; }
 .workflow-tabs .wf-step:hover { color: var(--text); background: var(--surface-grey); }

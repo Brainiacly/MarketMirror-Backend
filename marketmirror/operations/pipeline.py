@@ -47,6 +47,63 @@ def publish(repo, progress=print):
         prepare(repo, progress=progress)
 
 
+def last_slot(settings, current):
+    """The most recent scheduled download time at or before now (the monthly day and hour from Settings, in UTC)."""
+    slot = current.replace(day=settings['month_day'], hour=settings['refresh_hour'], minute=0, second=0, microsecond=0)
+    if slot > current:
+        slot = slot.replace(year=slot.year - (slot.month == 1), month=(slot.month - 2) % 12 + 1)
+    return slot
+
+
+def download_due(repo):
+    """True when the scheduled download is due or was missed: no successful download since the most recent scheduled time.
+    A successful verified download is reused until the next scheduled time comes."""
+    from marketmirror.operations import automation
+    settings = automation.policy(repo)
+    if not settings['download']:
+        return False
+    if not repo.rows(read.source_rows()):
+        return True
+    checked = automation.load(repo, 'state').get('checked_at')
+    if not checked:
+        return True
+    when = datetime.fromisoformat(checked)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return when < last_slot(settings, automation.utcnow())
+
+
+def ensure_current(repo, progress=print, stop_requested=None, wait_seconds=15):
+    """Before training or a best settings scan: run a due or missed scheduled download, or wait while one is already running.
+    Returns True when a download ran here."""
+    import time
+    from filelock import Timeout
+    from marketmirror.operations import automation
+    from marketmirror.forecasting.five_series import TARGETS
+    announced = False
+    while download_due(repo):
+        if stop_requested and stop_requested():
+            return False
+        try:
+            progress('The scheduled data download is due or was missed; downloading before training')
+            before = automation.fingerprint(repo, TARGETS)
+            update_data(repo, progress, stop_requested)
+        except Timeout:
+            if not announced:
+                progress('A data update is already running; waiting for it to finish before training')
+                announced = True
+            time.sleep(wait_seconds)
+            continue
+        if stop_requested and stop_requested():
+            return False
+        after = automation.fingerprint(repo, TARGETS)
+        state = automation.load(repo, 'state')
+        automation.save(repo, 'state', dict(state, checked_at=automation.utcnow().isoformat(), fingerprint=after))
+        progress('Data download finished; ' + ('new verified data loaded' if after != before else 'verified data unchanged'))
+        return True
+    return False
+
+
 def held_message(repo):
     """Why training must wait, or None: a model is never trained on data that has revisions waiting for a decision (FR-ADM-06)."""
     from marketmirror.data.maintenance import pending_revisions
@@ -58,7 +115,9 @@ def held_message(repo):
 
 
 def train(repo, epochs=None, progress=print, stop_requested=None):
-    """Train a new candidate on a copy of the verified data (FR-ADM-03, NFR-MOD-05) with the saved training settings."""
+    """Train a new candidate on a copy of the verified data (FR-ADM-03, NFR-MOD-05) with the saved training settings.
+    A due or missed scheduled download runs first, and training never starts while data revisions are held for review."""
+    ensure_current(repo, progress, stop_requested)
     waiting = held_message(repo)
     if waiting:
         raise ValueError(waiting)

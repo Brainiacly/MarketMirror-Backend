@@ -486,6 +486,42 @@ def compatibility_check(series,methods,stored,published):
             except (ValueError,KeyError,TypeError,OverflowError) as exc:compatibility_details[home]=f'{type(exc).__name__}: {exc}'
     return available,compatible,compatibility_details
 
+def first_test_of(meta,stored):
+    """On first independent test, replay a separately loaded copy of the exact frozen weights. On later tests, also compare against the immutable stored forecast rows."""
+    return meta.get('diagnostic_version',0)>=3 and not meta.get('admin_tested') and not stored
+
+
+def lstm_count(methods):
+    return sum(1 for v in (methods or {}).values() if v.get('method')=='lstm')
+
+
+def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,tr,va,epochs,weights,meta,stored,first_test,test,stage,progress):
+    """The five official testing steps (Table 10, NFR-MOD-03) on one exact set of frozen weights. Used by Testing and by the best settings scan, so both judge a model the same way."""
+    stage('Testing 1/5: scoring verified holdout observations and baselines')
+    methods,base=score(net,a,settings,mean,sd,tr,va,series,legacy=meta.get('diagnostic_version',0)<3,test=test)
+    stage('Testing 2/5: generating and reproducing frozen forecasts')
+    expected=all_forecasts(net,months,a,series,settings,mean,sd,methods,base,version)
+    if first_test:
+        replay=restore_net(len(features),settings,torch.load(weights,map_location='cpu',weights_only=True))
+        stored=all_forecasts(replay,months,a,series,settings,mean,sd,methods,base,version)
+    actual={(r['series'],r['month'],r['method']):r for r in stored}
+    reproduced=bool(expected) and len(expected)==len(actual) and all((r['series'],r['month'],r['method']) in actual and all(math.isclose(r[k],actual[(r['series'],r['month'],r['method'])][k],rel_tol=1e-6,abs_tol=1e-7) for k in ('value','low','high')) for r in expected)
+    stage('Testing 3/5: independent downturn evaluation')
+    downturn=downturn_test(a,series,months,settings,epochs,progress,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test);qualify(methods,downturn,test)
+    _,published=repo.snapshot()
+    stage('Testing 4/5: current data and output compatibility')
+    available,compatible,compatibility_details=compatibility_check(series,methods,stored,published)
+    for k in TARGETS:
+        if k not in available:methods[k]['method']='none'
+    inputs=input_tests(net,a,months,features,settings,mean,sd,tr,va,published)
+    for r in inputs['inputs']:progress(f"Input {r['input']}: {r['holdout_months_with_data']}/{r['holdout_months']} holdout months with data; {'in' if r['available_now'] else 'NOT in'} today's data")
+    eligible=bool(reproduced and inputs['passed'] and any(v['method']!='none' for v in methods.values()))
+    stage('Testing 5/5: cumulative diagnostics and saving evidence')
+    write_report(weights.parent,'TestingSummary.txt',{'model':version,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'inputs':inputs,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
+    return {'methods':methods,'base':base,'stored':stored,'reproduced':reproduced,'downturn':downturn,'compatible':compatible,'compatibility_details':compatibility_details,
+            'available':sorted(available),'inputs':inputs,'eligible':eligible,'first_test':first_test}
+
+
 def _test_candidate(repo,record,progress=print,stop_requested=None):
     def stage(text):
         if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
@@ -502,30 +538,9 @@ def _test_candidate(repo,record,progress=print,stop_requested=None):
     from marketmirror.forecasting import test_settings as tests_config
     from dataclasses import asdict as _asdict
     test=tests_config.load(repo);progress('Test settings: '+', '.join(f'{k}={v}' for k,v in _asdict(test).items()))
-    stage('Testing 1/5: scoring verified holdout observations and baselines')
-    methods,base=score(net,a,settings,mean,sd,tr,va,series,legacy=meta.get('diagnostic_version',0)<3,test=test)
-    stage('Testing 2/5: generating and reproducing frozen forecasts')
-    expected=all_forecasts(net,months,a,series,settings,mean,sd,methods,base,version)
     stored=repo.rows(read.series_forecast_rows(series_forecasts.c.model_id==version))
-    # On first independent test, replay a separately loaded copy of the exact frozen weights. On later tests, also compare against the immutable stored forecast rows.
-    first_test=meta.get('diagnostic_version',0)>=3 and not meta.get('admin_tested') and not stored
-    if first_test:
-        replay=restore_net(len(features),settings,torch.load(weights,map_location='cpu',weights_only=True))
-        stored=all_forecasts(replay,months,a,series,settings,mean,sd,methods,base,version)
-    actual={(r['series'],r['month'],r['method']):r for r in stored}
-    reproduced=bool(expected) and len(expected)==len(actual) and all((r['series'],r['month'],r['method']) in actual and all(math.isclose(r[k],actual[(r['series'],r['month'],r['method'])][k],rel_tol=1e-6,abs_tol=1e-7) for k in ('value','low','high')) for r in expected)
-    stage('Testing 3/5: independent downturn evaluation')
-    downturn=downturn_test(a,series,months,settings,data['epochs'],progress,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test);qualify(methods,downturn,test)
-    _,published=repo.snapshot()
-    stage('Testing 4/5: current data and output compatibility')
-    available,compatible,compatibility_details=compatibility_check(series,methods,stored,published)
-    for k in TARGETS:
-        if k not in available:methods[k]['method']='none'
-    inputs=input_tests(net,a,months,features,settings,mean,sd,tr,va,published)
-    for r in inputs['inputs']:progress(f"Input {r['input']}: {r['holdout_months_with_data']}/{r['holdout_months']} holdout months with data; {'in' if r['available_now'] else 'NOT in'} today's data")
-    eligible=bool(reproduced and inputs['passed'] and any(v['method']!='none' for v in methods.values()))
-    stage('Testing 5/5: cumulative diagnostics and saving evidence')
-    write_report(weights.parent,'TestingSummary.txt',{'model':version,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'inputs':inputs,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
+    checks=official_checks(repo,version,net,months,a,series,features,settings,mean,sd,tr,va,data['epochs'],weights,meta,stored,first_test_of(meta,stored),test,stage,progress)
+    methods,inputs,reproduced,downturn,compatible,eligible,stored,first_test=(checks[k] for k in ('methods','inputs','reproduced','downturn','compatible','eligible','stored','first_test'))
     meta.update(methods=methods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
     if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
     with repo.engine.begin() as c:

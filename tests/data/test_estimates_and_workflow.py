@@ -101,6 +101,7 @@ def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     # Training is followed straight away by the Table 10 test of the new candidate.
     tested = []
     monkeypatch.setattr(five_series, 'test_candidate', lambda repo, row, progress, stop_requested=None: tested.append(row['id']) or {'eligible': True, 'reason': 'ok'})
+    monkeypatch.setattr(pipeline, 'download_due', lambda repo: False)
     from marketmirror.data import maintenance
     repo = Mock(); repo.models.return_value = [{'id': 'a' * 32}]
     monkeypatch.setattr(maintenance, 'pending_revisions', lambda repo: [{'id': 1}, {'id': 2}])

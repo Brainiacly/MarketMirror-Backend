@@ -53,7 +53,18 @@ def live_cards(repo, t):
     if total and status in ('running', 'paused', 'stopped'):
         other = 'plan' if mode == 'random' else 'random'
         buttons.append(ui.form('scan/order', t, 'Switch to plan order' if mode == 'random' else 'Switch to random order', ui.hidden(mode=other), 'secondary'))
-    state_body = (f'<p><strong>{ui.escape(progress)}</strong>' + (f'. {ui.escape(remaining)}' if remaining else '') + '</p>'
+    data_bits = []
+    if current.get('waiting'):
+        data_bits.append(ui.message('Waiting: ' + ui.escape(current['waiting']) + ' <a href="/admin/held">Held revisions</a>', 'warn'))
+    if current.get('snapshot'):
+        data_bits.append(f'<p class="hint">Training data snapshot <code>{ui.escape(current["snapshot"][:12])}</code> since {ui.when(current.get("snapshot_at"))}.'
+                         + (f' Restarted {int(current.get("restarts") or 0):,} time(s) on new verified data, most recently {ui.when(current.get("restarted_at"))}.' if current.get('restarts') else '')
+                         + (f' The first {int(current["random_until"]):,} trials on this data run in random order, then plan order.' if current.get('random_until') else '') + '</p>')
+    if total:
+        data_bits.append('<p class="hint">' + ('Saving qualifying winners as candidates: on. A new leader that beats the model in use on validation keeps its exact weights '
+                                               'and gets the official holdout tests; only 5 of 5 becomes a candidate.' if current.get('auto_candidate')
+                                               else 'Saving qualifying winners as candidates: off for this scan.') + '</p>')
+    state_body = (''.join(data_bits) + f'<p><strong>{ui.escape(progress)}</strong>' + (f'. {ui.escape(remaining)}' if remaining else '') + '</p>'
                   + (f'<p class="hint">Trying in {"random order: the same trials, shuffled, none twice" if mode == "random" else "plan order"}. '
                      'Switching only changes which untried trial comes next; finished trials are never repeated and all results stay in one history.</p>' if total else '')
                   + (f'<p class="hint">Settings order: {ui.escape(order)}.</p>' if order else '')
@@ -66,9 +77,12 @@ def live_cards(repo, t):
                      'The score is the LSTM error divided by the baseline error on the validation months, averaged over the five series; lower is better and below 1 beats the baseline.</p>'
                      f'<p>{ui.escape(sweep.describe(leader))}</p>'
                      + ui.table(['Series', 'LSTM validation error', 'Baseline validation error', 'Better'], validation_rows(leader), 'Best trial by series')
+                     + '<p class="hint">Use these settings copies the recipe only. Training it again starts from a new seed and may score differently; '
+                       'with Save qualifying winners on, a winner keeps its exact weights instead.</p>'
                      + ui.actions(ui.form('scan/use', t, 'Use these settings',
                                           confirm=('Use these settings in Training?', 'The training settings and model inputs are replaced with this trial\'s values. Nothing is trained or approved; train, test and approve as usual.', 'Use these settings', False))))
         out += ui.card('Best result so far', best_body, 'best', status=('Saved after every trial', 'ok'))
+    out += winners_card()
     finalists = sweep.read_json(sweep.folder() / 'finalists.json', [])
     if finalists:
         rows = [[f'{f["index"] + 1:,}', ui.escape(score_text(f.get('score'))),
@@ -81,6 +95,31 @@ def live_cards(repo, t):
                  ui.when(r.get('finished_at'))] for r in recent]
         out += ui.card('Latest trials', ui.table(['Trial', 'Score', 'What it changed', 'Finished'], rows, 'Latest trials'))
     return status, out
+
+
+def winners_card():
+    """Leaders that beat the model in use: kept checkpoints, their official test result and the candidate they became."""
+    from marketmirror.forecasting import scan_winners
+    rows = list(reversed(scan_winners.read(sweep.folder())))
+    if not rows:
+        return ''
+    kinds = {'candidate': 'ok', 'not_qualified': 'neutral', 'stale': 'neutral', 'failed': 'bad', 'waiting': 'warn', 'saved': 'warn', 'testing': 'warn'}
+    table = []
+    for w in rows[:20]:
+        comparison = w.get('comparison') or {}
+        live = comparison.get('live')
+        trial_loss = (comparison.get('trial') or {}).get('validation_loss')
+        versus = (f'{trial_loss:.6f} vs {live["validation_loss"]:.6f}' if isinstance(trial_loss, float) and live and isinstance(live.get('validation_loss'), float)
+                  else (f'{trial_loss:.6f} (no model in use)' if isinstance(trial_loss, float) else '—'))
+        official = w.get('official') or {}
+        result = f'{official["lstm_qualified"]} of 5' if 'lstm_qualified' in official else '—'
+        link = f' <a href="/admin/models/{ui.escape(w["version"])}">Open candidate</a>' if w.get('status') == 'candidate' and w.get('version') else ''
+        table.append([f'{int(w.get("trial") or 0):,}', f'{int(w.get("epochs_completed") or 0):,}', ui.escape(versus), ui.escape(result),
+                      ui.status_tag(scan_winners.STATUS.get(w.get('status'), w.get('status', '')), kinds.get(w.get('status'), 'neutral')) + link,
+                      ui.escape(w.get('note') or '')])
+    return ui.card('Winners kept for the official test', ui.table(['Trial', 'Epochs', 'Validation loss vs model in use', 'Official test', 'Status', 'Note'], table, 'Scan winners'),
+                   'winners', note='Only a new leader that completed more than 1,000 epochs and beat the model in use on validation loss and on all five outputs is kept. '
+                                   'Its exact checkpoint gets the official holdout tests; 5 of 5 becomes a candidate with one alert. Nothing is made live automatically.')
 
 
 def start_card(repo, t):
@@ -103,6 +142,10 @@ def start_card(repo, t):
             + f'<p class="hint" id="sweepEstimate" role="status" aria-live="polite">{ui.escape(text)} '
             f'The first {singles:,} trials change one thing at a time; the rest try every combination.</p>'
             + ui.check('random_order', 'Random order: try the same trials shuffled instead of in plan order (no trial twice; you can switch while it runs)', False)
+            + ui.check('auto_candidate', 'Save a qualifying winner as a candidate: keep the exact trained weights of a new leader that beats the model in use, give them the '
+                       'official holdout tests, and save a 5 of 5 result for your review with one alert. It is never made live automatically. Needs at least 1,001 epochs per trial.', True)
+            + '<p class="hint">Before trials start, a scheduled data download that is due or was missed runs first, and trials wait while data revisions are held for review. '
+              'If accepted data changes the verified data, the scan restarts on it.</p>'
             + '<button class="btn btn-primary">Start scan</button></form>')
     return ui.card('Start a scan', body, 'start', note='The estimate updates as you tick boxes or change the epochs. Starting a new scan sets the earlier results aside; they are kept in the runtime folder.')
 
@@ -116,7 +159,8 @@ def register(router, ctx):
         status, live = live_cards(repo, t)
         body = ui.heading(NAME, 'Finds good training settings for you. It tries settings and model inputs one trial at a time, in the background at low priority, '
                           'and always shows the best result so far. Trials are ranked on the validation months only; the three finalists are checked once on the test months '
-                          'when the plan is finished. It never saves or approves a model: use the best settings in Training, then train, test and approve as usual.')
+                          'when the plan is finished. With Save a qualifying winner on, a leader that beats the model in use keeps its exact weights and is saved as a candidate only if all five '
+                          'forecasts pass the official tests. It never approves a model: approving is always your decision.')
         body += f'<div id="scanLive" data-url="/admin/scan/live" data-status="{status}">{live}</div>'
         if status not in ('running', 'paused'):
             body += start_card(repo, t)
@@ -144,7 +188,10 @@ def register(router, ctx):
                 pass
         vary = sweep.ordered([key for key in sweep.CHOICES if data.get(f'vary_{key}')], order)
         try:
-            plan = sweep.start(request.app.state.repo, vary, int(data.get('epochs', sweep.DEFAULT_EPOCHS)), order='random' if data.get('random_order') else 'plan')
+            epochs = int(data.get('epochs', sweep.DEFAULT_EPOCHS))
+            if data.get('auto_candidate') and epochs < sweep.WINNER_EPOCHS:
+                raise ValueError(f'To save qualifying winners, each trial needs at least {sweep.WINNER_EPOCHS:,} epochs. Raise the epochs or untick Save a qualifying winner.')
+            plan = sweep.start(request.app.state.repo, vary, epochs, order='random' if data.get('random_order') else 'plan', auto_candidate=bool(data.get('auto_candidate')))
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('admin', f'Best settings scan started: {plan.total:,} trials of {plan.epochs:,} epochs')

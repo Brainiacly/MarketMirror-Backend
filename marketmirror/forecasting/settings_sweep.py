@@ -1,9 +1,18 @@
 # /marketmirror/forecasting/settings_sweep.py
 """Best settings scan (FR-ADM-14): tries training settings and input combinations at low priority and keeps the best result so far.
 
-Each trial trains on the fitting months and is ranked on the validation months only. The test months are used once, for the finalists,
-after the plan is finished. The sweep never saves a model, never approves anything and never takes the data and model job lock, so data
-updates, training and testing keep working while it runs. Its state lives in runtime/sweep, so pause, resume and stop survive a restart.
+Each trial trains on the fitting months and is ranked on the validation months only; the holdout is never used to train or rank. With
+"Save a qualifying winner as a candidate" on, a new leader that completed more than 1,000 epochs and beat the model in use on validation
+(loss and all five outputs, same data and scoring) keeps its exact weights, and those weights get the official holdout tests. Only a
+5 of 5 result becomes a candidate, with one alert; approval is always an administrator's decision (scan_winners.py). The finalists are
+still confirmed on the test months once after the plan ends.
+
+Data comes first: a due or missed scheduled download runs before trials, and trials wait while data revisions are held for review. When the
+verified data changes, the scan restarts on the new data: 100 trials in random order, then plan order, skipping trials already finished on
+that data. Results and checkpoints from earlier data are kept under history and never become candidates.
+
+The sweep never approves anything and never takes the data and model job lock (except to run a due download), so data updates, training
+and testing keep working while it runs. Its state lives in runtime/sweep, so pause, resume and stop survive a restart.
 """
 import itertools
 import json
@@ -25,7 +34,10 @@ RUNNER_LOCK = 'runner.lock'
 DONE = 'done.bin'
 ORDERS = ('plan', 'random')
 FINALISTS = 3
-DEFAULT_EPOCHS = 300
+RANDOM_AFTER_NEW_DATA = 100
+WAIT_SECONDS = 60
+DEFAULT_EPOCHS = 1001
+WINNER_EPOCHS = 1001
 MIN_TRIAL_EPOCHS = 10
 MAX_TRIAL_EPOCHS = 20000
 
@@ -340,7 +352,7 @@ def ordered(chosen, order):
     return sorted((c for c in chosen if c in CHOICES), key=key)
 
 
-def start(repo, vary, epochs, root=None, launch=True, order='plan'):
+def start(repo, vary, epochs, root=None, launch=True, order='plan', auto_candidate=False):
     """Begin a new sweep. Earlier results are moved aside so the best result belongs to this plan."""
     current = state(root)
     if current.get('status') in ('running', 'pausing'):
@@ -353,7 +365,7 @@ def start(repo, vary, epochs, root=None, launch=True, order='plan'):
     stamp = utcnow().strftime('%Y-%m-%d_%H-%M-%S')
     if order not in ORDERS:
         raise ValueError('Choose plan order or random order.')
-    for name in (RESULTS, BEST, DONE):
+    for name in (RESULTS, BEST, DONE, 'finalists.json', 'winners.json'):
         if (place / name).is_file():
             (place / name).replace(place / f'{stamp}_{name}')
     from marketmirror.core.initialization import new_seed
@@ -361,7 +373,8 @@ def start(repo, vary, epochs, root=None, launch=True, order='plan'):
     Finished(place / DONE, plan.total)
     write_json(place / STATE, {'status': 'running', 'plan': plan.as_dict(), 'index': 0, 'total': plan.total, 'seed': new_seed(),
                                'order': order, 'cursor': 0, 'random_step': 0, 'random_seed': _secrets.randbits(63),
-                               'started_at': utcnow().isoformat(), 'updated_at': utcnow().isoformat(), 'epoch_seconds': None, 'finalists_checked': False})
+                               'started_at': utcnow().isoformat(), 'updated_at': utcnow().isoformat(), 'epoch_seconds': None, 'finalists_checked': False,
+                               'auto_candidate': bool(auto_candidate), 'snapshot': None})
     if launch:
         spawn(root)
     return plan
@@ -416,20 +429,165 @@ def score_of(validation):
     return float(sum(ratios) / len(ratios)) if ratios else None
 
 
-def run_trial(rows, plan, index, seed, stop_requested=None):
-    """Train one trial on the fitting months and score it on the validation months."""
+def run_trial(rows, plan, index, seed, stop_requested=None, keep=None):
+    """Train one trial on the fitting months and score it on the validation months. With keep (a dict), the trained network and
+    everything needed to save it exactly are put there, so a winner is saved as trained instead of retrained."""
     from marketmirror.forecasting import five_series as fs
     changes, inputs = plan.trial(index)
     settings = plan.settings(changes)
-    months, a, _, features = fs.prepare(rows, inputs)
+    months, a, series, features = fs.prepare(rows, inputs)
     tr, va = fs.split(a, settings.lookback)
     started = time.monotonic()
-    net, mean, sd, best_epoch = fs.fit_model(a[:va], settings, plan.epochs, tr, va, seed=seed, stop_requested=stop_requested, torch_threads=1)
+    diagnostics = {}
+    net, mean, sd, best_epoch = fs.fit_model(a[:va], settings, plan.epochs, tr, va, seed=seed, stop_requested=stop_requested, torch_threads=1, diagnostics=diagnostics)
     seconds = time.monotonic() - started
     validation = fs.validation_metrics(net, a, settings, mean, sd, tr, va)
+    if keep is not None:
+        keep.update(net=net, mean=mean, sd=sd, months=months, a=a, series=series, features=features, tr=tr, va=va, settings=settings, seed=seed,
+                    epochs=plan.epochs, diagnostics=diagnostics, history=diagnostics.get('history'), epochs_completed=diagnostics.get('epochs_completed'))
     return {'index': index, 'changes': changes, 'inputs': list(inputs), 'settings': asdict(settings), 'score': score_of(validation),
             'validation': validation, 'best_epoch': best_epoch, 'seconds': round(seconds, 2), 'epochs': plan.epochs,
+            'epochs_completed': diagnostics.get('epochs_completed'), 'best_validation_loss': diagnostics.get('best_validation_loss'),
             'finished_at': utcnow().isoformat(), 'validation_through': months[va - 1]}
+
+
+def data_gate(repo, progress, stop_requested=None):
+    """Data comes first: run a due or missed scheduled download (or wait for one already running). Returns why trials must wait, or None."""
+    from marketmirror.operations import pipeline
+    pipeline.ensure_current(repo, progress, stop_requested)
+    return pipeline.held_message(repo)
+
+
+def snapshot_of(repo, plan):
+    """A fingerprint of the verified data the scan trains on: the five market series and the extra inputs in its plan."""
+    from marketmirror.operations import automation
+    from marketmirror.forecasting.five_series import TARGETS
+    return automation.fingerprint(repo, tuple(TARGETS) + tuple(plan.extras))
+
+
+def new_data(place, current, snapshot, repo=None, progress=print):
+    """The verified data changed: keep this data's results as history and start over on the new data, 100 trials in random order first."""
+    from marketmirror.forecasting import scan_winners
+    old = current.get('snapshot')
+    stamp = utcnow().strftime('%Y-%m-%d_%H-%M-%S')
+    keep = place / 'history' / f"{stamp}_{(old or 'unknown')[:12]}"
+    moved = False
+    for name in (RESULTS, BEST, DONE, 'finalists.json', scan_winners.WINNERS):
+        if (place / name).is_file():
+            keep.mkdir(parents=True, exist_ok=True)
+            (place / name).replace(keep / name)
+            moved = True
+    if moved:
+        rows = scan_winners.read(keep)
+        for row in rows:
+            if row.get('status') in ('saved', 'waiting', 'testing'):
+                row.update(status='stale', note='The verified data changed before this checkpoint could qualify; kept as history only.')
+        scan_winners.write(keep, rows)
+    Finished(place / DONE, current['total'])
+    current.update(snapshot=snapshot, snapshot_at=utcnow().isoformat(), index=0, cursor=0, random_step=0, order='random',
+                   random_until=RANDOM_AFTER_NEW_DATA, random_seed=__import__('secrets').randbits(63), finalists_checked=False,
+                   restarts=int(current.get('restarts', 0)) + 1, restarted_at=utcnow().isoformat(), waiting=None, updated_at=utcnow().isoformat())
+    write_json(place / STATE, current)
+    message = (f'Best settings scan restarted on new verified data: the first {RANDOM_AFTER_NEW_DATA} trials run in random order, then plan order. '
+               'Results from the earlier data are kept as history and cannot become candidates.')
+    progress(message)
+    if repo is not None:
+        repo.event('settings', message)
+    return current
+
+
+def follow_data(repo, place, current, plan, progress):
+    """Set the scan's data snapshot the first time, and restart when the verified data has changed since trials began on it."""
+    snapshot = snapshot_of(repo, plan)
+    if not current.get('snapshot'):
+        current.update(snapshot=snapshot, snapshot_at=utcnow().isoformat())
+        write_json(place / STATE, current)
+        return current, False
+    if current['snapshot'] == snapshot:
+        return current, False
+    done = finished_trials(place.parent.parent)
+    if done is not None and done.count() == 0 and not scan_has_results(place):
+        current.update(snapshot=snapshot, snapshot_at=utcnow().isoformat())
+        write_json(place / STATE, current)
+        return current, False
+    return new_data(place, current, snapshot, repo, progress), True
+
+
+def scan_has_results(place):
+    return (place / RESULTS).is_file() and (place / RESULTS).stat().st_size > 0
+
+
+def handle_winner(repo, place, current, result, art, rows, progress, halted):
+    """A new leader: check the gates on validation months, keep the exact checkpoint, then test it officially when the data is settled."""
+    from marketmirror.forecasting import scan_winners, test_settings as tests_config
+    try:
+        comparison = scan_winners.compare(repo, rows, art, tests_config.load(repo))
+    except (ValueError, RuntimeError, KeyError) as exc:
+        progress(f"Trial {result['index'] + 1:,}: winner gates could not be checked ({type(exc).__name__}: {exc})")
+        return None
+    if not comparison['passed']:
+        progress(f"Trial {result['index'] + 1:,} leads the scan but is not saved: " + '; '.join(comparison['reasons']))
+        return None
+    scan = {'started_at': current.get('started_at'), 'name': current.get('name'), 'plan': current.get('plan')}
+    home, details = scan_winners.preserve(place, current['snapshot'], result['index'], art, result, comparison, scan)
+    rows_now = scan_winners.read(place)
+    entry = {'id': home.name, 'trial': result['index'] + 1, 'snapshot': current['snapshot'], 'folder': str(home), 'status': 'saved', 'created_at': scan_winners.now(),
+             'epochs_completed': art.get('epochs_completed'), 'score': result.get('score'), 'comparison': comparison, 'notified': False}
+    scan_winners.write(place, rows_now + [entry])
+    progress(f"Trial {result['index'] + 1:,}: beat the model in use on validation; its exact checkpoint is kept for the official test")
+    return entry
+
+
+def test_winners(repo, place, current, progress, halted):
+    """Give each kept checkpoint on this data its official test; save a 5 of 5 result as a candidate and send one alert."""
+    from marketmirror.forecasting import scan_winners
+    from marketmirror.forecasting.five_series import Canceled
+    from marketmirror.operations import pipeline
+    from pathlib import Path
+    for entry in scan_winners.read(place):
+        if entry.get('status') not in ('saved', 'waiting', 'testing') or entry.get('snapshot') != current.get('snapshot'):
+            continue
+        if halted():
+            return
+        held = pipeline.held_message(repo)
+        if held:
+            if entry['status'] != 'waiting':
+                scan_winners.update(place, entry['id'], status='waiting', note=held)
+            continue
+        if snapshot_of(repo, Plan.from_dict(current['plan'])) != current.get('snapshot'):
+            return
+        version = entry.get('version') or scan_winners.new_id()
+        scan_winners.update(place, entry['id'], status='testing', version=version, note=None)
+        home = Path(entry['folder'])
+        try:
+            checks = scan_winners.official_test(repo, home, version, progress, halted)
+        except Canceled:
+            scan_winners.update(place, entry['id'], status='saved', note='Paused during the official test; it runs again on resume.')
+            return
+        except Exception as exc:
+            scan_winners.update(place, entry['id'], status='failed', note=f'{type(exc).__name__}: {exc}')
+            progress(f"Trial {entry['trial']:,}: official test could not finish ({type(exc).__name__}: {exc})")
+            continue
+        summary = {k: {'method': v.get('method'), 'reason': v.get('reason'), 'lstm_error': v.get('lstm_error'), 'baseline_error': v.get('baseline_error'), 'limit': v.get('error_limit')}
+                   for k, v in checks['methods'].items()}
+        official = {'lstm_qualified': checks['lstm_qualified'], 'reproduced': checks['reproduced'], 'inputs_passed': checks['inputs']['passed'],
+                    'compatible': checks['compatible'], 'series': summary, 'test_settings': checks['test_settings']}
+        if not checks['qualified']:
+            scan_winners.update(place, entry['id'], status='not_qualified', official=official,
+                                note=f"{checks['lstm_qualified']} of 5 forecasts qualified on the official holdout tests; 5 of 5 are required to save it as a candidate.")
+            progress(f"Trial {entry['trial']:,}: official test {checks['lstm_qualified']} of 5; kept as history, not a candidate")
+            continue
+        if snapshot_of(repo, Plan.from_dict(current['plan'])) != current.get('snapshot') or pipeline.held_message(repo):
+            scan_winners.update(place, entry['id'], status='saved', official=official, note='The data changed or a revision was held during the test; it is checked again.')
+            return
+        details = json.loads((home / 'trial.json').read_text(encoding='utf-8'))
+        label = f"{current.get('name') or 'Best settings scan'}, trial {entry['trial']:,}"
+        scan_winners.promote(repo, home, version, checks, details, label)
+        fresh = scan_winners.update(place, entry['id'], status='candidate', official=official, note='Saved as a candidate. Approve or reject it on Models > Testing.')
+        if fresh and not fresh.get('notified'):
+            scan_winners.announce(repo, version, label, details)
+            scan_winners.update(place, entry['id'], notified=True)
+        progress(f"Trial {entry['trial']:,}: 5 of 5 on the official tests; saved as candidate {version[:8]} for review")
 
 
 def check_finalists(rows, plan, seed, root=None, progress=print):
@@ -470,12 +628,39 @@ def run(root=None, repo=None, progress=print):
             repo = Repository.connect(database_url())
         try:
             _, rows = repo.snapshot()
+            rows_snapshot = None
             while True:
                 current = state(root)
                 if current.get('status') != 'running':
                     progress(f"Best settings scan {current.get('status', 'idle')}")
                     return 0
                 plan = Plan.from_dict(current['plan'])
+
+                def halted():
+                    return state(root).get('status') != 'running'
+                waiting = data_gate(repo, progress, halted)
+                if halted():
+                    continue
+                current = state(root)
+                if waiting:
+                    if current.get('waiting') != waiting:
+                        current.update(waiting=waiting, updated_at=utcnow().isoformat())
+                        write_json(place / STATE, current)
+                        progress('Best settings scan waits: ' + waiting)
+                    time.sleep(WAIT_SECONDS)
+                    continue
+                if current.get('waiting'):
+                    current.update(waiting=None, updated_at=utcnow().isoformat())
+                    write_json(place / STATE, current)
+                current, restarted = follow_data(repo, place, current, plan, progress)
+                if restarted or rows_snapshot != current['snapshot']:
+                    _, rows = repo.snapshot()
+                    rows_snapshot = current['snapshot']
+                if current.get('auto_candidate'):
+                    test_winners(repo, place, current, progress, halted)
+                    current = state(root)
+                    if current.get('status') != 'running':
+                        continue
                 done = finished_trials(root)
                 index, advance = next_trial(current, done)
                 if index is None:
@@ -486,23 +671,28 @@ def run(root=None, repo=None, progress=print):
                     write_json(place / STATE, current)
                     progress('Best settings scan finished')
                     return 0
-
-                def halted():
-                    return state(root).get('status') != 'running'
+                keep = {} if current.get('auto_candidate') else None
                 try:
-                    result = run_trial(rows, plan, index, current['seed'], stop_requested=halted)
+                    result = run_trial(rows, plan, index, current['seed'], stop_requested=halted, **({'keep': keep} if keep is not None else {}))
                 except (ValueError, RuntimeError) as exc:
                     result = {'index': index, 'changes': plan.trial(index)[0], 'inputs': list(plan.trial(index)[1]), 'score': None,
                               'error': f'{type(exc).__name__}: {exc}', 'finished_at': utcnow().isoformat(), 'epochs': plan.epochs}
                 if halted():
                     progress(f'Trial {index + 1:,} not kept: the scan was paused or stopped; it runs again on resume')
                     continue
+                if snapshot_of(repo, plan) != current.get('snapshot'):
+                    progress(f'Trial {index + 1:,} not kept: the verified data changed while it trained; the scan restarts on the new data')
+                    continue
+                result['snapshot'] = current.get('snapshot')
                 with (place / RESULTS).open('a', encoding='utf-8') as f:
                     f.write(json.dumps(result, allow_nan=False, default=str) + '\n')
                 leader = best(root)
                 if result.get('score') is not None and (leader is None or result['score'] < leader['score']):
                     write_json(place / BEST, result)
                     progress(f"Trial {index + 1:,}: new best score {result['score']:.4f}")
+                    if keep:
+                        handle_winner(repo, place, current, result, keep, rows, progress, halted)
+                keep = None
                 done.add(index)
                 current = state(root)
                 if current.get('status') in ('running', 'paused', 'stopped'):
@@ -511,6 +701,9 @@ def run(root=None, repo=None, progress=print):
                     if current.get('order', 'plan') == ('random' if 'random_step' in advance else 'plan'):
                         current.update(advance)
                     current.update(index=done.count(), updated_at=utcnow().isoformat(), epoch_seconds=per_epoch)
+                    if current.get('random_until') and current.get('order') == 'random' and done.count() >= int(current['random_until']):
+                        current.update(order='plan', random_until=None, switched_to_plan_at=utcnow().isoformat())
+                        progress(f"{done.count():,} trials finished in random order on the new data; continuing in plan order and skipping trials already finished")
                     write_json(place / STATE, current)
         finally:
             if own_repo:

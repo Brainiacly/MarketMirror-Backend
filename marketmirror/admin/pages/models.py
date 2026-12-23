@@ -43,6 +43,30 @@ def accuracy(meta, label=''):
     return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
 
 
+def scan_origin_html(origin, meta):
+    """The scan trial a candidate came from, and how it compared with the model in use on the same validation months."""
+    from marketmirror.data.public_data import SERIES
+    names = {k: name for k, name, *_ in SERIES}
+    comparison = origin.get('comparison') or {}
+    trial, live = comparison.get('trial') or {}, comparison.get('live')
+    months = comparison.get('validation_months') or ['?', '?']
+
+    def num(value, places=4):
+        return f'{value:.{places}f}' if isinstance(value, (int, float)) else '—'
+    facts = [['Scan trial', f'{int(origin.get("trial") or 0):,}'], ['Scan started', ui.when((origin.get('scan') or {}).get('started_at'))],
+             ['Data snapshot', f'<code>{ui.escape(str(origin.get("snapshot", ""))[:12])}</code>'], ['Seed', ui.escape(str(meta.get('seed', '—')))],
+             ['Epochs completed', f'{int(trial.get("epochs_completed") or 0):,}'], ['Validation months', f'{ui.escape(str(months[0]))} to {ui.escape(str(months[1]))}']]
+    rows = [['Validation loss (shared scale)', num(trial.get('validation_loss'), 6), num((live or {}).get('validation_loss'), 6) if live else 'No model in use']]
+    for key in ('home_lower', 'home', 'home_upper', 'rent', 'stock'):
+        mine, theirs = (trial.get('series') or {}).get(key), ((live or {}).get('series') or {}).get(key)
+        rows.append([ui.escape(names.get(key, key)) + ' validation error', num(mine, 3), num(theirs, 3) if live else '—'])
+    against = f'Model in use ({ui.escape(live["id"][:8])})' if live else 'Model in use'
+    return (ui.table(['Item', 'Value'], facts, 'Scan origin')
+            + ui.table(['Measure (lower is better)', 'This candidate', against], rows, 'Candidate compared with the model in use')
+            + '<p class="hint">Both models were judged on the same data, split, horizons and scoring rules. The holdout months were not used for this comparison; '
+              'they were used once, in the official tests shown above.</p>')
+
+
 def inputs_fieldset(repo):
     """Model inputs: the five market series always; extra inputs only once their data has been downloaded."""
     from marketmirror.data import indicators
@@ -552,6 +576,11 @@ def register(router, ctx):
         body += ui.card('Summary', ui.table(['Item', 'Value'], facts, 'Model summary') + ui.actions(*manage_buttons(dict(m, _repo=repo), row['csrf'], 'Another job is running. Wait for it to finish.' if ctx.busy() else None)), 'summary')
         body += ui.card('Accuracy against the test rules', accuracy(meta) if meta.get('protocol') == 'five-v1' else '<p>Older model format.</p>', 'accuracy',
                         note=ui.escape(str(meta.get('reason', ''))))
+        origin = meta.get('scan_origin')
+        if isinstance(origin, dict):
+            body += ui.card('From the best settings scan', scan_origin_html(origin, meta), 'scan-origin', status=('Exact trained weights', 'ok'),
+                            note='These are the weights the scan trained, byte for byte, not a retrained copy. They passed the official holdout tests before being saved. '
+                                 'Approving is still your decision.')
         ranges = summary.get('ranges') or []
         if ranges:
             chosen = summary.get('best_epoch')

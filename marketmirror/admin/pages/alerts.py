@@ -4,7 +4,7 @@ from fastapi import HTTPException, Request
 from marketmirror.admin import ui
 from marketmirror.admin.context import LOGS
 
-KINDS = {'problem': 'Problem report', 'failed': 'Failure', 'review': 'Data review', 'test': 'Email test', 'security': 'Security'}
+KINDS = {'problem': 'Problem report', 'failed': 'Failure', 'review': 'Data review', 'test': 'Email test', 'security': 'Security', 'candidate': 'Candidate to review'}
 
 
 def register(router, ctx):

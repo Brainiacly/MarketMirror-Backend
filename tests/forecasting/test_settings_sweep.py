@@ -6,6 +6,11 @@ from marketmirror.forecasting import settings_sweep as sweep
 from marketmirror.forecasting.training_settings import TrainingSettings
 
 
+@pytest.fixture(autouse=True)
+def settled_data(monkeypatch):
+    monkeypatch.setattr(sweep, 'data_gate', lambda repo, progress, stop_requested=None: None)
+
+
 def make_repo():
     repo = Repository(create_engine('sqlite://'))
     repo.initialize()

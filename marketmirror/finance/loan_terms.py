@@ -1,14 +1,19 @@
 # /marketmirror/finance/loan_terms.py
-"""Loan terms visitors may choose. Any whole number of years from 5 to 50 can be offered; 15 and 30 are offered by default.
+"""Loan terms visitors may choose: fixed terms from 5 to 50 years in 5-year steps, all ten offered by default.
 
-Rates for terms other than 15 and 30 years are calculated from Freddie Mac's 15- and 30-year rates and labeled that way on Results.
+Freddie Mac publishes 15- and 30-year rates; every other term uses a rate calculated from those two and labeled Calculated.
 """
 from marketmirror.operations import automation
 
 KEY = 'loan_terms'
-DEFAULT = (15, 30)
-LOWEST, HIGHEST = 5, 50
-MOST = 8
+LOWEST, HIGHEST, STEP = 5, 50, 5
+DEFAULT = tuple(range(LOWEST, HIGHEST + 1, STEP))
+PUBLISHED = (15, 30)
+MOST = len(DEFAULT)
+
+
+def allowed(term):
+    return LOWEST <= term <= HIGHEST and term % STEP == 0
 
 
 def offered(repo):
@@ -18,11 +23,15 @@ def offered(repo):
         terms = sorted({int(t) for t in saved}) if saved else list(DEFAULT)
     except (TypeError, ValueError):
         return list(DEFAULT)
-    return [t for t in terms if LOWEST <= t <= HIGHEST] or list(DEFAULT)
+    return [t for t in terms if allowed(t)] or list(DEFAULT)
+
+
+def published(term):
+    return int(term) in PUBLISHED
 
 
 def parse(text):
-    """Read "15, 30" or "10 15 20 30" into a sorted list; refuse anything outside 5 to 50 years."""
+    """Read "15, 30" or "10 15 20 30" into a sorted list; refuse anything that is not a 5-year step from 5 to 50 years."""
     parts = [p for p in str(text or '').replace(',', ' ').split() if p]
     if not parts:
         raise ValueError('Offer at least one loan term.')
@@ -32,11 +41,9 @@ def parse(text):
             t = int(p)
         except ValueError:
             raise ValueError(f'"{p}" is not a whole number of years.') from None
-        if not LOWEST <= t <= HIGHEST:
-            raise ValueError(f'Loan terms must be from {LOWEST} to {HIGHEST} years.')
+        if not allowed(t):
+            raise ValueError(f'Loan terms must be {LOWEST} to {HIGHEST} years in {STEP}-year steps ({", ".join(str(x) for x in DEFAULT)}).')
         terms.add(t)
-    if len(terms) > MOST:
-        raise ValueError(f'Offer at most {MOST} loan terms so the choice stays readable.')
     return sorted(terms)
 
 

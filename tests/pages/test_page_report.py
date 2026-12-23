@@ -12,7 +12,7 @@ def test_default_loan_and_market_reference_prices():
         assert client.post('/api/compare',json=payload|{'year':2006}).json()['coverage_counts']['Estimated']>0
         assert client.post('/api/compare',json=payload|{'years':3}).json()['coverage_counts']['Forecast']>0
         assert client.post('/api/compare',json=payload|{'term':15}).status_code==200
-        assert client.post('/api/compare',json=payload|{'term':20}).status_code==422
+        assert client.post('/api/compare',json=payload|{'term':12}).status_code==422
         assert client.post('/api/compare',json=payload|{'cash':500}).status_code in (200,422)
         assert client.post('/api/report.pdf',json=payload).status_code==200
 
@@ -120,7 +120,7 @@ def test_loan_terms_follow_the_admin_setting(monkeypatch):
     repo.engine=None
     with TestClient(create_app(repo)) as client:
         payload=dict(city='San Diego, CA',year=2020,cash=80000,years=2)
-        assert client.get('/api/data').json()['loan_terms']==[15,30]
+        assert client.get('/api/data').json()['loan_terms']==[5,10,15,20,25,30,35,40,45,50]
         assert loan_terms.save(repo,'30, 20 20')==[20,30]
         assert client.get('/api/data').json()['loan_terms']==[20,30]
         done=client.post('/api/compare',json=payload|{'term':20})
@@ -130,10 +130,11 @@ def test_loan_terms_follow_the_admin_setting(monkeypatch):
         assert refused.status_code==422 and '20 or 30 years' in refused.text
         assert client.post('/api/compare',json=payload|{'term':4}).status_code==422
         assert client.post('/api/defaults',json=payload|{'term':15}).status_code==422
-        for bad in ('', '4', 'ten', '5 6 7 8 9 10 11 12 13'):
+        for bad in ('', '4', 'ten', '12', '55', '20 22'):
             with pytest.raises(ValueError):
                 loan_terms.parse(bad)
-        assert loan_terms.parse('50 5')==[5,50]
+        assert loan_terms.parse('50 5')==[5,50] and loan_terms.published(15) and not loan_terms.published(20)
+        assert loan_terms.parse(' '.join(str(t) for t in loan_terms.DEFAULT))==list(loan_terms.DEFAULT)
 
 
 

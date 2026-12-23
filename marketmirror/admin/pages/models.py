@@ -49,7 +49,7 @@ def inputs_fieldset(repo):
     from marketmirror.forecasting.five_series import TARGETS
     have = indicators.choices(repo)
     chosen = set(indicators.chosen(repo))
-    options = list(indicators.MARKET_EXTRAS) + list(indicators.KEYS)
+    options = list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS)
     items = ''
     for key in options:
         name = indicators.names([key])[0]
@@ -60,7 +60,10 @@ def inputs_fieldset(repo):
             items += f'<li class="unavailable"><span aria-hidden="true">✕</span> {ui.escape(name)} <small>(not available: {where})</small></li>'
     approved = next((m for m in repo.models() if m['state'] == 'approved'), None)
     using = (approved['metadata_json'].get('features') or [])[5:] if approved else None
-    current = ('' if approved is None else '<p class="note">The approved model uses: ' + ui.escape(', '.join(indicators.names(using)) if using else 'the five market series only') + '.</p>')
+    gone = [k for k in (using or []) if k in indicators.BY_KEY and k not in indicators.ACTIVE_KEYS]
+    current = ('' if approved is None else '<p class="note">The approved model uses: ' + ui.escape(', '.join(indicators.names(using)) if using else 'the five market series only') + '.'
+               + (f' {ui.escape(", ".join(indicators.names(gone)))} {"is" if len(gone) == 1 else "are"} no longer downloaded or offered, so the next model you train will not use '
+                  f'{"it" if len(gone) == 1 else "them"}. The model in use keeps working with its stored data until it is replaced.' if gone else '') + '</p>')
     html = ('<fieldset class="model-inputs"><legend>Model inputs</legend>'
             '<p class="message warn" role="note"><strong>Changing the inputs means training a completely new model.</strong> A model is built for the exact inputs it was trained with: '
             'a saved model always keeps the inputs it was trained with, and testing checks those inputs. Inputs that have not been downloaded cannot be chosen.</p>'

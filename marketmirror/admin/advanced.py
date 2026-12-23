@@ -12,7 +12,7 @@ RESET_GROUPS = (
     ('gaps', 'Missing data points (how missing months are filled)', ('historical_gap_limits',), False),
     ('held', 'Revision hold limits (when a changed value is held for review)', ('revision_limits',), False),
     ('calc', 'Calculations', ('calculation_settings',), False),
-    ('loans', 'Loan terms offered to visitors (back to 15 and 30 years)', ('loan_terms',), False),
+    ('loans', 'Loan terms offered to visitors (back to every 5 years from 5 to 50)', ('loan_terms',), False),
     ('cleanup', 'Automatic model cleanup', ('model_cleanup',), False),
     ('schedule', 'Data maintenance and testing schedule', ('policy',), False),
     ('site', 'Public site view and beta layout', ('site_view', 'site_layout'), False),

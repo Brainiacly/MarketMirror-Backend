@@ -69,12 +69,12 @@ def calculations_card(repo, t):
     terms = settings_form('settings/loan-terms', t, 'Save loan terms',
                           '<div class="fields two">' + ui.field('Loan terms visitors can choose (years)',
                                                                 f'<input name="terms" value="{ui.escape(offered)}" inputmode="numeric" required>'
-                                                                f'<span class="hint">Any whole number of years from {loan_terms.LOWEST} to {loan_terms.HIGHEST}, separated by commas, at most {loan_terms.MOST}. '
-                                                                'The default is 15 and 30, the fixed-rate terms Freddie Mac publishes. Other terms use a rate calculated from the 15- and 30-year rates, '
-                                                                'and Results says so.</span>') + '</div>')
+                                                                f'<span class="hint">{loan_terms.LOWEST} to {loan_terms.HIGHEST} years in {loan_terms.STEP}-year steps, separated by commas. '
+                                                                'The default offers all ten. Freddie Mac publishes the 15- and 30-year rates; every other term uses a rate calculated from those two, '
+                                                                'labeled Calculated on Compare, Results and Data used.</span>') + '</div>')
     return ui.card('Calculations', f'<p>Current: {status}</p>' + ui.actions(preset_form, reset)
                    + f'<details class="review" open><summary>Adjust each value</summary>{custom}</details>'
-                   + f'<h3>Loan terms</h3><p>Offered now: {ui.status_tag(offered + " years", "ok" if offered == "15, 30" else "warn")}</p>{terms}', 'calculations',
+                   + f'<h3>Loan terms</h3><p>Offered now: {ui.status_tag(offered + " years", "ok" if loan_terms.offered(repo) == list(loan_terms.DEFAULT) else "warn")}</p>{terms}', 'calculations',
                    note='The costs and loan rules every comparison uses. Visitors can still change the costs for their own comparison; these are the starting values. '
                         'Choose a preset, adjust any value, or restore the defaults. Percent values can be typed with or without %.')
 

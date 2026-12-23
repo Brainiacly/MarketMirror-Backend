@@ -484,7 +484,7 @@ def test_calculation_settings_and_gap_methods(repo, client):
     from marketmirror.data import estimates, gap_policy
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', 'Adjust each value', 'name="terms" value="15, 30"'):
+    for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', 'Adjust each value', 'name="terms" value="5, 10, 15, 20, 25, 30, 35, 40, 45, 50"', '5-year steps'):
         assert text in page, text
     models_page = client.get('/admin/models').text
     assert 'How gaps are filled' in models_page and 'Steady growth' in models_page and 'Missing data points' in models_page

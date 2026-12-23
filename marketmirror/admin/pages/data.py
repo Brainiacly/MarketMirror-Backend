@@ -85,7 +85,7 @@ def indicators_tab(repo, t, events, sources, locked):
                          '<a href="/admin/models#train">Training</a> under Advanced settings &gt; Model inputs; indicators that have not been downloaded cannot be chosen. '
                          '<strong>Changing the inputs means training a completely new model</strong>: a saved model always keeps the inputs it was trained with.')
     body += ui.message('Indicators are context for the forecasts only. They are never part of a comparison\'s own calculations, and they do not replace the inflation (CPI) or mortgage rate data the calculator uses. '
-                       'San Diego unemployment is a metro-area figure; the Treasury yield is national and gas prices cover the West Coast. ' + ui.escape(indicators.RETIRED_NOTE), 'info')
+                       'San Diego unemployment is a metro-area figure; the Treasury yield is national and gas prices cover the West Coast.', 'info')
     return body
 
 

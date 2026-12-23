@@ -53,7 +53,7 @@ def form(data, loan_terms, values=None, problems=()):
     v = {'year': '2016', 'cash': '80000', 'years': '10', 'loan': 'conventional', 'term': '30', 'price_tier': 'middle'} | {k: str(x) for k, x in (values or {}).items() if x is not None}
     first, last = int(str(data['data_start'])[:4]), int(str(data['data_end'])[:4])
     loans = ''.join(f'<option value="{k}"{" selected" if v["loan"] == k else ""}>{n}</option>' for k, n in (('conventional', 'Conventional'), ('fha', 'FHA'), ('va', 'VA')))
-    terms = ''.join(f'<option value="{t}"{" selected" if v["term"] == str(t) else ""}>{t}-year fixed</option>' for t in loan_terms)
+    terms = ''.join(f'<option value="{t}"{" selected" if v["term"] == str(t) else ""}>{t}-year fixed, {"published rate" if t in (15, 30) else "calculated rate"}</option>' for t in loan_terms)
     tiers = ''.join(f'<option value="{k}"{" selected" if v["price_tier"] == k else ""}>{n}</option>' for k, n in (('lower', 'Lower-priced homes'), ('middle', 'Middle-priced homes'), ('upper', 'Higher-priced homes')))
     errors = ''.join(f'<p class="error" role="alert">{escape(p)}</p>' for p in problems)
     return (f'<section class="card">{errors}<form method="post" action="/api/basic/compare">'
@@ -114,6 +114,6 @@ def results(result, check, site):
                  '<thead><tr><th scope="col">Year (month)</th><th scope="col">Buying wealth, after selling costs</th><th scope="col">Home equity, before selling costs</th>'
                  '<th scope="col">Renting wealth</th><th scope="col">Owning cost that month</th><th scope="col">Renting cost that month</th><th scope="col">Data</th></tr></thead>'
                  f'<tbody>{rows}</tbody></table></div></section>')
-    body += (f'<section class="card"><p><a href="/api/basic/compare">Run another basic comparison</a> · <a href="{escape(site)}compare.html">Try the interactive comparison</a></p>'
+    body += (f'<section class="card"><p><a href="{escape(site)}basic.html">Run another basic comparison</a> · <a href="{escape(site)}compare.html">Try the interactive comparison</a></p>'
              '<p class="hint">Nothing you entered was saved. The interactive site can save runs in your browser and compare two of them.</p></section>')
     return body

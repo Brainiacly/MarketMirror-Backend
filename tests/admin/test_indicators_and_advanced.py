@@ -42,6 +42,27 @@ def test_indicator_list_uses_fred_ids_and_new_keys():
     indicators.check([{'source': 'recession', 'month': '2020-04', 'value': 0.0}], 'recession')
 
 
+def test_retired_indicators_appear_nowhere_an_administrator_works(repo):
+    from marketmirror.admin.pages.models import inputs_fieldset
+    from marketmirror.admin.pages.data import indicators_tab
+    pages = str(inputs_fieldset(repo)) + str(indicators_tab(repo, 'token', [], [], None))
+    for name in ('Unemployment rate (U.S.)', 'Recession months', 'Building permits', 'Months of supply', 'U.S. unemployment'):
+        assert name not in pages, name
+    assert 'Unemployment rate (San Diego)' in pages
+    assert set(indicators.ACTIVE_KEYS) == {'yield10', 'unemployment_sd', 'gas_west', 'treasury_long', 'cape', 'dividend_yield'}
+    assert {a.key for a in indicators.adapters()} == set(indicators.ACTIVE_KEYS)
+    from marketmirror.operations import automation
+    automation.save(repo, indicators.INPUTS_KEY, {'extra': ['recession', 'permits_sd', 'gas_west']})
+    assert indicators.chosen(repo) == ('gas_west',)
+    original = repo.models
+    repo.models = lambda: [{'state': 'approved', 'metadata_json': {'features': ['home', 'rent', 'stock', 'home_lower', 'home_upper', 'recession', 'yield10']}}]
+    try:
+        note = str(inputs_fieldset(repo))
+    finally:
+        repo.models = original
+    assert 'Recession months is no longer downloaded or offered, so the next model you train will not use it' in note
+
+
 def test_download_stores_indicators_and_one_failure_does_not_stop_others(repo, monkeypatch):
     class Broken(FakeAdapter):
         def download(self):

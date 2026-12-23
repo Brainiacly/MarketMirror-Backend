@@ -65,20 +65,26 @@ def register(router, ctx):
             label, kind = STATUSES.get(r['status'], (r['status'], 'neutral'))
             options = ''.join(f'<option value="{k}"{" selected" if k == r["status"] else ""}>{v[0]}</option>' for k, v in STATUSES.items())
             handled = (f'<p class="note">Last updated {ui.when(r["updated_at"])} by {ui.escape(r["updated_by"] or "")}.</p>' if r['updated_at'] else '')
-            controls = (ui.hidden(id=int(r['id'])) + '<div class="fields two">'
-                        + ui.field('Status', f'<select name="status">{options}</select>')
-                        + ui.field('Team note (private)', f'<textarea name="note" rows="2" maxlength="2000">{ui.escape(r["note"] or "")}</textarea>') + '</div>')
-            return (f'<article class="message-item" id="report-{int(r["id"])}"><header class="message-head">{ui.status_tag(label, kind)}'
+            ident = int(r['id'])
+            status_box = (f'<label class="field message-status"><span class="field-label">Status</span>'
+                          f'<select name="status" form="report-form-{ident}">{options}</select></label>')
+            delete = ui.form('messages/delete', t, 'Delete', ui.hidden(id=ident), 'danger',
+                             confirm=('Delete this report?', 'Use this for spam or duplicates. The report is removed from this inbox.', 'Delete report', True))
+            note_form = (f'<form method="post" action="/admin/messages/update" id="report-form-{ident}" class="message-note">'
+                         f'<input type="hidden" name="token" value="{ui.escape(t)}">{ui.hidden(id=ident)}'
+                         + ui.field('Team note (private)', f'<textarea name="note" rows="3" maxlength="2000">{ui.escape(r["note"] or "")}</textarea>',
+                                    'Only administrators see this note. It is not a reply; the visitor is never sent anything.')
+                         + '<div class="actions"><button class="btn btn-secondary">Save status and note</button></div></form>')
+            return (f'<article class="message-item" id="report-{ident}"><header class="message-head">{ui.status_tag(label, kind)}'
                     f'<strong>{ui.escape(CATEGORIES.get(r["category"], r["category"].title()))}</strong><span class="note">Received {ui.when(r["created_at"])}</span></header>'
                     f'<blockquote class="message-text">{ui.escape(r["message"])}</blockquote>{handled}'
-                    + ui.actions(ui.form('messages/update', t, 'Save', controls, 'secondary'),
-                                 ui.form('messages/delete', t, 'Delete', ui.hidden(id=int(r['id'])), 'danger',
-                                         confirm=('Delete this report?', 'Use this for spam or duplicates. The report is removed from this inbox.', 'Delete report', True)))
-                    + '</article>')
+                    f'<div class="message-row">{status_box}{delete}</div>{note_form}</article>')
 
         def listing(status):
             chosen = [r for r in reports if status == 'all' or r['status'] == status]
-            empty = {'new': 'No new reports.', 'progress': 'Nothing in progress.', 'resolved': 'No resolved reports yet.', 'all': 'No reports have been sent yet.'}[status]
+            where = ' Reports arrive here when a visitor uses Report a problem on the public site.'
+            empty = {'new': 'No new reports.' + where, 'progress': 'Nothing in progress. Set a report to In progress while you work on it.',
+                     'resolved': 'No resolved reports yet. Reports you mark Resolved move here.', 'all': 'No reports have been sent yet.' + where}[status]
             return ''.join(item(r) for r in chosen) or ui.message(empty, 'ok')
 
         counts = {k: sum(1 for r in reports if r['status'] == k) for k in STATUSES}

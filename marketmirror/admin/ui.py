@@ -13,9 +13,11 @@ SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('workflow', '/admin/da
             ('backups', '/admin/backups', 'Backup and restore', '⟲'), ('learn', '/admin/learn', 'Learn', '?'))
 # The model workflow tabs, in order: (key, address, label, step number or None for a tab that belongs to the step before it).
 WORKFLOW = (('data', '/admin/data', 'Data updates', 1), ('held', '/admin/held', 'Held revisions', 2), ('models', '/admin/models', 'Training', 3),
-            ('scan', '/admin/scan', 'Best settings scan', None), ('testing', '/admin/testing', 'Testing', 4), ('library', '/admin/model-library', 'Models', 5))
-STEPS = {key: n for key, _, _, n in WORKFLOW if n}
-IN_WORKFLOW = {key for key, *_ in WORKFLOW}
+            ('testing', '/admin/testing', 'Testing', 4), ('library', '/admin/model-library', 'Models', 5))
+STEPS = {key: n for key, _, _, n in WORKFLOW}
+# Pages reached from a small + in the corner of a tab: key -> (tab it belongs to, address, name).
+CORNERS = {'scan': ('models', '/admin/scan', 'Best settings scan')}
+IN_WORKFLOW = {key for key, *_ in WORKFLOW} | set(CORNERS)
 
 
 def public_site():
@@ -61,11 +63,23 @@ def page(root, title, body, row=None, status=200, active=None):
         body = body.replace('<div class="page-head"></div>', '')
     if row and active in IN_WORKFLOW:
         # The model workflow as tabs across the top of each of its pages; numbered tabs are the steps in order.
-        strip = ''.join(f'<a href="{href}" class="wf-step{"" if n else " wf-sub"}"{" aria-current=\"step\"" if key == active else ""}>'
-                        + (f'<span class="wf-num" aria-label="Step {n}">{n}</span>' if n else '<span class="wf-num wf-plus" aria-hidden="true">+</span>')
-                        + f'{escape(label)}</a>' for key, href, label, n in WORKFLOW)
+        tab = CORNERS[active][0] if active in CORNERS else active
+        corner = {owner: (key, href, name) for key, (owner, href, name) in CORNERS.items()}
+
+        def plus(key):
+            if key not in corner:
+                return ''
+            page, href, name = corner[key]
+            return (f'<a href="{href}" class="wf-plus" title="{escape(name)}" aria-label="{escape(name)}"'
+                    f'{" aria-current=\"page\"" if page == active else ""}><span aria-hidden="true">+</span></a>')
+        strip = ''.join(f'<span class="wf-tab"><a href="{href}" class="wf-step"{" aria-current=\"step\"" if key == tab else ""}>'
+                        f'<span class="wf-num" aria-label="Step {n}">{n}</span>{escape(label)}</a>{plus(key)}</span>' for key, href, label, n in WORKFLOW)
         body = f'<nav class="workflow-tabs" aria-label="Model workflow">{strip}</nav>' + body
-    html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle)
+    site = escape(public_site())
+    links = ('<a href="/admin/learn">Learn</a><a href="/admin/tests">Tests and logs</a><a href="/admin/alerts">Alerts</a>' if row else '') + f'<a href="{site}" data-keep-theme>Main site</a>'
+    footer = (f'<footer class="admin-footer"><span>Market Mirror Admin · an educational buy-versus-rent simulator</span>'
+              f'<nav aria-label="Admin footer">{links}</nav></footer>')
+    html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle, footer=footer)
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 
 
@@ -127,10 +141,10 @@ def message(text, kind='info'):
 
 def output(ident, text, label='Output'):
     """Selectable diagnostic output with a Copy output button (UI design: Alerts and Operational Logs)."""
-    return (f'<div class="output"><div class="output-head"><strong>{escape(label)}</strong>'
-            f'<span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="{ident}">Copy output</button>'
-            f'<button class="btn btn-secondary" type="button" data-clear="{ident}" title="Clears this view; the saved log is not changed">Clear output</button></span></div>'
-            f'<pre id="{ident}" class="log" tabindex="0">{escape(text)}</pre></div>')
+    return (f'<details class="output"><summary class="output-head"><strong>{escape(label)}</strong><span class="hint">Show or hide the full output</span></summary>'
+            f'<span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="{ident}">Copy {escape(label.lower())}</button>'
+            f'<button class="btn btn-secondary" type="button" data-clear="{ident}" title="Clears this view; the saved log is not changed">Clear this view</button></span>'
+            f'<pre id="{ident}" class="log" tabindex="0" aria-label="{escape(label)} (scrolls inside this box)">{escape(text)}</pre></details>')
 
 
 def field(label, control, note=''):

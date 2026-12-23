@@ -580,8 +580,12 @@ main .content [id] { scroll-margin-top: 84px; }
 .workflow-tabs .wf-num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: .75rem; font-weight: 800;
   background: var(--surface-grey); color: var(--text); border: 1px solid var(--line); }
 .workflow-tabs .wf-step[aria-current=step] .wf-num { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
-.workflow-tabs .wf-sub { font-size: .92em; }
-.workflow-tabs .wf-plus { background: none; border-style: dashed; }
+.workflow-tabs .wf-tab { position: relative; display: inline-flex; }
+.workflow-tabs .wf-plus { position: absolute; top: 2px; right: 2px; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  font-size: .8rem; font-weight: 800; line-height: 1; text-decoration: none; color: var(--blue); background: var(--surface); border: 1px solid var(--line); }
+.workflow-tabs .wf-plus:hover, .workflow-tabs .wf-plus:focus-visible { background: var(--gold); color: #17344d; }
+.workflow-tabs .wf-plus[aria-current=page] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.workflow-tabs .wf-tab:has(.wf-plus) .wf-step { padding-right: 26px; }
 .actions .last-check { margin: 0; align-self: center; }
 
 /* Messages: one card per report, with its status, the visitor's words, and the team's status and note. */
@@ -607,3 +611,49 @@ main .content [id] { scroll-margin-top: 84px; }
 @media (max-width: 760px) { .limits-grid { display: block; overflow-x: auto; } }
 .scan-banner { display: block; margin-top: .6rem; padding: .55rem .8rem; border-left: 4px solid var(--gold); border-radius: 6px; background: color-mix(in srgb, var(--gold) 12%, transparent); }
 .scan-banner a { font-weight: 700; margin-left: .35rem; }
+
+/* Fields in a row line up at the top even when one label wraps to two lines; the explanation sits under the box. */
+.fields { align-items: start; }
+.fields > .field { align-content: start; }
+.fields > .field > .field-label { min-height: 2.6em; display: flex; align-items: flex-end; }
+.fields > .field > .note, .fields > .field > .hint { font-size: .84rem; color: var(--muted); }
+
+/* Row actions stay in one Actions column: routine actions first, Delete always at the end of the row, nothing clipped. */
+td .actions { gap: 6px; align-items: flex-start; }
+td .btn { min-width: 0; white-space: nowrap; }
+td .actions form:has(.btn-danger) { margin-left: auto; }
+td:last-child { width: 1%; }
+
+/* Raw output is folded away by default and scrolls inside a clearly framed box, so the page scroll is not captured. */
+details.output { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--surface); }
+details.output > summary { cursor: pointer; list-style: none; }
+details.output > summary::-webkit-details-marker { display: none; }
+details.output > summary::before { content: "▸"; margin-right: 6px; }
+details.output[open] > summary::before { content: "▾"; }
+details.output[open] > .output-buttons { margin: 8px 0; }
+.log { max-height: 18rem; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 6px; }
+
+/* Messages: status and Delete share one row under the report; the wide private note and its Save button come after. */
+.message-row { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin: 10px 0; }
+.message-row .message-status { flex: 0 1 16rem; }
+.message-row > form { margin: 0 0 0 auto; }
+.message-note { display: grid; gap: 8px; }
+.message-note textarea { width: 100%; min-height: 5rem; }
+
+/* The same footer on every Admin page. */
+.admin-footer { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: space-between; margin-top: 28px; padding: 14px 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; }
+.admin-footer nav { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.why-detail > summary { cursor: pointer; }
+.why-detail[open] > summary { font-weight: 650; }
+.why-detail p { margin: 6px 0 0; max-width: 46rem; }
+details.row-action > summary { list-style: none; display: inline-flex; }
+details.row-action > summary::-webkit-details-marker { display: none; }
+details.row-action[open] { flex-basis: 100%; }
+details.row-action[open] > form { margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-grey); }
+.bulk-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-bottom: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-blue); }
+.bulk-bar[hidden] { display: none; }
+.bulk-bar .btn[aria-disabled=true], .bulk-restore > summary[aria-disabled=true] { opacity: .55; cursor: not-allowed; }
+.bulk-restore > summary { list-style: none; }
+.bulk-restore > summary::-webkit-details-marker { display: none; }
+.bulk-restore[open] { flex-basis: 100%; order: 9; }
+.bulk-restore[open] > form { margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }

@@ -227,9 +227,10 @@ def validation_metrics(net,a,settings,mean,sd,tr,va):
         out[k]={'months':int(mask.sum()),'lstm':float(errors(p[mask],v[mask],j).mean()) if mask.any() else None,'statistical':float(errors(base[j],v[mask],j).mean()) if mask.any() and np.isfinite(base[j]) else None}
     return out
 
-def recursive_errors(net,a,settings,mean,sd,base,start,end,h):
+def recursive_errors(net,a,settings,mean,sd,base,start,end,h,weights=None):
     """Rolling-origin recursive h-month-ahead errors with every origin and target inside [start,end).
-    Home values and rent are scored on the change over the h months; stock returns on the return of month h itself (Table 10)."""
+    Home values and rent are scored on the change over the h months; stock returns on the return of month h itself (Table 10).
+    With weights ({series: LSTM share}), those series are blended with the baseline at every step, exactly as a published blend is."""
     origins=[i for i in range(max(start,settings.lookback),end-h+1)]
     out={k:(np.array([]),np.array([])) for k in TARGETS}
     if not origins:return out
@@ -238,6 +239,8 @@ def recursive_errors(net,a,settings,mean,sd,base,start,end,h):
         for _ in range(h):
             present=np.isfinite(hist);inp=np.concatenate((np.where(present,(hist-mean)/sd,0),present.astype(hist.dtype)),axis=2)
             step=net(tensor_for(net,inp)).numpy().astype(np.float64)*sd[:5]+mean[:5]
+            for j,k in enumerate(TARGETS):
+                if weights and k in weights:step[:,j]=weights[k]*step[:,j]+(1-weights[k])*base[j]
             step=np.where(np.isfinite(step)&(step>-1),step,np.nan);pred.append(step)
             nextrow=np.concatenate((step,np.full((len(origins),a.shape[1]-5),np.nan)),axis=1)
             hist=np.concatenate((hist[:,1:,:],nextrow[:,None,:]),axis=1)

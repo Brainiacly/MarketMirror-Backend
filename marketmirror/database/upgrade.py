@@ -19,7 +19,7 @@ KEEP_SETTINGS = ('policy', 'state', 'weekly_tests', 'email_alerts', 'historical_
 QUARTER_MONTHS = ('01', '04', '07', '10')
 WIDEN = {'observations': ('value',)}
 # Columns added to existing tables since earlier versions. Any other missing column stops the upgrade.
-ADDED = {'models': {c.name for c in schema.models.columns} - {'id', 'state', 'artifact'}, 'events': {'source'}}
+ADDED = {'models': {c.name for c in schema.models.columns} - {'id', 'state', 'artifact'}, 'events': {'source'}, 'admin_sessions': {'signed_in_at'}}
 NORMALIZE = {'series_forecasts': ('generated_at', 'as_of'), 'forecast_evaluations': ('forecast', 'error'), 'models': ('metadata_json',)}
 
 

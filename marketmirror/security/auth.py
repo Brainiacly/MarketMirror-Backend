@@ -150,10 +150,29 @@ def change_password(repo,username,old,new):
     if not matches: raise ValueError('Incorrect current password')
 
 
+# An administrator stays signed in while working: each page they open moves the end of the session to two hours later,
+# so two idle hours sign them out. However busy they are, a sign-in lasts at most twelve hours.
+IDLE=timedelta(hours=2)
+LONGEST=timedelta(hours=12)
+
+
 def create_session(c,username):
     c.execute(delete(admin_sessions).where(admin_sessions.c.expires_at<=now()))
-    token=secrets.token_urlsafe(32)
-    c.execute(insert(admin_sessions).values(token_hash=token_hash(token),username=username,expires_at=now()+timedelta(hours=8),csrf=secrets.token_hex(32)))
+    token=secrets.token_urlsafe(32);started=now()
+    c.execute(insert(admin_sessions).values(token_hash=token_hash(token),username=username,expires_at=started+IDLE,signed_in_at=started,csrf=secrets.token_hex(32)))
     return token
+
+
+def touch(repo,token):
+    """Count a page the administrator opened as activity; returns the new end of the session, or None when it has ended."""
+    if not token:return None
+    with repo.engine.begin() as c:
+        row=c.execute(select(admin_sessions).where(admin_sessions.c.token_hash==token_hash(token)).with_for_update()).mappings().first()
+        if row is None or row['expires_at']<=now():return None
+        cap=(row['signed_in_at'] or row['expires_at']-IDLE)+LONGEST
+        until=min(now()+IDLE,cap)
+        if until-row['expires_at']>timedelta(minutes=1):
+            c.execute(update(admin_sessions).where(admin_sessions.c.token_hash==token_hash(token)).values(expires_at=until))
+        return max(until,row['expires_at'])
 
 

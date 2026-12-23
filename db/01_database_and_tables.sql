@@ -123,6 +123,7 @@ CREATE TABLE admin_sessions (
 	username VARCHAR(64) NOT NULL, 
 	expires_at DATETIME NOT NULL, 
 	csrf VARCHAR(64) NOT NULL, 
+	signed_in_at DATETIME, 
 	PRIMARY KEY (token_hash), 
 	FOREIGN KEY(username) REFERENCES admins (username) ON DELETE CASCADE
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -452,6 +453,7 @@ CREATE TABLE admin_sessions (
 	username VARCHAR(64) NOT NULL, 
 	expires_at DATETIME NOT NULL, 
 	csrf VARCHAR(64) NOT NULL, 
+	signed_in_at DATETIME, 
 	PRIMARY KEY (token_hash), 
 	FOREIGN KEY(username) REFERENCES admins (username) ON DELETE CASCADE
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;

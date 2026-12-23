@@ -110,3 +110,13 @@ def test(repo, version, progress=print, stop_requested=None):
         meta = test_candidate(repo, row, progress, stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible'))
         return meta
+
+
+def blend(repo, version, progress=print, stop_requested=None):
+    """Try the manual blended forecast for a tested candidate (Testing page); the candidate still needs approval."""
+    from marketmirror.forecasting.blend import try_blend
+    if not re.fullmatch(r'[0-9a-f]{32}', str(version)):
+        raise ValueError('Invalid model version')
+    with lock():
+        progress('Blend test started: ' + version)
+        return try_blend(repo, version, progress, stop_requested)

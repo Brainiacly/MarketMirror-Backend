@@ -26,12 +26,19 @@ def accuracy(meta, label=''):
             continue
         unit = ' pts' if key == 'stock' else '%'
         fmt = lambda v: f'{v:.2f}{unit}' if isinstance(v, (int, float)) else '—'
-        using = {'lstm': ui.status_tag('LSTM', 'ok'), 'statistical': ui.status_tag('Baseline', 'neutral'), 'none': ui.status_tag('Unavailable', 'bad')}.get(m.get('method'), '—')
-        rows.append([ui.escape(SERIES[key]), fmt(m.get('lstm_error')), fmt(m.get('baseline_error')), (fmt(m.get('error_limit')) + (f' (accepted to {fmt(m.get("error_allowance"))})' if m.get('error_allowance') else '')), using, ui.escape(str(m.get('reason', '')))])
+        from marketmirror.forecasting.blend import label as blend_label
+        using = {'lstm': ui.status_tag('LSTM qualified', 'ok'), 'statistical': ui.status_tag('Baseline used', 'neutral'), 'none': ui.status_tag('Unavailable', 'bad'),
+                 'blend': ui.status_tag(blend_label(m['blend_weight']) if m.get('blend_weight') is not None else 'Blend', 'warn')}.get(m.get('method'), '—')
+        reason = str(m.get('reason', ''))
+        short = reason.split(':')[0].split(';')[0].split(' (')[0]
+        detail = ui.escape(reason) + (f'<br>Blend tried: {ui.escape(str(m.get("blend_reason", "")))}' if m.get('blend_tried') and m.get('method') != 'blend' else '')
+        why = f'<details class="why-detail"><summary>{ui.escape(short[:90])}</summary><p>{detail}</p></details>' if reason else '—'
+        rows.append([ui.escape(SERIES[key]), fmt(m.get('lstm_error')), fmt(m.get('baseline_error')), (fmt(m.get('error_limit')) + (f' (accepted to {fmt(m.get("error_allowance"))})' if m.get('error_allowance') else '')), using, why])
     legend = ('<p class="note"><strong>How to read this.</strong> Each error is how far off the 12-month-ahead forecasts were on months the model never saw. '
               'Home values and rent use <strong>MAPE</strong> (mean absolute percentage error: the average miss, in percent). '
               'Stock returns use <strong>MAE</strong> (mean absolute error: the average miss, in percentage points). Lower is better. '
               'The <strong>baseline</strong> is a simple trend forecast; the LSTM is used only when it beats the baseline and is within the allowed error. '
+              'A <strong>blend</strong> mixes the two, mostly LSTM, and must pass the same rules; it never counts as an LSTM pass. '
               '<a href="/admin/learn#accuracy">Learn more</a></p>')
     return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
 
@@ -144,6 +151,14 @@ def register(router, ctx):
             buttons.append(ui.form('models/transition', t, 'Approve model', ident + ui.hidden(action='approve'), 'primary',
                                    confirm=('Approve this model?', f'{full_name(m)} replaces the approved model for all forecasts, and the data is republished. The current model is kept as a previous version you can restore.', 'Approve model', False),
                                    disabled_reason=None if ready else 'Available after the model tests pass.'))
+            from marketmirror.forecasting.blend import candidates_for_blend
+            blendable = meta.get('admin_tested') and candidates_for_blend(meta)
+            if blendable:
+                names = ', '.join(SERIES.get(k, k) for k in blendable)
+                buttons.append(ui.form('models/blend', t, 'Try a blend', ident, 'secondary', disabled_reason=locked,
+                                       confirm=('Try a blended forecast?', f'For {names}, where the LSTM did not qualify, Market Mirror picks a mix that is mostly LSTM using the validation months, '
+                                                'then tests it on the held-out months by the same rules. A blend that passes is used for that series once you approve the model; '
+                                                'it is labeled as a blend everywhere and never counts as an LSTM pass.', 'Try a blend', False)))
             buttons.append(ui.form('models/transition', t, 'Reject model', ident + ui.hidden(action='reject'), 'danger',
                                    confirm=('Reject this model?', f'{full_name(m)} will not be used. The approved model stays in use.', 'Reject model', True)))
         details = (f'<p>Trained {ui.when(meta.get("trained_at"))}. Data {ui.escape(str(meta.get("first_month", "?")))} to {ui.escape(str(meta.get("last_month", "?")))}.</p>'
@@ -511,7 +526,7 @@ def register(router, ctx):
                  ['Chosen epoch', f'{summary.get("best_epoch", meta.get("best_epoch", "—"))} (middle of the best {summary.get("stable_window", "—")} consecutive epochs)'],
                  ['Validation loss at chosen epoch', f'{summary["best_validation_loss"]:.6f}' if isinstance(summary.get('best_validation_loss'), (int, float)) else '—'],
                  ['Inputs', ui.escape(', '.join(__import__('marketmirror.data.indicators', fromlist=['names']).names((meta.get('features') or [])[5:])) or 'The five market series only')],
-                 ['Learning rate (alpha)', ui.escape(str(meta.get('learning_rate', '—')))], ['Hidden units, layers, lookback', f'{meta.get("hidden", "—")}, {meta.get("layers", "—")}, {meta.get("lookback", "—")} months'],
+                 ['Learning rate (alpha)', f'{meta["learning_rate"]:.6g}' if isinstance(meta.get('learning_rate'), (int, float)) else '—'], ['Hidden units, layers, lookback', f'{meta.get("hidden", "—")}, {meta.get("layers", "—")}, {meta.get("lookback", "—")} months'],
                  ['Training time', f'{summary["duration_seconds"] / 60:.1f} minutes' if isinstance(summary.get('duration_seconds'), (int, float)) else '—']]
         body = ui.heading(ui.escape(name_of(m)), '<a href="/admin/model-library">Back to Models</a> · <a href="/admin/models">Training</a> · <a href="/admin/testing">Testing</a>')
         rename = ui.form('models/rename', row['csrf'], 'Save name',
@@ -577,6 +592,19 @@ def register(router, ctx):
             raise HTTPException(422, 'Choose a saved candidate.')
         ctx.start_job(f'Model tests for {version[:8]}', ['test', version], stoppable=True)
         return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
+
+    @router.post('/admin/models/blend')
+    async def model_blend(request: Request):
+        _, data = await ctx.protected(request)
+        version = data.get('version', '')
+        if not re.fullmatch(r'[0-9a-f]{32}', version):
+            raise HTTPException(422, 'Choose a tested candidate.')
+        from marketmirror.forecasting.blend import candidates_for_blend
+        found = next((m for m in request.app.state.repo.models() if m['id'] == version and m['state'] == 'candidate'), None)
+        if found is None or not found['metadata_json'].get('admin_tested') or not candidates_for_blend(found['metadata_json']):
+            raise HTTPException(422, 'A blend can be tried only for a tested candidate with a series whose LSTM did not qualify.')
+        ctx.start_job(f'Blend test for {version[:8]}', ['blend', version], stoppable=True)
+        return ctx.back(ctx.same_site(request, '/admin/testing') + '#job')
 
     @router.post('/admin/models/transition')
     async def model_transition(request: Request):

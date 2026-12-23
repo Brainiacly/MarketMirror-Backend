@@ -49,7 +49,7 @@ def register(router, ctx):
         ]
         if upcoming:
             cards.append(('Scheduled maintenance', f'{len(upcoming)} planned', 'neutral', '/admin/settings#notices'))
-        body = ui.heading('Dashboard', 'Select a window to open it.')
+        body = ui.heading('Dashboard', 'What needs attention, what is running, and a way into each Admin page. Open an Admin page from a card or the menu.')
         body += '<div class="cards">' + ''.join(f'<a class="stat {kind}" href="{href}"><span class="stat-label">{label}</span><strong>{value}</strong></a>'
                                               for label, value, kind, href in cards) + '</div>'
         # The dashboard only shows where things stand; operations are run on their own pages. Jobs show in the bar at the top.

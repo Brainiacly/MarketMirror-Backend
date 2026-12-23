@@ -1,6 +1,7 @@
 # /marketmirror/admin/pages/recovery.py
 """BACKUP & RECOVERY: database backups (CREATE BACKUP, RESTORE BACKUP with a confirmation that names the backup) and previous approved models (RESTORE MODEL after review and confirmation)."""
 from datetime import datetime
+from urllib.parse import quote
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
 from marketmirror.database import read
@@ -13,17 +14,56 @@ def mb(n):
     return f'{n / 1e9:.2f} GB' if n >= 1e9 else f'{n / 1e6:.1f} MB' if n >= 1e5 else f'{n / 1e3:.0f} KB'
 
 
-def storage_chart(use):
-    """A stacked bar of disk use with a legend."""
-    parts = [('Backups', use['backups'], '#3b82f6'), ('Models', use['models'], '#8b5cf6'), ('Other program files', use['other'], '#14b8a6')]
-    if use.get('free') is not None:
-        parts.append(('Free space', use['free'], 'var(--surface-grey)'))
-    total = sum(p[1] for p in parts) or 1
+def _bar(parts, label):
+    total = sum(v for _, v, _ in parts) or 1
     bar = ''.join(f'<span style="flex:{max(v / total, .004):.4f};background:{c}" title="{ui.escape(n)}: {mb(v)}"></span>' for n, v, c in parts)
-    keys = ''.join(f'<li><span class="swatch" style="background:{c}"></span>{ui.escape(n)} <strong>{mb(v)}</strong></li>' for n, v, c in parts)
+    keys = ''.join(f'<li><span class="swatch" style="background:{c}"></span>{ui.escape(n)} <strong>{mb(v)}</strong> ({v / total * 100:.1f}%)</li>' for n, v, c in parts)
+    return f'<div class="stack-bar" role="img" aria-label="{ui.escape(label)}">{bar}</div><ul class="stack-keys">{keys}</ul>'
+
+
+def storage_chart(use):
+    """Two bars: the whole disk (used and free), then what Market Mirror itself uses, each on its own scale so small parts stay visible."""
     used = use['backups'] + use['models'] + use['other']
-    return (f'<p class="big-number">{mb(used)} <small>used by Market Mirror</small></p><div class="stack-bar" role="img" aria-label="Disk use">{bar}</div>'
-            f'<ul class="stack-keys">{keys}</ul>')
+    out = f'<p class="big-number">{mb(used)} <small>used by Market Mirror</small></p>'
+    if use.get('free') is not None and use.get('disk'):
+        taken = max(0, use['disk'] - use['free'])
+        out += '<h3>Whole disk</h3>' + _bar([('Used', taken, '#64748b'), ('Free', use['free'], 'var(--surface-grey)')], 'Whole disk: used and free')
+    out += '<h3>Within Market Mirror</h3>' + _bar([('Backups', use['backups'], '#3b82f6'), ('Models', use['models'], '#8b5cf6'), ('Other program files', use['other'], '#14b8a6')],
+                                                  'Market Mirror storage by kind')
+    return out
+
+
+def backup_check(path):
+    """Complete when the dump ends with the line mysqldump writes after the last table."""
+    try:
+        with path.open('rb') as f:
+            f.seek(max(0, path.stat().st_size - 400))
+            tail = f.read()
+    except OSError:
+        return ui.status_tag('Cannot read', 'bad')
+    return ui.status_tag('Complete', 'ok') if b'Dump completed' in tail else ui.status_tag('Incomplete', 'bad')
+
+
+def created(path):
+    from marketmirror.admin.ui import local_time
+    moment = local_time(datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat())
+    return ui.escape(moment.strftime('%Y-%m-%d %H:%M:%S ') + (moment.tzname() or '')) if moment else ui.when(datetime.fromtimestamp(path.stat().st_mtime).isoformat())
+
+
+def delete_form(t, name, newest, locked):
+    if newest:
+        return '<span class="hint">Latest copy, always kept</span>'
+    return ui.form('recovery/delete', t, 'Delete', ui.hidden(backup=name), 'danger',
+                   confirm=('Delete this backup?', f'{name} is removed from the server. This cannot be undone.', 'Delete backup', True), disabled_reason=locked)
+
+
+def restore_form(t, name, locked, compact=False):
+    """Restore asks for the password and a code only after it is opened, so the list stays easy to scan."""
+    inner = (ui.hidden(backup=name) + ui.check('confirm', 'I understand this replaces every table in the current database', False) + ui.security_fields())
+    form = ui.form('recovery/restore', t, 'Restore backup', inner, 'danger',
+                   confirm=('Restore this backup?', f'Every table is replaced with {name}. A backup of the current database is made first, and you will be signed out.', 'Confirm restore', True),
+                   disabled_reason=locked)
+    return f'<details class="row-action"><summary class="btn btn-secondary">Restore…</summary>{form}</details>' if compact else form
 
 
 def register(router, ctx):
@@ -36,25 +76,39 @@ def register(router, ctx):
         backups = backup_tools.available_backups()[:30]
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
         body = ui.heading('Backup and restore', 'The database is backed up before every data load and kept for 90 days.')
-        def remove(b, newest):
-            if newest:
-                return '<span class="hint">Newest, kept</span>'
-            return ui.form('recovery/delete', t, 'Delete', ui.hidden(backup=b.name), 'danger',
-                           confirm=('Delete this backup?', f'{b.name} is removed from the server. This cannot be undone.', 'Delete backup', True), disabled_reason=locked)
-        listing = ui.table(['Backup', 'Created', 'Size', ''], [[ui.escape(b.name), ui.when(datetime.fromtimestamp(b.stat().st_mtime).isoformat()),
-                                                              mb(b.stat().st_size), remove(b, i == 0)] for i, b in enumerate(backups)], 'Database backups') if backups else '<p>No backups yet.</p>'
-        body += ui.card('Storage used', storage_chart(backup_tools.storage()), 'storage',
-                        note='Space used on the server by backups, saved models and other program files, and the free space left on the disk.')
-        body += ui.card('Database backups', listing + ui.actions(ui.form('recovery/backup', t, 'Create backup', style='secondary', disabled_reason=locked)), 'backups',
-                        note='Delete old copies you no longer need. The newest backup is always kept; backups older than 90 days are removed automatically.')
         if backups:
-            options = ''.join(f'<option value="{ui.escape(b.name)}">{ui.escape(b.name)}</option>' for b in backups)
-            restore = (ui.field('Backup to restore', f'<select name="backup" required>{options}</select>')
-                       + ui.check('confirm', 'I understand this replaces every table in the current database', False) + ui.security_fields())
-            body += ui.card('Restore a backup', ui.form('recovery/restore', t, 'Restore backup', restore, 'danger',
-                                                        confirm=('Restore this backup?', 'Every table is replaced with the selected backup. A backup of the current database is made first, and you will be signed out.', 'Confirm restore', True),
-                                                        disabled_reason=locked),
-                            note='Use this only to recover from a problem. Enter your password and a new code to confirm it is you.')
+            token = f'<input type="hidden" name="token" value="{ui.escape(t)}">'
+            rows = []
+            for i, b in enumerate(backups):
+                pick = (f'<input type="checkbox" name="pick" form="backupDelete" value="{ui.escape(b.name)}" data-latest="{"yes" if i == 0 else "no"}" '
+                        f'aria-label="Select the backup from {created(b)}">')
+                rows.append([pick, f'<a href="/admin/backups/view?backup={quote(b.name)}">{created(b)}</a>' + (' ' + ui.status_tag('Latest', 'ok') if i == 0 else ''),
+                             backup_check(b), mb(b.stat().st_size), f'<small>{ui.escape(b.name)}</small>',
+                             ui.actions(f'<a class="btn btn-secondary" href="/admin/backups/view?backup={quote(b.name)}">Open</a>', restore_form(t, b.name, locked, compact=True),
+                                        delete_form(t, b.name, i == 0, locked))])
+            restore = (f'<details class="bulk-restore" id="backupRestore"><summary class="btn btn-secondary" aria-disabled="true">Restore…</summary>'
+                       f'<form method="post" action="/admin/recovery/restore" data-confirm-title="Restore this backup?" '
+                       f'data-confirm="Every table is replaced with the selected backup. A backup of the current database is made first, and you will be signed out." '
+                       f'data-confirm-action="Confirm restore" data-danger>{token}<input type="hidden" name="backup" id="backupRestoreName" value="">'
+                       + ui.check('confirm', 'I understand this replaces every table in the current database', False) + ui.security_fields()
+                       + f'<div class="actions"><button class="btn btn-danger"{" disabled" if locked else ""}>Restore backup</button></div></form></details>')
+            bar = (f'<div class="bulk-bar" id="backupBar" role="group" aria-label="Actions for the selected backups" hidden>'
+                   f'<a class="btn btn-secondary" id="backupOpen" href="#" aria-disabled="true">Open</a>{restore}'
+                   f'<button class="btn btn-danger" form="backupDelete" id="backupDeleteButton"{" disabled" if locked else ""}>Delete selected</button>'
+                   f'<span class="hint" id="backupCount" role="status" aria-live="polite"></span></div>')
+            listing = (bar + f'<form method="post" action="/admin/recovery/delete-many" id="backupDelete" data-confirm-title="Delete the selected backups?" '
+                       f'data-confirm="The selected backup files are removed from the server. This cannot be undone. The latest copy is always kept." '
+                       f'data-confirm-action="Delete backups" data-danger>{token}</form>'
+                       + ui.table(['Select', 'Created', 'Check', 'Size', 'File', 'Actions'], rows, 'Database backups')
+                       + '<script type="module" src="/static/backups.mjs?v=1"></script>')
+        else:
+            listing = '<p>No backups yet.</p>'
+        body += ui.card('Storage used', storage_chart(backup_tools.storage()), 'storage',
+                        note='The first bar is the whole server disk. The second shows only what Market Mirror stores, on its own scale, so small parts stay visible.')
+        body += ui.card('Database backups', listing + ui.actions(ui.form('recovery/backup', t, 'Create backup', style='secondary', disabled_reason=locked)), 'backups',
+                        note='Newest first. Each row has Open, Restore and Delete. Tick boxes to act on several at once: the buttons appear above the list. Open shows what is inside a backup. Restore replaces the whole database, every table, with that copy; it is not the same as restoring a model '
+                             '(use Previous approved models below for that). A backup is made before every data load and before every restore. Check says whether the file is complete. '
+                             'The latest copy is always kept; backups older than 90 days are removed automatically.')
         previous = [m for m in repo_models(request) if m['state'] == 'retired' and m['metadata_json'].get('protocol') == 'five-v1'
                     and m['metadata_json'].get('eligible') and m['metadata_json'].get('baseline_policy') == BASELINE_POLICY]
         models = ''
@@ -66,8 +120,48 @@ def register(router, ctx):
                                             confirm=('Restore this model?', f'Model {m["id"][:8]} becomes the approved model and the data is republished. The current model becomes a previous version.', 'Restore model', False),
                                             disabled_reason=locked)) + '</article>')
         body += ui.card('Previous approved models', models or '<p>No previous models can be restored.</p>')
-        body += ctx.job_panel(row)
         return ctx.page('Backup and restore', body, row, active='backups')
+
+    @router.get('/admin/backups/view')
+    def backup_window(request: Request, backup: str = '', table: str = ''):
+        row = ctx.require(request)
+        t = row['csrf']
+        from marketmirror.operations import backup_tools, backup_view
+        try:
+            path = backup_tools.resolve_backup(backup)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
+        newest = backup_tools.available_backups()[0].name == path.name
+        info = backup_view.summary(path)
+        tables = backup_view.read(path, keep=100)
+        body = ui.heading(f'Backup {created(path)}', f'<a href="/admin/backups#backups">Back to Backup and restore</a> · <code>{ui.escape(path.name)}</code> · {mb(path.stat().st_size)} · {backup_check(path)}')
+        facts = [['Created', created(path)], ['File', f'<code>{ui.escape(path.name)}</code>'], ['Size', mb(path.stat().st_size)], ['Check', backup_check(path)],
+                 ['Finished writing', ui.escape(info['completed'] or 'Not recorded: the file may be incomplete')],
+                 ['Tables', f'{len(tables):,}'], ['Rows', f'{sum(x["count"] for x in tables):,}']] + [['Made by', ui.escape(h)] for h in info['header']]
+        body += ui.card('This backup', ui.table(['Item', 'Value'], facts, 'Backup details')
+                        + ui.actions(restore_form(t, path.name, locked), delete_form(t, path.name, newest, locked)), 'actions',
+                        note='Restore replaces every table in the database with this copy; a backup of the current database is made first. Delete removes the file from the server.')
+        overview = [[f'<a href="?backup={quote(path.name)}&amp;table={quote(x["name"])}#rows">{ui.escape(x["name"])}</a>', f'{x["count"]:,}', f'{len(x["columns"]):,}',
+                     ui.status_tag('Hidden: sign-in secrets', 'neutral') if x['hidden'] else (ui.escape(', '.join(x['masked'])) + ' masked' if x['masked'] else '—')] for x in tables]
+        body += ui.card('What is inside', ui.table(['Table', 'Rows', 'Columns', 'Privacy'], overview, 'Tables in this backup'), 'tables',
+                        note='Select a table to see its rows. Passwords, authenticator secrets, recovery codes and sign-in sessions are never shown here.')
+        chosen = next((x for x in tables if x['name'] == table), None)
+        if chosen:
+            if chosen['hidden']:
+                rows_html = ui.message(f'{chosen["name"]} holds sign-in secrets, so only its size is shown: {chosen["count"]:,} rows with the columns {", ".join(chosen["columns"])}.', 'ok')
+            elif chosen['rows']:
+                def cell(v):
+                    text = '' if v is None else str(v)
+                    return '<span class="hint">NULL</span>' if v is None else ui.escape(text if len(text) <= 160 else text[:160] + '…')
+                head = chosen['columns'] if len(chosen['columns']) == len(chosen['rows'][0]) else [f'Column {i + 1}' for i in range(len(chosen['rows'][0]))]
+                rows_html = ui.table(head, [[cell(v) for v in r] for r in chosen['rows']], f'Rows of {chosen["name"]}')
+                if chosen['count'] > len(chosen['rows']):
+                    rows_html += f'<p class="hint">Showing the first {len(chosen["rows"]):,} of {chosen["count"]:,} rows.</p>'
+            else:
+                rows_html = '<p>This table was empty when the backup was made.</p>'
+            body += ui.card(f'Rows of {chosen["name"]}', rows_html, 'rows')
+        return ctx.page('Backup', body, row, active='backups')
 
     def repo_models(request):
         return request.app.state.repo.models()
@@ -98,6 +192,29 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('admin', f'Backup deleted: {data.get("backup", "")}')
+        return ctx.back('/admin/backups#backups')
+
+    @router.post('/admin/recovery/delete-many')
+    async def delete_many(request: Request):
+        _, _ = await ctx.protected(request)
+        from urllib.parse import parse_qs
+        from marketmirror.operations import backup_tools
+        names = list(dict.fromkeys(parse_qs((await request.body()).decode('utf-8', errors='replace')).get('pick', [])))
+        if not names:
+            raise HTTPException(422, 'Select at least one backup.')
+        if ctx.busy():
+            raise HTTPException(409, 'Wait for the current job to finish.')
+        removed, refused = [], []
+        for name in names:
+            try:
+                backup_tools.delete_backup(name)
+                removed.append(name)
+            except ValueError:
+                refused.append(name)
+        if removed:
+            request.app.state.repo.event('admin', f'Backups deleted ({len(removed)}): ' + ', '.join(removed))
+        if refused and not removed:
+            raise HTTPException(422, 'None of the selected backups can be deleted. The latest copy is always kept.')
         return ctx.back('/admin/backups#backups')
 
     @router.post('/admin/recovery/restore')

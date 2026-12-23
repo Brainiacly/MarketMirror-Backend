@@ -37,7 +37,7 @@ for table in metadata.tables.values():
 
 # Non-destructive additions for administrator authentication and sessions.
 admins = Table('admins', metadata, Column('username', String(64), primary_key=True), Column('password_hash', String(255), nullable=False), Column('failures', Integer, nullable=False, default=0), Column('locked_until', DateTime), Column('created_at', DateTime, nullable=False))
-admin_sessions = Table('admin_sessions', metadata, Column('token_hash', String(64), primary_key=True), Column('username', String(64), ForeignKey('admins.username', ondelete='CASCADE'), nullable=False), Column('expires_at', DateTime, nullable=False), Column('csrf', String(64), nullable=False))
+admin_sessions = Table('admin_sessions', metadata, Column('token_hash', String(64), primary_key=True), Column('username', String(64), ForeignKey('admins.username', ondelete='CASCADE'), nullable=False), Column('expires_at', DateTime, nullable=False), Column('csrf', String(64), nullable=False), Column('signed_in_at', DateTime))
 for table in (admins, admin_sessions):
     table.dialect_options['mysql']['engine']='InnoDB'
     table.dialect_options['mysql']['charset']='utf8mb4'

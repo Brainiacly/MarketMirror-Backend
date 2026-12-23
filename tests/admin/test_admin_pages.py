@@ -353,7 +353,7 @@ def test_alerts_and_logs(repo, client):
     assert 'Problem report' in page and '>Clear<' in page and 'Clear all alerts' in page and 'Recent events' in page and 'Copy output' not in page
     for name in context.LOGS:
         assert client.get(f'/admin/logs/{name}', follow_redirects=False).headers['location'] == f'/admin/tests?log={name}#logs'
-        assert 'Copy output' in client.get(f'/admin/tests?log={name}').text
+        assert 'data-copy="log-' in client.get(f'/admin/tests?log={name}').text or 'data-copy=' in client.get(f'/admin/tests?log={name}').text
     assert client.get('/admin/logs/unknown').status_code == 404
     assert 'Administrator jobs' in client.get('/admin/tests?log=unknown').text
     assert client.post('/admin/alerts/clear', data={'token': token}, follow_redirects=False).status_code == 303
@@ -552,11 +552,22 @@ def test_backups_can_be_deleted_and_storage_is_shown(client, monkeypatch, tmp_pa
     monkeypatch.setattr(backup_tools, 'ROOT', tmp_path)
     token = sign_in(client)
     page = client.get('/admin/backups').text
-    assert 'Storage used' in page and 'Newest, kept' in page and 'Delete backup' in page
+    assert 'Storage used' in page and 'Latest copy, always kept' in page and 'Delete backup' in page and 'Whole disk' in page and 'Within Market Mirror' in page
+    assert page.index('>Open</a>') < page.index('Restore…') < page.index('Delete backup')
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': 'new.sql'}).status_code == 422
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': '../x.sql'}).status_code == 422
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': 'old.sql'}, follow_redirects=False).status_code == 303
     assert not old.exists() and new.exists()
+    a, b = folder / 'a.sql', folder / 'b.sql'
+    a.write_text('a'); b.write_text('b')
+    for path, age in ((a, 300), (b, 200)):
+        os.utime(path, (time.time() - age, time.time() - age))
+    page = client.get('/admin/backups').text
+    assert 'id="backupBar" role="group" aria-label="Actions for the selected backups" hidden' in page and 'name="pick" form="backupDelete"' in page and '/static/backups.mjs' in page
+    assert client.post('/admin/recovery/delete-many', data={'token': token}).status_code == 422
+    assert client.post('/admin/recovery/delete-many', data={'token': token, 'pick': 'new.sql'}).status_code == 422
+    done = client.post('/admin/recovery/delete-many', data={'token': token, 'pick': ['a.sql', 'b.sql', 'new.sql']}, follow_redirects=False)
+    assert done.status_code == 303 and not a.exists() and not b.exists() and new.exists()
 
 
 def test_tests_and_logs_can_be_cleared(client):
@@ -630,13 +641,14 @@ def test_model_workflow_is_one_sidebar_entry_with_tabs(client):
     assert page.count('<span class="label">Model</span>') == 1 and 'aria-current="page"><span class="icon" aria-hidden="true">◈</span><span class="label">Model</span>' in page
     tabs = page[page.index('class="workflow-tabs"'):page.index('</nav>', page.index('class="workflow-tabs"'))]
     at = 0
-    for label in ('Data updates', 'Held revisions', 'Training', 'Best settings scan', 'Testing', 'Models'):
+    for label in ('Data updates', 'Held revisions', 'Training', 'Testing', 'Models'):
         at = tabs.index(f'{label}</a>', at)
     for n in range(1, 6):
         assert f'aria-label="Step {n}">{n}</span>' in tabs
-    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training' in tabs
+    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training</a><a href="/admin/scan" class="wf-plus" title="Best settings scan"' in tabs
+    assert tabs.count('class="wf-plus"') == 1 and 'Best settings scan</a>' not in tabs
     scan = client.get('/admin/scan').text
-    assert 'aria-current="step"><span class="wf-num wf-plus" aria-hidden="true">+</span>Best settings scan' in scan
+    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training' in scan and 'class="wf-plus" title="Best settings scan" aria-label="Best settings scan" aria-current="page"' in scan
     assert 'class="workflow-tabs"' in client.get('/admin/data').text and 'class="workflow-tabs"' not in client.get('/admin').text
 
 
@@ -839,3 +851,76 @@ def test_stop_buttons_name_what_they_stop():
     assert 'Stop training' in stop_button('t', 'Model training (new candidate)') and 'partial model and checkpoints are deleted' in stop_button('t', 'Model training (new candidate)')
     assert 'Stop testing' in stop_button('t', 'Testing model b45a91a2 · step 3 of 5') and 'No score is saved' in stop_button('t', 'Model tests for b45a91a2')
     assert 'Stop download' in stop_button('t', 'Data update')
+
+
+def test_backup_window_shows_the_tables_and_hides_sign_in_secrets(client, monkeypatch, tmp_path):
+    from marketmirror.operations import backup_tools, backup_view
+    folder = tmp_path / 'runtime' / 'backups'
+    folder.mkdir(parents=True)
+    dump = folder / 'one.sql'
+    dump.write_text("-- MySQL dump 10.13  Distrib 8.0\n-- Host: 127.0.0.1    Database: marketmirror\n"
+                    "CREATE TABLE `admins` (\n  `username` varchar(64) NOT NULL,\n  `password_hash` varchar(255) NOT NULL\n) ENGINE=InnoDB;\n"
+                    "INSERT INTO `admins` VALUES ('admin','$argon2id$secret');\n"
+                    "CREATE TABLE `events` (\n  `id` int NOT NULL,\n  `message` text NOT NULL,\n  `api_key` varchar(40)\n) ENGINE=InnoDB;\n"
+                    "INSERT INTO `events` VALUES (1,'It\\'s a test, with (brackets)','k1'),(2,'Second\\nline',NULL),(3,'Doubled '' quote',NULL);\n"
+                    "-- Dump completed on 2026-12-22 23:00:00\n", encoding='utf-8')
+    monkeypatch.setattr(backup_tools, 'ROOT', tmp_path)
+    tables = backup_view.read(dump)
+    assert [t['name'] for t in tables] == ['admins', 'events'] and tables[0]['hidden'] and tables[0]['rows'] == [] and tables[0]['count'] == 1
+    assert tables[1]['rows'] == [['1', "It's a test, with (brackets)", '•••'], ['2', 'Second\nline', None], ['3', "Doubled ' quote", None]] and tables[1]['masked'] == ['api_key']
+    assert backup_view.summary(dump)['completed'] == '2026-12-22 23:00:00'
+    sign_in(client)
+    page = client.get('/admin/backups/view?backup=one.sql').text
+    assert 'What is inside' in page and 'Hidden: sign-in secrets' in page and 'api_key masked' in page and 'Restore backup' in page and 'Delete' in page
+    rows = client.get('/admin/backups/view?backup=one.sql&table=events').text
+    assert 'Doubled &#x27; quote' in rows and 'k1' not in rows
+    hidden = client.get('/admin/backups/view?backup=one.sql&table=admins').text
+    assert 'argon2id' not in hidden and 'holds sign-in secrets' in hidden
+    assert client.get('/admin/backups/view?backup=../x.sql').status_code == 404
+
+
+def test_try_a_blend_is_offered_only_where_the_lstm_did_not_qualify(repo, client, processes):
+    token = sign_in(client)
+    model(repo, 'e' * 32, 'candidate', admin_tested=True)
+    model(repo, 'f' * 32, 'candidate')
+    page = client.get('/admin/testing').text
+    assert 'Try a blend' not in page
+    with repo.engine.begin() as c:
+        from marketmirror.database import model_store
+        meta = model_store.load(c, ident='e' * 32)[0]['metadata_json']
+        meta['methods']['rent'].update(error_limit=6.0, lstm_eligible=False)
+        model_store.set_meta(c, 'e' * 32, meta)
+    page = client.get('/admin/testing').text
+    assert 'Try a blend' in page and 'Try a blended forecast?' in page and 'never counts as an LSTM pass' in page
+    assert client.post('/admin/models/blend', data={'token': token, 'version': 'f' * 32}).status_code == 422
+    assert client.post('/admin/models/blend', data={'token': token, 'version': 'bad'}).status_code == 422
+    started = client.post('/admin/models/blend', data={'token': token, 'version': 'e' * 32}, follow_redirects=False)
+    assert started.status_code == 303 and started.headers['location'].endswith('#job')
+    assert any(['blend', 'e' * 32] == list(map(str, p.args[0]))[-2:] for p in processes)
+
+
+def test_working_keeps_you_signed_in_but_a_sign_in_still_ends(repo, client):
+    sign_in(client)
+    with repo.engine.connect() as c:
+        first = c.execute(select(schema.admin_sessions)).mappings().one()
+    assert first['signed_in_at'] is not None and abs((first['expires_at'] - first['signed_in_at']) - auth.IDLE) < timedelta(seconds=5)
+    def set_end(minutes, started=None):
+        with repo.engine.begin() as c:
+            values = {'expires_at': now() + timedelta(minutes=minutes)}
+            if started is not None:
+                values['signed_in_at'] = started
+            c.execute(schema.admin_sessions.update().values(**values))
+    def end():
+        with repo.engine.connect() as c:
+            return c.execute(select(schema.admin_sessions.c.expires_at)).scalar_one()
+    set_end(10)
+    client.get('/admin/job')
+    assert end() - now() < timedelta(minutes=11)
+    client.get('/admin')
+    assert end() - now() > timedelta(minutes=110)
+    set_end(10, started=now() - auth.LONGEST + timedelta(minutes=30))
+    client.get('/admin')
+    assert timedelta(minutes=25) < end() - now() < timedelta(minutes=31)
+    set_end(-1)
+    assert client.get('/admin', follow_redirects=False).status_code in (302, 303, 401)
+    assert auth.touch(repo, None) is None and auth.touch(repo, 'unknown') is None

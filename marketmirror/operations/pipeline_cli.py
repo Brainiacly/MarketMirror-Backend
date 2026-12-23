@@ -1,5 +1,5 @@
 # /marketmirror/operations/pipeline_cli.py
-"""Administrator-started background job: update | indicators | train [epochs] | test <version>."""
+"""Administrator-started background job: update | indicators | train [epochs] | test <version> | blend <version>."""
 import os
 import sys
 from pathlib import Path
@@ -29,6 +29,8 @@ def main(argv=None):
             pipeline.train(repo, int(argv[1]) if len(argv) > 1 and argv[1] != '-' else None, progress, stop)
         elif action == 'test':
             pipeline.test(repo, argv[1], progress, stop)
+        elif action == 'blend':
+            pipeline.blend(repo, argv[1], progress, stop)
         else:
             raise ValueError('Unknown job')
     except Canceled as exc:

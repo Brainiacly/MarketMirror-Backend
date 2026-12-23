@@ -94,7 +94,13 @@ class Context:
 
     # ---------- session and forms ----------
     def session(self, request):
-        return auth.session(request.app.state.repo, request.cookies.get(COOKIE))
+        row = auth.session(request.app.state.repo, request.cookies.get(COOKIE))
+        if row and request.url.path not in self.BACKGROUND:
+            auth.touch(request.app.state.repo, request.cookies.get(COOKIE))
+        return row
+
+    # Requests the page makes by itself while it is open; they do not count as the administrator being active.
+    BACKGROUND = ('/admin/job', '/admin/scan/live')
 
     def require(self, request):
         row = self.session(request)

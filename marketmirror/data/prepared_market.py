@@ -39,15 +39,17 @@ def read_projection_model(record):
     _,a,_,_=five.prepare(market_rows(frozen['series']),frozen['features'][5:]);tr,va=frozen['split'];mean=np.array(meta['mean']);sd=np.array(meta['sd']);base=five.baseline(a,tr,meta.get('baseline_policy','legacy-zero-growth'))
     return net,settings,frozen,a,tr,va,mean,sd,base
 
-def recursive(net,history,settings,mean,sd,methods,base,steps,actual=None):
-    """One joint trajectory. Every next input uses the *selected* output for every series."""
+def recursive(net,history,settings,mean,sd,methods,base,steps,actual=None,weights=None):
+    """One joint trajectory. Every next input uses the *selected* output for every series; a blend mixes the LSTM and the baseline by its saved weight."""
+    weights=weights or {}
     history=list(np.asarray(history,np.float64));out=[]
     if len(history)<settings.lookback:raise ValueError('Insufficient forecast context')
     with torch.no_grad():
         for i in range(steps):
             x=np.asarray(history[-settings.lookback:]);present=np.isfinite(x);inp=np.concatenate((np.where(present,(x-mean)/sd,0),present.astype(float)),axis=1)
             p=net(five.tensor_for(net,inp[None])).numpy()[0]*sd[:5]+mean[:5]
-            chosen=np.array([p[j] if methods[k]=='lstm' else base[j] if methods[k]=='statistical' else np.nan for j,k in enumerate(five.TARGETS)])
+            chosen=np.array([p[j] if methods[k]=='lstm' else base[j] if methods[k]=='statistical' else weights[k]*p[j]+(1-weights[k])*base[j] if methods[k]=='blend' and k in weights else np.nan
+                             for j,k in enumerate(five.TARGETS)])
             row=np.concatenate((chosen,np.full(len(mean)-5,np.nan)))
             if actual is not None:
                 given=actual[i];row=np.where(np.isfinite(given),given,row)
@@ -61,19 +63,29 @@ def qualified_methods(meta):
     for k in five.TARGETS:
         r=meta.get('methods',{}).get(k,{});d=(meta.get('downturn_evaluation') or {}).get('series',{}).get(k,{})
         limit=r.get('error_limit');allowed[k]=[]
-        for name,flag in [('lstm','lstm_eligible'),('statistical','baseline_eligible')]:
+        allowance=1+(meta.get('test_settings') or {}).get('downturn_allowance',five.TOLERANCE*100)/100
+        for name,flag in [('lstm','lstm_eligible'),('statistical','baseline_eligible'),('blend','blend_eligible')]:
             # NFR-MOD-03: only home values must also pass the independent housing downturn test.
-            downturn_ok=not k.startswith('home') or (d.get('coverage_passed') and (name=='statistical' or (d.get('lstm') is not None and d.get('statistical') is not None and d['lstm']<=d['statistical']*(1+(meta.get('test_settings') or {}).get('downturn_allowance',five.TOLERANCE*100)/100))))
+            # A blend's downturn error is at most the weighted sum of the two methods' errors, so that bound must pass too.
+            if name=='lstm':worst=d.get('lstm')
+            elif name=='blend':
+                w=r.get('blend_weight');worst=None if w is None or d.get('lstm') is None or d.get('statistical') is None else w*d['lstm']+(1-w)*d['statistical']
+            else:worst=None
+            downturn_ok=not k.startswith('home') or (d.get('coverage_passed') and (name=='statistical' or (worst is not None and d.get('statistical') is not None and worst<=d['statistical']*allowance)))
             if r.get(flag) and limit is not None and downturn_ok:allowed[k].append(name)
         out[k]=r.get('method') if r.get('method') in allowed[k] else 'none'
     return out,allowed
 
-def cumulative_backtest(net,a,settings,mean,sd,methods,base,va):
+def blend_weights(meta,methods):
+    """The saved LSTM share of every series that uses a blend."""
+    return {k:float(meta['methods'][k]['blend_weight']) for k,v in methods.items() if v=='blend' and meta.get('methods',{}).get(k,{}).get('blend_weight') is not None}
+
+def cumulative_backtest(net,a,settings,mean,sd,methods,base,va,weights=None):
     evidence={}
     for h in (12,24):
         origins=list(range(max(va,settings.lookback),len(a)-h+1));errors={k:[] for k in five.TARGETS};refs={k:[] for k in five.TARGETS};invalid={k:0 for k in five.TARGETS}
         for i in origins:
-            try:p=recursive(net,a[i-settings.lookback:i],settings,mean,sd,methods,base,h)
+            try:p=recursive(net,a[i-settings.lookback:i],settings,mean,sd,methods,base,h,weights=weights)
             except ValueError:continue
             predicted=np.prod(1+p,axis=0)-1;actual=np.prod(1+a[i:i+h,:5],axis=0)-1;reference=(1+base)**h-1
             for j,k in enumerate(five.TARGETS):
@@ -132,7 +144,8 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
     for j,k in enumerate(five.TARGETS):
         if not np.isfinite(history[:,j]).all() and methods[k]!='none':methods[k]='none';failed[k]='Missing verified seed months'
     if all(v=='none' for v in methods.values()):raise ValueError('No series qualified under the test rules, so there is nothing to forecast')
-    path=recursive(net,history,settings,mean,sd,methods,base,len(dates),actual)
+    weights=blend_weights(meta,methods)
+    path=recursive(net,history,settings,mean,sd,methods,base,len(dates),actual,weights=weights)
     _,stress=path_check(path,a)  # recorded for review only; not an acceptance rule in Table 10
     switches=[];back={}
     projections={k:{} for k in data};stamp=datetime.now(timezone.utc).isoformat()
@@ -148,8 +161,9 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
                     # Stop this series here; comparisons continue its trend (finance/extend.py).
                     stopped.add(k);failed[k]=f'Forecast stopped at {m}: invalid value';continue
                 # FR-RES-09 / Table 10: range from held-out residuals, widened with the horizon.
-                q=(meta.get('methods',{}).get(k,{}).get('lstm_residual_quantile' if methods[k]=='lstm' else 'baseline_residual_quantile'))
+                q=(meta.get('methods',{}).get(k,{}).get({'lstm':'lstm_residual_quantile','blend':'blend_residual_quantile'}.get(methods[k],'baseline_residual_quantile')))
                 h=pd.Period(m,'M').ordinal-pd.Period(ends[k],'M').ordinal;entry={'value':v,'method':methods[k],'model':record['id'],'as_of':ends[k],'generated_at':stamp}
+                if methods[k]=='blend':entry['weight']=weights[k]
                 if q is not None and math.isfinite(q) and h>0:
                     width=q/100*(1 if k=='stock' else math.sqrt(h))
                     entry.update(low=max(-.999,v-width) if k=='stock' else max(0.,v*(1-width)),high=v+width if k=='stock' else v*(1+width))
@@ -163,7 +177,7 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
             v=last_value*(1+basis[0])**((pd.Period(m,'M').ordinal-pd.Period(end,'M').ordinal)/12) if basis else last_value
             projections[k][m]={'value':v,'method':'Ten-year published CPI average assumption' if basis else 'Last published rate assumption','model':None,'as_of':end,'generated_at':stamp}
     progress(f'Prepared {horizon} months after {latest}; no user assumptions used')
-    return projections,{'methods':methods,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':'Forecasts run 30 years past today using the methods that qualified in testing. Uncertainty grows with distance; the range widens with the square root of the horizon.'}
+    return projections,{'methods':methods,'blend_weights':weights,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':'Forecasts run 30 years past today using the methods that qualified in testing. Uncertainty grows with distance; the range widens with the square root of the horizon.'}
 
 def preflight_candidate(repo,record,progress=print):
     """Read-only check of the actual publication pipeline before changing model state."""

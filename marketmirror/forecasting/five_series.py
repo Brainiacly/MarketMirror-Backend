@@ -495,10 +495,24 @@ def lstm_count(methods):
     return sum(1 for v in (methods or {}).values() if v.get('method')=='lstm')
 
 
+def chart_lines(net,a,settings,mean,sd,va,months,progress):
+    """For the Testing page's live chart only: each output's held-out months, the actual values and the model's one-month predictions, one line per output.
+    It reads the same frozen weights and changes nothing that is scored."""
+    try:
+        pred=predict_rows(net,a,settings.lookback,mean,sd)
+        for j,key in enumerate(TARGETS):
+            keep=[i for i in range(va,len(a)) if np.isfinite(a[i,j]) and np.isfinite(pred[i,j])]
+            if not keep:continue
+            progress('Chart '+json.dumps({'step':1,'series':key,'months':[str(months[i]) for i in keep],'actual':[round(float(a[i,j]),6) for i in keep],'predicted':[round(float(pred[i,j]),6) for i in keep]},allow_nan=False))
+    except Exception as exc:
+        progress(f'Chart unavailable: {type(exc).__name__}')
+
+
 def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,tr,va,epochs,weights,meta,stored,first_test,test,stage,progress):
     """The five official testing steps (Table 10, NFR-MOD-03) on one exact set of frozen weights. Used by Testing and by the best settings scan, so both judge a model the same way."""
     stage('Testing 1/5: scoring verified holdout observations and baselines')
     methods,base=score(net,a,settings,mean,sd,tr,va,series,legacy=meta.get('diagnostic_version',0)<3,test=test)
+    chart_lines(net,a,settings,mean,sd,va,months,progress)
     stage('Testing 2/5: generating and reproducing frozen forecasts')
     expected=all_forecasts(net,months,a,series,settings,mean,sd,methods,base,version)
     if first_test:

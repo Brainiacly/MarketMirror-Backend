@@ -112,13 +112,17 @@ def test_mortgage_insurance_basis():
 def test_low_cash_warning_and_block():
     from marketmirror.finance.simulation import cash_check
     ok=cash_check(80000,300000,300000,.03)
-    assert ok=={'warning':None,'blocked':None}
+    assert ok['warning'] is None and ok['blocked'] is None and ok['needed']==18000
     warned=cash_check(50000,300000,300000,.03)
     assert warned['warning'] and not warned['blocked']
     assert cash_check(59000,300000,300000,.03)['warning'] is None
     blocked=cash_check(15000,300000,300000,.03)
-    assert blocked['blocked'] is None and 'still runs' in blocked['warning']
-    assert cash_check(9000,300000,300000,.03,'va')['blocked'] is None
+    assert blocked['needed']==18000 and blocked['down']==9000 and blocked['closing']==9000
+    assert 'at least $18,000' in blocked['blocked'] and '$3,000 short' in blocked['blocked'] and blocked['warning'] is None
+    assert cash_check(18000,300000,300000,.03)['blocked'] is None
+    assert cash_check(9000,300000,300000,.03,'va')['blocked'] is None and cash_check(8999,300000,300000,.03,'va')['blocked']
+    fha=cash_check(19500,300000,300000,.03,'fha')
+    assert fha['down']==10500 and fha['needed']==19500 and fha['blocked'] is None
 
 
 def test_monthly_picture_adds_up():

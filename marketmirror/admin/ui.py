@@ -16,7 +16,7 @@ WORKFLOW = (('data', '/admin/data', 'Data updates', 1), ('held', '/admin/held', 
             ('testing', '/admin/testing', 'Testing', 4), ('library', '/admin/model-library', 'Models', 5))
 STEPS = {key: n for key, _, _, n in WORKFLOW}
 # Pages reached from a small + in the corner of a tab: key -> (tab it belongs to, address, name).
-CORNERS = {'scan': ('models', '/admin/scan', 'Best settings scan')}
+CORNERS = {'scan': ('models', '/admin/scan', 'Model Tuning')}
 IN_WORKFLOW = {key for key, *_ in WORKFLOW} | set(CORNERS)
 
 
@@ -39,7 +39,7 @@ def page(root, title, body, row=None, status=200, active=None):
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
                    f'<nav id="sidebarNav" aria-label="Administration">{links}</nav></aside>')
         name = str(row['username'])
-        account = (f'<a class="top-link" href="{escape(public_site())}" data-keep-theme title="Open the public site; you stay signed in here">'
+        account = (f'<a class="top-link" href="{escape(public_site())}?admin=1" data-keep-theme title="Open the public site; you stay signed in here">'
                    '<span aria-hidden="true">⌂</span><span class="top-link-text">&nbsp;Main site</span></a>'
                    f'<span class="who" title="Signed in"><span class="avatar" aria-hidden="true">{escape(name[:1].upper())}</span>'
                    f'<span class="visually-hidden">Signed in as </span><span class="who-name">{escape(name[:1].upper() + name[1:])}</span></span>'

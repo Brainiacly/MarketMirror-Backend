@@ -1,12 +1,12 @@
 # /marketmirror/admin/context.py
-"""What every administrator page needs: the signed-in session, form fields with the CSRF check, the page frame, and the background job runner (one data or model job at a time)."""
+"""What every administrator page needs: the signed-in session, form fields with the CSRF check, the page frame, and the background job runner (data updates alone; training and testing side by side within the job limit and the memory ceiling)."""
 import os
 import re
 import secrets
 import subprocess
 import sys
 import time
-from threading import Lock
+from threading import RLock, Thread
 from urllib.parse import parse_qs
 from fastapi import HTTPException
 from fastapi.responses import RedirectResponse
@@ -56,26 +56,43 @@ def progress_of(log):
     return None
 
 
-def stop_button(token, title):
-    """The Stop button, named for what it stops, with the consequence in the confirm box."""
+def stop_button(token, title, job=None):
+    """The Stop button, named for what it stops, with the consequence in the confirm box. With several jobs running, it names the job it stops."""
     text = title.lower()
+    extra = ui.hidden(job=job) if job else ''
     if text.startswith('testing model') or ('test' in text and 'train' not in text):
-        return ui.form('job/stop', token, 'Stop testing', style='danger',
+        return ui.form('job/stop', token, 'Stop testing', extra, style='danger',
                        confirm=('Stop testing?', 'The test stops at its next step. No score is saved, and the model stays exactly as it was so you can test it again.', 'Stop testing', True))
     if 'train' in text:
-        return ui.form('job/stop', token, 'Stop training', style='danger',
+        return ui.form('job/stop', token, 'Stop training', extra, style='danger',
                        confirm=('Stop and discard this training run?', 'Training stops at the next epoch, and this run\'s partial model and checkpoints are deleted. '
                                 'No candidate is saved and no test runs. Models already saved and the model in use are not changed.', 'Stop and discard', True))
-    return ui.form('job/stop', token, 'Stop download', style='danger',
+    return ui.form('job/stop', token, 'Stop download', extra, style='danger',
                    confirm=('Stop the download?', 'The download stops safely. Data already verified stays in use.', 'Stop download', True))
+
+
+DEFAULT_PARALLEL = 2
+MAX_PARALLEL = 6
 
 
 class Context:
     def __init__(self, root):
         self.root = root
         self.reports = root / 'runtime' / 'quality'
-        self.lock = Lock()
+        self.lock = RLock()
         self.jobs = {}
+        self.queue = []
+        self.last = None
+        self.repo = None
+        self.watcher = None
+        self.memory = None
+        self.closed = False
+
+    def close(self):
+        """The app is shutting down: forget waiting jobs and let the memory watcher stop, so nothing queued starts afterwards."""
+        with self.lock:
+            self.closed = True
+            self.queue.clear()
 
     # ---------- pages ----------
     def page(self, title, body, row=None, status=200, active=None):
@@ -131,12 +148,46 @@ class Context:
         auth.logout(repo, token)
 
     # ---------- background jobs ----------
+    # Data updates run alone. Training and testing jobs run side by side, up to the limit set in Settings and while server RAM stays under the 85% ceiling;
+    # any others wait in a queue and start by themselves. A watcher pauses or safely stops the newest model job if memory nears the ceiling.
+    WATCH_SECONDS = 2
+    KEEP_JOB_LOGS = 12
+
+    @staticmethod
+    def kind_of(args):
+        return 'data' if args[0] in ('update', 'indicators') else 'train' if args[0] == 'train' else 'test'
+
+    def parallel_limit(self):
+        """Settings > Jobs: how many training and testing jobs may run at once (1 to 6, 2 if never set)."""
+        try:
+            value = int((automation.load(self.repo, 'job_limits') or {}).get('max_parallel', DEFAULT_PARALLEL)) if self.repo is not None else DEFAULT_PARALLEL
+        except Exception:
+            value = DEFAULT_PARALLEL
+        return max(1, min(MAX_PARALLEL, value))
+
+    def active(self, kinds=('data', 'train', 'test')):
+        """Running data and model jobs, oldest first."""
+        return [j for j in self.jobs.values() if isinstance(j, dict) and j.get('kind') in kinds and j['process'].poll() is None]
+
     def running(self, kind='job'):
-        job = self.jobs.get(kind)
-        return job if job and job['process'].poll() is None else None
+        if kind != 'job':
+            job = self.jobs.get(kind)
+            return job if job and job['process'].poll() is None else None
+        now = self.active()
+        return now[-1] if now else None
 
     def pipeline_locked(self):
+        """True while the data lane or any model job lock is held, including jobs started outside this page (the scheduled worker)."""
+        from marketmirror.operations.pipeline import model_jobs_running
         (self.root / 'runtime').mkdir(parents=True, exist_ok=True)
+        try:
+            with FileLock(str(self.root / 'runtime' / 'model-pipeline.lock'), timeout=0):
+                pass
+        except Timeout:
+            return True
+        return bool(model_jobs_running(self.root / 'runtime' / 'jobs'))
+
+    def data_lane_locked(self):
         try:
             with FileLock(str(self.root / 'runtime' / 'model-pipeline.lock'), timeout=0):
                 return False
@@ -144,31 +195,203 @@ class Context:
             return True
 
     def busy(self):
-        return bool(self.running() or self.pipeline_locked())
+        return bool(self.active() or self.queue or self.pipeline_locked())
 
-    def start_job(self, label, args, stoppable=False):
-        with self.lock:
-            if self.busy():
-                raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.')
-            self.reports.mkdir(parents=True, exist_ok=True)
-            env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
-            marker = None
-            if stoppable:
-                marker = self.reports / f'stop-{secrets.token_hex(8)}.flag'
-                env['MM_TRAIN_STOP_FILE'] = str(marker.resolve())
-            with (self.reports / LOGS['jobs'][0]).open('a', encoding='utf-8') as out:
-                out.write(f'\n=== {label} started {automation.utcnow().isoformat()} ===\n')
-                out.flush()
-                process = subprocess.Popen([sys.executable, '-u', '-m', 'marketmirror.operations.pipeline_cli', *args],
-                                           cwd=self.root, env=env, stdout=out, stderr=subprocess.STDOUT)
-            self.jobs['job'] = {'process': process, 'label': label, 'started': time.monotonic(), 'marker': marker}
+    def model_busy(self, version):
+        """True when a running or queued job already works on this model."""
+        return any(j.get('model') == version for j in self.active(('test',)) + self.queue)
 
-    def stop_job(self):
+    def using(self, version):
+        """True when a running or queued job works on this model."""
+        jobs = self.active(('train', 'test')) + self.queue
+        return any(j.get('model') == version or version[:8] in str(j.get('label', '')) for j in jobs)
+
+    def model_lock_reason(self):
+        """Why the Train and Test buttons are off: only a data update stops them. Full slots or high memory queue the job instead."""
+        if self.active(('data',)) or self.data_lane_locked():
+            return 'A data update is running. Training and testing start after it finishes.'
+        return None
+
+    def start_job(self, label, args, stoppable=False, repo=None):
+        """Start a job now, or queue a training or testing job until a slot and memory are free. Returns 'started' or 'queued'."""
+        if repo is not None:
+            self.repo = repo
+        kind = self.kind_of(args)
+        model = args[1] if kind == 'test' and len(args) > 1 else None
         with self.lock:
-            current = self.running()
-            if not current or not current['marker']:
-                raise HTTPException(409, 'No job that can be stopped is running.')
+            self.reap()
+            if kind == 'data':
+                if self.active() or self.queue or self.pipeline_locked():
+                    raise HTTPException(409, 'Another data or model job is running. Data updates run alone; wait for training and testing to finish, then try again.')
+                self.launch(label, args, stoppable, kind, model)
+                return 'started'
+            if self.active(('data',)) or self.data_lane_locked():
+                raise HTTPException(409, 'A data update is running. Training and testing start after it finishes.')
+            if model and self.model_busy(model):
+                raise HTTPException(409, 'A job is already running or waiting for this model.')
+            entry = {'label': label, 'args': args, 'stoppable': stoppable, 'kind': kind, 'model': model, 'id': secrets.token_hex(6), 'queued_at': time.monotonic()}
+            reason = self.wait_reason(kind)
+            if reason or self.queue:
+                entry['reason'] = reason or 'Waiting for the jobs queued before it.'
+                self.queue.append(entry)
+                self.watch()
+                return 'queued'
+            self.launch(label, args, stoppable, kind, model, entry['id'])
+            self.watch()
+            return 'started'
+
+    def wait_reason(self, kind, mem=None):
+        """Why a training or testing job cannot start yet, or None."""
+        from marketmirror.operations import resources
+        if len(self.active(('train', 'test'))) >= self.parallel_limit():
+            return f'All {self.parallel_limit()} job slots are in use (Settings > Jobs).'
+        if any(j.get('paused') for j in self.active(('train', 'test'))):
+            return 'A job is paused because server memory is high.'
+        mem = mem or resources.ram()
+        if not resources.fits(self.root, kind, mem):
+            return (f'Server memory is at {mem["percent"]:.0f}%; starting this job (about {resources.expected_mb(self.root, kind):,} MB) '
+                    f'would pass the {resources.CEILING:.0f}% ceiling.')
+        return None
+
+    def launch(self, label, args, stoppable, kind, model, ident=None):
+        self.reports.mkdir(parents=True, exist_ok=True)
+        ident = ident or secrets.token_hex(6)
+        env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
+        marker = None
+        if stoppable:
+            marker = self.reports / f'stop-{secrets.token_hex(8)}.flag'
+            env['MM_TRAIN_STOP_FILE'] = str(marker.resolve())
+        log = self.reports / f'job-{ident}.log'
+        with log.open('w', encoding='utf-8') as out:
+            out.write(f'\n=== {label} started {automation.utcnow().isoformat()} ===\n')
+            out.flush()
+            process = subprocess.Popen([sys.executable, '-u', '-m', 'marketmirror.operations.pipeline_cli', *args],
+                                       cwd=self.root, env=env, stdout=out, stderr=subprocess.STDOUT)
+        self.jobs[ident] = {'id': ident, 'process': process, 'label': label, 'started': time.monotonic(), 'marker': marker, 'kind': kind,
+                            'model': model, 'args': args, 'stoppable': stoppable, 'log': log, 'peak_mb': 0, 'paused': False, 'requeue': False}
+        return ident
+
+    def reap(self):
+        """Finished jobs: copy their output into the shared job log, remember their memory peak, and put a job stopped for memory back in the queue."""
+        from marketmirror.operations import resources
+        for job in list(self.jobs.values()):
+            if not isinstance(job, dict) or job.get('kind') not in ('data', 'train', 'test') or job.get('reaped') or job['process'].poll() is None:
+                continue
+            job['reaped'] = True
+            text = self.read_log(job, None)
+            try:
+                with (self.reports / LOGS['jobs'][0]).open('a', encoding='utf-8') as out:
+                    out.write(text)
+            except OSError:
+                pass
+            if job['peak_mb'] and not job['requeue']:
+                resources.remember_peak(self.root, job['kind'], job['peak_mb'])
+            self.last = job
+            if job['requeue']:
+                self.queue.insert(0, {'label': job['label'], 'args': job['args'], 'stoppable': job['stoppable'], 'kind': job['kind'], 'model': job['model'],
+                                      'id': secrets.token_hex(6), 'queued_at': time.monotonic(), 'reason': 'Stopped safely because server memory reached the ceiling; it starts again when memory allows.'})
+        finished = sorted((j for j in self.jobs.values() if isinstance(j, dict) and j.get('reaped')), key=lambda j: j['started'])
+        for old in finished[:-self.KEEP_JOB_LOGS]:
+            self.jobs.pop(old['id'], None)
+            try:
+                old['log'].unlink()
+            except OSError:
+                pass
+
+    def tick(self):
+        """One look at memory and the queue: pause, resume or safely stop model jobs, and start queued jobs that now fit."""
+        from marketmirror.operations import resources
+        with self.lock:
+            self.reap()
+            models = self.active(('train', 'test'))
+            for job in models:
+                pid = getattr(job['process'], 'pid', None)
+                mb = resources.process_mb(pid) if isinstance(pid, int) else None
+                if mb:
+                    job['mb'] = mb
+                    job['peak_mb'] = max(job['peak_mb'], mb)
+            mem = resources.ram()
+            self.memory = mem
+            running = [j for j in models if not j['paused'] and not j['requeue']]
+            if mem['percent'] >= resources.CEILING and len(running) > 1:
+                newest = running[-1]
+                if newest.get('marker'):
+                    newest['requeue'] = True
+                    newest['marker'].touch()
+                    self.note(newest, f'Server memory reached {mem["percent"]:.0f}%: this job is stopping safely and will start again when memory allows.')
+            elif mem['percent'] >= resources.PAUSE_AT and len(running) > 1 and resources.can_pause():
+                newest = running[-1]
+                if resources.pause(newest['process'].pid):
+                    newest['paused'] = True
+                    self.note(newest, f'Server memory at {mem["percent"]:.0f}%: this job is paused until memory drops below {resources.RESUME_BELOW:.0f}%.')
+            elif mem['percent'] < resources.RESUME_BELOW:
+                paused = [j for j in models if j['paused']]
+                if paused and resources.resume(paused[0]['process'].pid):
+                    paused[0]['paused'] = False
+                    self.note(paused[0], f'Server memory at {mem["percent"]:.0f}%: resumed.')
+            while self.queue and not self.closed and not self.active(('data',)) and not self.data_lane_locked():
+                first = self.queue[0]
+                reason = self.wait_reason(first['kind'], mem)
+                if reason:
+                    first['reason'] = reason
+                    break
+                self.queue.pop(0)
+                self.launch(first['label'], first['args'], first['stoppable'], first['kind'], first['model'], first['id'])
+                mem = resources.ram()
+            return bool(self.active() or self.queue)
+
+    def note(self, job, message):
+        try:
+            with job['log'].open('a', encoding='utf-8') as out:
+                out.write(message + '\n')
+        except OSError:
+            pass
+
+    def watch(self):
+        """Keep watching memory and the queue in the background while any job runs or waits."""
+        if self.closed or (self.watcher and self.watcher.is_alive()):
+            return
+
+        def loop():
+            while True:
+                time.sleep(self.WATCH_SECONDS)
+                if self.closed:
+                    return
+                try:
+                    if not self.tick():
+                        return
+                except Exception:
+                    return
+        self.watcher = Thread(target=loop, name='job-watcher', daemon=True)
+        self.watcher.start()
+
+    def find_job(self, ident):
+        job = self.jobs.get(ident)
+        return job if isinstance(job, dict) and job.get('kind') else None
+
+    def stop_job(self, ident=None):
+        """Stop one job (the only running one when no job is named), or take a waiting job out of the queue."""
+        from marketmirror.operations import resources
+        with self.lock:
+            if ident:
+                for waiting in self.queue:
+                    if waiting['id'] == ident:
+                        self.queue.remove(waiting)
+                        return 'unqueued'
+            now = self.active()
+            if ident and ident.startswith('kind:'):
+                of_kind = self.active((ident[5:],))
+                current = of_kind[-1] if of_kind else None
+                ident = None
+            else:
+                current = self.find_job(ident) if ident else (now[0] if len(now) == 1 else None)
+            if not current or current['process'].poll() is not None or not current['marker']:
+                raise HTTPException(409, 'No job that can be stopped is running.' if not now or ident else 'Choose which job to stop.')
+            current['requeue'] = False
             current['marker'].touch()
+            if current.get('paused') and resources.resume(current['process'].pid):
+                current['paused'] = False
+            return 'stopping'
 
     def start_tests(self):
         with self.lock:
@@ -191,26 +414,73 @@ class Context:
             f.seek(max(0, path.stat().st_size - size))
             return f.read().decode('utf-8', errors='replace')
 
+    def read_log(self, job, size=3000):
+        try:
+            data = job['log'].read_bytes()
+        except (OSError, KeyError, TypeError):
+            return ''
+        return (data[-size:] if size else data).decode('utf-8', errors='replace')
+
+    def job_log(self, kind=None, size=6000):
+        """The output of the newest running job of this kind (training, say), else the last finished one, else the shared job log."""
+        pick = [j for j in self.active((kind,) if kind else ('data', 'train', 'test'))]
+        if not pick:
+            pick = sorted((j for j in self.jobs.values() if isinstance(j, dict) and j.get('kind') in ((kind,) if kind else ('data', 'train', 'test'))),
+                          key=lambda j: j['started'])
+        return self.read_log(pick[-1], size) if pick else self.tail('jobs', size)
+
+    def describe(self, job):
+        mine = self.read_log(job)
+        title, phase = phase_of(job['label'], mine)
+        seconds = int(time.monotonic() - job['started'])
+        return {'id': job['id'], 'label': job['label'], 'title': title, 'phase': phase, 'progress': progress_of(mine), 'seconds': seconds,
+                'state': 'paused' if job.get('paused') else 'stopping' if job.get('requeue') else 'running', 'mb': job.get('mb'),
+                'stoppable': bool(job.get('marker')), 'log': mine, 'model': job.get('model')}
+
+    def resources_now(self):
+        from marketmirror.operations import resources
+        mem = getattr(self, 'memory', None) or resources.ram()
+        return dict(mem, ceiling=resources.CEILING, pause_at=resources.PAUSE_AT, slots=self.parallel_limit(),
+                    in_use=len(self.active(('train', 'test'))))
+
     def job_status(self):
-        job = self.running()
-        if job:
-            log = self.tail('jobs', 3000)
-            # Only this job's part of the shared log counts (it starts at its === header); earlier jobs' lines are ignored.
-            mine = log[log.rfind('=== '):] if '=== ' in log else log
-            title, phase = phase_of(job['label'], mine)
-            return {'running': True, 'label': f"In progress: {title} ({int(time.monotonic() - job['started'])} seconds so far)", 'log': log,
-                    'title': title, 'phase': phase, 'progress': progress_of(mine), 'seconds': int(time.monotonic() - job['started'])}
-        last = self.jobs.get('job')
+        with self.lock:
+            self.reap()
+            now = [self.describe(j) for j in self.active()]
+            queue = [{'id': q['id'], 'label': q['label'], 'reason': q.get('reason'), 'position': i + 1} for i, q in enumerate(self.queue)]
+        info = {'jobs': now, 'queue': queue, 'ram': self.resources_now()}
+        if now:
+            lead = now[-1]
+            more = f' and {len(now) - 1} more' if len(now) > 1 else ''
+            label = f"In progress: {lead['title']} ({lead['seconds']} seconds so far){more}" + (f'; {len(queue)} waiting' if queue else '')
+            return dict(info, running=True, label=label, log=lead['log'], title=lead['title'] + more, phase=lead['phase'], progress=lead['progress'], seconds=lead['seconds'])
+        last = self.last
         label = 'No job is running.'
-        if last:
+        if queue:
+            label = f'{len(queue)} job' + (' is' if len(queue) == 1 else 's are') + ' waiting: ' + (queue[0]['reason'] or '')
+        elif last:
             code = last['process'].returncode
             label = f"Last job: {last['label']} — " + ('completed successfully.' if code == 0 else 'canceled. Nothing from it was kept.' if code == 3 and 'train' in last['label'].lower()
                                                      else 'canceled. No score was saved.' if code == 3 else 'failed. See the output below.')
-        return {'running': False, 'label': label, 'log': self.tail('jobs', 3000), 'canceled': bool(last) and last['process'].returncode == 3}
+        return dict(info, running=bool(queue), label=label, log=self.read_log(last) if last else self.tail('jobs', 3000),
+                    canceled=bool(last) and last['process'].returncode == 3)
 
     def job_panel(self, row):
         status = self.job_status()
-        stop = stop_button(row['csrf'], status.get('title') or '') if status['running'] else ''
+        token = row['csrf']
+        blocks = []
+        for job in status['jobs']:
+            stop = stop_button(token, job['title'], job['id']) if job['stoppable'] else ''
+            state = {'paused': ' · paused for memory', 'stopping': ' · stopping for memory'}.get(job['state'], '')
+            mb = f" · {job['mb']:,} MB" if job.get('mb') else ''
+            blocks.append(f'<div class="job-item"><p class="job-item-title"><strong>{ui.escape(job["title"])}</strong>{ui.escape(state + mb)}</p>{stop}</div>')
+        for q in status['queue']:
+            remove = ui.form('job/stop', token, 'Remove from queue', ui.hidden(job=q['id']), style='secondary')
+            blocks.append(f'<div class="job-item queued"><p class="job-item-title"><strong>Waiting #{q["position"]}: {ui.escape(q["label"])}</strong> · {ui.escape(q["reason"] or "")}</p>{remove}</div>')
+        items = f'<div class="job-items">{"".join(blocks)}</div>' if len(blocks) > 1 or status['queue'] else ''
+        single = ''
+        if len(status['jobs']) == 1 and not status['queue'] and status['jobs'][0]['stoppable']:
+            single = ui.actions(stop_button(token, status['jobs'][0]['title'], status['jobs'][0]['id']))
         return (f'<section class="card" id="job" data-job-url="/admin/job" data-running="{str(status["running"]).lower()}">'
                 f'<div class="card-head"><h2>Operation output</h2><p id="job-label" role="status" aria-live="polite">{ui.escape(status["label"])}</p></div>'
-                f'{ui.output("job-log", status["log"], "Progress and messages")}{ui.actions(stop) if stop else ""}</section>')
+                f'{items}{ui.output("job-log", status["log"], "Progress and messages")}{single}</section>')

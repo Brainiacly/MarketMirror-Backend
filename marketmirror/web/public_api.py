@@ -25,7 +25,8 @@ def overview(repo):
         meta = approved.get('metadata_json') or {}
         model = {'id': approved['id'], 'trained_at': meta.get('trained_at'),
                  'accuracy': [{'series': k, 'method': v.get('method'), 'error': {'lstm': v.get('lstm_error'), 'blend': v.get('blend_error')}.get(v.get('method'), v.get('baseline_error')),
-                               'limit': v.get('error_limit'), 'weight': v.get('blend_weight') if v.get('method') == 'blend' else None,
+                               'limit': v.get('error_limit'), 'base_limit': v.get('report_limit'), 'setting_limit': v.get('setting_limit'), 'allowance': v.get('error_allowance'),
+                               'months_ahead': v.get('horizon_months'), 'weight': v.get('blend_weight') if v.get('method') == 'blend' else None,
                                'label': method_label(v)} for k, v in (meta.get('methods') or {}).items() if isinstance(v, dict)]}
         model['details'] = model_details(approved)
     sources = [{'key': key, 'name': name, 'provider': provider, 'url': url,

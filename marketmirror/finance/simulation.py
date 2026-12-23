@@ -155,21 +155,28 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
 LOW_CASH_MARGIN = 10000
 
 
+def minimum_cash(price, closing, loan_type='conventional', term=30):
+    """FR-CALC-05: the least cash that covers the closing costs and the loan type's minimum down payment for a home price."""
+    down = price * strategy(loan_type).build(price, 0, term).minimum_down
+    closing_cost = price * closing
+    return {'needed': round(down + closing_cost, 2), 'down': round(down, 2), 'closing': round(closing_cost, 2)}
+
+
 def cash_check(cash, lowest_price, price, closing, loan_type='conventional', term=30):
-    """FR-CALC-05 checks run before a comparison."""
-    result = {'warning': None, 'blocked': None}
+    """FR-CALC-05 checks run before a comparison. Too little cash for the closing costs and minimum down payment is an input error and
+    no comparison runs; the separate low-cash warning (more than the set margin below closing costs and 20% down on the lowest price level)
+    lets the visitor continue."""
+    from marketmirror.finance import calc_settings
+    result = {'warning': None, 'blocked': None, **minimum_cash(price, closing, loan_type, term)}
     if lowest_price and lowest_price > 0:
         target = lowest_price * closing + lowest_price * .2
-        from marketmirror.finance import calc_settings
         if cash < target - calc_settings.value('low_cash_margin'):
             result['warning'] = (f'Your starting cash is ${target - cash:,.0f} below the closing costs and 20% down payment '
                                  f'(${target:,.0f}) for the lowest available home price level. You can continue; '
                                  'the comparison remains valid, but a smaller down payment adds mortgage insurance and borrowing costs.')
-    minimum = price * strategy(loan_type).build(price, 0, term).minimum_down
-    needed = price * closing + minimum
-    if cash < needed:
-        # Shown as a warning; the comparison still runs, with the buyer starting in debt for the difference.
-        short = (f'Your cash is ${needed - cash:,.0f} short of the closing costs and minimum down payment for this loan type. '
-                 'The comparison still runs: the buyer starts owing that amount, so results can be negative.')
-        result['warning'] = short + (' ' + result['warning'] if result['warning'] else '')
+    if cash < result['needed']:
+        result['blocked'] = (f'Total available cash must be at least ${result["needed"]:,.0f} for this home and loan type: ${result["down"]:,.0f} minimum down payment '
+                             f'plus ${result["closing"]:,.0f} closing costs. ${cash:,.0f} is ${result["needed"] - cash:,.0f} short, so a reliable comparison cannot be completed. '
+                             'Enter more cash, or choose a lower price level or a different loan type.')
+        result['warning'] = None
     return result

@@ -178,12 +178,14 @@ def story(result):
             elif p.get('classification') == 'User-entered':
                 notes.append('The mortgage rate is the one you entered.')
             elif p.get('classification') == 'Estimated':
-                notes.append(f'The mortgage rate for {month_name(rows[0]["month"])} was not published, so it was estimated.')
+                notes.append(f'We estimated the mortgage rate for {month_name(rows[0]["month"])} because it was not published.')
             continue
         if est:
             method = next((p.get('method') for m, p in info if p.get('classification') == 'Estimated' and p.get('method')), '')
-            notes.append(f'{ONE[key] if len(est) == 1 else label} {span_of(est)} {"is" if len(est) == 1 else "are"} not published, so {"it was" if len(est) == 1 else "they were"} estimated'
-                         + (f' {METHODS.get(method.lower(), "(" + method.lower() + ")")}' if method else '') + '.')
+            # Name the months: "We estimated inflation for October 2025", never a bare count of months used.
+            what = ONE[key][0].lower() + ONE[key][1:] if ONE[key].startswith('The ') else ONE[key].lower()
+            notes.append(f'We estimated {what} {span_of(est)} because {"it was" if len(est) == 1 else "they were"} not published'
+                         + (f'; the estimate was made {METHODS.get(method.lower(), "(" + method.lower() + ")")}' if method else '') + '.')
         if fc:
             notes.append(f'{ONE[key] if len(fc) == 1 else label} {span_of(fc)} {"is a forecast" if len(fc) == 1 else "are forecasts"} from our model, not real data yet.')
     honest = ' '.join(notes) if notes else 'Every month in this comparison uses real, published numbers.'

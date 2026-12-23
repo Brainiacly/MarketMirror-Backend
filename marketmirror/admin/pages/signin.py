@@ -179,11 +179,21 @@ def register(router, ctx):
         response.delete_cookie(PENDING, path='/admin/login')
         return response
 
+    @router.get('/admin/signout')
+    def signout_page(request: Request):
+        # The public site's Sign out link (top-right corner) comes here; signing out needs this page's form token.
+        row = ctx.session(request)
+        if not row:
+            return RedirectResponse(ui.public_site() + '?admin=0', 303)
+        body = ui.card('Sign out?', '<p>You are signed in to Market Mirror Admin. Sign out here, then go back to the main site.</p>'
+                       + ui.actions(ui.form('logout', row['csrf'], 'Sign out', ui.hidden(next='site')), '<a class="btn btn-secondary" href="/admin">Admin site</a>'), 'signout')
+        return ctx.page('Sign out', body, row)
+
     @router.post('/admin/logout')
     async def logout(request: Request):
-        await ctx.protected(request)
+        _, data = await ctx.protected(request)
         auth.logout(request.app.state.repo, request.cookies.get(COOKIE))
-        response = RedirectResponse('/admin/login', 303)
+        response = RedirectResponse(ui.public_site() + '?admin=0' if data.get('next') == 'site' else '/admin/login', 303)
         response.delete_cookie(COOKIE)
         return response
 

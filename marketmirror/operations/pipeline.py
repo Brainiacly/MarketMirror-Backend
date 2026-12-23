@@ -1,24 +1,77 @@
 # /marketmirror/operations/pipeline.py
-"""Data update and model workflow (Table 11): refresh -> prepare -> train candidate -> test. Each step runs under one lock so administrator and scheduled jobs never overlap."""
+"""Data update and model workflow (Table 11): refresh -> prepare -> train candidate -> test.
+Two lanes keep jobs apart. A data update (and anything that republishes data or changes the model list) runs alone: it needs the pipeline lock and no running model job.
+Training and testing run side by side, each holding its own job lock, as long as no two of them work on the same model; they pass the pipeline lock only to start."""
+import os
 import re
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from filelock import FileLock
+from filelock import FileLock, Timeout
+from pathlib import Path
 from marketmirror.core.config import ROOT
 from marketmirror.data.maintenance import refresh
 from marketmirror.database import read
 
 LOCK = ROOT / 'runtime' / 'model-pipeline.lock'
+JOBS = ROOT / 'runtime' / 'jobs'
+START_WAIT = 30
 
 
 def lock():
+    """The data lane alone. Use exclusive() for work that must also wait for training and testing to finish."""
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     return FileLock(str(LOCK), timeout=0)
+
+
+def model_jobs_running(jobs=None):
+    """Names of the training and testing jobs holding their locks now."""
+    jobs = Path(jobs or JOBS)
+    held = []
+    for path in sorted(jobs.glob('*.lock')) if jobs.is_dir() else []:
+        try:
+            with FileLock(str(path), timeout=0):
+                pass
+        except Timeout:
+            held.append(path.stem)
+    return held
+
+
+@contextmanager
+def exclusive(root=None):
+    """Data updates, republishing, approvals, clearing models and upgrades: nothing else may run. Raises Timeout when a job is running."""
+    base = Path(root) if root else ROOT
+    (base / 'runtime').mkdir(parents=True, exist_ok=True)
+    with FileLock(str(base / 'runtime' / 'model-pipeline.lock'), timeout=0):
+        busy = model_jobs_running(base / 'runtime' / 'jobs')
+        if busy:
+            raise Timeout(f'training or testing is running ({", ".join(busy)})')
+        yield
+
+
+@contextmanager
+def model_job(name, root=None):
+    """One training or testing job. It starts only while no data update runs, then keeps its own lock so others can start beside it.
+    A second job on the same model (testing and blending one candidate, say) raises Timeout."""
+    base = Path(root) if root else ROOT
+    jobs = base / 'runtime' / 'jobs'
+    jobs.mkdir(parents=True, exist_ok=True)
+    mine = FileLock(str(jobs / f'{name}.lock'), timeout=0)
+    with FileLock(str(base / 'runtime' / 'model-pipeline.lock'), timeout=START_WAIT):
+        mine.acquire()
+    try:
+        yield
+    finally:
+        mine.release()
+        try:
+            (jobs / f'{name}.lock').unlink()
+        except OSError:
+            pass
 
 
 def update_data(repo, progress=print, stop_requested=None, force=False):
     """FR-DATA-01..06: download, check, back up and load; then publish prepared market data."""
     from marketmirror.data.prepared_market import prepare
-    with lock():
+    with exclusive():
         progress('Data update started: ' + datetime.now(timezone.utc).isoformat())
         refresh(repo, progress=progress, stop_requested=stop_requested, force=force)
         if stop_requested and stop_requested():
@@ -31,7 +84,7 @@ def update_data(repo, progress=print, stop_requested=None, force=False):
 def update_indicators(repo, progress=print, stop_requested=None, force=False):
     """Download the economic indicators (Data updates > Economic indicators). Market data and forecasts are not changed."""
     from marketmirror.data import indicators
-    with lock():
+    with exclusive():
         progress('Economic indicators download started: ' + datetime.now(timezone.utc).isoformat())
         results = indicators.download(repo, progress=progress, stop_requested=stop_requested, force=force)
         ok = sum(1 for v in results.values() if v)
@@ -43,7 +96,7 @@ def update_indicators(repo, progress=print, stop_requested=None, force=False):
 def publish(repo, progress=print):
     """Republish prepared data, for example after a model approval or a held revision decision."""
     from marketmirror.data.prepared_market import prepare
-    with lock():
+    with exclusive():
         prepare(repo, progress=progress)
 
 
@@ -90,7 +143,7 @@ def ensure_current(repo, progress=print, stop_requested=None, wait_seconds=15):
             update_data(repo, progress, stop_requested)
         except Timeout:
             if not announced:
-                progress('A data update is already running; waiting for it to finish before training')
+                progress('A data update, training or testing is already running; waiting for it to finish before the due download, then training')
                 announced = True
             time.sleep(wait_seconds)
             continue
@@ -125,7 +178,7 @@ def train(repo, epochs=None, progress=print, stop_requested=None):
     from marketmirror.forecasting.training_settings import load_saved
     settings, saved_epochs = load_saved(repo)
     epochs = epochs or saved_epochs
-    with lock():
+    with model_job(f'train-{os.getpid()}'):
         progress('Training started: ' + datetime.now(timezone.utc).isoformat() + f' ({epochs} epochs)')
         from marketmirror.data import indicators
         optional = indicators.chosen(repo)
@@ -164,7 +217,7 @@ def test(repo, version, progress=print, stop_requested=None):
     row = next((m for m in repo.models() if m['id'] == version and m['state'] == 'candidate'), None)
     if row is None or row['metadata_json'].get('protocol') != 'five-v1':
         raise ValueError('Choose a saved candidate to test')
-    with lock():
+    with model_job(f'model-{version}'):
         progress('Model testing started: ' + version)
         meta = test_candidate(repo, row, progress, stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible'))
@@ -176,6 +229,6 @@ def blend(repo, version, progress=print, stop_requested=None):
     from marketmirror.forecasting.blend import try_blend
     if not re.fullmatch(r'[0-9a-f]{32}', str(version)):
         raise ValueError('Invalid model version')
-    with lock():
+    with model_job(f'model-{version}'):
         progress('Blend test started: ' + version)
         return try_blend(repo, version, progress, stop_requested)

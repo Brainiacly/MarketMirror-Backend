@@ -51,6 +51,9 @@ def create_app(repo=None):
         from datetime import datetime, timezone
         public_api.STARTED=datetime.now(timezone.utc)
         yield
+        # Shutting down: waiting training and testing jobs are dropped rather than started by a stopping app.
+        admin_context=getattr(app.state,'admin',None)
+        if admin_context is not None: admin_context.close()
         if repo is None: app.state.repo.engine.dispose()
     app=FastAPI(title='Market Mirror',lifespan=lifespan)
     # Public Pages origin; loopback preview is opt-in and development-only.
@@ -121,7 +124,9 @@ def create_app(repo=None):
         view = (automation.load(app.state.repo, 'site_view') or {}).get('view', 'modern')
         # Beta layout (Settings > Site layout): header and sidebar order, dividers and fonts. Classic view overrides it.
         from marketmirror.web import site_layout
-        return {'view': view if view in ('modern', 'classic', 'week1') else 'modern', 'layout': site_layout.load(app.state.repo)}
+        # Scheduled maintenance rides along, so every public page can show the current notice without another request.
+        from marketmirror.operations.notices import upcoming
+        return {'view': view if view in ('modern', 'classic', 'week1') else 'modern', 'layout': site_layout.load(app.state.repo), 'maintenance': upcoming(app.state.repo)}
 
     @app.get('/api/public/overview')
     def overview():
@@ -141,7 +146,7 @@ def create_app(repo=None):
         # data_start, data_end and years drive the Comparison Inputs screen: every starting year from 1950, with estimates before the verified data and forecasts after it (finance/extend.py).
         span=service.availability(monthly)
         return dict(maintenance=upcoming(app.state.repo),cities=list(service.CITIES),loan_terms=loan_terms.offered(app.state.repo),data_start=span['data_start'],data_end=span['data_end'],years=span['years'],**service.verified_range(app.state.repo),
-                    coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,
+                    coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,minimum_cash=service.minimum_cash_lookup(app.state.repo),low_cash_margin=__import__('marketmirror.finance.calc_settings',fromlist=['value']).value('low_cash_margin'),
                     sources=[source for source in app.state.repo.rows(read.source_rows()) if source['key'] in service.SOURCE_KEYS])
     @app.post('/api/defaults')
     def defaults(s:Scenario):

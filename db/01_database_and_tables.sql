@@ -312,6 +312,20 @@ CREATE TABLE market_forecast_series (
 	FOREIGN KEY(model_id) REFERENCES models (id) ON DELETE SET NULL
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE market_start_prices (
+	version_id VARCHAR(32) NOT NULL, 
+	start_year INTEGER NOT NULL, 
+	price_tier VARCHAR(10) NOT NULL, 
+	home_price DOUBLE NOT NULL, 
+	price_type VARCHAR(12) NOT NULL, 
+	closing_costs DOUBLE NOT NULL, 
+	PRIMARY KEY (version_id, start_year, price_tier), 
+	CONSTRAINT ck_start_price_tier CHECK (price_tier in ('lower','middle','upper')), 
+	CONSTRAINT ck_start_price_positive CHECK (home_price>0), 
+	CONSTRAINT ck_start_closing CHECK (closing_costs>=0), 
+	FOREIGN KEY(version_id) REFERENCES market_versions (id) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE series_forecasts (
 	model_id VARCHAR(64) NOT NULL, 
 	series VARCHAR(40) NOT NULL, 
@@ -335,6 +349,19 @@ CREATE TABLE market_forecasts (
 	high DOUBLE, 
 	PRIMARY KEY (version_id, series, month), 
 	CONSTRAINT fk_market_forecasts_series FOREIGN KEY(version_id, series) REFERENCES market_forecast_series (version_id, series) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE market_minimum_cash (
+	version_id VARCHAR(32) NOT NULL, 
+	start_year INTEGER NOT NULL, 
+	price_tier VARCHAR(10) NOT NULL, 
+	loan_type VARCHAR(12) NOT NULL, 
+	down_payment DOUBLE NOT NULL, 
+	total_cash DOUBLE NOT NULL, 
+	PRIMARY KEY (version_id, start_year, price_tier, loan_type), 
+	CONSTRAINT ck_minimum_cash_loan CHECK (loan_type in ('conventional','fha','va')), 
+	CONSTRAINT ck_minimum_cash_amounts CHECK (down_payment>=0 and total_cash>=down_payment), 
+	CONSTRAINT fk_minimum_cash_start_price FOREIGN KEY(version_id, start_year, price_tier) REFERENCES market_start_prices (version_id, start_year, price_tier) ON DELETE CASCADE
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 -- marketmirror_test
@@ -642,6 +669,20 @@ CREATE TABLE market_forecast_series (
 	FOREIGN KEY(model_id) REFERENCES models (id) ON DELETE SET NULL
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE market_start_prices (
+	version_id VARCHAR(32) NOT NULL, 
+	start_year INTEGER NOT NULL, 
+	price_tier VARCHAR(10) NOT NULL, 
+	home_price DOUBLE NOT NULL, 
+	price_type VARCHAR(12) NOT NULL, 
+	closing_costs DOUBLE NOT NULL, 
+	PRIMARY KEY (version_id, start_year, price_tier), 
+	CONSTRAINT ck_start_price_tier CHECK (price_tier in ('lower','middle','upper')), 
+	CONSTRAINT ck_start_price_positive CHECK (home_price>0), 
+	CONSTRAINT ck_start_closing CHECK (closing_costs>=0), 
+	FOREIGN KEY(version_id) REFERENCES market_versions (id) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE series_forecasts (
 	model_id VARCHAR(64) NOT NULL, 
 	series VARCHAR(40) NOT NULL, 
@@ -665,4 +706,17 @@ CREATE TABLE market_forecasts (
 	high DOUBLE, 
 	PRIMARY KEY (version_id, series, month), 
 	CONSTRAINT fk_market_forecasts_series FOREIGN KEY(version_id, series) REFERENCES market_forecast_series (version_id, series) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE market_minimum_cash (
+	version_id VARCHAR(32) NOT NULL, 
+	start_year INTEGER NOT NULL, 
+	price_tier VARCHAR(10) NOT NULL, 
+	loan_type VARCHAR(12) NOT NULL, 
+	down_payment DOUBLE NOT NULL, 
+	total_cash DOUBLE NOT NULL, 
+	PRIMARY KEY (version_id, start_year, price_tier, loan_type), 
+	CONSTRAINT ck_minimum_cash_loan CHECK (loan_type in ('conventional','fha','va')), 
+	CONSTRAINT ck_minimum_cash_amounts CHECK (down_payment>=0 and total_cash>=down_payment), 
+	CONSTRAINT fk_minimum_cash_start_price FOREIGN KEY(version_id, start_year, price_tier) REFERENCES market_start_prices (version_id, start_year, price_tier) ON DELETE CASCADE
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;

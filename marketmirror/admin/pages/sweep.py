@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from marketmirror.admin import ui
 from marketmirror.forecasting import settings_sweep as sweep
 
-NAME = 'Best settings scan'
+NAME = 'Model Tuning'
 STATUS = {'idle': ('Not started', 'neutral'), 'running': ('Running', 'ok'), 'paused': ('Paused', 'warn'), 'stopped': ('Stopped', 'neutral'),
           'finished': ('Finished', 'ok')}
 
@@ -38,7 +38,12 @@ def live_cards(repo, t):
     per_epoch = sweep.seconds_per_epoch(repo)
     done = int(current.get('index', 0))
     total = int(current.get('total', 0))
-    progress = f'{done:,} of {total:,} trials' + (f' ({done / total * 100:.1f}%)' if total else '')
+    pct = f' ({done / total * 100:.1f}%)' if total else ''
+    # The trial being worked on is never called the best; only the leader below is "Best so far".
+    progress = (f'Evaluating trial {min(done + 1, total):,} of {total:,} · {done:,} finished{pct}' if status == 'running' and done < total
+                else f'Paused before trial {min(done + 1, total):,} of {total:,} · {done:,} finished{pct}' if status == 'paused'
+                else f'All {total:,} trials finished' if status == 'finished'
+                else f'Stopped after {done:,} of {total:,} trials{pct}' if total else 'No tuning has run yet')
     remaining = sweep.estimate_text(max(0, total - done), int((current.get('plan') or {}).get('epochs') or 0), per_epoch) if total and status in ('running', 'paused') else ''
     buttons = []
     if status == 'running':
@@ -46,8 +51,8 @@ def live_cards(repo, t):
     if status == 'paused':
         buttons.append(ui.form('scan/resume', t, 'Resume'))
     if status in ('running', 'paused'):
-        buttons.append(ui.form('scan/stop', t, 'Stop scan', style='danger',
-                               confirm=('Stop the best settings scan?', 'The trial in progress is not kept. The best result so far stays on this page. A new scan starts over.', 'Stop scan', True)))
+        buttons.append(ui.form('scan/stop', t, 'Stop tuning', style='danger',
+                               confirm=('Stop Model Tuning?', 'The trial in progress is not kept. The best so far stays on this page. Starting again begins a new run.', 'Stop tuning', True)))
     order = ', '.join(sweep.LABELS.get(k, k) for k in (current.get('plan') or {}).get('vary', []))
     mode = current.get('order', 'plan')
     if total and status in ('running', 'paused', 'stopped'):
@@ -63,15 +68,15 @@ def live_cards(repo, t):
     if total:
         data_bits.append('<p class="hint">' + ('Saving qualifying winners as candidates: on. A new leader that beats the model in use on validation keeps its exact weights '
                                                'and gets the official holdout tests; only 5 of 5 becomes a candidate.' if current.get('auto_candidate')
-                                               else 'Saving qualifying winners as candidates: off for this scan.') + '</p>')
+                                               else 'Saving qualifying winners as candidates: off for this run.') + '</p>')
     state_body = (''.join(data_bits) + f'<p><strong>{ui.escape(progress)}</strong>' + (f'. {ui.escape(remaining)}' if remaining else '') + '</p>'
                   + (f'<p class="hint">Trying in {"random order: the same trials, shuffled, none twice" if mode == "random" else "plan order"}. '
                      'Switching only changes which untried trial comes next; finished trials are never repeated and all results stay in one history.</p>' if total else '')
                   + (f'<p class="hint">Settings order: {ui.escape(order)}.</p>' if order else '')
                   + (f'<p class="hint">Started {ui.when(current.get("started_at"))}; last update {ui.when(current.get("updated_at"))}.</p>' if current.get('started_at') else '')
                   + (ui.actions(*buttons) if buttons else ''))
-    out = ui.card('Scan status', state_body, 'status', status=STATUS.get(status, (status, 'neutral')),
-                  note='This part refreshes on its own. Pause, resume and stop survive a restart: a scan left running starts again on its own when Market Mirror restarts.')
+    out = ui.card('Tuning status', state_body, 'status', status=STATUS.get(status, (status, 'neutral')),
+                  note='This part refreshes on its own. Pause, resume and stop survive a restart: tuning left running starts again on its own when Market Mirror restarts.')
     if leader:
         best_body = (f'<p>Trial {leader["index"] + 1:,}. Score {ui.escape(score_text(leader.get("score")))}. '
                      'The score is the LSTM error divided by the baseline error on the validation months, averaged over the five series; lower is better and below 1 beats the baseline.</p>'
@@ -81,7 +86,7 @@ def live_cards(repo, t):
                        'with Save qualifying winners on, a winner keeps its exact weights instead.</p>'
                      + ui.actions(ui.form('scan/use', t, 'Use these settings',
                                           confirm=('Use these settings in Training?', 'The training settings and model inputs are replaced with this trial\'s values. Nothing is trained or approved; train, test and approve as usual.', 'Use these settings', False))))
-        out += ui.card('Best result so far', best_body, 'best', status=('Saved after every trial', 'ok'))
+        out += ui.card('Best so far', best_body, 'best', status=('The leader, saved after every trial', 'ok'))
     out += winners_card()
     finalists = sweep.read_json(sweep.folder() / 'finalists.json', [])
     if finalists:
@@ -117,7 +122,7 @@ def winners_card():
         table.append([f'{int(w.get("trial") or 0):,}', f'{int(w.get("epochs_completed") or 0):,}', ui.escape(versus), ui.escape(result),
                       ui.status_tag(scan_winners.STATUS.get(w.get('status'), w.get('status', '')), kinds.get(w.get('status'), 'neutral')) + link,
                       ui.escape(w.get('note') or '')])
-    return ui.card('Winners kept for the official test', ui.table(['Trial', 'Epochs', 'Validation loss vs model in use', 'Official test', 'Status', 'Note'], table, 'Scan winners'),
+    return ui.card('Winners kept for the official test', ui.table(['Trial', 'Epochs', 'Validation loss vs model in use', 'Official test', 'Status', 'Note'], table, 'Tuning winners'),
                    'winners', note='Only a new leader that completed more than 1,000 epochs and beat the model in use on validation loss and on all five outputs is kept. '
                                    'Its exact checkpoint gets the official holdout tests; 5 of 5 becomes a candidate with one alert. Nothing is made live automatically.')
 
@@ -131,7 +136,7 @@ def start_card(repo, t):
     singles, combos = sweep.plan_size([sizes[k] for k in sweep.CHOICES])
     text = sweep.estimate_text(singles + combos, sweep.DEFAULT_EPOCHS, per_epoch)
     body = (f'<form method="post" action="/admin/scan/start" id="sweepStart" data-per-epoch="{per_epoch or ""}" '
-            f'data-confirm-title="Start the best settings scan?" data-confirm="{ui.escape(sweep.warning_text(text))}" data-confirm-action="Start scan">'
+            f'data-confirm-title="Start Model Tuning?" data-confirm="{ui.escape(sweep.warning_text(text))}" data-confirm-action="Start scan">'
             f'<input type="hidden" name="token" value="{ui.escape(t)}">'
             '<fieldset><legend>What to try, and in what order</legend>'
             '<p class="hint">Every setting from Training is ticked to start with. Untick a setting to keep its Training value. The Order number decides what is tried first: '
@@ -145,9 +150,28 @@ def start_card(repo, t):
             + ui.check('auto_candidate', 'Save a qualifying winner as a candidate: keep the exact trained weights of a new leader that beats the model in use, give them the '
                        'official holdout tests, and save a 5 of 5 result for your review with one alert. It is never made live automatically. Needs at least 1,001 epochs per trial.', True)
             + '<p class="hint">Before trials start, a scheduled data download that is due or was missed runs first, and trials wait while data revisions are held for review. '
-              'If accepted data changes the verified data, the scan restarts on it.</p>'
-            + '<button class="btn btn-primary">Start scan</button></form>')
-    return ui.card('Start a scan', body, 'start', note='The estimate updates as you tick boxes or change the epochs. Starting a new scan sets the earlier results aside; they are kept in the runtime folder.')
+              'If accepted data changes the verified data, tuning restarts on it.</p>'
+            + '<button class="btn btn-primary">Start tuning</button></form>')
+    return ui.card('Start Model Tuning', body, 'start', note='The estimate updates as you tick boxes or change the epochs. Starting a new run sets the earlier results aside; they are kept in the runtime folder.')
+
+
+def limits_card(t):
+    """Sliders for how much CPU the scan may use, normally and while training or testing runs. The running scan follows a change within seconds."""
+    now = sweep.limits()
+
+    def slider(name, label, value, note):
+        return (f'<label class="field scan-slider"><span class="field-label"><span>{ui.escape(label)}: <output id="{name}Out" for="{name}">{value}%</output> of one CPU core</span></span>'
+                f'<input type="range" id="{name}" name="{name}" min="10" max="100" step="5" value="{value}" '
+                f'oninput="this.form.querySelector(\'#{name}Out\').value=this.value+\'%\'" aria-describedby="{name}Note">'
+                f'<span class="note" id="{name}Note">{ui.escape(note)}</span></label>')
+    body = ui.form('scan/limits', t, 'Save limits',
+                   '<div class="fields two">'
+                   + slider('cpu_share', 'Normally', now['cpu_share'], 'When no training or testing job is running.')
+                   + slider('cpu_share_busy', 'While training or testing runs', now['cpu_share_busy'], 'Keeps the server free for regular model training and testing.')
+                   + '</div>', 'secondary')
+    return ui.card('Server resources', body, 'limits',
+                   note='Model Tuning trains one trial at a time on one CPU thread at the lowest priority. These limits make it rest between epochs so it uses no more than this share of a core. '
+                        'It also waits, without starting new work, while server RAM is at the 85% ceiling. Each trial\'s memory is small and fixed, so RAM is not a slider.')
 
 
 def register(router, ctx):
@@ -162,6 +186,7 @@ def register(router, ctx):
                           'when the plan is finished. With Save a qualifying winner on, a leader that beats the model in use keeps its exact weights and is saved as a candidate only if all five '
                           'forecasts pass the official tests. It never approves a model: approving is always your decision.')
         body += f'<div id="scanLive" data-url="/admin/scan/live" data-status="{status}">{live}</div>'
+        body += limits_card(t)
         if status not in ('running', 'paused'):
             body += start_card(repo, t)
         body += '<script type="module" src="/static/sweep.mjs?v=2"></script>'
@@ -194,7 +219,7 @@ def register(router, ctx):
             plan = sweep.start(request.app.state.repo, vary, epochs, order='random' if data.get('random_order') else 'plan', auto_candidate=bool(data.get('auto_candidate')))
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from exc
-        request.app.state.repo.event('admin', f'Best settings scan started: {plan.total:,} trials of {plan.epochs:,} epochs')
+        request.app.state.repo.event('admin', f'Model Tuning started: {plan.total:,} trials of {plan.epochs:,} epochs')
         return ctx.back('/admin/scan#status')
 
     def change(name):
@@ -204,7 +229,7 @@ def register(router, ctx):
                 sweep.command(name)
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from exc
-            request.app.state.repo.event('admin', f'Best settings scan {name}')
+            request.app.state.repo.event('admin', f'Model Tuning {name}')
             return ctx.back('/admin/scan#status')
         return handler
 
@@ -215,8 +240,18 @@ def register(router, ctx):
             sweep.set_order(data.get('mode', ''))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        request.app.state.repo.event('admin', 'Best settings scan now tries ' + ('random order' if data.get('mode') == 'random' else 'plan order'))
+        request.app.state.repo.event('admin', 'Model Tuning now tries ' + ('random order' if data.get('mode') == 'random' else 'plan order'))
         return ctx.back('/admin/scan#status')
+
+    @router.post('/admin/scan/limits')
+    async def scan_limits(request: Request):
+        _, data = await ctx.protected(request)
+        try:
+            chosen = sweep.set_limits(data.get('cpu_share'), data.get('cpu_share_busy'))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('admin', f"Model Tuning limits: {chosen['cpu_share']}% normally, {chosen['cpu_share_busy']}% while training or testing runs")
+        return ctx.back('/admin/scan#limits')
 
     for name in ('pause', 'resume', 'stop'):
         router.add_api_route(f'/admin/scan/{name}', change(name), methods=['POST'])

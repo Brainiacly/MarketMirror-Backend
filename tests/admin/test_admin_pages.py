@@ -50,8 +50,13 @@ def processes(monkeypatch):
 
 
 @pytest.fixture
-def client(repo, processes):
+def client(repo, processes, tmp_path_factory, monkeypatch):
+    # The job queue reads server RAM; the tests use a fixed, roomy reading so the computer running them never changes the result.
+    from marketmirror.operations import resources
+    monkeypatch.setattr(resources, 'ram', lambda: {'total_mb': 16000, 'used_mb': 4000, 'percent': 25.0})
     with TestClient(create_app(repo)) as c:
+        # Job output goes to a temporary folder, so running the tests never leaves job logs in the repository.
+        monkeypatch.setattr(c.app.state.admin, 'reports', tmp_path_factory.mktemp('quality'))
         yield c
 
 
@@ -524,7 +529,7 @@ def test_training_and_testing_are_separate(client):
     training, testing = client.get('/admin/models').text, client.get('/admin/testing').text
     assert 'Download the data' not in training and training.index('Train a model') < training.index('Training dashboard') < training.index('lossChart') < training.index('Training settings') and 'Saved recipe:' in training
     assert 'Test settings' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
-    assert testing.index('Test a model') < testing.index('Testing dashboard') < testing.index('accuracyChart') < testing.index('Approve or reject') < testing.index('Show and change the pass rules')
+    assert testing.index('Test a model') < testing.index('Testing dashboard') < testing.index('holdoutChart') < testing.index('show and change the pass rules') < testing.index('accuracyChart') < testing.index('Approve or reject')
     assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Default values' in testing and 'Report values' not in testing
     assert '/static/training.mjs' in testing and 'href="/admin/testing"' in training
     assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '4.5', 'limit_home_24': '9', 'margin': '0', 'tolerance': '0',
@@ -645,10 +650,10 @@ def test_model_workflow_is_one_sidebar_entry_with_tabs(client):
         at = tabs.index(f'{label}</a>', at)
     for n in range(1, 6):
         assert f'aria-label="Step {n}">{n}</span>' in tabs
-    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training</a><a href="/admin/scan" class="wf-plus" title="Best settings scan"' in tabs
-    assert tabs.count('class="wf-plus"') == 1 and 'Best settings scan</a>' not in tabs
+    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training</a><a href="/admin/scan" class="wf-plus" title="Model Tuning"' in tabs
+    assert tabs.count('class="wf-plus"') == 1 and 'Model Tuning</a>' not in tabs
     scan = client.get('/admin/scan').text
-    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training' in scan and 'class="wf-plus" title="Best settings scan" aria-label="Best settings scan" aria-current="page"' in scan
+    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training' in scan and 'class="wf-plus" title="Model Tuning" aria-label="Model Tuning" aria-current="page"' in scan
     assert 'class="workflow-tabs"' in client.get('/admin/data').text and 'class="workflow-tabs"' not in client.get('/admin').text
 
 
@@ -695,10 +700,10 @@ def test_job_bar_follows_training_into_testing():
 def test_settings_are_grouped_in_tabs_and_steps_show_the_workflow(client):
     sign_in(client)
     page = client.get('/admin/settings').text
-    for label in ('Public site', 'Site layout (beta)', 'Data and schedule', 'Calculations', 'Notifications', 'Server guides'):
+    for label in ('Public site', 'Site layout (beta)', 'Data and schedule', 'Calculations', 'Jobs', 'Notifications', 'Server guides'):
         assert f'>{label}</button>' in page
     assert '>Advanced</button>' in page and 'Clear all models' in page and 'Reset chosen settings' in page
-    assert page.count('role="tabpanel"') == 7 and 'id="fred"' in page and 'id="layout"' in page
+    assert page.count('role="tabpanel"') == 8 and 'name="max_parallel"' in page and 'id="fred"' in page and 'id="layout"' in page
     data = client.get('/admin/data').text
     assert 'class="workflow-tabs"' in data and 'aria-current="step"' in data and 'Last check:' in data
     assert 'class="workflow-tabs"' not in client.get('/admin/settings').text
@@ -761,9 +766,9 @@ def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, c
     from marketmirror.forecasting.training_settings import TrainingSettings, load_saved
     from dataclasses import asdict
     token = sign_in(client)
-    assert 'Open the Best settings scan' in client.get('/admin/models').text and 'tries them for you' in client.get('/admin/models').text
+    assert 'Open Model Tuning' in client.get('/admin/models').text and 'tries them for you' in client.get('/admin/models').text
     page = client.get('/admin/scan').text
-    assert 'name="random_order"' in page and 'Start a scan' in page and 'This can take weeks or longer' in page and 'name="vary_inputs"' in page and 'Not started' in page
+    assert 'name="random_order"' in page and 'Start Model Tuning' in page and 'This can take weeks or longer' in page and 'name="vary_inputs"' in page and 'Not started' in page
     assert 'id="sweepEstimate"' in page and '/static/sweep.mjs' in page and 'name="order_hidden"' in page and 'data-values="4"' in page
     assert 'name="auto_candidate" value="1" checked' in page and 'Save a qualifying winner as a candidate' in page
     assert 'never made live automatically' in page and 'value="1001"' in page
@@ -775,15 +780,15 @@ def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, c
     assert sweep.state()['plan']['vary'] == ['bias', 'hidden']
     assert any('settings_sweep' in ' '.join(map(str, p.args[0])) for p in processes)
     page = client.get('/admin/scan').text
-    assert 'Running' in page and '0 of 14 trials' in page and 'Start a scan' not in page and 'data-status="running"' in page
+    assert 'Running' in page and 'Evaluating trial 1 of 14' in page and 'Start Model Tuning' not in page and 'data-status="running"' in page
     assert 'Settings order: ' in page and 'Trying in plan order' in page and 'Switch to random order' in page and 'name="random_order"' not in page
     assert client.post('/admin/scan/order', data={'token': token, 'mode': 'random'}, follow_redirects=False).status_code == 303 and sweep.state()['order'] == 'random'
     assert 'Switch to plan order' in client.get('/admin/scan').text and 'random order: the same trials, shuffled' in client.get('/admin/scan').text
     assert client.post('/admin/scan/order', data={'token': token, 'mode': 'x'}).status_code == 422
     assert client.post('/admin/scan/order', data={'token': token, 'mode': 'plan'}, follow_redirects=False).status_code == 303
     live = client.get('/admin/scan/live')
-    assert live.headers['X-Scan-Status'] == 'running' and '0 of 14 trials' in live.text and '<html' not in live.text and 'Start a scan' not in live.text
-    assert 'is running: 0 of 14 trials' in client.get('/admin/models').text
+    assert live.headers['X-Scan-Status'] == 'running' and 'Evaluating trial 1 of 14' in live.text and '<html' not in live.text and 'Start Model Tuning' not in live.text
+    assert 'Model Tuning is evaluating trial 1 of 14' in client.get('/admin/models').text
     old = client.get('/admin/sweep', follow_redirects=False)
     assert old.status_code == 308 and old.headers['location'] == '/admin/scan'
     assert client.post('/admin/scan/start', data={'token': token, 'vary_bias': '1', 'epochs': '20'}).status_code == 422
@@ -794,8 +799,8 @@ def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, c
     sweep.write_json(sweep.folder() / sweep.BEST, {'index': 2, 'score': .9, 'settings': winner, 'inputs': [], 'changes': {'hidden': 128},
                                                    'validation': {'home': {'lstm': 1.0, 'statistical': 2.0}}})
     page = client.get('/admin/scan').text
-    assert 'Best result so far' in page and 'beats the baseline' in page and 'Use these settings' in page
-    assert 'Best result so far' in client.get('/admin/scan/live').text
+    assert '>Best so far' in page and 'beats the baseline' in page and 'Use these settings' in page
+    assert '>Best so far' in client.get('/admin/scan/live').text
     from marketmirror.forecasting import scan_winners
     scan_winners.write(sweep.folder(), [{'id': 'w1', 'trial': 3, 'snapshot': 's' * 64, 'status': 'candidate', 'version': 'd' * 32, 'epochs_completed': 1500,
                                           'comparison': {'trial': {'validation_loss': 0.1}, 'live': {'id': 'e' * 32, 'validation_loss': 0.2}},
@@ -808,7 +813,7 @@ def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, c
     assert client.post('/admin/scan/use', data={'token': token}, follow_redirects=False).status_code == 303
     assert load_saved(repo)[0].hidden == 128 and repo.models() == []
     assert client.post('/admin/scan/stop', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'stopped'
-    assert 'Start a scan' in client.get('/admin/scan').text and 'has a best result ready' in client.get('/admin/models').text
+    assert 'Start Model Tuning' in client.get('/admin/scan').text and 'has a best-so-far result ready' in client.get('/admin/models').text
     client.cookies.clear()
     assert client.get('/admin/scan/live', follow_redirects=False).status_code in (303, 401)
 
@@ -958,3 +963,12 @@ def test_dashboard_lists_what_needs_attention_first(repo, client):
     needs = page[page.index('Needs attention'):page.index('Model and data')]
     assert '1 new report' in needs and 'FRED download failed' in needs and 'Not published yet' in needs and 'href="/admin/messages"' in needs
     assert 'Spring run (aaaaaaaa)' in page and 'LSTM qualified for 1 of 5' in page
+
+def test_every_public_page_gets_the_scheduled_maintenance_with_its_view(client):
+    from datetime import datetime, timedelta
+    from marketmirror.operations import notices
+    assert client.get('/api/public/view').json()['maintenance'] == []
+    start = datetime.utcnow() + timedelta(days=4)
+    notices.schedule(client.app.state.repo, start, start + timedelta(hours=2), 'Server update', 'admin')
+    served = client.get('/api/public/view').json()['maintenance']
+    assert len(served) == 1 and served[0]['message'] == 'Server update' and served[0]['active'] is False

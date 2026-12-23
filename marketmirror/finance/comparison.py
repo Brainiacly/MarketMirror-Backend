@@ -243,6 +243,70 @@ def lowest_price(data,gaps,forecasts,month,fallback):
     except ValueError:return fallback
 
 
+LOAN_TYPES=('conventional','fha','va')
+TIERS=('lower','middle','upper')
+
+
+def refresh_minimum_cash(repo,progress=lambda _:None):
+    """FR-CALC-05 minimum cash for every start year, price level and loan type of the published market data, saved in the database.
+    Runs after each verified download is published and when the calculation settings change. Returns the number of minimum rows saved."""
+    from marketmirror.data.prepared_market import published
+    from marketmirror.database.schema import market_start_prices,market_minimum_cash
+    from marketmirror.finance.simulation import minimum_cash
+    from marketmirror.finance.expenses import defaults as expense_defaults
+    from sqlalchemy import delete,insert
+    p=published(repo)
+    version=p.get('version') if p else None
+    if not version:return 0
+    city=CITIES[0]
+    years=sorted(int(y) for y in availability(comparison_month_options(repo),city)['years'])
+    closing=expense_defaults(repo)[0].get('closing',.03)
+    prices,minimums=[],[]
+    for tier in TIERS:
+        data,gaps,forecasts,_,_=context(repo,city,30,tier)
+        for year in years:
+            try:price,kind=target_value(data,forecasts,'home',f'{year:04d}-01',gaps)
+            except ValueError:continue
+            if not price or price<=0:continue
+            cost=minimum_cash(price,closing,'conventional')
+            prices.append(dict(version_id=version,start_year=year,price_tier=tier,home_price=round(float(price),2),price_type=str(kind),closing_costs=cost['closing']))
+            for loan in LOAN_TYPES:
+                m=minimum_cash(price,closing,loan)
+                minimums.append(dict(version_id=version,start_year=year,price_tier=tier,loan_type=loan,down_payment=m['down'],total_cash=round(m['down']+cost['closing'],2)))
+    with repo.engine.begin() as c:
+        c.execute(delete(market_minimum_cash))
+        c.execute(delete(market_start_prices))
+        if prices:c.execute(insert(market_start_prices),prices)
+        if minimums:c.execute(insert(market_minimum_cash),minimums)
+    progress(f'Minimum cash worked out for {len(prices):,} start years and price levels')
+    return len(minimums)
+
+
+def minimum_cash_lookup(repo):
+    """{year: {tier: {'home_price','price_type','closing_costs', loan: {'down_payment','total_cash'}}}} for the published market data."""
+    from marketmirror.data.prepared_market import published
+    from marketmirror.database.schema import market_start_prices,market_minimum_cash
+    from sqlalchemy import select
+    p=published(repo)
+    version=p.get('version') if p else None
+    if not version:return {}
+    def read():
+        prices=repo.rows(select(market_start_prices).where(market_start_prices.c.version_id==version))
+        loans=repo.rows(select(market_minimum_cash).where(market_minimum_cash.c.version_id==version))
+        return prices,loans
+    prices,loans=read()
+    if not prices:
+        refresh_minimum_cash(repo)
+        prices,loans=read()
+    out={}
+    for r in prices:
+        out.setdefault(str(r['start_year']),{})[r['price_tier']]={'home_price':r['home_price'],'price_type':r['price_type'],'closing_costs':r['closing_costs']}
+    for r in loans:
+        row=out.get(str(r['start_year']),{}).get(r['price_tier'])
+        if row is not None:row[r['loan_type']]={'down_payment':r['down_payment'],'total_cash':r['total_cash']}
+    return out
+
+
 def cash_check_values(repo,scenario,defaults,data=None,gaps=None,forecasts=None,options=None):
     """FR-CALC-05 low-cash warning (on the lowest home price level) and minimum check."""
     from marketmirror.finance.simulation import cash_check

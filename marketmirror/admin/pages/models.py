@@ -53,7 +53,7 @@ def scan_origin_html(origin, meta):
 
     def num(value, places=4):
         return f'{value:.{places}f}' if isinstance(value, (int, float)) else '—'
-    facts = [['Scan trial', f'{int(origin.get("trial") or 0):,}'], ['Scan started', ui.when((origin.get('scan') or {}).get('started_at'))],
+    facts = [['Tuning trial', f'{int(origin.get("trial") or 0):,}'], ['Tuning started', ui.when((origin.get('scan') or {}).get('started_at'))],
              ['Data snapshot', f'<code>{ui.escape(str(origin.get("snapshot", ""))[:12])}</code>'], ['Seed', ui.escape(str(meta.get('seed', '—')))],
              ['Epochs completed', f'{int(trial.get("epochs_completed") or 0):,}'], ['Validation months', f'{ui.escape(str(months[0]))} to {ui.escape(str(months[1]))}']]
     rows = [['Validation loss (shared scale)', num(trial.get('validation_loss'), 6), num((live or {}).get('validation_loss'), 6) if live else 'No model in use']]
@@ -61,7 +61,7 @@ def scan_origin_html(origin, meta):
         mine, theirs = (trial.get('series') or {}).get(key), ((live or {}).get('series') or {}).get(key)
         rows.append([ui.escape(names.get(key, key)) + ' validation error', num(mine, 3), num(theirs, 3) if live else '—'])
     against = f'Model in use ({ui.escape(live["id"][:8])})' if live else 'Model in use'
-    return (ui.table(['Item', 'Value'], facts, 'Scan origin')
+    return (ui.table(['Item', 'Value'], facts, 'Model Tuning origin')
             + ui.table(['Measure (lower is better)', 'This candidate', against], rows, 'Candidate compared with the model in use')
             + '<p class="hint">Both models were judged on the same data, split, horizons and scoring rules. The holdout months were not used for this comparison; '
               'they were used once, in the official tests shown above.</p>')
@@ -173,7 +173,8 @@ def register(router, ctx):
         ident = ui.hidden(version=m['id'])
         buttons = []
         if state == 'candidate' and current:
-            buttons.append(ui.form('models/test', t, 'Run model tests', ident, 'secondary', disabled_reason=locked))
+            job_reason = ctx.model_lock_reason() or ('A job is already running or waiting for this model.' if ctx.using(m['id']) else None)
+            buttons.append(ui.form('models/test', t, 'Run model tests', ident, 'secondary', disabled_reason=job_reason))
             ready = meta.get('eligible') and meta.get('admin_tested') and meta.get('baseline_policy') == BASELINE_POLICY
             buttons.append(ui.form('models/transition', t, 'Approve model', ident + ui.hidden(action='approve'), 'primary',
                                    confirm=('Approve this model?', f'{full_name(m)} replaces the approved model for all forecasts, and the data is republished. The current model is kept as a previous version you can restore.', 'Approve model', False),
@@ -182,7 +183,7 @@ def register(router, ctx):
             blendable = meta.get('admin_tested') and candidates_for_blend(meta)
             if blendable:
                 names = ', '.join(SERIES.get(k, k) for k in blendable)
-                buttons.append(ui.form('models/blend', t, 'Try a blend', ident, 'secondary', disabled_reason=locked,
+                buttons.append(ui.form('models/blend', t, 'Try a blend', ident, 'secondary', disabled_reason=job_reason,
                                        confirm=('Try a blended forecast?', f'For {names}, where the LSTM did not qualify, Market Mirror picks a mix that is mostly LSTM using the validation months, '
                                                 'then tests it on the held-out months by the same rules. A blend that passes is used for that series once you approve the model; '
                                                 'it is labeled as a blend everywhere and never counts as an LSTM pass.', 'Try a blend', False)))
@@ -207,7 +208,7 @@ def register(router, ctx):
                                disabled_reason=locked))
         if state != 'approved':
             # Any model not in use can be deleted, tested or not, even while another job runs; only the model the running job is using is locked.
-            busy_with_it = locked and version[:8] in str((ctx.running() or {}).get('label', ''))
+            busy_with_it = ctx.using(version)
             out.append(ui.form('models/delete', t, 'Delete model', ident, 'danger',
                                confirm=('Delete this model?', f'{full_name(m)}, its forecasts and its files are deleted. This cannot be undone.', 'Delete model', True),
                                disabled_reason='The running job is using this model.' if busy_with_it else None))
@@ -280,8 +281,7 @@ def register(router, ctx):
         versions = picked(data)
         if not data.get('confirm_delete'):
             raise HTTPException(422, 'Tick the box to confirm that deleting cannot be undone.')
-        running = str((ctx.running() or {}).get('label', ''))
-        if any(v[:8] in running for v in versions):
+        if any(ctx.using(v) for v in versions):
             raise HTTPException(409, 'The running job is using one of these models. Wait for it to finish.')
         try:
             mf.delete_many(request.app.state.repo, versions)
@@ -357,12 +357,13 @@ def register(router, ctx):
         leader = _sweep.best()
         done, total = int(current.get('index', 0)), int(current.get('total', 0))
         if status in ('running', 'paused'):
-            text = f'The Best settings scan is {"running" if status == "running" else "paused"}: {done:,} of {total:,} trials.'
+            text = (f'Model Tuning is evaluating trial {min(done + 1, total):,} of {total:,}.' if status == 'running'
+                    else f'Model Tuning is paused before trial {min(done + 1, total):,} of {total:,}.')
         elif leader:
-            text = 'The Best settings scan has a best result ready to use.'
+            text = 'Model Tuning has a best-so-far result ready to use.'
         else:
-            text = 'Not sure which settings to use? The Best settings scan tries them for you in the background.'
-        return f'<span class="scan-banner"> {ui.escape(text)} <a href="/admin/scan">Open the Best settings scan</a></span>'
+            text = 'Not sure which settings to use? Model Tuning tries them for you in the background.'
+        return f'<span class="scan-banner"> {ui.escape(text)} <a href="/admin/scan">Open Model Tuning</a></span>'
 
     def model_pages(request, part):
         """Training (download, train, history) and Testing (test settings and dashboard, approve, model in use) are separate pages."""
@@ -393,9 +394,10 @@ def register(router, ctx):
         tbody = ''
         # 2. Train: settings and the Train model button, with the job output right below
         form, values, defaults = settings_form(repo, t, parts=True)
-        job = ctx.running()
-        training = bool(job) and 'train' in str(job.get('label', '')).lower()
-        train_status = ('Training now', 'warn') if training else (('Waiting for another job', 'warn') if locked else ('Ready to train', 'ok'))
+        training = bool(ctx.active(('train',)))
+        queued_train = any(q['kind'] == 'train' for q in ctx.queue)
+        train_status = (('Training now', 'warn') if training else ('Waiting in the queue', 'warn') if queued_train
+                        else ('Waiting for the data update', 'warn') if ctx.model_lock_reason() else ('Ready to train', 'ok'))
         from marketmirror.operations import automation as _auto
         auto_test = (_auto.load(repo, 'training_flow') or {}).get('auto_test', True)
         flow = ui.form('models/flow', t, 'Save', '<div class="fields two">' + ui.field('When training finishes', '<select name="auto_test">'
@@ -429,15 +431,17 @@ def register(router, ctx):
             review_status = ('Waiting for tests', 'warn')
         else:
             review_status = ('Not eligible', 'bad')
-        testing = bool(job) and 'test' in str(job.get('label', '')).lower() and 'training' not in str(job.get('label', '')).lower()
-        xbody = ui.card('Test a model', testing_dashboard(ctx, request, row), 'test-model',
+        testing = bool(ctx.active(('test',)))
+        # The editable test settings sit right below the live chart, still collapsible.
+        settings_block = (f'<details class="review test-settings-inline" id="test-settings"><summary>Test settings: show and change the pass rules</summary>'
+                          '<p class="note">Test settings decide whether a model is good enough to use; they do not change how it learns. '
+                          f'After you change one, select Test selected model to judge a model by the new rules.</p>{test_form}</details>')
+        xbody = ui.card('Test a model', testing_dashboard(ctx, request, row, settings_block), 'test-model',
                         note='Each new model is tested automatically when training finishes. Model tests are here, not on Tests and logs. This page refreshes when a test finishes.',
                         status=('Testing now', 'warn') if testing else None)
         xbody += ui.card('Approve or reject', ''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Train a model on <a href="/admin/models">Training</a> to create one.</p>',
                          'candidates', note='Review each candidate against the test settings, then approve it to put it in use or reject it. Approving changes the forecasts visitors see.',
                          status=review_status)
-        xbody += ui.card('Test settings', f'<details class="review"><summary>Show and change the pass rules</summary>{test_form}</details>', 'test-settings',
-                         note='Test settings decide whether a model is good enough to use; they do not change how it learns. After you change one, select Test selected model to judge a model by the new rules.')
         # Models page: the model in use and every version
         lbody = ''
         lbody += ui.card('1. Model in use', ''.join(model_card(m, t, locked) for m in approved) or '<p>No model is approved yet. Train a model, test it and approve it.</p>',
@@ -516,8 +520,8 @@ def register(router, ctx):
         version = data.get('version', '')
         if not re.fullmatch(r'[0-9a-f]{32}', version):
             raise HTTPException(422, 'Choose a saved model.')
-        if version[:8] in str((ctx.running() or {}).get('label', '')):
-            raise HTTPException(409, 'The running job is using this model. Wait for it to finish.')
+        if ctx.using(version):
+            raise HTTPException(409, 'A running or waiting job is using this model. Wait for it to finish.')
         from marketmirror.forecasting.five_series import delete_model
         try:
             delete_model(request.app.state.repo, version)
@@ -578,8 +582,8 @@ def register(router, ctx):
                         note=ui.escape(str(meta.get('reason', ''))))
         origin = meta.get('scan_origin')
         if isinstance(origin, dict):
-            body += ui.card('From the best settings scan', scan_origin_html(origin, meta), 'scan-origin', status=('Exact trained weights', 'ok'),
-                            note='These are the weights the scan trained, byte for byte, not a retrained copy. They passed the official holdout tests before being saved. '
+            body += ui.card('From Model Tuning', scan_origin_html(origin, meta), 'scan-origin', status=('Exact trained weights', 'ok'),
+                            note='These are the weights Model Tuning trained, byte for byte, not a retrained copy. They passed the official holdout tests before being saved. '
                                  'Approving is still your decision.')
         ranges = summary.get('ranges') or []
         if ranges:
@@ -633,7 +637,7 @@ def register(router, ctx):
         version = data.get('version', '')
         if not re.fullmatch(r'[0-9a-f]{32}', version):
             raise HTTPException(422, 'Choose a saved candidate.')
-        ctx.start_job(f'Model tests for {version[:8]}', ['test', version], stoppable=True)
+        ctx.start_job(f'Model tests for {version[:8]}', ['test', version], stoppable=True, repo=request.app.state.repo)
         return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
 
     @router.post('/admin/models/blend')
@@ -646,7 +650,7 @@ def register(router, ctx):
         found = next((m for m in request.app.state.repo.models() if m['id'] == version and m['state'] == 'candidate'), None)
         if found is None or not found['metadata_json'].get('admin_tested') or not candidates_for_blend(found['metadata_json']):
             raise HTTPException(422, 'A blend can be tried only for a tested candidate with a series whose LSTM did not qualify.')
-        ctx.start_job(f'Blend test for {version[:8]}', ['blend', version], stoppable=True)
+        ctx.start_job(f'Blend test for {version[:8]}', ['blend', version], stoppable=True, repo=request.app.state.repo)
         return ctx.back(ctx.same_site(request, '/admin/testing') + '#job')
 
     @router.post('/admin/models/transition')
@@ -659,7 +663,8 @@ def register(router, ctx):
         if ctx.running():
             raise HTTPException(409, 'Wait for the current job to finish.')
         try:
-            with FileLock(str(ctx.root / 'runtime' / 'model-pipeline.lock'), timeout=0):
+            from marketmirror.operations.pipeline import exclusive
+            with exclusive(ctx.root):
                 if operation in ('approve', 'rollback'):
                     from marketmirror.forecasting.five_series import BASELINE_POLICY
                     from marketmirror.data.prepared_market import preflight_candidate, prepare

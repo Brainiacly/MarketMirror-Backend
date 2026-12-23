@@ -676,3 +676,40 @@ details.row-action[open] > form { margin-top: 8px; padding: 10px; border: 1px so
 td details.row-action[open] { display: block; min-width: min(28rem, 80vw); }
 td details.row-action[open] > form .fields { grid-template-columns: minmax(0, 1fr); }
 details.row-action > summary.btn-danger { color: var(--red); }
+
+/* Dashboard messages that can be dismissed: the tile stays a link, with its own × in the top-right corner. */
+.stat-wrap { position: relative; display: grid; }
+.stat-wrap > .stat { padding-right: 40px; }
+.stat-dismiss { position: absolute; top: 6px; right: 6px; margin: 0; }
+.stat-dismiss button { width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer; }
+.stat-dismiss button:hover, .stat-dismiss button:focus-visible { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); }
+
+/* Server RAM on the Training page: the bar, the 85% ceiling mark, and each running or waiting job. */
+.memory-meter { margin: 10px 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.memory-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+.memory-slots { color: var(--muted); }
+.memory-bar { position: relative; height: 12px; margin: 8px 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: visible; }
+.memory-fill { display: block; height: 100%; border-radius: 999px; background: var(--ok, #2e8b57); transition: width .4s ease; }
+.memory-meter.warn .memory-fill { background: var(--warn, #d08a16); }
+.memory-meter.bad .memory-fill { background: var(--bad, #c0392b); }
+.memory-ceiling { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); }
+.memory-note { margin: 0; color: var(--muted); font-size: .88rem; }
+.memory-jobs { margin: 6px 0 0; padding-left: 18px; }
+.memory-jobs:empty { display: none; }
+
+/* Several jobs at once in Operation output: one line each, with its own Stop or Remove from queue button. */
+.job-items { display: grid; gap: 8px; margin-bottom: 10px; }
+.job-item { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.job-item.queued { border-style: dashed; }
+.job-item-title { margin: 0; }
+.job-item form { margin: 0; }
+
+/* Model tuning CPU sliders. */
+.scan-slider input[type=range] { width: 100%; }
+
+/* Testing: the live actual-vs-predicted chart, its output chips, and the test settings tucked right below it. */
+.holdout-panel { margin: 12px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+.chips .chip { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text); font-weight: 600; cursor: pointer; }
+.chips .chip[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
+.test-settings-inline { margin: 0 0 14px; }

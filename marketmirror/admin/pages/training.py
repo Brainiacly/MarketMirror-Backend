@@ -1,5 +1,6 @@
 # /marketmirror/admin/pages/training.py
 """TRAINING CENTER: one dashboard to set up, train, test and watch models."""
+import json
 import re
 import time
 from fastapi import HTTPException, Request
@@ -30,8 +31,18 @@ def parse_job_log(text):
     alpha = None
     if 'test' in title.lower() and 'train' not in title.lower():
         phase = 'testing'
+    chart = {}
     for line in section.splitlines():
         line = line.strip()
+        if line.startswith('Chart {'):
+            # Testing's live chart: actual held-out values against the model's predictions, one output at a time.
+            try:
+                point = json.loads(line[6:])
+                chart[point['series']] = {k: point[k] for k in ('step', 'months', 'actual', 'predicted')}
+            except (ValueError, KeyError, TypeError):
+                pass
+            phase = 'testing'
+            continue
         if line.startswith(('Independent downturn test', 'Testing ', 'Test settings:', 'Testing model', 'Downturn refit')):
             phase = 'testing'
         if (m := ALPHA.match(line)) and phase == 'training':
@@ -55,7 +66,7 @@ def parse_job_log(text):
     for e in epochs:
         if e['alpha'] is None:
             e['alpha'] = first_alpha
-    return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:], 'test_messages': test_messages[-40:]}
+    return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:], 'test_messages': test_messages[-40:], 'test_chart': chart}
 
 
 def ranges_from(epochs, window):
@@ -111,7 +122,21 @@ def _choices(models, picked):
 
 def _stop(t, kind):
     from marketmirror.admin.context import stop_button
-    return stop_button(t, 'Model training' if kind == 'training' else 'Model tests')
+    return stop_button(t, 'Model training' if kind == 'training' else 'Model tests', 'kind:train' if kind == 'training' else 'kind:test')
+
+
+def memory_meter(ram):
+    """Live server RAM against the 85% ceiling, the job slots in use, and each running or waiting job. training.mjs keeps it current."""
+    pct = float(ram.get('percent') or 0)
+    level = 'bad' if pct >= ram['ceiling'] else 'warn' if pct >= ram['pause_at'] else 'ok'
+    return (f'<div class="memory-meter {level}" id="memoryMeter" role="group" aria-label="Server memory">'
+            f'<div class="memory-head"><strong>Server RAM</strong> <span id="memoryText">{pct:.0f}% in use ({ram.get("used_mb", 0):,} of {ram.get("total_mb", 0):,} MB)</span>'
+            f' <span class="memory-slots" id="memorySlots">{ram["in_use"]} of {ram["slots"]} job slot{"s" if ram["slots"] != 1 else ""} in use</span></div>'
+            f'<div class="memory-bar" aria-hidden="true"><span class="memory-fill" id="memoryFill" style="width:{min(100, pct):.1f}%"></span>'
+            f'<span class="memory-ceiling" style="left:{ram["ceiling"]:.0f}%" title="{ram["ceiling"]:.0f}% ceiling"></span></div>'
+            f'<p class="memory-note">New training and testing jobs wait in the queue if they would push RAM past {ram["ceiling"]:.0f}%. Near the ceiling the newest job is paused; '
+            f'at the ceiling it is stopped safely and queued again. Change the number of job slots in <a href="/admin/settings#tab-jobs">Settings &gt; Jobs</a>.</p>'
+            f'<ul class="memory-jobs" id="memoryJobs"></ul></div>')
 
 
 def training_dashboard(ctx, request, row):
@@ -119,10 +144,11 @@ def training_dashboard(ctx, request, row):
     models = request.app.state.repo.models()
     from marketmirror.operations.pipeline import held_message
     waiting = held_message(request.app.state.repo)
-    locked = waiting or ('Another job is running. Wait for it to finish.' if ctx.busy() else None)
+    locked = waiting or ctx.model_lock_reason()
     t = row['csrf']
     selected = request.query_params.get('model', '')
     controls = ui.form('job/train', t, 'Train new model', disabled_reason=locked) + _stop(t, 'training')
+    ram = ctx.resources_now()
     notice = ui.message(waiting + ' <a href="/admin/held">Go to Held revisions</a>', 'warn') if waiting else ''
     return notice + f'''
 <section class="lab" id="lab" data-url="/admin/training/data" data-selected="{ui.escape(selected)}">
@@ -134,6 +160,7 @@ def training_dashboard(ctx, request, row):
 <label>Model <select id="labModel" data-model-select><option value="">Live job</option>{_choices(models, selected)}</select></label>
 <div class="lab-buttons">{controls}</div>
   </div>
+  {memory_meter(ram)}
   <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("training", "Training loss")}{_ring("validation", "Validation loss")}{_ring("best", "Best range average")}</div>
   <div class="lab-grid">
 <article class="lab-panel wide"><h3>Loss and alpha by epoch</h3><p class="lab-note">Training loss (cyan) and validation loss (magenta), log scale. Amber line: alpha. Green band: the best range, whose middle epoch is saved. Dashed line: fewest epochs.</p><canvas id="lossChart" height="320"></canvas></article>
@@ -143,15 +170,15 @@ def training_dashboard(ctx, request, row):
 <article class="lab-panel wide"><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=7"></script>'''
+<script type="module" src="/static/training.mjs?v=8"></script>'''
 
 
-def testing_dashboard(ctx, request, row):
+def testing_dashboard(ctx, request, row, settings_html=''):
     """Step 3's live dashboard: test a model and watch each stage, the accuracy against the limits and the downturn result."""
     models = request.app.state.repo.models()
     from marketmirror.operations.pipeline import held_message
     waiting = held_message(request.app.state.repo)
-    locked = waiting or ('Another job is running. Wait for it to finish.' if ctx.busy() else None)
+    locked = waiting or ctx.model_lock_reason()
     t = row['csrf']
     selected = request.query_params.get('model', '')
     pick = '<input type="hidden" name="version" value="" data-selected-model>'
@@ -167,6 +194,10 @@ def testing_dashboard(ctx, request, row):
 <div class="lab-buttons">{controls}</div>
   </div>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts available")}{_ring("lstm", "Using the Prediction Engine")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
+  <article class="lab-panel wide holdout-panel"><h3>Actual vs predicted, as the test runs</h3><p class="lab-note" id="holdoutNote">Solid: actual held-out values. Dashed: the model's one-month predictions. Shaded: the gap between them.</p>
+<div class="chips" id="holdoutSeries" role="group" aria-label="Output shown"></div><canvas id="holdoutChart" height="300" role="img" aria-label="Actual held-out values against the model's predictions"></canvas>
+<p class="lab-note">Display only: the chart shows the same frozen weights the test scores. The pass and fail rules are unchanged.</p></article>
+  {settings_html}
   <div class="lab-grid">
 <article class="lab-panel"><h3>Accuracy against the limits</h3><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="260"></canvas></article>
 <article class="lab-panel"><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="260"></canvas></article>
@@ -174,7 +205,7 @@ def testing_dashboard(ctx, request, row):
 <article class="lab-panel wide"><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=7"></script>'''
+<script type="module" src="/static/training.mjs?v=8"></script>'''
 
 
 def register(router, ctx):
@@ -188,8 +219,14 @@ def register(router, ctx):
         ctx.require(request)
         repo = request.app.state.repo
         version = request.query_params.get('model', '')
-        job = ctx.running()
-        live = {'running': bool(job), 'label': ctx.job_status()['label'], 'elapsed': int(time.monotonic() - job['started']) if job else None}
+        # Training and testing can run at once: the training lab follows the newest training job, the testing lab the newest testing job.
+        trains, tests = ctx.active(('train',)), ctx.active(('test',))
+        job = (trains or tests or [None])[-1]
+        status = ctx.job_status()
+        label = (ctx.describe(trains[-1])['title'] if trains else ctx.describe(tests[-1])['title'] if tests else status['label'])
+        live = {'running': bool(trains or tests), 'label': label, 'elapsed': int(time.monotonic() - job['started']) if job else None,
+                'test_label': ctx.describe(tests[-1])['title'] if tests else None, 'ram': status['ram'], 'jobs': [{k: j[k] for k in ('id', 'title', 'state', 'mb', 'seconds')} for j in status['jobs']],
+                'queue': status['queue']}
         if version:
             if not re.fullmatch(r'[0-9a-f]{32}', version):
                 raise HTTPException(422, 'Choose a saved model')
@@ -199,7 +236,10 @@ def register(router, ctx):
             return JSONResponse({'mode': 'model', 'live': live, **model_view(m)}, headers={'Cache-Control': 'no-store'})
         from marketmirror.forecasting.training_settings import load_saved
         settings, fewest = load_saved(repo)
-        parsed = parse_job_log(ctx.tail('jobs', LOG_BYTES))
+        parsed = parse_job_log(ctx.job_log('train', LOG_BYTES))
+        if tests:
+            tested = parse_job_log(ctx.read_log(tests[-1], LOG_BYTES))
+            parsed = dict(parsed, stage=tested['stage'], test_messages=tested['test_messages'], test_chart=tested['test_chart'], events=parsed['events'] + [e for e in tested['events'] if e['kind'] == 'stage'])
         window = settings.patience
         ranges = ranges_from(parsed['epochs'], window)
         best = min(ranges, key=lambda r: r['average']) if ranges else None

@@ -362,7 +362,8 @@ def main(argv=None):
             return 0
         (ROOT / 'runtime').mkdir(parents=True, exist_ok=True)
         try:
-            with FileLock(str(ROOT / 'runtime' / 'model-pipeline.lock'), timeout=0):
+            from marketmirror.operations.pipeline import exclusive
+            with exclusive(ROOT):
                 from marketmirror.operations import backup_tools
                 upgrade(repo, backup=None if args.skip_backup else backup_tools.backup)
         except Timeout:

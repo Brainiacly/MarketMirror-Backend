@@ -218,7 +218,7 @@ def test_plain_story_names_estimated_and_forecast_months():
                 scenario=dict(cash=50000,term=20,loan='conventional'),down_payment=40000,closing_cost=3000)
     text={x['title']:x['text'] for x in story(result)}
     where=text['Where these numbers came from']
-    assert 'Rents for 2 months (November 2014 to December 2014) are not published, so they were estimated from home values' in where
+    assert 'We estimated the rent for 2 months (November 2014 to December 2014) because they were not published; the estimate was made from home values' in where
     assert 'The rent for November 2026 is a forecast from our model' in where
     assert 'worked out from that month\'s real 15- and 30-year rates' in where
     assert 'The lead changed hands once. Buying took the lead for good in January 2015.' in text['Who was ahead, and when']

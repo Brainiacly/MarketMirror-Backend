@@ -171,7 +171,7 @@ def register(router, ctx):
                                                                     for name, n, keep in plan['tables']], 'What the purge changes')
         purge = ('<div class="danger-zone"><h3>Purge the application database</h3>'
                  f'<p>Every table is emptied except administrator sign-in (accounts, authenticators, recovery codes and sessions): {plan["emptied"]:,} rows in all, '
-                 f'plus {plan["model_folders"]:,} model folders, the Best settings scan results and job output. Settings go back to their defaults. Backup files are kept.</p>'
+                 f'plus {plan["model_folders"]:,} model folders, the Model Tuning results and job output. Settings go back to their defaults. Backup files are kept.</p>'
                  '<p><strong>What visitors see afterward:</strong> the public site has no market data and no forecasts, so comparisons cannot run until you update data on '
                  'Data updates, then train, test and approve a model.</p>'
                  f'<details class="review"><summary>See every table and what happens to it</summary>{scope}</details>'
@@ -183,9 +183,18 @@ def register(router, ctx):
                            disabled_reason=locked) + '</div>')
         groups['advanced'] += ui.card('Danger zone', purge, 'purge',
                                       note='Kept apart from everyday actions on purpose. To undo a purge, restore the backup made just before it on Backup and restore.')
+        from marketmirror.admin.context import MAX_PARALLEL
+        from marketmirror.operations import resources
+        ctx.repo = repo
+        slots = ctx.parallel_limit()
+        groups['jobs'] = ui.card('Training and testing jobs', ui.form('settings/jobs', t, 'Save',
+                                 '<div class="fields two">' + ui.field('Most training and testing jobs at once', ui.number('max_parallel', 1, MAX_PARALLEL, slots),
+                                                                     f'1 to {MAX_PARALLEL}. Extra jobs wait in the queue and start by themselves, even when RAM is free.') + '</div>', 'secondary'),
+                                 'jobs', note=f'Each job runs in its own process. The {resources.CEILING:.0f}% server RAM ceiling applies even when a slot is open: a job that would pass it waits. '
+                                              'Data updates always run alone, never beside training or testing. Model Tuning has its own CPU limit on its page.')
         body = head + ui.tabs('settingsTabs', [('tab-site', 'Public site', groups['site']), ('tab-layout', 'Site layout (beta)', groups['layout']),
                                                ('tab-data', 'Data and schedule', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
-                                               ('tab-alerts', 'Notifications', groups['alerts']), ('tab-help', 'Server guides', groups['help']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
+                                               ('tab-jobs', 'Jobs', groups['jobs']), ('tab-alerts', 'Notifications', groups['alerts']), ('tab-help', 'Server guides', groups['help']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
         return ctx.page('Settings', body, row, active='settings')
 
     @router.get('/admin/accounts')
@@ -261,6 +270,23 @@ def register(router, ctx):
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', 'Loan terms offered to visitors: ' + ', '.join(str(x) for x in terms) + ' years')
         return ctx.back('/admin/settings#calculations')
+
+    @router.post('/admin/settings/jobs')
+    async def save_jobs(request: Request):
+        row, data = await ctx.protected(request)
+        from marketmirror.admin.context import MAX_PARALLEL
+        try:
+            value = int(data.get('max_parallel', ''))
+        except ValueError:
+            raise HTTPException(422, f'Enter a whole number from 1 to {MAX_PARALLEL}.') from None
+        if not 1 <= value <= MAX_PARALLEL:
+            raise HTTPException(422, f'Enter a whole number from 1 to {MAX_PARALLEL}.')
+        repo = request.app.state.repo
+        automation.save(repo, 'job_limits', {'max_parallel': value})
+        ctx.repo = repo
+        repo.event('settings', f'{row["username"]} set the training and testing job limit to {value}')
+        ctx.watch()
+        return ctx.back('/admin/settings#tab-jobs')
 
     @router.post('/admin/settings/schedule')
     async def save_schedule(request: Request):
@@ -387,7 +413,7 @@ def register(router, ctx):
         if ctx.busy():
             raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.')
         try:
-            with pipeline.lock():
+            with pipeline.exclusive(ctx.root):
                 backup()
                 removed = advanced.clear_models(repo)
         except Timeout:
@@ -408,9 +434,9 @@ def register(router, ctx):
             raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.')
         from marketmirror.forecasting import settings_sweep
         if settings_sweep.state().get('status') in ('running', 'paused'):
-            raise HTTPException(409, 'Stop the Best settings scan first, then purge.')
+            raise HTTPException(409, 'Stop Model Tuning first, then purge.')
         try:
-            with pipeline.lock():
+            with pipeline.exclusive(ctx.root):
                 made = backup()
                 text = Path(made).read_bytes()
                 if b'Dump completed' not in text[-400:]:

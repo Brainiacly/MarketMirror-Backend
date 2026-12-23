@@ -231,3 +231,27 @@ def test_a_due_or_missed_download_runs_first_and_a_good_one_is_reused_until_the_
     automation.save(repo, 'policy', {'download': False})
     automation.save(repo, 'state', {})
     assert not pipeline.download_due(repo)
+
+
+def test_minimum_cash_is_saved_for_every_year_level_and_loan_and_too_little_cash_runs_nothing():
+    """FR-CALC-05 regression from the live check: 2016, 10 years, $500, conventional 30-year ran anyway before Build 9."""
+    from marketmirror.data.prepared_market import prepare
+    from marketmirror.finance import comparison as service
+    from marketmirror.web.api import Scenario
+    repo = market_repo()
+    prepare(repo, progress=lambda _: None)
+    table = service.minimum_cash_lookup(repo)
+    row = table['2016']['lower']
+    assert set(table['2016']) == {'lower', 'middle', 'upper'} and row['price_type'] == 'Historical'
+    assert row['conventional']['down_payment'] == pytest.approx(row['home_price'] * .03, abs=.01)
+    assert row['fha']['down_payment'] == pytest.approx(row['home_price'] * .035, abs=.01) and row['va']['down_payment'] == 0
+    assert row['conventional']['total_cash'] == pytest.approx(row['conventional']['down_payment'] + row['closing_costs'], abs=.01)
+    for tier in ('lower', 'middle', 'upper'):
+        with pytest.raises(ValueError, match=r'at least \$[\d,]+ for this home and loan type.*short, so a reliable comparison cannot be completed'):
+            service.compare(repo, Scenario(city=CITY, year=2016, cash=500, years=10, loan='conventional', term=30, price_tier=tier))
+    enough = row['conventional']['total_cash'] + 1
+    assert service.compare(repo, Scenario(city=CITY, year=2016, cash=enough, years=10, loan='conventional', term=30, price_tier='lower'))['final']
+    from marketmirror.finance import calc_settings
+    values = dict(calc_settings.load(repo), closing=.05)
+    calc_settings.save(repo, values)
+    assert service.minimum_cash_lookup(repo)['2016']['lower']['closing_costs'] == pytest.approx(row['home_price'] * .05, abs=.01)

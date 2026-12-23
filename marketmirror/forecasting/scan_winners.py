@@ -204,7 +204,7 @@ def promote(repo, home, version, checks, details, label):
         raise ValueError('The copied checkpoint does not match the tested checkpoint')
     months, tr, va, settings = checks['months'], checks['tr'], checks['va'], details['settings']
     training = details.get('training') or {}
-    summary = dict(training, settings=settings, seed=details['seed'], data_snapshot=details['snapshot'], source='best settings scan')
+    summary = dict(training, settings=settings, seed=details['seed'], data_snapshot=details['snapshot'], source='Model Tuning')
     meta = {'protocol': 'five-v1', 'baseline_policy': fs.BASELINE_POLICY, 'diagnostic_version': 4, 'output_head': settings.get('output_head'), 'precision': 'float64',
             'training_summary': summary, 'evaluation_policy': {'test_months': months[va:]}, 'features': checks['features'], 'first_month': months[0], 'last_month': months[-1],
             'train_through': months[tr - 1], 'validation_through': months[va - 1], 'started_at': training.get('started_at') or started.isoformat(), 'trained_at': started.isoformat(),
@@ -215,7 +215,7 @@ def promote(repo, home, version, checks, details, label):
             'mean': details['preprocessing']['mean'], 'sd': details['preprocessing']['sd'], 'methods': checks['methods'], 'input_tests': checks['inputs'],
             'test_settings': checks['test_settings'], 'admin_tested': True, 'artifact_reproduced': checks['reproduced'], 'downturn_evaluation': checks['downturn'],
             'compatibility_passed': checks['compatible'], 'eligible': bool(checks['eligible']), 'tested_at': now(), 'display_name': label,
-            'reason': 'Best settings scan winner: all five forecasts qualified on the official holdout tests of these exact weights; administrator approval required.',
+            'reason': 'Model Tuning winner: all five forecasts qualified on the official holdout tests of these exact weights; administrator approval required.',
             'artifact_sha256': details['artifact_sha256'], 'training_data_sha256': details['training_data_sha256'],
             'range_note': 'Illustrative one-step residual ranges, widened by square root of horizon; not calibrated ten-year prediction intervals.',
             'scan_origin': {'trial': details['trial'], 'scan': details['scan'], 'snapshot': details['snapshot'], 'comparison': details['comparison'],

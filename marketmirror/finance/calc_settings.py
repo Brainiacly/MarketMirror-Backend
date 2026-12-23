@@ -71,6 +71,12 @@ def save(repo, data):
     values = validate(data)
     automation.save(repo, KEY, values)
     load(repo)
+    # Closing costs and minimum down payments feed the minimum cash Compare shows, so it is worked out again with the new values.
+    try:
+        from marketmirror.finance.comparison import refresh_minimum_cash
+        refresh_minimum_cash(repo)
+    except Exception:
+        pass
     return values
 
 

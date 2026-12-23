@@ -99,6 +99,20 @@ market_forecast_series=Table('market_forecast_series',metadata,Column('version_i
 market_forecasts=Table('market_forecasts',metadata,Column('version_id',String(32),primary_key=True),Column('series',String(40),primary_key=True),Column('month',String(7),primary_key=True),
                        Column('value',Double,nullable=False),Column('low',Double),Column('high',Double),
                        ForeignKeyConstraint(['version_id','series'],['market_forecast_series.version_id','market_forecast_series.series'],ondelete='CASCADE',name='fk_market_forecasts_series'))
+# FR-CALC-05 minimum cash, worked out in advance for each published market version so Compare can show it as soon as a start year is chosen.
+# A start year and price level has one home price and one closing cost; each loan type adds its own down payment and total (third normal form:
+# the price and closing costs depend on the version, year and level only, so they are not repeated per loan type).
+market_start_prices=Table('market_start_prices',metadata,Column('version_id',String(32),ForeignKey('market_versions.id',ondelete='CASCADE'),primary_key=True),
+                          Column('start_year',Integer,primary_key=True),Column('price_tier',String(10),primary_key=True),Column('home_price',Double,nullable=False),
+                          Column('price_type',String(12),nullable=False),Column('closing_costs',Double,nullable=False),
+                          CheckConstraint("price_tier in ('lower','middle','upper')",name='ck_start_price_tier'),CheckConstraint('home_price>0',name='ck_start_price_positive'),
+                          CheckConstraint('closing_costs>=0',name='ck_start_closing'))
+market_minimum_cash=Table('market_minimum_cash',metadata,Column('version_id',String(32),primary_key=True),Column('start_year',Integer,primary_key=True),
+                          Column('price_tier',String(10),primary_key=True),Column('loan_type',String(12),primary_key=True),Column('down_payment',Double,nullable=False),
+                          Column('total_cash',Double,nullable=False),
+                          CheckConstraint("loan_type in ('conventional','fha','va')",name='ck_minimum_cash_loan'),CheckConstraint('down_payment>=0 and total_cash>=down_payment',name='ck_minimum_cash_amounts'),
+                          ForeignKeyConstraint(['version_id','start_year','price_tier'],['market_start_prices.version_id','market_start_prices.start_year','market_start_prices.price_tier'],
+                                               ondelete='CASCADE',name='fk_minimum_cash_start_price'))
 
 for table in metadata.tables.values():
     table.dialect_options['mysql']['engine']='InnoDB';table.dialect_options['mysql']['charset']='utf8mb4';table.dialect_options['mysql']['collate']='utf8mb4_0900_ai_ci'

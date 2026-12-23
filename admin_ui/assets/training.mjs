@@ -154,6 +154,50 @@ function drawBars(canvas, rows, emptyText) {
   });
 }
 
+export const SERIES_NAMES = Object.freeze({ home: "Home values (middle)", rent: "Rent", stock: "Stock returns", home_lower: "Home values (lower)", home_upper: "Home values (upper)" });
+
+/** Testing's live chart: actual held-out values (solid) against the model's one-month predictions (dashed) for the chosen output.
+    The shaded gap between them shows where the forecast starts to drift; months arrive output by output as the test runs. */
+export function drawHoldout(canvas, chart, key) {
+  const { ctx, width, height } = setup(canvas);
+  const keys = Object.keys(chart || {});
+  if (!keys.length) return empty(ctx, width, height, "Actual and predicted values appear here as the test scores each output.");
+  const s = chart[key] || chart[keys[0]];
+  const pad = { l: 58, r: 16, t: 14, b: 34 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const values = [...s.actual, ...s.predicted].filter(Number.isFinite);
+  let lo = Math.min(...values), hi = Math.max(...values);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const span = hi - lo; lo -= span * 0.08; hi += span * 0.08;
+  const n = s.months.length, X = (i) => pad.l + (n === 1 ? W / 2 : (i / (n - 1)) * W), Y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * H;
+  ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1; ctx.fillStyle = COLORS.muted; ctx.textAlign = "right";
+  for (let k = 0; k <= 4; k += 1) { const v = lo + ((hi - lo) * k) / 4; const y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 2), pad.l - 6, y + 4); }
+  ctx.textAlign = "center";
+  const every = Math.max(1, Math.ceil(n / 8));
+  for (let i = 0; i < n; i += every) ctx.fillText(s.months[i], X(i), height - 12);
+  ctx.fillStyle = "rgba(248, 113, 113, 0.16)";
+  for (let i = 0; i < n - 1; i += 1) {
+    ctx.beginPath(); ctx.moveTo(X(i), Y(s.actual[i])); ctx.lineTo(X(i + 1), Y(s.actual[i + 1])); ctx.lineTo(X(i + 1), Y(s.predicted[i + 1])); ctx.lineTo(X(i), Y(s.predicted[i])); ctx.closePath(); ctx.fill();
+  }
+  const line = (vals, color, dash) => { ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash); ctx.beginPath(); vals.forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)))); ctx.stroke(); ctx.setLineDash([]); };
+  line(s.actual, COLORS.text, []);
+  line(s.predicted, COLORS.lstm, [6, 4]);
+  return true;
+}
+
+/** The output chips above the chart: one per output already scored, so the chart can switch between them. */
+export function holdoutChips(doc, chart) {
+  const box = doc.getElementById("holdoutSeries"); if (!box) return null;
+  const keys = Object.keys(chart || {});
+  let chosen = box.dataset.chosen && keys.includes(box.dataset.chosen) ? box.dataset.chosen : keys[0] || "";
+  const have = [...box.querySelectorAll("button")].map((b) => b.dataset.key).join(",");
+  if (have !== keys.join(",")) {
+    box.innerHTML = keys.map((k) => `<button type="button" class="chip" data-key="${k}" aria-pressed="${k === chosen}">${SERIES_NAMES[k] || k}</button>`).join("");
+  }
+  for (const b of box.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.key === chosen));
+  box.dataset.chosen = chosen;
+  return chosen;
+}
+
 export function architecture(a) {
   const blocks = [
     ["Input", `${a.lookback ?? "?"} months × ${a.features ? a.features : "each series"} (values + present flags)`],
@@ -225,14 +269,17 @@ export function render(doc, data, hover = null) {
   const root = doc.getElementById("lab") || doc.getElementById("testLab"); if (!root) return;
   const epochs = data.epochs || [], last = epochs[epochs.length - 1] || {}, first = epochs[0] || {};
   const running = Boolean(data.live && data.live.running);
-  const testing = running && (Boolean(data.stage) || /test/i.test(data.live?.label || "") && !/training/i.test(data.live?.label || ""));
+  // Training and testing can run at once: the testing lab follows the test job, the training lab the training job.
+  const testing = running && (Boolean(data.live?.test_label) || Boolean(data.stage) || /test/i.test(data.live?.label || "") && !/training/i.test(data.live?.label || ""));
+  const trainingNow = running && !/^testing model/i.test(data.live?.label || "") && !(data.live?.test_label && data.live.test_label === data.live.label);
   const saved = data.mode === "model" ? `Model ${data.id.slice(0, 8)} · ${data.state}` : "";
   const pill = doc.getElementById("labPill");
-  if (pill) { pill.textContent = running && !testing ? "Training" : running ? "Testing (after training)" : saved ? "Saved model" : "Idle"; pill.dataset.state = running && !testing ? "running" : "idle"; }
-  setText(doc, "labJob", saved ? `${saved}${data.stop_reason ? ` · ${data.stop_reason}` : ""}` : running && !testing ? data.live.label : "No training is running.");
+  const afterTraining = running && /^testing model/i.test(data.live?.label || "");
+  if (pill) { pill.textContent = trainingNow ? "Training" : afterTraining ? "Testing (after training)" : saved ? "Saved model" : "Idle"; pill.dataset.state = trainingNow ? "running" : "idle"; }
+  setText(doc, "labJob", saved ? `${saved}${data.stop_reason ? ` · ${data.stop_reason}` : ""}` : trainingNow ? data.live.label : "No training is running.");
   const tpill = doc.getElementById("testPill");
-  if (tpill) { tpill.textContent = testing ? "Testing" : running ? "Waiting for training" : data.tested ? (data.eligible ? "Passed" : "Not eligible") : saved ? "Not tested" : "Idle"; tpill.dataset.state = testing ? "running" : data.tested && !data.eligible ? "bad" : "idle"; }
-  setText(doc, "testJob", testing ? data.live.label : saved || (data.latest_model ? `Newest model ${data.latest_model.slice(0, 8)}` : "No test is running."));
+  if (tpill) { tpill.textContent = testing ? "Testing" : data.tested ? (data.eligible ? "Passed" : "Not eligible") : saved ? "Not tested" : "Idle"; tpill.dataset.state = testing ? "running" : data.tested && !data.eligible ? "bad" : "idle"; }
+  setText(doc, "testJob", testing ? (data.live.test_label || data.live.label) : saved || (data.latest_model ? `Newest model ${data.latest_model.slice(0, 8)}` : "No test is running."));
   const maximum = data.maximum || last.epoch || 0;
   meter(root, "progress", maximum ? (last.epoch || 0) / maximum : 0, last.epoch ? `${last.epoch.toLocaleString()} / ${maximum.toLocaleString()}` : "—", COLORS.training);
   meter(root, "alpha", last.alpha ? (Math.log10(last.alpha) + 6) / 4 : 0, fmt(last.alpha, 6), COLORS.alpha);
@@ -260,6 +307,14 @@ export function render(doc, data, hover = null) {
   if (doc.getElementById("lossChart")) drawLoss(doc.getElementById("lossChart"), data, hover);
   if (doc.getElementById("rangeChart")) drawRanges(doc.getElementById("rangeChart"), data);
   if (doc.getElementById("accuracyChart")) drawBars(doc.getElementById("accuracyChart"), accuracy, "Accuracy appears when a model has been tested.");
+  const holdout = doc.getElementById("holdoutChart");
+  if (holdout) {
+    const chosen = holdoutChips(doc, data.test_chart);
+    drawHoldout(holdout, data.test_chart, chosen);
+    const s = (data.test_chart || {})[chosen];
+    const gap = s ? s.actual.map((v, i) => Math.abs(v - s.predicted[i])) : [];
+    setText(doc, "holdoutNote", s ? `${SERIES_NAMES[chosen] || chosen}: ${s.months.length} held-out months, ${s.months[0]} to ${s.months.at(-1)}. Largest gap ${fmt(Math.max(...gap), 2)} in ${s.months[gap.indexOf(Math.max(...gap))]}.` : "Solid: actual held-out values. Dashed: the model's one-month predictions. Shaded: the gap between them.");
+  }
   if (doc.getElementById("downturnChart")) drawBars(doc.getElementById("downturnChart"), (data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "No downturn results yet.");
   const note = doc.getElementById("downturnNote");
   if (note && data.downturn_period && data.downturn_period[0]) note.textContent = `${data.downturn_period[0]} to ${data.downturn_period[1]}: a real housing decline the model never saw. The LSTM must not miss by much more than the baseline.`;
@@ -270,6 +325,26 @@ export function render(doc, data, hover = null) {
   const testList = doc.getElementById("labEvents"); if (testList) testList.innerHTML = stageList(data, testing);
   setLog(doc, "labLog", data.messages || [], saved ? `Saved model. ${data.reason || ""}` : "Waiting…");
   setLog(doc, "testLog", data.test_messages || [], saved ? (data.tested ? `Tested. ${data.reason || ""}` : "This model has not been tested yet. Select Test selected model.") : "Waiting…");
+}
+
+/** Live server RAM against the ceiling, the slots in use, and each running or waiting job. */
+export function renderMemory(doc, live) {
+  const box = doc.getElementById("memoryMeter"); const ram = live && live.ram;
+  if (!box || !ram) return false;
+  const pct = Number(ram.percent) || 0;
+  box.classList.remove("ok", "warn", "bad");
+  box.classList.add(pct >= ram.ceiling ? "bad" : pct >= ram.pause_at ? "warn" : "ok");
+  const fill = doc.getElementById("memoryFill"); if (fill) fill.style.width = `${Math.min(100, pct)}%`;
+  setText(doc, "memoryText", `${Math.round(pct)}% in use (${Number(ram.used_mb || 0).toLocaleString("en-US")} of ${Number(ram.total_mb || 0).toLocaleString("en-US")} MB)`);
+  setText(doc, "memorySlots", `${ram.in_use} of ${ram.slots} job slot${ram.slots === 1 ? "" : "s"} in use`);
+  const list = doc.getElementById("memoryJobs");
+  if (list) {
+    const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    const rows = (live.jobs || []).map((j) => `<li>${esc(j.title)}${j.state !== "running" ? ` · ${esc(j.state)} for memory` : ""}${j.mb ? ` · ${Number(j.mb).toLocaleString("en-US")} MB` : ""}</li>`)
+      .concat((live.queue || []).map((q) => `<li>Waiting #${q.position}: ${esc(q.label)} · ${esc(q.reason)}</li>`));
+    list.innerHTML = rows.join("");
+  }
+  return true;
 }
 
 export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
@@ -292,11 +367,14 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
         wasRunning = latest.live.running;
         if (!id && latest.latest_model) choose(latest.latest_model);
         render(doc, latest, hover);
+        renderMemory(doc, latest.live);
       }
     } catch { /* keep the last picture if the connection drops */ }
     timer = schedule(tick, latest && latest.live && latest.live.running ? 2000 : 10000);
   };
   // Both dashboards look at the same model: changing one list changes the other.
+  const chips = doc.getElementById("holdoutSeries");
+  if (chips) chips.addEventListener("click", (event) => { const b = event.target.closest("button[data-key]"); if (!b) return; chips.dataset.chosen = b.dataset.key; if (latest) render(doc, latest, hover); });
   for (const box of selects) box.addEventListener("change", () => { for (const other of selects) other.value = box.value; choose(box.value); if (timer) clearTimeout(timer); tick(); });
   if (root.dataset.selected) { for (const box of selects) box.value = root.dataset.selected; choose(root.dataset.selected); }
   const canvas = doc.getElementById("lossChart");

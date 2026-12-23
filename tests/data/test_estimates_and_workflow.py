@@ -170,8 +170,8 @@ def test_status_overview_lists_sources_and_model():
     home = next(s for s in data['sources'] if s['key'] == 'home')
     assert home['latest'] == '2020-01' and home['downloaded'] and len(data['sources']) == 9
     assert next(s for s in data['sources'] if s['key'] == 'rent')['latest'] is None
-    assert data['model']['accuracy'] == [{'series': 'home', 'method': 'lstm', 'error': 3.0, 'limit': 5.0, 'weight': None, 'label': 'LSTM qualified'},
-                                         {'series': 'stock', 'method': 'statistical', 'error': 2.0, 'limit': 4.0, 'weight': None, 'label': 'Baseline used'}]
+    assert data['model']['accuracy'] == [{'series': 'home', 'method': 'lstm', 'error': 3.0, 'limit': 5.0, 'base_limit': None, 'setting_limit': None, 'allowance': None, 'months_ahead': None, 'weight': None, 'label': 'LSTM qualified'},
+                                         {'series': 'stock', 'method': 'statistical', 'error': 2.0, 'limit': 4.0, 'base_limit': None, 'setting_limit': None, 'allowance': None, 'months_ahead': None, 'weight': None, 'label': 'Baseline used'}]
     from marketmirror.web.public_api import method_label
     assert method_label({'method': 'blend', 'blend_weight': .8}) == 'Blend: 80% LSTM, 20% baseline' and method_label({}) == 'Not tested'
     with TestClient(create_app(r)) as client:

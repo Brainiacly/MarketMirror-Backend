@@ -224,7 +224,14 @@ def prepare(repo,progress=print,stop_requested=None):
         pointer={'version':version}
         if found:c.execute(update(table).where(table.c.key==ACTIVE).values(payload=pointer))
         else:c.execute(insert(table).values(key=ACTIVE,payload=pointer))
-    report_dir=ROOT/'runtime'/'prepared'/version;report_dir.mkdir(parents=True,exist_ok=True);(report_dir/'PreparationSummary.json').write_text(json.dumps(report,indent=2,allow_nan=False),encoding='utf8');progress(f'Published market data version {version}');return payload
+    report_dir=ROOT/'runtime'/'prepared'/version;report_dir.mkdir(parents=True,exist_ok=True);(report_dir/'PreparationSummary.json').write_text(json.dumps(report,indent=2,allow_nan=False),encoding='utf8');progress(f'Published market data version {version}')
+    # FR-CALC-05: the minimum cash for every start year, price level and loan type, ready for Compare before anyone enters cash.
+    try:
+        from marketmirror.finance.comparison import refresh_minimum_cash
+        refresh_minimum_cash(repo,progress)
+    except Exception as exc:
+        progress(f'Minimum cash not worked out yet ({type(exc).__name__}: {exc}); Compare works it out on first use')
+    return payload
 
 def published(repo):
     pointer=active(repo);version=pointer.get('version')

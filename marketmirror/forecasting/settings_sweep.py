@@ -201,6 +201,78 @@ def finished_trials(root=None):
     return done
 
 
+LIMITS = 'limits.json'
+CPU_SHARE = 100
+CPU_SHARE_BUSY = 25
+
+
+def limits(root=None):
+    """How much of one CPU core the scan may use: normally, and while a training or testing job runs (10 to 100 percent)."""
+    saved = read_json(folder(root) / LIMITS, {}) or {}
+    clamp = lambda v, d: max(10, min(100, int(v))) if str(v).isdigit() else d
+    return {'cpu_share': clamp(saved.get('cpu_share', CPU_SHARE), CPU_SHARE), 'cpu_share_busy': clamp(saved.get('cpu_share_busy', CPU_SHARE_BUSY), CPU_SHARE_BUSY)}
+
+
+def set_limits(cpu_share, cpu_share_busy, root=None):
+    """Saved apart from the scan's progress, so the running scan picks the new limits up at its next epoch."""
+    values = {}
+    for name, value in (('cpu_share', cpu_share), ('cpu_share_busy', cpu_share_busy)):
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            raise ValueError('Choose a limit from 10% to 100%.') from None
+        if not 10 <= number <= 100:
+            raise ValueError('Choose a limit from 10% to 100%.')
+        values[name] = number
+    write_json(folder(root) / LIMITS, values)
+    return values
+
+
+def model_job_running(root=None):
+    """True while a training or testing job holds its lock (the scan slows to its busy limit then)."""
+    from marketmirror.operations.pipeline import model_jobs_running
+    try:
+        return bool(model_jobs_running((root or config.ROOT) / 'runtime' / 'jobs'))
+    except Exception:
+        return False
+
+
+class Throttle:
+    """Called once per epoch: after the scan has worked for a while, it rests long enough to keep to its share of one core.
+    It also rests while server RAM is at or above the ceiling, so the scan never adds to memory pressure."""
+    CHECK_SECONDS = 5
+
+    def __init__(self, root=None, clock=time.monotonic, sleep=time.sleep, busy=None, memory=None, halted=lambda: False):
+        self.root, self.clock, self.sleep, self.halted = root, clock, sleep, halted
+        self.busy = busy or (lambda: model_job_running(root))
+        if memory is None:
+            from marketmirror.operations import resources
+            memory = lambda: resources.ram()['percent'] >= resources.CEILING
+        self.memory = memory
+        self.started = clock()
+        self.checked = None
+        self.share = 100
+
+    def __call__(self):
+        now = self.clock()
+        if self.checked is None or now - self.checked >= self.CHECK_SECONDS:
+            self.checked = now
+            chosen = limits(self.root)
+            self.share = chosen['cpu_share_busy'] if self.busy() else chosen['cpu_share']
+            while self.memory() and not self.halted():
+                self.sleep(self.CHECK_SECONDS)
+        worked = now - self.started
+        if self.share < 100 and worked > 0:
+            rest = min(30.0, worked * (100 - self.share) / self.share)
+            waited = 0.0
+            while waited < rest and not self.halted():
+                step = min(1.0, rest - waited)
+                self.sleep(step)
+                waited += step
+        self.started = self.clock()
+        return self.halted()
+
+
 def set_order(mode, root=None):
     """Switch between plan order and random order at any time; only the choice of the next untried trial changes."""
     if mode not in ORDERS:
@@ -356,7 +428,7 @@ def start(repo, vary, epochs, root=None, launch=True, order='plan', auto_candida
     """Begin a new sweep. Earlier results are moved aside so the best result belongs to this plan."""
     current = state(root)
     if current.get('status') in ('running', 'pausing'):
-        raise ValueError('A best settings scan is already running. Pause or stop it first.')
+        raise ValueError('Model Tuning is already running. Pause or stop it first.')
     plan = make_plan(repo, vary, epochs)
     if not plan.total:
         raise ValueError('Choose at least one setting or the model inputs to try.')
@@ -488,7 +560,7 @@ def new_data(place, current, snapshot, repo=None, progress=print):
                    random_until=RANDOM_AFTER_NEW_DATA, random_seed=__import__('secrets').randbits(63), finalists_checked=False,
                    restarts=int(current.get('restarts', 0)) + 1, restarted_at=utcnow().isoformat(), waiting=None, updated_at=utcnow().isoformat())
     write_json(place / STATE, current)
-    message = (f'Best settings scan restarted on new verified data: the first {RANDOM_AFTER_NEW_DATA} trials run in random order, then plan order. '
+    message = (f'Model Tuning restarted on new verified data: the first {RANDOM_AFTER_NEW_DATA} trials run in random order, then plan order. '
                'Results from the earlier data are kept as history and cannot become candidates.')
     progress(message)
     if repo is not None:
@@ -581,7 +653,7 @@ def test_winners(repo, place, current, progress, halted):
             scan_winners.update(place, entry['id'], status='saved', official=official, note='The data changed or a revision was held during the test; it is checked again.')
             return
         details = json.loads((home / 'trial.json').read_text(encoding='utf-8'))
-        label = f"{current.get('name') or 'Best settings scan'}, trial {entry['trial']:,}"
+        label = f"{current.get('name') or 'Model Tuning'}, trial {entry['trial']:,}"
         scan_winners.promote(repo, home, version, checks, details, label)
         fresh = scan_winners.update(place, entry['id'], status='candidate', official=official, note='Saved as a candidate. Approve or reject it on Models > Testing.')
         if fresh and not fresh.get('notified'):
@@ -614,7 +686,7 @@ def run(root=None, repo=None, progress=print):
         lock = FileLock(str(place / RUNNER_LOCK), timeout=0)
         lock.acquire()
     except Timeout:
-        progress('The best settings scan is already running')
+        progress('Model Tuning is already running')
         return 0
     try:
         try:
@@ -632,12 +704,13 @@ def run(root=None, repo=None, progress=print):
             while True:
                 current = state(root)
                 if current.get('status') != 'running':
-                    progress(f"Best settings scan {current.get('status', 'idle')}")
+                    progress(f"Model Tuning {current.get('status', 'idle')}")
                     return 0
                 plan = Plan.from_dict(current['plan'])
 
                 def halted():
                     return state(root).get('status') != 'running'
+                throttle = Throttle(root, halted=halted)
                 waiting = data_gate(repo, progress, halted)
                 if halted():
                     continue
@@ -646,7 +719,7 @@ def run(root=None, repo=None, progress=print):
                     if current.get('waiting') != waiting:
                         current.update(waiting=waiting, updated_at=utcnow().isoformat())
                         write_json(place / STATE, current)
-                        progress('Best settings scan waits: ' + waiting)
+                        progress('Model Tuning waits: ' + waiting)
                     time.sleep(WAIT_SECONDS)
                     continue
                 if current.get('waiting'):
@@ -669,11 +742,11 @@ def run(root=None, repo=None, progress=print):
                     current = state(root)
                     current.update(status='finished', finalists_checked=True, finished_at=utcnow().isoformat(), updated_at=utcnow().isoformat())
                     write_json(place / STATE, current)
-                    progress('Best settings scan finished')
+                    progress('Model Tuning finished')
                     return 0
                 keep = {} if current.get('auto_candidate') else None
                 try:
-                    result = run_trial(rows, plan, index, current['seed'], stop_requested=halted, **({'keep': keep} if keep is not None else {}))
+                    result = run_trial(rows, plan, index, current['seed'], stop_requested=throttle, **({'keep': keep} if keep is not None else {}))
                 except (ValueError, RuntimeError) as exc:
                     result = {'index': index, 'changes': plan.trial(index)[0], 'inputs': list(plan.trial(index)[1]), 'score': None,
                               'error': f'{type(exc).__name__}: {exc}', 'finished_at': utcnow().isoformat(), 'epochs': plan.epochs}
@@ -727,7 +800,7 @@ def use_best(repo, root=None):
             form[key] = ('true' if value else 'false') if isinstance(value, bool) else str(value)
     values = save_from_form(repo, form)
     indicators.save_chosen(repo, tuple(leader.get('inputs') or ()))
-    repo.event('settings', f"Training settings set from best settings scan trial {leader['index'] + 1:,} (score {leader['score']:.4f})")
+    repo.event('settings', f"Training settings set from Model Tuning trial {leader['index'] + 1:,} (score {leader['score']:.4f})")
     return values
 
 

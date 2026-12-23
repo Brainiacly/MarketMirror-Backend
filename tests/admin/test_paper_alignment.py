@@ -229,20 +229,25 @@ def test_forecast_ranges_and_cash_check_service(monkeypatch):
             {'month': '2027-01', 'series': 'rate', 'value': 5.}]
     assert service.forecast_ranges(used) == [dict(month='2027-01', series='home', value=10., low=9., high=11., method='lstm', as_of='2026-10')]
     assert service.lowest_price({'home': {}}, {}, {}, '2020-01', 5.) == 5.
-    scenario = Mock(city='San Diego, CA', term=30, year=2020, start_month=1, cash=20000., price_override=None, closing=None, loan='conventional', down_payment_override=None, price_tier='middle')
+    scenario = Mock(city='San Diego, CA', term=30, year=2020, start_month=1, cash=30000., price_override=None, closing=None, loan='conventional', down_payment_override=None, price_tier='middle')
     monkeypatch.setattr(service, 'context', lambda *a: ({'home': {'2020-01': 300000.}}, {'home': {}}, {}, None, {}))
     check = service.cash_check_values(None, scenario, {'home': 400000., 'closing': .03})
     assert check['warning'] and not check['blocked']
     monkeypatch.setattr(service, 'defaults', lambda *a: {'home': 300000., 'closing': .03})
     assert service.cash_check_scenario(None, scenario)['warning']
+    scenario.cash = 5000.
+    short = service.cash_check_scenario(None, scenario)
+    assert short['blocked'] and short['warning'] is None and short['needed'] == 18000
 
 
 def test_cash_check_endpoint():
     from api_fixture import FixtureRepo
     with TestClient(create_app(FixtureRepo())) as c:
-        body = {'city': 'San Diego, CA', 'year': 2020, 'cash': 5000, 'years': 1}
+        body = {'city': 'San Diego, CA', 'year': 2020, 'cash': 30000, 'years': 1}
         result = c.post('/api/cash-check', json=body).json()
-        assert result['warning'] and not result['blocked']
+        assert result['warning'] and not result['blocked'] and result['needed'] > 0
+        short = c.post('/api/cash-check', json=body | {'cash': 500}).json()
+        assert short['blocked'] and 'short' in short['blocked']
         # Years before the data are estimated, so the check still runs (no limit on data).
         assert c.post('/api/cash-check', json=body | {'year': 1990}).status_code == 200
 

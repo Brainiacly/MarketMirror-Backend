@@ -55,9 +55,15 @@ def register(router, ctx):
             stale = False
         job = ctx.job_status()
 
-        def tile(label, value, kind, href, detail=''):
-            return (f'<a class="stat {kind}" href="{href}"><span class="stat-label">{ui.escape(label)}</span><strong>{value}</strong>'
+        def tile(label, value, kind, href, detail='', dismiss=None):
+            card = (f'<a class="stat {kind}" href="{href}"><span class="stat-label">{ui.escape(label)}</span><strong>{value}</strong>'
                     + (f'<span class="stat-detail">{detail}</span>' if detail else '') + '</a>')
+            if not dismiss:
+                return card
+            # A dismissible message keeps its own small × beside the link, so it can be cleared here without opening it.
+            close = (f'<form method="post" action="/admin/dashboard/dismiss" class="stat-dismiss"><input type="hidden" name="token" value="{ui.escape(row["csrf"])}">'
+                     f'{ui.hidden(**dismiss)}<button type="submit" aria-label="Dismiss: {ui.escape(label)}" title="Dismiss">×</button></form>')
+            return f'<div class="stat-wrap">{card}{close}</div>'
 
         # 1. Needs attention: only what asks for a decision or a fix, each tile opening the page that handles it.
         attention = []
@@ -67,11 +73,14 @@ def register(router, ctx):
             attention.append(tile('Ready to approve', ui.escape(full_name(m)), 'warn', '/admin/testing#candidates', 'Passed its tests'))
         for a in open_alerts:
             attention.append(tile(str(a['category']).replace('_', ' ').capitalize() + ' alert', ui.escape(str(a['message']).split('. ')[0][:60]), 'bad', '/admin/alerts',
-                                  ui.when(a['created_at'])))
+                                  ui.when(a['created_at']), dismiss={'kind': 'alert', 'id': a['id']}))
         if alerts > len(open_alerts):
             attention.append(tile('More alerts', f'{alerts - len(open_alerts)} open', 'bad', '/admin/alerts'))
-        if unread:
-            attention.append(tile('Messages', f'{unread} new report{"s" if unread != 1 else ""}', 'warn', '/admin/messages', 'From Report a problem'))
+        newest_report = count(select(func.max(visitor_reports.c.id)).where(visitor_reports.c.status == 'new')) or 0
+        hidden_through = int((automation.load(repo, 'dashboard_dismissed') or {}).get('reports_through') or 0)
+        if unread and newest_report > hidden_through:
+            attention.append(tile('Messages', f'{unread} new report{"s" if unread != 1 else ""}', 'warn', '/admin/messages', 'From Report a problem',
+                                  dismiss={'kind': 'messages', 'id': newest_report}))
         if last_test and last_test['passed'] == 0:
             attention.append(tile('System tests', 'Last run failed', 'bad', '/admin/tests', f'{ui.escape(last_test["kind"].capitalize())} run, {ui.when(last_test["started_at"])}'))
         if stale or not prepared.get('created_at'):
@@ -119,6 +128,25 @@ def register(router, ctx):
     for old, new in (('/admin/recovery', '/admin/backups'),):
         router.add_api_route(old, (lambda target: lambda: RedirectResponse(target, 308))(new), methods=['GET'], include_in_schema=False)
 
+    @router.post('/admin/dashboard/dismiss')
+    async def dashboard_dismiss(request: Request):
+        """The × on a Needs attention message. An alert is cleared, as on Alerts. New reports stay new on Messages; the tile only hides until another report arrives."""
+        row, data = await ctx.protected(request)
+        repo = request.app.state.repo
+        kind, ident = data.get('kind'), str(data.get('id', ''))
+        if kind not in ('alert', 'messages') or not ident.isdigit():
+            raise HTTPException(422, 'Nothing to dismiss.')
+        if kind == 'alert':
+            from sqlalchemy import update
+            from marketmirror.database.repository import now
+            from marketmirror.database.schema import notifications
+            with repo.engine.begin() as c:
+                c.execute(update(notifications).where(notifications.c.id == int(ident), notifications.c.acknowledged.is_(None)).values(acknowledged=now()))
+            repo.event('admin', 'Alert cleared from the dashboard')
+        else:
+            automation.save(repo, 'dashboard_dismissed', dict(automation.load(repo, 'dashboard_dismissed') or {}, reports_through=int(ident)))
+        return ctx.back('/admin#attention')
+
     @router.get('/admin/job')
     def job(request: Request):
         ctx.require(request)
@@ -128,14 +156,14 @@ def register(router, ctx):
     async def job_update(request: Request):
         _, data = await ctx.protected(request)
         force = data.get('force') == '1'
-        ctx.start_job('Data update' + (' (download again)' if force else ''), ['update', 'force'] if force else ['update'], stoppable=True)
+        ctx.start_job('Data update' + (' (download again)' if force else ''), ['update', 'force'] if force else ['update'], stoppable=True, repo=request.app.state.repo)
         return ctx.back(ctx.same_site(request, '/admin/data') + '#job')
 
     @router.post('/admin/job/indicators')
     async def job_indicators(request: Request):
         _, data = await ctx.protected(request)
         force = data.get('force') == '1'
-        ctx.start_job('Economic indicators download', ['indicators', 'force'] if force else ['indicators'], stoppable=True)
+        ctx.start_job('Economic indicators download', ['indicators', 'force'] if force else ['indicators'], stoppable=True, repo=request.app.state.repo)
         return ctx.back(ctx.same_site(request, '/admin/data') + '#job')
 
     @router.post('/admin/job/train')
@@ -145,11 +173,11 @@ def register(router, ctx):
         waiting = held_message(request.app.state.repo)
         if waiting:
             raise HTTPException(409, waiting)
-        ctx.start_job('Model training (new candidate)', ['train'], stoppable=True)
+        ctx.start_job('Model training (new candidate)', ['train'], stoppable=True, repo=request.app.state.repo)
         return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
 
     @router.post('/admin/job/stop')
     async def job_stop(request: Request):
-        await ctx.protected(request)
-        ctx.stop_job()
+        _, data = await ctx.protected(request)
+        ctx.stop_job(data.get('job') or None)
         return ctx.back(ctx.same_site(request, '/admin') + '#job')

@@ -1,5 +1,5 @@
 # /marketmirror/forecasting/settings_sweep.py
-"""Background settings sweep (FR-ADM-14): tries training settings and input combinations at low priority and keeps the best result so far.
+"""Best settings scan (FR-ADM-14): tries training settings and input combinations at low priority and keeps the best result so far.
 
 Each trial trains on the fitting months and is ranked on the validation months only. The test months are used once, for the finalists,
 after the plan is finished. The sweep never saves a model, never approves anything and never takes the data and model job lock, so data
@@ -111,12 +111,13 @@ def setting_value(base, name, value):
 class Plan:
     """The ordered list of trials, worked out from an index so even a very large plan needs no memory.
 
-    Pass 1 varies one chosen item at a time from the saved settings. Pass 2 is every combination of every chosen item and continues after
-    pass 1, because a combination can beat the best single change.
+    Pass 1 varies one chosen item at a time from the saved settings, in the order the administrator chose. Pass 2 is every combination of
+    every chosen item and continues after pass 1, because a combination can beat the best single change; the first item in the order changes
+    least often, so the combinations of the items listed first are explored together.
     """
 
     def __init__(self, vary, base, extras, epochs):
-        self.vary = tuple(v for v in CHOICES if v in vary)
+        self.vary = tuple(dict.fromkeys(v for v in vary if v in CHOICES))
         self.base = dict(base)
         self.extras = tuple(extras)
         self.epochs = int(epochs)
@@ -177,6 +178,25 @@ def seconds_per_epoch(repo, root=None):
     return min(durations) if durations else None
 
 
+def choice_sizes(repo):
+    """How many options each choice has; the model inputs have one option for every combination of the extra inputs, including none."""
+    from marketmirror.data import indicators
+    sizes = {name: len(values) for name, values in VALUES.items()}
+    sizes['inputs'] = 2 ** len(tuple(indicators.choices(repo)))
+    return sizes
+
+
+def plan_size(sizes):
+    """Trials that change one thing at a time, and trials that try every combination, for the chosen option counts."""
+    sizes = [n for n in sizes if n]
+    return sum(sizes), (math.prod(sizes) if sizes else 0)
+
+
+def warning_text(estimate):
+    return ('This can take weeks or longer. ' + estimate + ' Choosing fewer settings or fewer epochs makes it shorter. It runs in the background at low priority; '
+            'the site, data updates and training keep working.')
+
+
 def estimate_text(total, epochs, per_epoch):
     if not total:
         return 'Choose at least one setting or the model inputs to try.'
@@ -197,18 +217,28 @@ def make_plan(repo, vary, epochs):
     base = {k: v for k, v in asdict(saved).items()}
     for name in vary:
         if name not in CHOICES:
-            raise ValueError('Unknown sweep setting')
+            raise ValueError('Unknown scan setting')
     if not MIN_TRIAL_EPOCHS <= int(epochs) <= MAX_TRIAL_EPOCHS:
         raise ValueError(f'Epochs per trial must be from {MIN_TRIAL_EPOCHS:,} to {MAX_TRIAL_EPOCHS:,}')
     extras = tuple(indicators.choices(repo)) if 'inputs' in vary else tuple(indicators.chosen(repo))
     return Plan(vary, {k: base[k] for k in base if k in SAVED or k in ('min_epochs', 'checkpoint_recent', 'checkpoint_best', 'recovery_attempts', 'bias_init')}, extras, int(epochs))
 
 
+def ordered(chosen, order):
+    """The chosen items sorted by the order numbers the administrator gave; items without a number keep their place after numbered ones."""
+    position = {name: i for i, name in enumerate(CHOICES)}
+
+    def key(name):
+        number = order.get(name)
+        return (0, number, position[name]) if isinstance(number, int) else (1, 0, position[name])
+    return sorted((c for c in chosen if c in CHOICES), key=key)
+
+
 def start(repo, vary, epochs, root=None, launch=True):
     """Begin a new sweep. Earlier results are moved aside so the best result belongs to this plan."""
     current = state(root)
     if current.get('status') in ('running', 'pausing'):
-        raise ValueError('A settings sweep is already running. Pause or stop it first.')
+        raise ValueError('A best settings scan is already running. Pause or stop it first.')
     plan = make_plan(repo, vary, epochs)
     if not plan.total:
         raise ValueError('Choose at least one setting or the model inputs to try.')
@@ -232,7 +262,7 @@ def command(new_status, root=None):
     current = state(root)
     allowed = {'pause': ('running',), 'resume': ('paused',), 'stop': ('running', 'paused', 'pausing')}
     if current.get('status') not in allowed[new_status]:
-        raise ValueError({'pause': 'Only a running sweep can be paused.', 'resume': 'Only a paused sweep can be resumed.', 'stop': 'No sweep is running or paused.'}[new_status])
+        raise ValueError({'pause': 'Only a running scan can be paused.', 'resume': 'Only a paused scan can be resumed.', 'stop': 'No scan is running or paused.'}[new_status])
     current['status'] = {'pause': 'paused', 'resume': 'running', 'stop': 'stopped'}[new_status]
     current['updated_at'] = utcnow().isoformat()
     write_json(place / STATE, current)
@@ -315,7 +345,7 @@ def run(root=None, repo=None, progress=print):
         lock = FileLock(str(place / RUNNER_LOCK), timeout=0)
         lock.acquire()
     except Timeout:
-        progress('The settings sweep runner is already running')
+        progress('The best settings scan is already running')
         return 0
     try:
         try:
@@ -332,7 +362,7 @@ def run(root=None, repo=None, progress=print):
             while True:
                 current = state(root)
                 if current.get('status') != 'running':
-                    progress(f"Settings sweep {current.get('status', 'idle')}")
+                    progress(f"Best settings scan {current.get('status', 'idle')}")
                     return 0
                 plan = Plan.from_dict(current['plan'])
                 index = int(current.get('index', 0))
@@ -342,7 +372,7 @@ def run(root=None, repo=None, progress=print):
                     current = state(root)
                     current.update(status='finished', finalists_checked=True, finished_at=utcnow().isoformat(), updated_at=utcnow().isoformat())
                     write_json(place / STATE, current)
-                    progress('Settings sweep finished')
+                    progress('Best settings scan finished')
                     return 0
 
                 def halted():
@@ -353,7 +383,7 @@ def run(root=None, repo=None, progress=print):
                     result = {'index': index, 'changes': plan.trial(index)[0], 'inputs': list(plan.trial(index)[1]), 'score': None,
                               'error': f'{type(exc).__name__}: {exc}', 'finished_at': utcnow().isoformat(), 'epochs': plan.epochs}
                 if halted():
-                    progress(f'Trial {index + 1:,} not kept: the sweep was paused or stopped; it runs again on resume')
+                    progress(f'Trial {index + 1:,} not kept: the scan was paused or stopped; it runs again on resume')
                     continue
                 with (place / RESULTS).open('a', encoding='utf-8') as f:
                     f.write(json.dumps(result, allow_nan=False, default=str) + '\n')
@@ -379,7 +409,7 @@ def use_best(repo, root=None):
     from marketmirror.data import indicators
     leader = best(root)
     if not leader:
-        raise ValueError('The sweep has no finished trial yet.')
+        raise ValueError('The scan has no finished trial yet.')
     _, epochs = load_saved(repo)
     form = {'epochs': str(epochs)}
     for key in SAVED:
@@ -388,7 +418,7 @@ def use_best(repo, root=None):
             form[key] = ('true' if value else 'false') if isinstance(value, bool) else str(value)
     values = save_from_form(repo, form)
     indicators.save_chosen(repo, tuple(leader.get('inputs') or ()))
-    repo.event('settings', f"Training settings set from settings sweep trial {leader['index'] + 1:,} (score {leader['score']:.4f})")
+    repo.event('settings', f"Training settings set from best settings scan trial {leader['index'] + 1:,} (score {leader['score']:.4f})")
     return values
 
 

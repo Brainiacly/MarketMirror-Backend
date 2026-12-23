@@ -87,6 +87,20 @@ class Repository:
             else: raise ValueError('Invalid model transition')
             c.execute(update.set_model_state(),dict(version=version,new_state=state))
 
+    def rename_model(self,version,name):
+        """Give a model a name of up to 60 characters, or clear it with an empty name. Only the name changes."""
+        from marketmirror.core.model_names import clean
+        name=clean(name)
+        with self.engine.begin() as c:
+            found=model_store.load(c,lock=True,ident=version)
+            if not found:
+                raise ValueError('Unknown model')
+            meta=dict(found[0]['metadata_json'])
+            meta.pop('display_name',None)
+            if name: meta['display_name']=name
+            model_store.set_meta(c,version,meta)
+        return name
+
     def remove_rejected(self,version):
         """Only rejected database records may be removed; checkpoint files are retained."""
         with self.engine.begin() as c:

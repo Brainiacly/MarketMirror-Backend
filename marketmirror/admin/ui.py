@@ -6,14 +6,16 @@ from string import Template
 from fastapi.responses import HTMLResponse
 from marketmirror.core.display_dates import display_dates
 
-# Sidebar sections: the windows of the Administrator Window Navigation Diagram (Figure 22).
-SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'),
-            ('held', '/admin/held', 'Held revisions', '∥'), ('models', '/admin/models', 'Training', '◈'), ('testing', '/admin/testing', 'Testing', '◎'), ('library', '/admin/model-library', 'Models', '▤'),
+# Sidebar sections: the windows of the Administrator Window Navigation Diagram (Figure 22). The model workflow is one entry; its steps are tabs on its pages.
+SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('workflow', '/admin/data', 'Model', '◈'),
             ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'), ('messages', '/admin/messages', 'Messages', '✉'),
             ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'),
             ('backups', '/admin/backups', 'Backup and restore', '⟲'), ('learn', '/admin/learn', 'Learn', '?'))
-# The model workflow in order; these sidebar items carry their step number.
-STEPS = {'data': 1, 'held': 2, 'models': 3, 'testing': 4, 'library': 5}
+# The model workflow tabs, in order: (key, address, label, step number or None for a tab that belongs to the step before it).
+WORKFLOW = (('data', '/admin/data', 'Data updates', 1), ('held', '/admin/held', 'Held revisions', 2), ('models', '/admin/models', 'Training', 3),
+            ('scan', '/admin/scan', 'Best settings scan', None), ('testing', '/admin/testing', 'Testing', 4), ('library', '/admin/model-library', 'Models', 5))
+STEPS = {key: n for key, _, _, n in WORKFLOW if n}
+IN_WORKFLOW = {key for key, *_ in WORKFLOW}
 
 
 def public_site():
@@ -28,7 +30,8 @@ HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-
 def page(root, title, body, row=None, status=200, active=None):
     template = Template((root / 'admin_ui' / 'templates' / 'shell.html').read_text(encoding='utf-8'))
     if row:
-        links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == active else ""}>{f'<span class="step-num" aria-label="Step {STEPS[key]}">{STEPS[key]}</span>' if key in STEPS else '<span class="step-num blank" aria-hidden="true"></span>'}<span class="icon" aria-hidden="true">{icon}</span>'
+        current = 'workflow' if active in IN_WORKFLOW else active
+        links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == current else ""}><span class="icon" aria-hidden="true">{icon}</span>'
                         f'<span class="label">{label}</span></a>' for key, href, label, icon in SECTIONS)
         sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
@@ -56,12 +59,12 @@ def page(root, title, body, row=None, status=200, active=None):
         toptitle = f'<h1 class="top-title">{found.group(1)}</h1>'
         body = body[:found.start()] + body[found.end():]
         body = body.replace('<div class="page-head"></div>', '')
-    if row and active in STEPS:
-        # The model workflow as numbered tabs across the top of each step's page.
-        steps = sorted((STEPS[key], key, href, label) for key, href, label, _ in SECTIONS if key in STEPS)
-        strip = ''.join(f'<a href="{href}" class="wf-step"{" aria-current=\"step\"" if key == active else ""}><span class="wf-num">{n}</span>{escape(label)}</a>'
-                        for n, key, href, label in steps)
-        body = f'<nav class="workflow-tabs" aria-label="Model workflow steps">{strip}</nav>' + body
+    if row and active in IN_WORKFLOW:
+        # The model workflow as tabs across the top of each of its pages; numbered tabs are the steps in order.
+        strip = ''.join(f'<a href="{href}" class="wf-step{"" if n else " wf-sub"}"{" aria-current=\"step\"" if key == active else ""}>'
+                        + (f'<span class="wf-num" aria-label="Step {n}">{n}</span>' if n else '<span class="wf-num wf-plus" aria-hidden="true">+</span>')
+                        + f'{escape(label)}</a>' for key, href, label, n in WORKFLOW)
+        body = f'<nav class="workflow-tabs" aria-label="Model workflow">{strip}</nav>' + body
     html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle)
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 

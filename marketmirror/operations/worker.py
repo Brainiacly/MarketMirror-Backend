@@ -47,10 +47,10 @@ def tick(repo, ready_at, progress):
 
 
 def background(repo, progress):
-    """Keeps a settings sweep going after a restart and runs the model cleanup when it is turned on and due."""
+    """Keeps a best settings scan going after a restart and runs the model cleanup when it is turned on and due."""
     from marketmirror.forecasting import settings_sweep, model_files
     if settings_sweep.ensure_running():
-        progress('Settings sweep resumed after a restart')
+        progress('Best settings scan resumed after a restart')
     try:
         removed = model_files.run_cleanup(repo)
     except ValueError as exc:

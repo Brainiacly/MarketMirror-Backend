@@ -74,7 +74,8 @@ def inventory(repo, root=None):
         if place is not None:
             known.add(place.resolve())
         rows.append({'id': r['id'], 'state': r['state'], 'bytes': size_of(place), 'missing': place is None or not place.is_dir(),
-                     'protected': r['id'] in keep, 'trained_at': (r.get('metadata_json') or {}).get('trained_at')})
+                     'protected': r['id'] in keep, 'trained_at': (r.get('metadata_json') or {}).get('trained_at'),
+                     'name': (r.get('metadata_json') or {}).get('display_name')})
     base = models_root(root)
     orphans = []
     if base.is_dir():

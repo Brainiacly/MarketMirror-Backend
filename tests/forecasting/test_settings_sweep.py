@@ -115,3 +115,24 @@ def test_only_one_sweep_at_a_time(tmp_path, monkeypatch):
         sweep.start(make_repo(), [], 20, root=tmp_path / 'other', launch=False)
     with pytest.raises(ValueError):
         sweep.make_plan(repo, ['bias'], 5)
+
+
+def test_the_chosen_order_decides_what_is_tried_first():
+    assert sweep.ordered(['hidden', 'bias', 'inputs', 'layers'], {'inputs': 1, 'bias': 2}) == ['inputs', 'bias', 'hidden', 'layers']
+    assert sweep.ordered(['hidden', 'layers'], {'hidden': 3, 'layers': 3}) == ['hidden', 'layers']
+    plan = sweep.Plan(['bias', 'hidden'], {}, (), 20)
+    assert plan.trial(0) == ({'bias': True}, ()) and plan.trial(2) == ({'hidden': 16}, ())
+    assert [plan.trial(i)[0]['bias'] for i in range(6, 10)] == [True] * 4
+
+
+def test_plan_size_matches_the_plan():
+    from sqlalchemy import create_engine
+    from marketmirror.database.repository import Repository
+    repo = Repository(create_engine('sqlite://'))
+    repo.initialize()
+    sizes = sweep.choice_sizes(repo)
+    assert sizes['inputs'] == 1 and sizes['hidden'] == len(sweep.VALUES['hidden'])
+    singles, combos = sweep.plan_size([sizes['hidden'], sizes['bias']])
+    assert singles + combos == sweep.Plan(['hidden', 'bias'], {}, (), 20).total
+    assert sweep.plan_size([]) == (0, 0)
+    assert sweep.warning_text('X.').startswith('This can take weeks or longer. X.')

@@ -181,8 +181,10 @@ def test_pending_step_expires(repo, client, monkeypatch):
 def test_frame_sidebar_and_errors(repo, client):
     sign_in(client)
     page = client.get('/admin').text
-    for label in ('Dashboard', 'Data updates', 'Held revisions', 'Training', 'Testing', 'Models', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
+    for label in ('Dashboard', 'Model', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
         assert f'<span class="label">{label}</span>' in page
+    for label in ('Data updates', 'Held revisions', 'Training', 'Testing'):
+        assert f'<span class="label">{label}</span>' not in page
     assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span><span class="who-name">Admin</span>' in page and '<h1 class="top-title">' in page
     assert page.count('aria-current="page"') == 1
     missing = client.get('/admin/data/unknown', headers={'referer': 'http://testserver/admin/data'})
@@ -622,12 +624,20 @@ def test_layout_editor_asset_is_served(client):
     assert client.get('/static/css/admin/site-layout.css').status_code == 200
 
 
-def test_sidebar_numbers_the_workflow(client):
+def test_model_workflow_is_one_sidebar_entry_with_tabs(client):
     sign_in(client)
-    page = client.get('/admin').text
-    for n, label in ((1, 'Data updates'), (2, 'Held revisions'), (3, 'Training'), (4, 'Testing'), (5, 'Models')):
-        at = page.index(f'aria-label="Step {n}">{n}</span>')
-        assert at < page.index(f'<span class="label">{label}</span>', at)
+    page = client.get('/admin/models').text
+    assert page.count('<span class="label">Model</span>') == 1 and 'aria-current="page"><span class="icon" aria-hidden="true">◈</span><span class="label">Model</span>' in page
+    tabs = page[page.index('class="workflow-tabs"'):page.index('</nav>', page.index('class="workflow-tabs"'))]
+    at = 0
+    for label in ('Data updates', 'Held revisions', 'Training', 'Best settings scan', 'Testing', 'Models'):
+        at = tabs.index(f'{label}</a>', at)
+    for n in range(1, 6):
+        assert f'aria-label="Step {n}">{n}</span>' in tabs
+    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training' in tabs
+    scan = client.get('/admin/scan').text
+    assert 'aria-current="step"><span class="wf-num wf-plus" aria-hidden="true">+</span>Best settings scan' in scan
+    assert 'class="workflow-tabs"' in client.get('/admin/data').text and 'class="workflow-tabs"' not in client.get('/admin').text
 
 
 def test_fred_key_is_status_only_on_settings(client, monkeypatch, tmp_path):
@@ -734,32 +744,64 @@ def test_training_waits_while_revisions_are_held(repo, client, processes, monkey
     assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).status_code == 303 and processes
 
 
-def test_settings_sweep_page_start_pause_resume_stop_and_use(repo, client, processes, monkeypatch):
+def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, client, processes, monkeypatch):
     from marketmirror.forecasting import settings_sweep as sweep
     from marketmirror.forecasting.training_settings import TrainingSettings, load_saved
     from dataclasses import asdict
     token = sign_in(client)
-    assert 'Open the settings sweep' in client.get('/admin/models').text
-    page = client.get('/admin/sweep').text
-    assert 'Start a sweep' in page and 'This can take weeks or longer' in page and 'name="vary_inputs"' in page and 'Not started' in page
-    started = client.post('/admin/sweep/start', data={'token': token, 'vary_hidden': '1', 'vary_bias': '1', 'epochs': '20'}, follow_redirects=False)
+    assert 'Open the Best settings scan' in client.get('/admin/models').text and 'tries them for you' in client.get('/admin/models').text
+    page = client.get('/admin/scan').text
+    assert 'Start a scan' in page and 'This can take weeks or longer' in page and 'name="vary_inputs"' in page and 'Not started' in page
+    assert 'id="sweepEstimate"' in page and '/static/sweep.mjs' in page and 'name="order_hidden"' in page and 'data-values="4"' in page
+    started = client.post('/admin/scan/start', data={'token': token, 'vary_hidden': '1', 'vary_bias': '1', 'order_bias': '1', 'order_hidden': '2', 'epochs': '20'},
+                          follow_redirects=False)
     assert started.status_code == 303 and sweep.state()['status'] == 'running' and sweep.state()['total'] == 4 + 2 + 8
+    assert sweep.state()['plan']['vary'] == ['bias', 'hidden']
     assert any('settings_sweep' in ' '.join(map(str, p.args[0])) for p in processes)
-    page = client.get('/admin/sweep').text
-    assert 'Running' in page and '0 of 14 trials' in page and 'Start a sweep' not in page
-    assert client.post('/admin/sweep/start', data={'token': token, 'vary_bias': '1', 'epochs': '20'}).status_code == 422
-    assert client.post('/admin/sweep/pause', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'paused'
-    assert client.post('/admin/sweep/pause', data={'token': token}).status_code == 409
-    assert client.post('/admin/sweep/resume', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'running'
+    page = client.get('/admin/scan').text
+    assert 'Running' in page and '0 of 14 trials' in page and 'Start a scan' not in page and 'data-status="running"' in page
+    assert 'Order: ' in page
+    live = client.get('/admin/scan/live')
+    assert live.headers['X-Scan-Status'] == 'running' and '0 of 14 trials' in live.text and '<html' not in live.text and 'Start a scan' not in live.text
+    assert 'is running: 0 of 14 trials' in client.get('/admin/models').text
+    old = client.get('/admin/sweep', follow_redirects=False)
+    assert old.status_code == 308 and old.headers['location'] == '/admin/scan'
+    assert client.post('/admin/scan/start', data={'token': token, 'vary_bias': '1', 'epochs': '20'}).status_code == 422
+    assert client.post('/admin/scan/pause', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'paused'
+    assert client.post('/admin/scan/pause', data={'token': token}).status_code == 409
+    assert client.post('/admin/scan/resume', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'running'
     winner = asdict(TrainingSettings(hidden=128, max_epochs=0))
     sweep.write_json(sweep.folder() / sweep.BEST, {'index': 2, 'score': .9, 'settings': winner, 'inputs': [], 'changes': {'hidden': 128},
                                                    'validation': {'home': {'lstm': 1.0, 'statistical': 2.0}}})
-    page = client.get('/admin/sweep').text
+    page = client.get('/admin/scan').text
     assert 'Best result so far' in page and 'beats the baseline' in page and 'Use these settings' in page
-    assert client.post('/admin/sweep/use', data={'token': token}, follow_redirects=False).status_code == 303
+    assert 'Best result so far' in client.get('/admin/scan/live').text
+    assert client.post('/admin/scan/use', data={'token': token}, follow_redirects=False).status_code == 303
     assert load_saved(repo)[0].hidden == 128 and repo.models() == []
-    assert client.post('/admin/sweep/stop', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'stopped'
-    assert 'Start a sweep' in client.get('/admin/sweep').text
+    assert client.post('/admin/scan/stop', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'stopped'
+    assert 'Start a scan' in client.get('/admin/scan').text and 'has a best result ready' in client.get('/admin/models').text
+    client.cookies.clear()
+    assert client.get('/admin/scan/live', follow_redirects=False).status_code in (303, 401)
+
+
+def test_models_can_be_named_and_renamed(repo, client):
+    token = sign_in(client)
+    model(repo, 'c' * 32, 'candidate')
+    assert 'Model cccccccc' in client.get('/admin/model-library').text
+    saved = client.post('/admin/models/rename', data={'token': token, 'version': 'c' * 32, 'name': '  Spring   run '}, follow_redirects=False)
+    assert saved.status_code == 303 and saved.headers['location'].endswith('#name')
+    assert repo.models()[0]['metadata_json']['display_name'] == 'Spring run'
+    library = client.get('/admin/model-library').text
+    assert 'Spring run' in library and 'cccccccc' in library
+    detail = client.get('/admin/models/' + 'c' * 32).text
+    assert 'value="Spring run"' in detail and 'name="name"' in detail
+    assert 'Spring run' in client.get('/admin/testing').text
+    assert client.post('/admin/models/rename', data={'token': token, 'version': 'c' * 32, 'name': 'x' * 61}).status_code == 422
+    assert client.post('/admin/models/rename', data={'token': token, 'version': 'nope', 'name': 'a'}).status_code == 422
+    assert client.post('/admin/models/rename', data={'token': token, 'version': 'd' * 32, 'name': 'a'}).status_code == 422
+    assert client.post('/admin/models/rename', data={'token': token, 'version': 'c' * 32, 'name': ''}, follow_redirects=False).status_code == 303
+    assert 'display_name' not in repo.models()[0]['metadata_json']
+    assert 'Model cccccccc' in client.get('/admin/model-library').text
 
 
 def test_model_files_card_export_delete_and_cleanup(repo, client, processes):

@@ -580,6 +580,8 @@ main .content [id] { scroll-margin-top: 84px; }
 .workflow-tabs .wf-num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: .75rem; font-weight: 800;
   background: var(--surface-grey); color: var(--text); border: 1px solid var(--line); }
 .workflow-tabs .wf-step[aria-current=step] .wf-num { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.workflow-tabs .wf-sub { font-size: .92em; }
+.workflow-tabs .wf-plus { background: none; border-style: dashed; }
 .actions .last-check { margin: 0; align-self: center; }
 
 /* Messages: one card per report, with its status, the visitor's words, and the team's status and note. */
@@ -603,3 +605,5 @@ main .content [id] { scroll-margin-top: 84px; }
 .limits-grid input { width: 6.5rem; }
 .limits-grid .hint { display: block; }
 @media (max-width: 760px) { .limits-grid { display: block; overflow-x: auto; } }
+.scan-banner { display: block; margin-top: .6rem; padding: .55rem .8rem; border-left: 4px solid var(--gold); border-radius: 6px; background: color-mix(in srgb, var(--gold) 12%, transparent); }
+.scan-banner a { font-weight: 700; margin-left: .35rem; }

@@ -246,6 +246,91 @@ def drop(c, tables):
         c.execute(text('SET FOREIGN_KEY_CHECKS=1' if c.dialect.name == 'mysql' else 'PRAGMA foreign_keys=ON'))
 
 
+def named_constraints(c):
+    """Every named check and foreign key on the current tables (MySQL keeps these names unique across the whole database)."""
+    if c.dialect.name != 'mysql':
+        return []
+    schema = c.execute(text('SELECT DATABASE()')).scalar()
+    found = []
+    for table, name in c.execute(text(
+            "SELECT TABLE_NAME, CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = :s AND CONSTRAINT_TYPE = 'CHECK' "
+            'ORDER BY TABLE_NAME, CONSTRAINT_NAME'), {'s': schema}):
+        found.append(dict(kind='check', table=table, name=name, clause=check_clause(c, table, name)))
+    keys = {}
+    for table, name, column, ref_table, ref_column, update_rule, delete_rule in c.execute(text(
+            'SELECT k.TABLE_NAME, k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, r.UPDATE_RULE, r.DELETE_RULE '
+            'FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r '
+            'ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME '
+            'WHERE k.CONSTRAINT_SCHEMA = :s AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION'),
+            {'s': schema}):
+        key = keys.setdefault((table, name), dict(kind='foreign', table=table, name=name, columns=[], ref_table=ref_table, ref_columns=[],
+                                                  on_update=update_rule, on_delete=delete_rule))
+        key['columns'].append(column)
+        key['ref_columns'].append(ref_column)
+    return found + list(keys.values())
+
+
+def check_clause(c, table, name):
+    """A check's rule exactly as the table's own definition writes it."""
+    created = c.exec_driver_sql(f'SHOW CREATE TABLE `{table}`').fetchone()[1]
+    start = f'CONSTRAINT `{name}` CHECK ('
+    for line in created.splitlines():
+        line = line.strip().rstrip(',')
+        if line.startswith(start) and line.endswith(')'):
+            return line[len(start):-1]
+    raise Stop(f'The check {name} on {table} could not be read. Nothing was changed.')
+
+
+def automatic(item):
+    """A name MySQL made up itself (table_chk_N, table_ibfk_N): it follows its table when the table is renamed."""
+    import re
+    return re.fullmatch(re.escape(item['table']) + r'_(chk|ibfk)_\d+', item['name']) is not None
+
+
+def held_name(name):
+    return ('old_' + name)[:64]
+
+
+def _add(item, table, name, ref_table):
+    if item['kind'] == 'check':
+        return f"ADD CONSTRAINT `{name}` CHECK ({item['clause']})"
+    cols = ', '.join(f'`{x}`' for x in item['columns'])
+    refs = ', '.join(f'`{x}`' for x in item['ref_columns'])
+    return (f"ADD CONSTRAINT `{name}` FOREIGN KEY ({cols}) REFERENCES `{ref_table}` ({refs}) "
+            f"ON DELETE {item['on_delete']} ON UPDATE {item['on_update']}")
+
+
+def _swap(c, item, table, from_name, to_name, ref_table):
+    dropping = f'DROP CHECK `{from_name}`' if item['kind'] == 'check' else f'DROP FOREIGN KEY `{from_name}`'
+    c.execute(text('SET FOREIGN_KEY_CHECKS=0'))
+    try:
+        c.exec_driver_sql(f'ALTER TABLE `{table}` {dropping}, ' + _add(item, table, to_name, ref_table))
+    finally:
+        c.execute(text('SET FOREIGN_KEY_CHECKS=1'))
+
+
+def hold_names(c, constraints):
+    """Give each named constraint on the renamed old tables a temporary old_ name, so the new tables can use the report's names."""
+    done = []
+    try:
+        for item in constraints:
+            if item['name'].startswith('old_') or automatic(item):
+                continue
+            _swap(c, item, 'old_' + item['table'], item['name'], held_name(item['name']), 'old_' + item.get('ref_table', ''))
+            done.append(item)
+    except Exception:
+        release_names(c, done, renamed=True)
+        raise
+    return done
+
+
+def release_names(c, held, renamed=False):
+    """Give the old constraints their own names back (after the old tables have their names back, unless renamed is set)."""
+    for item in reversed(held):
+        prefix = 'old_' if renamed else ''
+        _swap(c, item, prefix + item['table'], held_name(item['name']), item['name'], prefix + item.get('ref_table', ''))
+
+
 def rebuild(engine, progress=print, check_only=False):
     from marketmirror.database import design as d, seed
     with engine.connect() as c:
@@ -253,6 +338,10 @@ def rebuild(engine, progress=print, check_only=False):
         if 'model_versions' in old or 'old_admins' in old:
             raise Stop('This database already has the new design (or a rebuild was interrupted). Nothing was changed.')
         kept = read_kept(c)
+        constraints = named_constraints(c)
+        taken = {item['name'] for item in constraints}
+        if any(held_name(item['name']) in taken for item in constraints if not item['name'].startswith('old_') and not automatic(item)):
+            raise Stop('A constraint already uses a temporary old_ name, so this database is not the one this script expects. Nothing was changed.')
     check_model_inputs(kept, seed.codes())
     progress(f"Keeping {len(kept['admins'])} administrator account(s), "
              f"{sum(1 for a in kept['admins'] if a['secret_encrypted'])} authenticator(s), {len(kept['codes'])} recovery code(s), "
@@ -264,7 +353,16 @@ def rebuild(engine, progress=print, check_only=False):
     pairs = [(t, 'old_' + t) for t in old]
     with engine.begin() as c:
         rename(c, pairs)
-    progress(f'Renamed the {len(old)} old tables (kept until the copy is checked).')
+    held = []
+    try:
+        with engine.begin() as c:
+            held = hold_names(c, constraints)
+    except Exception:
+        with engine.begin() as c:
+            rename(c, [(b, a) for a, b in pairs])
+        progress('The old constraint names could not be set aside. The old tables have their names back; nothing was changed.')
+        raise
+    progress(f'Renamed the {len(old)} old tables and set aside {len(held)} of their constraint names (kept until the copy is checked).')
     try:
         d.metadata.create_all(engine)
         with engine.begin() as c:
@@ -276,6 +374,7 @@ def rebuild(engine, progress=print, check_only=False):
         with engine.begin() as c:
             drop(c, [t.name for t in reversed(d.metadata.sorted_tables)])
             rename(c, [(b, a) for a, b in pairs])
+            release_names(c, held)
         progress('The rebuild failed. The new tables were removed and the old tables have their names back; nothing was lost.')
         raise
     with engine.begin() as c:

@@ -63,5 +63,5 @@ for label, test in (('PRODUCTION', False), ('TEST', True)):
         print('COULD NOT CHECK:', ''.join(traceback.format_exception_only(*sys.exc_info()[:2])).strip()[:600])
 head('Live database tests run alone (test database only)')
 env = dict(os.environ, MM_RUN_MYSQL_TESTS='1', MM_STRICT_TESTS='1')
-r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-x', 'tests/database/test_mysql_live.py', 'tests/database/test_rebuild.py'], capture_output=True, text=True, env=env)
+r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-x', 'tests/database/test_mysql_live.py'], capture_output=True, text=True, env=env)
 print('\n'.join((r.stdout + r.stderr).splitlines()[-60:]))

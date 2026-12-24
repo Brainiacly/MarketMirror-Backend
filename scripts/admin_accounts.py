@@ -10,12 +10,12 @@ from urllib.parse import quote
 from sqlalchemy import delete
 from marketmirror.core.config import ROOT, database_url
 from marketmirror.database.repository import Repository
-from marketmirror.database.schema import admin_sessions, automation_settings
-from marketmirror.security import auth, recovery_codes, totp
+from marketmirror.database.design import admin_sessions, authenticators
+from marketmirror.security import auth, enrollment, recovery_codes, totp
 
 
 def save_secret(username, secret, path=None):
-    """Write or remove one account's key in .env without touching the other settings."""
+    """Remove a key an older version kept in .env for this account (keys are now stored encrypted with the account)."""
     path = path or ROOT / '.env'
     key = totp.env_key(username)
     text = path.read_text(encoding='utf-8-sig') if path.is_file() else ''
@@ -32,13 +32,16 @@ def enroll(repo, username, ask=getpass.getpass, show=print):
     show(f'  Account name: Market Mirror:{username}')
     show(f'  Setup key:    {secret}')
     show(f'  Or paste:     otpauth://totp/{quote("Market Mirror:" + username)}?secret={secret}&issuer=Market%20Mirror')
-    if totp.match(secret, ask('Enter the six-digit code now shown in the app: ')) is None:
+    counter = totp.match(secret, ask('Enter the six-digit code now shown in the app: '))
+    if counter is None:
         raise SystemExit('Code not verified; nothing was changed.')
     with repo.engine.begin() as c:
-        c.execute(delete(admin_sessions).where(admin_sessions.c.username == username))
-        c.execute(delete(automation_settings).where(automation_settings.c.key == 'totp:' + username))
+        ident = auth.admin_id(c, username, lock=True)
+        c.execute(delete(admin_sessions).where(admin_sessions.c.admin_id == ident))
+        c.execute(delete(authenticators).where(authenticators.c.admin_id == ident))
+        enrollment.save_secret(c, ident, secret, counter)
         codes = recovery_codes.create(c, username)
-    save_secret(username, secret)
+    save_secret(username, '')
     show(f'One-time recovery codes for {username}. Each works once if the phone is lost. Store them offline now; they are not shown again:')
     for code in codes: show('  ' + code)
 
@@ -52,7 +55,9 @@ def main(argv=None, ask=getpass.getpass, show=print, confirm=input):
     try:
         names = auth.accounts(repo)
         if command == 'list':
-            for name in names: show(f'{name}  authenticator {"set" if totp.configured(name) else "MISSING"}  recovery codes left {recovery_codes.remaining(repo, name)}')
+            with repo.engine.connect() as c:
+                found = {name: enrollment.has_authenticator(c, name) for name in names}
+            for name in names: show(f'{name}  authenticator {"set" if found[name] else "MISSING"}  recovery codes left {recovery_codes.remaining(repo, name)}')
             return
         if command == 'add':
             auth.validate_username(username)

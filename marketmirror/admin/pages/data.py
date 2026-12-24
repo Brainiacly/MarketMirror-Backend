@@ -31,11 +31,25 @@ def result_cell(last):
     return f'{tag}<br><small class="hint">{ui.escape(message[:300])}</small>'
 
 
+UPDATE_WORDS = {'loaded': 'New data downloaded, checked and loaded', 'unchanged': 'Checked; no new data', 'failed': 'Failed; the earlier data was kept',
+                'held': 'Changes held for review'}
+NEXT_STEP = {'failed': 'try Update data again later; if it keeps failing, check API settings', 'held': 'review it in Held revisions'}
+
+
+def latest_attempts(repo):
+    """{series: newest data_updates row (any outcome)}."""
+    from sqlalchemy import select, func
+    from marketmirror.database.design import data_updates as du
+    newest = select(du.c.source_id, func.max(du.c.update_id).label('n')).group_by(du.c.source_id).subquery()
+    return {r['source_id']: r for r in repo.rows(select(du).join(newest, du.c.update_id == newest.c.n))}
+
+
 def latest_events(repo, limit=200):
     from sqlalchemy import select
-    from marketmirror.database.schema import events
+    from marketmirror.database.design import events
     from marketmirror.database.repository import series_key
-    found = repo.rows(select(events).where(events.c.status.in_(tuple(RESULTS))).order_by(events.c.id.desc()).limit(limit))
+    found = repo.rows(select(events.c.event_id.label('id'), events.c.occurred_at.label('created_at'), events.c.category.label('status'),
+                             events.c.description.label('message')).where(events.c.category.in_(tuple(RESULTS))).order_by(events.c.event_id.desc()).limit(limit))
     # Results saved before every message carried its series name are matched by the message itself.
     return [dict(e, source=e.get('source') or series_key(e.get('message'))) for e in found]
 
@@ -118,6 +132,7 @@ def register(router, ctx):
         held = pending_revisions(repo)
         everything = latest_events(repo, 400)
         events = [e for e in everything if e.get('source') in SERIES]
+        attempts = latest_attempts(repo)
         rows = []
         for key, name in SERIES.items():
             values = verified.get(key, {})
@@ -126,8 +141,12 @@ def register(router, ctx):
             waiting = sum(1 for h in held if h['source'] == key)
             info = PROVIDERS.get(key)
             where = (f'<a href="{ui.escape(info[1])}" target="_blank" rel="noopener">{ui.escape(info[0])}</a><br><small>{ui.escape(info[2])}</small>') if info else '—'
-            rows.append([f'<a href="/admin/data/{key}">{ui.escape(name)}</a>', where, ui.when(sources[key]['retrieved_at']) if key in sources else 'Not downloaded',
-                         f'{ui.when(min(values))} to {ui.when(max(values))}' if values else 'No data', result,
+            tried = attempts.get(key)
+            attempted = (f'{ui.when(tried["checked_at"])}<br><small>{ui.escape(UPDATE_WORDS.get(tried["result"], tried["result"]))}</small>'
+                         + (f'<br><small class="hint">Next: {ui.escape(NEXT_STEP[tried["result"]])}</small>' if tried['result'] in NEXT_STEP else '')) if tried else 'Not yet'
+            rows.append([f'<a href="/admin/data/{key}">{ui.escape(name)}</a>', where, attempted,
+                         ui.when(sources[key]['retrieved_at']) if key in sources else 'Not downloaded',
+                         ui.when(max(values)) if values else 'No data', result,
                          str(len(estimates.get(key, {}))), f'<a href="/admin/held">{ui.status_tag(f"{waiting} held", "warn")}</a>' if waiting else '0'])
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
         body = ui.heading('Data updates', f'Published data version: {ui.when(prepared.get("created_at"))}. {ui.escape(gap_policy.load(repo).text())} <a href="/admin/learn#estimates">Learn more</a>')
@@ -143,15 +162,19 @@ def register(router, ctx):
             last_check = '<p class="last-check"><strong>Last check:</strong> not run yet</p>'
         from marketmirror.data import fred_usage
         market = ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', FORCE_BOX, disabled_reason=locked), last_check),
-                        note='Downloads and checks every source, backs up the database and republishes the data. '
+                        note='Update data downloads the nine market series listed below; the economic indicators have their own button on their tab. '
+                             'It checks every source, backs up the database and republishes the data. '
                              'A source downloaded in the last 24 hours is not requested again unless you tick the box, which protects the FRED key from overuse. '
                              'Large changes to past values are held for review in <a href="/admin/held">Held revisions</a>. ' + ui.escape(fred_usage.summary()))
-        body += ctx.job_panel(row)
-        market += ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Latest download', 'Date range', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
-                        note='Where each series is downloaded from, how far it reaches, and how many months are estimated. Select a series for its details.')
+        market += ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Last attempted', 'Last successful download', 'Latest month of data', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
+                        note='Last attempted is the newest try and its outcome; last successful download is when the file in use was fetched; latest month is the newest observation it holds. Select a series for its details.')
         market += ui.card('Historical and estimated months', coverage_chart(verified, estimates),
-                        note='Each bar is one series: green months are historical values from the downloaded files, amber months are filled in (estimated). The method is set under Missing data points on Training, step 2.')
+                        note='Each bar is one series: green months are published values from the downloaded files, amber months are filled in (estimated). The method is set under Schedule and missing data below.')
         body += ui.tabs('dataTabs', [('tab-market', 'Market data', market), ('tab-indicators', 'Economic indicators', indicators_tab(repo, t, everything, sources, locked))], 'Data')
+        from marketmirror.admin.pages.settings import schedule_form, gaps_form
+        body += ui.card('Schedule and missing data', schedule_form(repo, t) + gaps_form(repo, t), 'schedule',
+                        note='Every change here is saved and recorded in the event history.')
+        body += ctx.job_panel(row)
         return ctx.page('Data updates', body, row, active='data')
 
     @router.get('/admin/data/indicators/{key}.csv')
@@ -160,7 +183,7 @@ def register(router, ctx):
         from marketmirror.data import indicators
         from fastapi.responses import Response
         from sqlalchemy import select
-        from marketmirror.database.schema import observations
+        from marketmirror.database.read import observation_view as observations
         if key not in indicators.BY_KEY:
             raise HTTPException(404, 'Unknown indicator')
         info = indicators.BY_KEY[key]
@@ -174,6 +197,12 @@ def register(router, ctx):
         from marketmirror.data.maintenance import pending_revisions
         held = pending_revisions(request.app.state.repo)
         body = ui.heading('Held revisions', 'Large changes to past values wait here until you accept or reject them. The verified value stays in use until you decide. <a href="/admin/learn#revisions">Learn more</a>')
+        if held:
+            body += ui.message(f'{len(held)} revision{"s" if len(held) != 1 else ""} to review. Training, by hand or on schedule, waits until every one is accepted or rejected; '
+                               'the approved model keeps serving visitors meanwhile. Accept puts the new value in use (the old value is kept in the record); '
+                               'Reject keeps the verified value and the same new value is not held again.', 'warn')
+        else:
+            body += ui.message('Nothing to review. You can train a model on <a href="/admin/models#train-model">Training</a>.', 'ok')
         body += ui.card('Revisions waiting for review',
                         ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for review.', 'ok'), 'held',
@@ -189,8 +218,8 @@ def register(router, ctx):
         prepared = published(request.app.state.repo)
         body += ui.card('Missing months are not revisions', coverage_chart(prepared.get('verified', {}), prepared.get('estimates', {})),
                         note='This page only holds changes to values that were already published. Months a source never reported are filled in instead '
-                             '(amber above); see them on <a href="/admin/data">Data updates</a> and choose how they are filled under Missing data points on '
-                             '<a href="/admin/models#train">Training, step 2</a>.')
+                             '(amber above); see them on <a href="/admin/data">Data updates</a> and choose how they are filled under '
+                             '<a href="/admin/data#schedule">Schedule and missing data</a>.')
         return ctx.page('Held revisions', body, row, active='held')
 
     @router.post('/admin/held/limits')

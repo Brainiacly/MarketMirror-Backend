@@ -1,65 +1,62 @@
 -- /db/02_views_procedures.sql
--- Rebuild 2 of 3, safe to run again: reporting views and procedures for checking the data by hand (owned by the app account so its backups restore).
+-- Rebuild 2 of 3, safe to run again: reporting views and procedures for checking the data by hand. The application does not need them.
 USE `marketmirror`;
 
--- Each data source: where it came from, when it was last downloaded, and the months it covers.
+-- Each download file: where it comes from, its newest loaded update, and the months stored for its series.
 CREATE OR REPLACE DEFINER = 'marketmirror_app'@'127.0.0.1' SQL SECURITY INVOKER VIEW mm_source_coverage AS
-SELECT s.`key` AS source, s.url, s.retrieved_at, o.region,
-       MIN(o.month) AS first_month, MAX(o.month) AS last_month, COUNT(o.month) AS months
-FROM sources s LEFT JOIN observations o ON o.source = s.`key`
-GROUP BY s.`key`, s.url, s.retrieved_at, o.region;
+SELECT s.source_id AS source, s.url, u.retrieved_at, MIN(o.month) AS first_month, MAX(o.month) AS last_month, COUNT(o.month) AS months
+FROM data_sources s
+JOIN market_series ms ON ms.source_id = s.source_id
+LEFT JOIN data_updates u ON u.update_id = (SELECT MAX(x.update_id) FROM data_updates x WHERE x.source_id = s.source_id AND x.result = 'loaded')
+LEFT JOIN observations o ON o.series_id = ms.series_id
+GROUP BY s.source_id, s.url, u.retrieved_at;
 
--- Each saved model: its state, settings, test outcome and how many inputs and tested series it has.
+-- Each saved LSTM version: its state (its newest decision), recipe and inputs.
 CREATE OR REPLACE DEFINER = 'marketmirror_app'@'127.0.0.1' SQL SECURITY INVOKER VIEW mm_model_overview AS
-SELECT m.id, m.state, m.trained_at, m.tested_at, m.eligible, m.epochs, m.hidden, m.layers, m.lookback, m.learning_rate,
-       m.continued_from,
-       (SELECT COUNT(*) FROM model_features f WHERE f.model_id = m.id) AS inputs,
-       (SELECT GROUP_CONCAT(f.feature ORDER BY f.position SEPARATOR ', ') FROM model_features f WHERE f.model_id = m.id) AS input_names,
-       (SELECT COUNT(*) FROM model_series_results r WHERE r.model_id = m.id AND r.method = 'lstm') AS series_using_lstm,
-       (SELECT COUNT(*) FROM series_forecasts sf WHERE sf.model_id = m.id) AS stored_forecast_rows
-FROM models m;
+SELECT v.version_id, m.label, m.created_at,
+       COALESCE((SELECT d.decision FROM version_decisions d WHERE d.version_id = v.version_id ORDER BY d.decision_id DESC LIMIT 1), 'candidate') AS state,
+       v.train_through, v.validation_through, v.lookback, v.hidden, v.layers, v.learning_rate, v.epochs_run,
+       (SELECT COUNT(*) FROM model_features f WHERE f.version_id = v.version_id) AS inputs,
+       (SELECT COUNT(*) FROM forecast_runs r WHERE r.made_with = v.version_id) AS forecast_runs
+FROM lstm_versions v JOIN model_versions m ON m.version_id = v.version_id;
 
--- The published data version the site uses now, with its counts.
-CREATE OR REPLACE DEFINER = 'marketmirror_app'@'127.0.0.1' SQL SECURITY INVOKER VIEW mm_published_version AS
-SELECT v.id AS version, v.created_at, v.model_id, v.data_sha256,
-       (SELECT COUNT(*) FROM market_estimates e WHERE e.version_id = v.id) AS estimated_months,
-       (SELECT COUNT(*) FROM market_forecasts f WHERE f.version_id = v.id) AS forecast_months
-FROM market_versions v
-JOIN automation_settings a ON a.`key` = 'prepared_market_active' AND JSON_UNQUOTE(JSON_EXTRACT(a.payload, '$.version')) = v.id;
-
--- How far each model's forecasts were from the actual values published later (percent, or points for stock returns).
+-- How far each published forecast was from the actual value published later (percent, or points for stock returns).
 CREATE OR REPLACE DEFINER = 'marketmirror_app'@'127.0.0.1' SQL SECURITY INVOKER VIEW mm_forecast_accuracy AS
-SELECT fe.model_id, fe.series, fe.month, fe.method, sf.value AS forecast, fe.actual, fe.observed_at,
-       CASE WHEN fe.series = 'stock' THEN ABS(sf.value - fe.actual) * 100 ELSE ABS(sf.value / fe.actual - 1) * 100 END AS error
-FROM forecast_evaluations fe
-JOIN series_forecasts sf ON sf.model_id = fe.model_id AND sf.series = fe.series AND sf.month = fe.month AND sf.method = fe.method;
+SELECT r.made_with AS model, ms.code AS series, f.target_month, mv.kind AS method, f.value AS forecast, k.actual, k.observed_at,
+       CASE WHEN ms.code = 'stock' THEN ABS(f.value - k.actual) * 100 ELSE ABS(f.value / k.actual - 1) * 100 END AS error
+FROM forecast_checks k
+JOIN forecasts f ON f.run_id = k.run_id AND f.target_month = k.target_month
+JOIN forecast_runs r ON r.run_id = f.run_id
+JOIN market_series ms ON ms.series_id = r.series_id
+JOIN model_versions mv ON mv.version_id = r.version_id;
 
--- Visitor problem reports that still need attention, oldest first.
+-- Problem reports from visitors that are not resolved yet, newest first.
 CREATE OR REPLACE DEFINER = 'marketmirror_app'@'127.0.0.1' SQL SECURITY INVOKER VIEW mm_open_problem_reports AS
-SELECT v.id, v.created_at, v.category, v.status, v.message, v.note, n.acknowledged AS alert_cleared
-FROM visitor_reports v LEFT JOIN notifications n ON n.id = v.notification_id
-WHERE v.status IN ('new', 'progress');
+SELECT p.report_id, p.submitted_at, c.label AS category, s.label AS status, p.message, p.team_note
+FROM problem_reports p JOIN report_categories c ON c.category = p.category JOIN report_statuses s ON s.status = p.status
+WHERE p.status <> 'resolved' ORDER BY p.submitted_at DESC;
 
 DROP PROCEDURE IF EXISTS mm_check_data_coverage;
 DROP PROCEDURE IF EXISTS mm_model_details;
-DELIMITER $$
--- Months covered by one source, or by every source when called with NULL: CALL mm_check_data_coverage('home');
-CREATE DEFINER = 'marketmirror_app'@'127.0.0.1' PROCEDURE mm_check_data_coverage(IN p_source VARCHAR(40))
-SQL SECURITY INVOKER READS SQL DATA
+DELIMITER //
+-- CALL mm_check_data_coverage(NULL) lists every series; give a series code (for example 'home') for one.
+CREATE DEFINER = 'marketmirror_app'@'127.0.0.1' PROCEDURE mm_check_data_coverage(IN p_series VARCHAR(40))
+SQL SECURITY INVOKER
 BEGIN
-  SELECT source, region, first_month, last_month, months, retrieved_at
-  FROM mm_source_coverage
-  WHERE p_source IS NULL OR source = p_source
-  ORDER BY source, region;
-END$$
-
--- One model's facts, inputs and per-series results: CALL mm_model_details('<model id>');
+  SELECT ms.code AS series, MIN(o.month) AS first_month, MAX(o.month) AS last_month, COUNT(o.month) AS months
+  FROM market_series ms LEFT JOIN observations o ON o.series_id = ms.series_id
+  WHERE p_series IS NULL OR ms.code = p_series
+  GROUP BY ms.code ORDER BY ms.code;
+END //
+-- CALL mm_model_details('<version id>'): the model's decisions, inputs and test errors.
 CREATE DEFINER = 'marketmirror_app'@'127.0.0.1' PROCEDURE mm_model_details(IN p_model VARCHAR(64))
-SQL SECURITY INVOKER READS SQL DATA
+SQL SECURITY INVOKER
 BEGIN
-  SELECT * FROM mm_model_overview WHERE id = p_model;
-  SELECT position, feature, mean, sd FROM model_features WHERE model_id = p_model ORDER BY position;
-  SELECT series, method, lstm_error, baseline_error, error_limit, reason FROM model_series_results WHERE model_id = p_model ORDER BY series;
-  SELECT name FROM model_reports WHERE model_id = p_model ORDER BY name;
-END$$
+  SELECT decision, decided_at, note FROM version_decisions WHERE version_id = p_model ORDER BY decision_id;
+  SELECT f.position, ms.code AS input, f.mean, f.sd FROM model_features f JOIN market_series ms ON ms.series_id = f.series_id
+  WHERE f.version_id = p_model ORDER BY f.position;
+  SELECT ms.code AS series, e.horizon_months, e.period_no, e.method_version_id, e.error
+  FROM evaluations v JOIN evaluation_errors e ON e.evaluation_id = v.evaluation_id JOIN market_series ms ON ms.series_id = e.series_id
+  WHERE v.candidate_version_id = p_model ORDER BY ms.code, e.period_no, e.method_version_id;
+END //
 DELIMITER ;

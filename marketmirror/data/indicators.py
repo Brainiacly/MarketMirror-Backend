@@ -115,6 +115,8 @@ def download(repo, progress=print, stop_requested=None, only=None, backup_fn=Non
             sources, _ = repo.snapshot()
             if any(x['key'] == adapter.key and x['sha256'] == record['sha256'] for x in sources):
                 repo.event('unchanged', f'{adapter.key}: {name} checked; no new data')
+                if hasattr(repo, 'record_update'):
+                    repo.record_update(adapter.key, 'unchanged', 'Checked; no new data', record.get('retrieved_at'), record['sha256'])
                 progress(f'{name}: no new data')
                 results[adapter.key] = len(rows)
                 continue
@@ -131,6 +133,8 @@ def download(repo, progress=print, stop_requested=None, only=None, backup_fn=Non
         except Exception as exc:   # report and continue with the next indicator; stored data is kept
             detail = str(exc).replace('\r', ' ').replace('\n', ' ')[:300]
             repo.event('failed', f'{adapter.key}: {name} download failed: {type(exc).__name__}: {detail}; stored data kept')
+            if hasattr(repo, 'record_update'):
+                repo.record_update(adapter.key, 'failed', f'{type(exc).__name__}: {detail}; earlier data kept')
             progress(f'{name}: failed ({type(exc).__name__}: {detail}); stored data kept')
             results[adapter.key] = None
     return results
@@ -139,7 +143,7 @@ def download(repo, progress=print, stop_requested=None, only=None, backup_fn=Non
 def available(repo):
     """{key: {'months', 'first', 'last', 'retrieved_at', 'url', 'sha256'}} for indicators that have been downloaded."""
     from sqlalchemy import select, func
-    from marketmirror.database.schema import observations, sources
+    from marketmirror.database.read import observation_view as observations, source_view as sources
     out = {}
     try:
         counts = repo.rows(select(observations.c.source, func.count().label('n'), func.min(observations.c.month).label('first'), func.max(observations.c.month).label('last'))
@@ -163,7 +167,7 @@ NAMES_ALSO = {'rate15': '15-year mortgage rate'}
 def choices(repo):
     """Every extra input that can be chosen now: market extras that have data, and downloaded indicators."""
     from sqlalchemy import select, func
-    from marketmirror.database.schema import observations
+    from marketmirror.database.read import observation_view as observations
     have = {r['source'] for r in repo.rows(select(observations.c.source, func.count().label('n')).where(observations.c.source.in_(tuple(MARKET_EXTRAS))).group_by(observations.c.source)) if r['n']}
     out = {k: name for k, name in MARKET_EXTRAS.items() if k in have}
     out.update({k: BY_KEY[k].name for k in available(repo) if k in ACTIVE_KEYS})

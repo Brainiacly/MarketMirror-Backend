@@ -1,4 +1,5 @@
-# /marketmirror/database/schema.py
+# /tests/database/old_schema.py
+"""The database as it was before the rebuild to the report's design (kept only so the rebuild can be tested against it)."""
 from sqlalchemy import MetaData, Table, Column, String, Double, DateTime, Integer, BigInteger, Boolean, Text, ForeignKey, ForeignKeyConstraint, JSON, CheckConstraint, UniqueConstraint
 
 metadata = MetaData()

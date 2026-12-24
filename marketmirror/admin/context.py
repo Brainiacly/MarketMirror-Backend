@@ -123,6 +123,13 @@ class Context:
         row = self.session(request)
         if not row:
             raise HTTPException(401, 'Administrator sign-in required')
+        # How many revisions wait for a decision: the sidebar shows Held revisions only then.
+        try:
+            from sqlalchemy import select, func
+            from marketmirror.database.design import observation_revisions as rev
+            row = dict(row, held=request.app.state.repo.rows(select(func.count().label('n')).select_from(rev).where(rev.c.outcome == 'pending'))[0]['n'])
+        except Exception:
+            row = dict(row, held=0)
         return row
 
     @staticmethod

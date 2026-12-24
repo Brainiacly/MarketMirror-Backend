@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 from sqlalchemy import insert, select
 from marketmirror.data import indicators
-from marketmirror.database import schema
+from marketmirror.database import design as schema
+from marketmirror.database.settings_store import defaults
 from marketmirror.operations import automation
 from test_admin_pages import repo, processes, client, sign_in, model, PASSWORD  # noqa: F401  (fixtures)
 from auth_fixture import fresh_code
@@ -34,9 +35,9 @@ def fake(monkeypatch, which):
 def test_indicator_list_uses_fred_ids_and_new_keys():
     assert [i.fred_id for i in indicators.INDICATORS if i.source == 'fred'] == ['GS10', 'UNRATE', 'SAND706UR', 'USREC', 'SAND706BPPRIVSA', 'MSACSR', 'GASREGWCM']
     assert [i.key for i in indicators.INDICATORS if i.source == 'shiller'] == ['treasury_long', 'cape', 'dividend_yield']
-    from marketmirror.database.upgrade import RETIRED_SOURCES, KEEP_SETTINGS
-    assert not set(indicators.KEYS) & set(RETIRED_SOURCES), 'startup clean-up would delete them'
-    assert {'training_inputs', 'calculation_settings'} <= set(KEEP_SETTINGS)
+    from marketmirror.database import seed
+    assert set(indicators.KEYS) <= set(seed.codes()), 'every indicator has its own series in the database'
+    assert not {'gas', 'dollar', 'treasury10', 'rent_cpi'} & set(seed.codes()), 'retired indicators are not set up again'
     with pytest.raises(ValueError):
         indicators.check([{'source': 'gas_west', 'month': '2020-01', 'value': 0.0}], 'gas_west')
     indicators.check([{'source': 'recession', 'month': '2020-04', 'value': 0.0}], 'recession')
@@ -134,7 +135,8 @@ def test_data_tab_training_inputs_and_csv(repo, client, monkeypatch):
     assert 'Model inputs' in page and 'Changing the inputs means training a completely new model' in page
     assert 'name="input_gas_west"' in page and 'name="input_yield10"' not in page and 'download it first' in page
     form = re.search(r'<form[^>]*action="/admin/models/settings".*?</form>', page, re.S).group(0)
-    fields = {n: v for n, v in re.findall(r'name="([a-z0-9_]+)"[^>]*value="([^"]*)"', form)}
+    boxes = {n for n in re.findall(r'type="checkbox" name="([a-z0-9_]+)" value="1"(?! checked)', form)}
+    fields = {n: v for n, v in re.findall(r'name="([a-z0-9_]+)"[^>]*value="([^"]*)"', form) if n not in boxes}
     fields.update(token=t, input_gas_west='1')
     assert client.post('/admin/models/settings', data=fields, follow_redirects=False).status_code == 303
     assert indicators.chosen(repo) == ('gas_west',)
@@ -164,7 +166,7 @@ def test_settings_advanced_reset_and_clear_models(repo, client, monkeypatch):
     automation.save(repo, 'site_view', {'view': 'classic'})
     assert client.post('/admin/settings/advanced/reset', data={'token': t, 'reset_training': '1', 'password': PASSWORD, 'code': 'bad'}).status_code == 403
     assert client.post('/admin/settings/advanced/reset', data={'token': t, 'reset_training': '1', 'password': PASSWORD, 'code': fresh_code()}, follow_redirects=False).status_code == 303
-    assert automation.load(repo, 'training_settings') == {} and indicators.chosen(repo) == () and automation.load(repo, 'site_view') == {'view': 'classic'}
+    assert automation.load(repo, 'training_settings') == defaults('training_settings') and indicators.chosen(repo) == () and automation.load(repo, 'site_view')['view'] == 'classic'
     assert backups == [1]
     model(repo, 'a' * 32, 'approved')
     model(repo, 'b' * 32, 'candidate')
@@ -172,7 +174,7 @@ def test_settings_advanced_reset_and_clear_models(repo, client, monkeypatch):
     assert client.post('/admin/settings/advanced/clear-models', data={'token': t, 'password': PASSWORD, 'code': fresh_code()}).status_code == 422
     done = client.post('/admin/settings/advanced/clear-models', data={'token': t, 'confirm': '1', 'password': PASSWORD, 'code': fresh_code()}, follow_redirects=False)
     assert done.status_code == 303 and done.headers['location'].endswith('#tab-advanced')
-    assert repo.rows(select(schema.models)) == [] and published == [1] and backups == [1, 1]
+    assert repo.models() == [] and published == [1] and backups == [1, 1]
 
 
 def test_every_reset_box_starts_unchecked_and_the_purge_keeps_only_sign_in(repo, client, monkeypatch, tmp_path):
@@ -199,7 +201,7 @@ def test_every_reset_box_starts_unchecked_and_the_purge_keeps_only_sign_in(repo,
     assert client.post('/admin/settings/advanced/purge-database', data=form | {'word': 'purge'}).status_code == 422
     done = client.post('/admin/settings/advanced/purge-database', data=form | {'word': 'PURGE', 'code': fresh_code()}, follow_redirects=False)
     assert done.status_code == 303
-    assert repo.models() == [] and automation.load(repo, 'loan_terms') == {} and not (tmp_path / 'runtime' / 'models' / 'run').exists()
+    assert repo.models() == [] and automation.load(repo, 'loan_terms') == defaults('loan_terms') and not (tmp_path / 'runtime' / 'models' / 'run').exists()
     assert len(repo.rows(select(schema.admins))) == 1 and client.get('/admin/settings').status_code == 200
     events = repo.rows(select(schema.events))
-    assert len(events) == 1 and 'purged the application database (backup before.sql)' in events[0]['message']
+    assert len(events) == 1 and 'purged the application database (backup before.sql)' in events[0]['description']

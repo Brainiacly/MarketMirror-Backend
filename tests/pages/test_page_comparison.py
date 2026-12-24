@@ -176,13 +176,19 @@ def test_results_are_explained_in_plain_words():
         r=client.post('/api/compare',json=s).json()
         story=r['plain_story']
         titles=[x['title'] for x in story]
-        assert titles==['The bottom line','Who was ahead, and when','Where the monthly money went','What the money grew into',
+        assert titles==['The bottom line','Who had more wealth, and when','Who paid less each month','Day one and month one, item by item','Where the monthly money went','What the money grew into',
                         'Costs that are easy to forget','Inflation','Where these numbers came from','What this does not include']
         text={x['title']:x['text'] for x in story}
         winner='Buying' if r['final']['buy']>r['final']['rent'] else 'renting and investing'
         assert f"{winner.lower()} came out ahead by ${abs(r['final']['buy']-r['final']['rent']):,.0f}" in text['The bottom line']
         n=len(r['monthly']); buy_months=sum(1 for m in r['monthly'] if m['wealth_difference']>0)
-        assert f'Buying was ahead in {buy_months:,} month' in text['Who was ahead, and when'] and f'renting was ahead in {n-buy_months:,} month' in text['Who was ahead, and when']
+        assert f'Buying was ahead in {buy_months:,} month' in text['Who had more wealth, and when'] and f'renting was ahead in {n-buy_months:,} month' in text['Who had more wealth, and when']
+        own=sum(1 for m in r['monthly'] if m['owner_cost']<m['rent_cost']);rent=sum(1 for m in r['monthly'] if m['rent_cost']<m['owner_cost'])
+        assert f'Owning cost less than renting in {own:,} month' in text['Who paid less each month'] and f'renting cost less in {rent:,} month' in text['Who paid less each month']
+        first=r['monthly'][0];day=text['Day one and month one, item by item']
+        assert f"${r['down_payment']+r['closing_cost']:,.0f} in all" in day and f"leaves ${r['loan_amount']:,.0f} to borrow" in day and 'paid once and never again' in day
+        assert abs(first['interest_paid']+first['principal_paid']+first['property_tax']+first['upkeep_insurance']+first['mortgage_insurance']-first['owner_cost'])<1e-6
+        assert f"owning cost ${first['owner_cost']:,.0f}" in day and 'only taken out of the buyer' in day
         assert f"${r['down_payment']:,.0f} as a down payment" in text['Costs that are easy to forget'] and 'closing costs' in text['Costs that are easy to forget']
         assert 'Zillow' in text['Where these numbers came from'] and 'FRED' in text['Where these numbers came from']
         assert 'not financial advice' in text['What this does not include']
@@ -222,7 +228,7 @@ def test_plain_story_names_estimated_and_forecast_months():
     assert 'The rent for November 2026 is a forecast from a simple statistical baseline' in where
     assert 'our model' not in where and 'LSTM' not in where
     assert 'worked out from that month\'s real 15- and 30-year rates' in where
-    assert 'The lead changed hands once. Buying took the lead for good in January 2015.' in text['Who was ahead, and when']
+    assert 'The lead changed hands once. Buying took the lead for good in January 2015.' in text['Who had more wealth, and when']
     assert 'Mortgage insurance was charged for 2 months' in text['Costs that are easy to forget']
     assert 'Prices in general rose about 3%' in text['Inflation']
 

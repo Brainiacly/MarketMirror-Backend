@@ -6,7 +6,7 @@ from marketmirror.web.rate_limit import RateLimiter
 from marketmirror.finance.expenses import defaults
 from marketmirror.forecasting.five_series import prepare,fit_model,score,all_forecasts,TARGETS,FiveOutputNet
 from marketmirror.forecasting.training_settings import TrainingSettings
-from marketmirror.database.schema import metadata
+from marketmirror.database.design import metadata
 from scripts.testplan import plan,advance
 
 def test_no_comparison_storage():

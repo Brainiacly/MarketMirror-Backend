@@ -20,7 +20,7 @@ if log.is_file():
     print('-- failures in critical.txt:'); print('\n'.join(keep[-60:]))
 from sqlalchemy import inspect, text
 from marketmirror.core.config import database_url
-from marketmirror.database import schema, upgrade
+from marketmirror.database import design as schema, upgrade
 from marketmirror.database.repository import Repository
 for label, test in (('PRODUCTION', False), ('TEST', True)):
     head(f'{label} database')
@@ -43,11 +43,9 @@ for label, test in (('PRODUCTION', False), ('TEST', True)):
             for t in sorted(tables - want):
                 print(f'  {t} (not in the app): {c.execute(text(f"SELECT COUNT(*) FROM `{t}`")).scalar()} rows, referenced by', [fk['referred_table'] for fk in ins.get_foreign_keys(t)])
             grants = [r[0] for r in c.execute(text('SHOW GRANTS'))]; print('grants:'); [print('  ', g) for g in grants]
-            if not test:
-                ptr = c.execute(text("SELECT payload FROM automation_settings WHERE `key`='prepared_market_active'")).scalar()
-                print('active published version pointer:', ptr)
-                print('market_ copies left in settings:', c.execute(text("SELECT COUNT(*) FROM automation_settings WHERE `key` LIKE 'market!_%' ESCAPE '!'")).scalar())
-                print('models by state:', c.execute(text('SELECT state, COUNT(*) FROM models GROUP BY state')).all())
+            if not test and 'system_settings' in tables:
+                print('active published version:', c.execute(text('SELECT active_market FROM system_settings')).scalar())
+                print('model decisions:', c.execute(text('SELECT decision, COUNT(*) FROM version_decisions GROUP BY decision')).all())
         try: print('upgrade plan:', upgrade.plan(repo.engine) or 'nothing to change (structure is current)')
         except Exception as exc: print('upgrade plan FAILED:', type(exc).__name__, exc)
         try: repo.verify_integrity(); print('integrity check: OK')
@@ -65,5 +63,5 @@ for label, test in (('PRODUCTION', False), ('TEST', True)):
         print('COULD NOT CHECK:', ''.join(traceback.format_exception_only(*sys.exc_info()[:2])).strip()[:600])
 head('Live database tests run alone (test database only)')
 env = dict(os.environ, MM_RUN_MYSQL_TESTS='1', MM_STRICT_TESTS='1')
-r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-x', 'tests/database/test_mysql_live.py', 'tests/database/test_upgrade.py'], capture_output=True, text=True, env=env)
+r = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-x', 'tests/database/test_mysql_live.py', 'tests/database/test_rebuild.py'], capture_output=True, text=True, env=env)
 print('\n'.join((r.stdout + r.stderr).splitlines()[-60:]))

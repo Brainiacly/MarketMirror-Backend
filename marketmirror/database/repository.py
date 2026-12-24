@@ -1,126 +1,170 @@
 # /marketmirror/database/repository.py
-from datetime import datetime,timezone,timedelta
-from sqlalchemy import create_engine,select,insert
-from marketmirror.database import schema
+from datetime import datetime, timezone, timedelta
+from sqlalchemy import create_engine, select, insert, update, delete, func
+from marketmirror.database import design
 from marketmirror.database import create
 from marketmirror.database import read
-from marketmirror.database import update
-from marketmirror.database import delete
 from marketmirror.database import model_store
+from marketmirror.database.design import (market_series, data_sources, data_updates, observations, observation_revisions, forecast_runs,
+                                          forecasts, forecast_checks, version_decisions, backups)
+
 
 def series_key(message):
     """The series a data-job message is about: data jobs start their messages with the key, for example 'home: ...'."""
     from marketmirror.data.public_data import SERIES
     from marketmirror.data.indicators import KEYS
-    message=str(message or '')
-    head=message.split(':',1)[0].strip() if ':' in message[:41] else message.strip()
+    message = str(message or '')
+    head = message.split(':', 1)[0].strip() if ':' in message[:41] else message.strip()
     return head if head in {s[0] for s in SERIES} or head in KEYS else None
+
 
 def now(): return datetime.now(timezone.utc).replace(tzinfo=None)
 
+
 class Repository:
-    def __init__(self,engine): self.engine=engine
+    def __init__(self, engine): self.engine = engine
+
     @classmethod
-    def connect(cls,url): return cls(create_engine(url,pool_pre_ping=True,pool_recycle=1800))
-    def initialize(self): schema.metadata.create_all(self.engine)
-    def rows(self,statement,params=None):
-        with self.engine.connect() as c: return [dict(r) for r in c.execute(statement,params or {}).mappings()]
+    def connect(cls, url): return cls(create_engine(url, pool_pre_ping=True, pool_recycle=1800))
+
+    def initialize(self):
+        from marketmirror.database import seed
+        design.metadata.create_all(self.engine)
+        with self.engine.begin() as c:
+            seed.seed(c)
+
+    def rows(self, statement, params=None):
+        with self.engine.connect() as c: return [dict(r) for r in c.execute(statement, params or {}).mappings()]
+
     def snapshot(self):
         with self.engine.begin() as c:
             return ([dict(r) for r in c.execute(read.source_rows()).mappings()], [dict(r) for r in c.execute(read.all_observations()).mappings()])
-    def replace(self,source,rows):
+
+    def record_update(self, key, result, message=None, retrieved_at=None, sha256=None):
+        """Record a download attempt that loaded nothing: 'unchanged' (no new data), 'failed' (earlier data kept) or 'held'."""
         with self.engine.begin() as c:
-            existing=c.execute(read.source_rows()).mappings().all()
-            key=source['key']
-            if any(r['key']==key for r in existing):
-                old={(r['region'],r['month']):r['value'] for r in c.execute(select(schema.observations).where(schema.observations.c.source==key)).mappings()}
-                changes=[dict(source=key,region=r['region'],month=r['month'],old_value=old[(r['region'],r['month'])],new_value=r['value'],recorded_at=now()) for r in rows if (r['region'],r['month']) in old and old[(r['region'],r['month'])]!=r['value']]
-                if changes:c.execute(insert(schema.observation_revisions),changes)
-                c.execute(update.update_source(),dict(source_key=key,new_url=source['url'],new_date=source['retrieved_at'],new_sha=source['sha256']))
-                c.execute(delete.delete_source_observations(),{'source_key':key})
-            else: c.execute(create.add_source(),source)
-            c.execute(create.add_observations(),rows)
-            # Compare the newly published actual with every previously approved forecast. A revised actual adds evidence; the previous recorded error is not overwritten.
-            if key in ('home','home_lower','home_upper','rent','stock'):
-                published={(r['region'],r['month']):r['value'] for r in rows}
-                q=read.series_forecast_rows(schema.series_forecasts.c.series==key,schema.series_forecasts.c.model_id.in_(select(schema.models.c.id).where(schema.models.c.state.in_(['approved','retired']))))
-                seen={(r['model_id'],r['series'],r['month'],r['method'],r['actual']) for r in c.execute(select(schema.forecast_evaluations).where(schema.forecast_evaluations.c.series==key)).mappings()}
-                entries=[]
-                for f in c.execute(q).mappings():
-                    region='US' if key=='stock' else f['region'];actual=published.get((region,f['month']))
-                    if actual is None or f['month']<=f['as_of']:continue
-                    ident=(f['model_id'],key,f['month'],f['method'],actual)
-                    if ident in seen:continue
-                    entries.append(dict(model_id=f['model_id'],series=key,month=f['month'],method=f['method'],actual=actual,observed_at=now()));seen.add(ident)
-                if entries:c.execute(insert(schema.forecast_evaluations),entries)
-    def event(self,status,message,source=None):
-        if source is None:
-            source=series_key(message)
+            if c.execute(select(data_sources.c.source_id).where(data_sources.c.source_id == key)).first() is None:
+                return None
+            return c.execute(insert(data_updates).values(source_id=key, checked_at=now(), result=result, retrieved_at=retrieved_at,
+                                                         file_sha256=sha256, message=(message or '')[:2000])).inserted_primary_key[0]
+
+    def replace(self, source, rows):
+        """Load one series' new download: record the update, keep every changed value's previous value, and store the observations."""
+        key = source['key']
         with self.engine.begin() as c:
-            c.execute(create.add_event(),dict(created_at=now(),status=status,message=message,source=source))
-            c.execute(delete.purge_events(),dict(cutoff=now()-timedelta(days=90)))
-        if status in ('failed','review','backup_failed','candidate'):
+            sid = c.execute(select(market_series.c.series_id).where(market_series.c.code == key)).scalar_one_or_none()
+            if sid is None:
+                raise ValueError(f'Unknown series {key}')
+            regions = {r['region'] for r in rows}
+            if len(regions) > 1:
+                raise ValueError(f'{key}: the download has more than one region ({", ".join(sorted(regions))})')
+            backup = c.execute(select(func.max(backups.c.backup_id)).where(backups.c.finished_at.is_not(None))).scalar_one_or_none()
+            stamp = now()
+            update_id = c.execute(insert(data_updates).values(source_id=key, backup_id=backup, checked_at=stamp, result='loaded',
+                                                              retrieved_at=source.get('retrieved_at'), file_path=f"runtime/raw/{source['sha256']}.bin",
+                                                              file_sha256=source['sha256'], loaded_at=stamp)).inserted_primary_key[0]
+            if source.get('url') and source['url'] != c.execute(select(data_sources.c.url).where(data_sources.c.source_id == key)).scalar_one():
+                c.execute(update(data_sources).where(data_sources.c.source_id == key).values(url=source['url'][:1024]))
+            old = {r.month: r.value for r in c.execute(select(observations.c.month, observations.c.value).where(observations.c.series_id == sid))}
+            new = {r['month']: r['value'] for r in rows}
+            changed = [dict(series_id=sid, month=m, update_id=update_id, old_value=old[m], new_value=v, detected_at=stamp, outcome='accepted', decided_at=stamp)
+                       for m, v in new.items() if m in old and old[m] != v]
+            gone = [m for m in old if m not in new]
+            if gone:
+                c.execute(delete(observations).where(observations.c.series_id == sid, observations.c.month.in_(gone)))
+            for m, v in new.items():
+                if m in old:
+                    if old[m] != v:
+                        c.execute(update(observations).where(observations.c.series_id == sid, observations.c.month == m).values(value=v, update_id=update_id))
+            fresh = [dict(series_id=sid, month=m, update_id=update_id, value=v) for m, v in new.items() if m not in old]
+            if fresh:
+                c.execute(insert(observations), fresh)
+            if changed:
+                c.execute(insert(observation_revisions), changed)
+            # A newly published actual is checked against every approved model's earlier forecasts. A revised actual adds evidence; the
+            # earlier recorded check is not overwritten.
+            if key in ('home', 'home_lower', 'home_upper', 'rent', 'stock'):
+                approved = {v for v, s in model_store.states(c).items() if s in ('approved', 'retired')}
+                if approved:
+                    seen = {(r.run_id, r.target_month, r.actual) for r in c.execute(
+                        select(forecast_checks.c.run_id, forecast_checks.c.target_month, forecast_checks.c.actual)
+                        .join(forecast_runs, forecast_runs.c.run_id == forecast_checks.c.run_id).where(forecast_runs.c.series_id == sid))}
+                    entries = []
+                    for f in c.execute(select(forecasts.c.run_id, forecasts.c.target_month, forecast_runs.c.data_date)
+                                       .join(forecast_runs, forecast_runs.c.run_id == forecasts.c.run_id)
+                                       .where(forecast_runs.c.series_id == sid, forecast_runs.c.made_with.in_(approved))):
+                        actual = new.get(f.target_month)
+                        if actual is None or f.target_month <= f.data_date or (f.run_id, f.target_month, actual) in seen:
+                            continue
+                        entries.append(dict(run_id=f.run_id, target_month=f.target_month, observed_at=stamp, actual=actual))
+                        seen.add((f.run_id, f.target_month, actual))
+                    if entries:
+                        c.execute(insert(forecast_checks), entries)
+
+    def event(self, status, message, source=None):
+        with self.engine.begin() as c:
+            c.execute(create.add_event().values(occurred_at=now(), category=status[:40], description=message))
+            c.execute(delete(design.events).where(design.events.c.occurred_at < now() - timedelta(days=90)))
+        if status in ('failed', 'review', 'backup_failed', 'candidate'):
             from marketmirror.operations.notify import notify
-            notify(self,status,message)
-    def survey(self,answer):
-        with self.engine.begin() as c: c.execute(create.add_survey(),dict(answer=answer,created_at=now()))
-    def candidate(self,record):
-        with self.engine.begin() as c: model_store.add(c,record['id'],record['state'],record['artifact'],record.get('metadata_json') or {})
+            notify(self, status, message)
+
+    def survey(self, answer):
+        with self.engine.begin() as c: c.execute(create.add_survey().values(answer=answer, answered_at=now()))
+
+    def candidate(self, record):
+        with self.engine.begin() as c: model_store.add(c, record['id'], record['state'], record['artifact'], record.get('metadata_json') or {})
+
     def models(self):
         """Every saved model as {'id','state','artifact','metadata_json'} (see model_store)."""
         with self.engine.connect() as c: return model_store.load(c)
-    def transition(self,version,action):
+
+    def transition(self, version, action, by=None):
+        from marketmirror.database.update import set_model_state
         with self.engine.begin() as c:
-            records=model_store.load(c,lock=True)
-            target=next((r for r in records if r['id']==version),None)
+            records = model_store.load(c, lock=True)
+            target = next((r for r in records if r['id'] == version), None)
             if not target:
                 raise ValueError('Unknown model')
-            if action=='approve' and target['state']=='candidate' and target['metadata_json'].get('eligible'):
+            if action == 'approve' and target['state'] == 'candidate' and target['metadata_json'].get('eligible'):
                 for r in records:
-                    if r['state']=='approved': c.execute(update.set_model_state(),dict(version=r['id'],new_state='retired'))
-                state='approved'
-            elif action=='rollback' and target['state']=='retired':
+                    if r['state'] == 'approved': set_model_state(c, r['id'], 'retired', by)
+                state = 'approved'
+            elif action == 'rollback' and target['state'] == 'retired':
                 for r in records:
-                    if r['state']=='approved': c.execute(update.set_model_state(),dict(version=r['id'],new_state='retired'))
-                state='approved'
-            elif action=='reject' and target['state']=='candidate': state='rejected'
+                    if r['state'] == 'approved': set_model_state(c, r['id'], 'retired', by)
+                state = 'restored'
+            elif action == 'reject' and target['state'] == 'candidate': state = 'rejected'
             else: raise ValueError('Invalid model transition')
-            c.execute(update.set_model_state(),dict(version=version,new_state=state))
+            set_model_state(c, version, state, by)
 
-    def rename_model(self,version,name):
+    def rename_model(self, version, name):
         """Give a model a name of up to 60 characters, or clear it with an empty name. Only the name changes."""
         from marketmirror.core.model_names import clean
-        name=clean(name)
+        name = clean(name)
         with self.engine.begin() as c:
-            found=model_store.load(c,lock=True,ident=version)
+            found = model_store.load(c, lock=True, ident=version)
             if not found:
                 raise ValueError('Unknown model')
-            meta=dict(found[0]['metadata_json'])
-            meta.pop('display_name',None)
-            if name: meta['display_name']=name
-            model_store.set_meta(c,version,meta)
+            meta = dict(found[0]['metadata_json'])
+            meta.pop('display_name', None)
+            if name: meta['display_name'] = name
+            model_store.set_meta(c, version, meta)
         return name
 
-    def remove_rejected(self,version):
+    def remove_rejected(self, version):
         """Only rejected database records may be removed; checkpoint files are retained."""
         with self.engine.begin() as c:
-            records=model_store.load(c,lock=True)
-            rejected_ids={r['id'] for r in records if r['state']=='rejected'}
-            if version not in rejected_ids:
+            records = model_store.load(c, lock=True)
+            if version not in {r['id'] for r in records if r['state'] == 'rejected'}:
                 raise ValueError('Only rejected candidates can be removed')
-            if any(r['id']==version and r.get('metadata_json',{}).get('protocol')=='five-v1' for r in records):
-                c.execute(delete.delete_forecast_evaluations(),{'version':version});c.execute(delete.delete_series_forecasts(),{'version':version});c.execute(delete.delete_forecast_runs(),{'version':version})
-            model_store.delete_all_details(c,version)
-            c.execute(delete.delete_rejected_model(),{'version':version})
+            model_store.remove(c, version)
 
     def verify_integrity(self):
-        from marketmirror.database.schema import metadata
         rows = self.rows(read.integrity_checks())
-        expected = {table.name for table in metadata.sorted_tables}
-        checked = {row['Table'].rsplit('.', 1)[-1] for row in rows if row['Msg_type']=='status' and row['Msg_text']=='OK'}
-        if checked != expected or any(row['Msg_type'] in ('error','warning') for row in rows):
+        expected = {table.name for table in design.metadata.sorted_tables}
+        checked = {row['Table'].rsplit('.', 1)[-1] for row in rows if row['Msg_type'] == 'status' and row['Msg_text'] == 'OK'}
+        if checked != expected or any(row['Msg_type'] in ('error', 'warning') for row in rows):
             raise RuntimeError('MySQL table integrity check failed')
-        if self.rows(read.foreign_key_checks()) != [{'enabled':1}]:
+        if self.rows(read.foreign_key_checks()) != [{'enabled': 1}]:
             raise RuntimeError('MySQL foreign-key enforcement is disabled')
-
-

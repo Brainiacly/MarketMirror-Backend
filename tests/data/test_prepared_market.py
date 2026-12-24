@@ -38,7 +38,8 @@ def test_publication_reused_and_actual_priority(tmp_path,monkeypatch):
         if k=='fhfa':continue
         pub['forecasts'][k]={m:{'value':.005 if k=='stock' else s['2019-12'],'method':'fixture','model':'example'} for m in dates}
     pub['model_id']='example';pub['estimates']['rent']['2019-01']={'value':99999,'source':'rent','method':'fixture'}
-    automation.save(repo,'market_'+pub['version'],pub)
+    from marketmirror.database import market_store
+    with repo.engine.begin() as c:market_store.save(c,pub)
     def never(*a,**kw):raise AssertionError('Public comparison executed model')
     monkeypatch.setattr(pm,'recursive',never);monkeypatch.setattr(ge,'reconstruct',never)
     a=service.compare(repo,Scenario(city=ge.CITY,year=2019,years=2,cash=100000));b=service.compare(repo,Scenario(city=ge.CITY,year=2019,years=2,cash=200000))

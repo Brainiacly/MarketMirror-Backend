@@ -235,3 +235,14 @@ main:focus {
   .top .theme-toggle { width: 36px; height: 36px; min-width: 36px; }
   .top .brand { flex: 0 0 auto; }
 }
+
+/* Held revisions in the sidebar: how many wait for a decision. */
+.sidebar .nav-count { margin-left: auto; min-width: 1.5em; padding: 0 .45em; border-radius: 999px; background: var(--warn-bg, #fff3cd); color: var(--warn-text, #7a2e0e); font-size: .8rem; font-weight: 700; text-align: center; }
+.sidebar.collapsed .nav-count { position: absolute; top: 2px; right: 2px; }
+
+/* Sign-in: the form stays the focus; the house and coin sit beside it on wide screens and give way on narrow ones. */
+.signin-layout { display: flex; align-items: center; justify-content: center; gap: 2.5rem; flex-wrap: wrap; }
+.signin-layout > .card { flex: 0 1 28rem; }
+.signin-art { margin: 0; flex: 0 0 auto; }
+.signin-art svg { display: block; max-width: 100%; height: auto; }
+@media (max-width: 760px) { .signin-art { display: none; } }

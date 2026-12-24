@@ -8,14 +8,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from marketmirror.admin.router import admin_router
 from marketmirror.database.repository import Repository
-from marketmirror.database.schema import admins,admin_sessions
+from marketmirror.database.design import admins,admin_sessions
 from marketmirror.security import auth
 
 def test_lockout():
     repo=Repository(create_engine('sqlite://'));repo.initialize();auth.bootstrap(repo,'FixtureOnlyPassword2026!')
     for _ in range(5):assert auth.login(repo,'admin','bad') is None
     assert auth.login(repo,'admin','FixtureOnlyPassword2026!',fresh_code()) is None
-    assert repo.rows(select(admins))[0]['failures']==5
+    assert repo.rows(select(admins))[0]['failed_attempts']==5
     repo.engine.dispose()
 
 

@@ -1,12 +1,11 @@
 # /tests/database/test_mysql_live.py
 from auth_fixture import fresh_code
-# /tests/database/test_mysql_live.py
 """Mandatory real-MySQL integration suite for startup; never use production credentials."""
 import os
 import pytest
 from marketmirror.core.config import database_url
 from marketmirror.database.repository import Repository,now
-from marketmirror.database import schema,read
+from marketmirror.database import design as schema,read
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 def reset_test_schema(repo):
@@ -30,19 +29,19 @@ def test_mysql_transaction_and_crud():
     # Separate schema only, dedicated test DB must be disposable.
     reset_test_schema(repo);repo.initialize()
     try:
-        src=dict(key='home',url='https://example.com',retrieved_at=now(),sha256='a'*64); row=dict(source='home',region='test',month='2020-01',value=100.)
-        repo.replace(src,[row]);assert repo.rows(read.series(),dict(key='home',region='test'))==[dict(month='2020-01',value=100.)]
+        src=dict(key='home',url='https://example.com',retrieved_at=now(),sha256='a'*64); row=dict(source='home',region='San Diego, CA',month='2020-01',value=100.)
+        repo.replace(src,[row]);assert repo.rows(read.series(),dict(key='home',region='San Diego, CA'))==[dict(month='2020-01',value=100.)]
         repo.replace(src|dict(sha256='b'*64),[row|dict(value=101.)]);assert repo.snapshot()[1][0]['value']==101
-        with pytest.raises(IntegrityError):repo.replace(src,[row,row])
-        assert repo.snapshot()[1][0]['value']==101
+        with pytest.raises(IntegrityError):repo.replace(src,[row,row|dict(month='2020-02',value=None)])
+        assert repo.snapshot()[1][0]['value']==101 and len(repo.snapshot()[1])==1
         repo.survey('yes');repo.event('ok','test');assert len(repo.rows(read.recent_events()))==1
-        repo.candidate(dict(id='model1',state='candidate',metadata_json={'eligible':True},artifact='x'));repo.transition('model1','approve')
-        repo.candidate(dict(id='model2',state='candidate',metadata_json={'eligible':True},artifact='y'));repo.transition('model2','approve');repo.transition('model1','rollback')
+        repo.candidate(dict(id='model1',state='candidate',metadata_json={'eligible':True},artifact='runtime/models/model1/x.pt'));repo.transition('model1','approve')
+        repo.candidate(dict(id='model2',state='candidate',metadata_json={'eligible':True},artifact='runtime/models/model2/y.pt'));repo.transition('model2','approve');repo.transition('model1','rollback')
         assert {m['id']:m['state'] for m in repo.models()}=={'model1':'approved','model2':'retired'}
         from marketmirror.database import create
-        with repo.engine.begin() as c:create.add_series_forecasts(c,[dict(model_id='model1',series='home',region='test',month='2020-02',method='lstm',value=100.,low=90.,high=110.,generated_at=now(),as_of='2020-01')])
-        assert repo.rows(read.series_forecast_rows(schema.series_forecasts.c.model_id=='model1'))[0]['value']==100
-        repo.candidate(dict(id='model3',state='candidate',metadata_json={'eligible':False},artifact='z'))
+        with repo.engine.begin() as c:create.add_series_forecasts(c,[dict(model_id='model1',series='home',month='2020-02',method='lstm',value=100.,low=90.,high=110.,generated_at=now().isoformat(),as_of='2020-01')])
+        assert repo.rows(read.series_forecast_rows(schema.forecast_runs.c.made_with=='model1'))[0]['value']==100
+        repo.candidate(dict(id='model3',state='candidate',metadata_json={'eligible':False},artifact='runtime/models/model3/z.pt'))
         with pytest.raises(ValueError):repo.transition('model3','approve')
         repo.transition('model3','reject')
         with pytest.raises(ValueError):repo.transition('missing','approve')
@@ -60,18 +59,18 @@ def test_mysql_real_backup_restore_and_constraints(tmp_path):
     try:
         repo.verify_integrity()
         source=dict(key='home',url='https://example.com',retrieved_at=now(),sha256='a'*64)
-        rows=[dict(source='home',region='test',month='2020-01',value=100.)]
+        rows=[dict(source='home',region='San Diego, CA',month='2020-01',value=100.)]
         repo.replace(source,rows)
         # PyMySQL can classify MySQL CHECK violations as OperationalError. Accept only the specific server error for this named constraint.
         with pytest.raises((IntegrityError, OperationalError)) as violation:
             repo.survey('invalid')
         assert violation.value.orig.args[0] == 3819
-        assert 'valid_answer' in str(violation.value.orig)
+        assert 'ck_survey_answer' in str(violation.value.orig)
         from marketmirror.database import create
         with pytest.raises(IntegrityError):
-            with repo.engine.begin() as c:create.add_series_forecasts(c,[dict(model_id='missing',series='home',region='test',month='2020-01',method='lstm',value=100.,low=90.,high=110.,generated_at=now(),as_of='2019-12')])
+            with repo.engine.begin() as c:create.add_series_forecasts(c,[dict(model_id='missing',series='home',month='2020-01',method='lstm',value=100.,low=90.,high=110.,generated_at=now().isoformat(),as_of='2019-12')])
         with pytest.raises(IntegrityError):
-            with repo.engine.begin() as c:c.execute(schema.market_estimates.insert().values(version_id='none',series='home',month='2020-01',value=1.,method='x'))
+            with repo.engine.begin() as c:c.execute(schema.observations.insert().values(series_id=999999,month='2020-01',update_id=1,value=1.))
         repo.survey('yes');assert list(repo.rows(read.survey_count())[0].values())==[1]
         with ThreadPoolExecutor(max_workers=2) as pool:
             writer=pool.submit(repo.replace,source|dict(sha256='b'*64),[rows[0]|dict(value=120.)]);reader=pool.submit(repo.snapshot)
@@ -154,8 +153,10 @@ def test_mysql_installed_schema_and_repeated_bootstrap_ddl():
             for sql in (build,seed):
                 sql='\n'.join(line for line in sql.splitlines() if not line.startswith('--'))
                 for statement in sql.split(';'):
-                    if statement.strip():connection.exec_driver_sql(statement)
-            assert connection.exec_driver_sql('SELECT COUNT(*) FROM estimate_methods').scalar()==28
+                    if statement.strip():connection.exec_driver_sql(statement.replace('%','%%'))
+            from scripts.generate_sql import fixed_rows
+            for table,expected in fixed_rows():
+                assert connection.exec_driver_sql(f'SELECT COUNT(*) FROM `{table.name}`').scalar()==len(expected)
         inspector=inspect(repo.engine)
         assert set(inspector.get_table_names())==set(schema.metadata.tables)
         for table in schema.metadata.sorted_tables:
@@ -168,7 +169,7 @@ def test_mysql_installed_schema_and_repeated_bootstrap_ddl():
         with pytest.raises((IntegrityError, OperationalError)) as violation:
             repo.survey('invalid')
         assert violation.value.orig.args[0] == 3819
-        assert 'valid_answer' in str(violation.value.orig)
+        assert 'ck_survey_answer' in str(violation.value.orig)
     finally:schema.metadata.drop_all(repo.engine);repo.engine.dispose()
 
 

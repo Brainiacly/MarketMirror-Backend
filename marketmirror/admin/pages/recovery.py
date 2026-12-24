@@ -52,7 +52,7 @@ def created(path):
 
 def delete_form(t, name, newest, locked):
     if newest:
-        return '<span class="hint">Latest copy, always kept</span>'
+        return '<span class="hint">Protected copy, always kept</span>'
     return ui.form('recovery/delete', t, 'Delete', ui.hidden(backup=name), 'danger',
                    confirm=('Delete this backup?', f'{name} is removed from the server. This cannot be undone.', 'Delete backup', True), disabled_reason=locked)
 
@@ -74,18 +74,27 @@ def register(router, ctx):
         from marketmirror.operations import backup_tools
         from marketmirror.forecasting.five_series import BASELINE_POLICY
         backups = backup_tools.available_backups()[:30]
+        why = backup_tools.reasons()
+        good = next((b for b in backups if backup_tools.complete(b)), None)
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
         body = ui.heading('Backup and restore', 'The database is backed up before every data load and kept for 90 days.')
+        if good:
+            body += ui.card('Latest verified restore point', f'<p class="big-number">{created(good)}</p><p>{ui.escape(why.get(good.name, "Reason not recorded").capitalize())} · {mb(good.stat().st_size)} · {backup_check(good)}</p>'
+                            + ui.actions(f'<a class="btn btn-secondary" href="/admin/backups/view?backup={quote(good.name)}">Open and check</a>', restore_form(t, good.name, locked, compact=True)),
+                            'latest', note='The newest complete copy. It is protected and cannot be deleted here. Restoring replaces every table in the database; '
+                                           'to change only the model in use, restore a model under Previous approved models instead.')
         if backups:
             token = f'<input type="hidden" name="token" value="{ui.escape(t)}">'
             rows = []
             for i, b in enumerate(backups):
                 pick = (f'<input type="checkbox" name="pick" form="backupDelete" value="{ui.escape(b.name)}" data-latest="{"yes" if i == 0 else "no"}" '
                         f'aria-label="Select the backup from {created(b)}">')
-                rows.append([pick, f'<a href="/admin/backups/view?backup={quote(b.name)}">{created(b)}</a>' + (' ' + ui.status_tag('Latest', 'ok') if i == 0 else ''),
-                             backup_check(b), mb(b.stat().st_size), f'<small>{ui.escape(b.name)}</small>',
+                kept = i == 0 or b == good
+                rows.append([pick, f'<a href="/admin/backups/view?backup={quote(b.name)}">{created(b)}</a>' + (' ' + ui.status_tag('Latest', 'ok') if i == 0 else '')
+                             + (' ' + ui.status_tag('Latest verified', 'ok') if b == good and i != 0 else ''),
+                             ui.escape(why.get(b.name, 'Not recorded').capitalize()), backup_check(b), mb(b.stat().st_size), f'<small>{ui.escape(b.name)}</small>',
                              ui.actions(f'<a class="btn btn-secondary" href="/admin/backups/view?backup={quote(b.name)}">Open</a>', restore_form(t, b.name, locked, compact=True),
-                                        delete_form(t, b.name, i == 0, locked))])
+                                        delete_form(t, b.name, kept, locked))])
             restore = (f'<details class="bulk-restore" id="backupRestore"><summary class="btn btn-secondary" aria-disabled="true">Restore…</summary>'
                        f'<form method="post" action="/admin/recovery/restore" data-confirm-title="Restore this backup?" '
                        f'data-confirm="Every table is replaced with the selected backup. A backup of the current database is made first, and you will be signed out." '
@@ -99,7 +108,7 @@ def register(router, ctx):
             listing = (bar + f'<form method="post" action="/admin/recovery/delete-many" id="backupDelete" data-confirm-title="Delete the selected backups?" '
                        f'data-confirm="The selected backup files are removed from the server. This cannot be undone. The latest copy is always kept." '
                        f'data-confirm-action="Delete backups" data-danger>{token}</form>'
-                       + ui.table(['Select', 'Created', 'Check', 'Size', 'File', 'Actions'], rows, 'Database backups')
+                       + ui.table(['Select', 'Created', 'Why it was made', 'Check', 'Size', 'File', 'Actions'], rows, 'Database backups')
                        + '<script type="module" src="/static/backups.mjs?v=1"></script>')
         else:
             listing = '<p>No backups yet.</p>'
@@ -168,13 +177,13 @@ def register(router, ctx):
 
     @router.post('/admin/recovery/backup')
     async def create_backup(request: Request):
-        await ctx.protected(request)
+        who, _ = await ctx.protected(request)
         from marketmirror.operations import backup_tools
         with ctx.lock:
             if ctx.busy():
                 raise HTTPException(409, 'Wait for the current job to finish.')
             try:
-                path = backup_tools.backup()
+                path = backup_tools.backup(reason=f'made by {who["username"]}' if isinstance(who, dict) and who.get('username') else 'made by an administrator')
             except Exception as exc:
                 request.app.state.repo.event('failed', f'Backup failed: {type(exc).__name__}')
                 raise HTTPException(500, 'The backup could not be created. Check that mysqldump is installed and the database is running.') from exc

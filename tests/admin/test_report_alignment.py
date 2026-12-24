@@ -7,7 +7,7 @@ from marketmirror.security import totp
 from marketmirror.operations import automation
 from marketmirror.operations import scheduled_tests
 from marketmirror.database.repository import Repository,now
-from marketmirror.database import schema
+from marketmirror.database import design as schema
 from marketmirror.operations.notify import notify
 from marketmirror.web.api import create_app
 from fastapi.testclient import TestClient
@@ -22,8 +22,8 @@ def make_repo():
 def test_authenticator_rejects_legacy_session_and_replay(monkeypatch):
     r=make_repo();auth.bootstrap(r,'ExamplePassword12!')
     monkeypatch.setattr(totp,'counter_now',lambda:123456)
-    with r.engine.begin() as c:c.execute(insert(schema.admin_sessions).values(username='admin',token_hash=hashlib.sha256(b'old').hexdigest(),csrf='old',expires_at=now()+timedelta(hours=1)))
-    assert auth.session(r,'old') is None
+    with r.engine.begin() as c:c.execute(insert(schema.admin_sessions).values(admin_id=auth.admin_id(c,'admin'),token_hash=hashlib.sha256(b'old').hexdigest(),csrf_token='old',created_at=now()-timedelta(hours=13),expires_at=now()+timedelta(hours=1)))
+    assert auth.session(r,'old') is None and auth.session(r,'never-issued') is None
     assert auth.login(r,'admin','ExamplePassword12!') is None
     token=auth.login(r,'admin','ExamplePassword12!',totp.code_at(SECRET,123456));assert token and auth.session(r,token)
     assert auth.login(r,'admin','ExamplePassword12!',totp.code_at(SECRET,123456)) is None
@@ -44,7 +44,7 @@ def test_alerts_persist_and_clear_separately(monkeypatch):
         assert c.post('/admin/alerts/clear',data={'token':token,'id':'x'}).status_code==422
         assert c.post('/admin/alerts/clear',data={'token':token},follow_redirects=False).status_code==303
         assert 'No open alerts' in c.get('/admin/alerts').text
-    assert len(r.rows(select(schema.notifications)))==2
+    assert len(r.rows(select(schema.alerts)))==2
     r.engine.dispose()
 
 
@@ -52,7 +52,7 @@ def test_weekly_full_suite_once_per_slot(monkeypatch,tmp_path):
     r=make_repo();monkeypatch.setattr(scheduled_tests,'ROOT',tmp_path);runner=Mock(return_value=Mock(returncode=1));date=datetime(2026,12,6,0,tzinfo=timezone.utc)
     assert scheduled_tests.tick(r,date,runner);assert not scheduled_tests.tick(r,date+timedelta(hours=2),runner)
     assert runner.call_count==1 and runner.call_args.kwargs['env']['MM_TEST_MODE']=='full'
-    assert len(r.rows(select(schema.notifications)))==1
+    assert len(r.rows(select(schema.alerts)))==1
     assert scheduled_tests.tick(r,date+timedelta(days=7),runner);assert runner.call_count==2
     r.engine.dispose()
 
@@ -60,10 +60,10 @@ def test_weekly_full_suite_once_per_slot(monkeypatch,tmp_path):
 def test_actuals_preserve_error_history():
     r=make_repo();r.candidate(dict(id='v',state='approved',metadata_json={},artifact='none'))
     from marketmirror.database import create, read
-    with r.engine.begin() as c:create.add_series_forecasts(c,[dict(model_id='v',series='home',region='San Diego, CA',month='2020-02',generated_at=now(),as_of='2020-01',method='statistical',value=100,low=90,high=110)])
+    with r.engine.begin() as c:create.add_series_forecasts(c,[dict(model_id='v',series='home',region='San Diego, CA',month='2020-02',generated_at=now().isoformat(),as_of='2020-01',method='statistical',value=100,low=90,high=110)])
     src=dict(key='home',url='https://example.com',retrieved_at=now(),sha256='a'*64);row=dict(source='home',region='San Diego, CA',month='2020-02',value=125.)
     r.replace(src,[row]);r.replace(src,[row]);r.replace(src,[row|{'value':100.}]);out=r.rows(read.evaluation_rows());assert len(out)==2 and {round(x['error'],9) for x in out}=={0.,round(abs(100/125-1)*100,9)} and {x['forecast'] for x in out}=={100}
-    assert 'error' not in schema.forecast_evaluations.c and 'as_of' not in schema.series_forecasts.c and r.rows(select(schema.forecast_runs))[0]['as_of']=='2020-01'
+    assert 'error' not in schema.forecast_checks.c and 'data_date' not in schema.forecasts.c and r.rows(select(schema.forecast_runs))[0]['data_date']=='2020-01'
     r.engine.dispose()
 
 

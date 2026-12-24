@@ -8,7 +8,35 @@ from marketmirror.core.config import ROOT
 def digest(path):
     with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 
-def backup():
+def complete(path):
+    """A dump is complete when it ends with the line mysqldump writes after the last table."""
+    try:
+        with path.open('rb') as f:
+            f.seek(max(0,path.stat().st_size-400));return b'Dump completed' in f.read()
+    except OSError:
+        return False
+
+
+def record(dest,started,reason):
+    """Note the backup in the database (backups table, plus an event naming why it was made). A backup is never lost because this note fails."""
+    try:
+        from marketmirror.database.repository import Repository
+        from marketmirror.core.config import database_url
+        from marketmirror.database.design import backups
+        from sqlalchemy import insert
+        repo=Repository.connect(database_url())
+        try:
+            finished=datetime.now(timezone.utc).replace(tzinfo=None)
+            with repo.engine.begin() as c:
+                c.execute(insert(backups).values(started_at=started,finished_at=finished,path=str(dest.relative_to(ROOT)) if dest.is_relative_to(ROOT) else dest.name,
+                                                 sha256=digest(dest),verified_at=finished if complete(dest) else None))
+            repo.event('backup',f'Backup {dest.name} created: {reason}')
+        finally:repo.engine.dispose()
+    except Exception:pass
+
+
+def backup(reason=None):
+    started=datetime.now(timezone.utc).replace(tzinfo=None)
     folder=ROOT/'runtime'/'backups';folder.mkdir(parents=True,exist_ok=True)
     dest=folder/(datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')+'.sql');tmp=dest.with_suffix('.tmp')
     env=dict(os.environ,MYSQL_PWD=os.environ['MM_DB_PASSWORD'])
@@ -38,7 +66,27 @@ def backup():
     cutoff=(datetime.now(timezone.utc)-timedelta(days=90)).timestamp()
     for old in folder.glob('*.sql'):
         if old!=dest and old.stat().st_mtime<cutoff and not old.name.startswith('rebuild-'):old.unlink()
+    record(dest,started,reason or 'automatic, before a data load or another change')
     return dest
+
+
+def reasons():
+    """{file name: why it was made}, from the events that recorded each backup."""
+    try:
+        from marketmirror.database.repository import Repository
+        from marketmirror.core.config import database_url
+        from marketmirror.database.design import events
+        from sqlalchemy import select
+        repo=Repository.connect(database_url())
+        try:
+            out={}
+            for r in repo.rows(select(events.c.description).where(events.c.category=='backup',events.c.description.like('Backup % created: %'))):
+                name,_,why=r['description'][len('Backup '):].partition(' created: ')
+                out.setdefault(name,why)
+            return out
+        finally:repo.engine.dispose()
+    except Exception:
+        return {}
 
 
 
@@ -59,6 +107,8 @@ def delete_backup(name):
     """Remove one listed backup file (no paths from the browser). The newest backup is kept."""
     backups=available_backups()
     if backups and backups[0].name==name:raise ValueError('The newest backup is kept so there is always one to restore.')
+    good=next((b for b in backups if complete(b)),None)
+    if good and good.name==name:raise ValueError('The latest verified backup is kept so there is always a complete copy to restore.')
     resolve_backup(name).unlink()
 
 

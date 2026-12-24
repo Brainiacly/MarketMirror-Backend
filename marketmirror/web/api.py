@@ -118,7 +118,18 @@ def create_app(repo=None):
     admin_assets = ROOT / 'admin_ui' / 'assets'
     app.mount('/static', StaticFiles(directory=admin_assets), name='admin_static')
     @app.get('/api/public/view')
-    def public_view():
+    def public_view(image: int | None = None):
+        # A custom picture chosen in Settings > Site layout (?image=N). It rides on this address, which the proxy already lets through.
+        # The original pictures are part of the public site itself.
+        if image is not None:
+            from fastapi import HTTPException
+            from fastapi.responses import Response
+            from marketmirror.web import page_items
+            found = page_items.picture(app.state.repo, image)
+            if not found:
+                raise HTTPException(404, 'Picture not found')
+            return Response(found['data'], media_type=found['mime_type'], headers={'Cache-Control': 'public, max-age=86400', 'ETag': found['sha256'],
+                                                                                    'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'"})
         # Classic view (set in Settings): the public site looks as described in the report.
         from marketmirror.operations import automation
         view = (automation.load(app.state.repo, 'site_view') or {}).get('view', 'modern')
@@ -126,7 +137,13 @@ def create_app(repo=None):
         from marketmirror.web import site_layout
         # Scheduled maintenance rides along, so every public page can show the current notice without another request.
         from marketmirror.operations.notices import upcoming
-        return {'view': view if view in ('modern', 'classic', 'week1') else 'modern', 'layout': site_layout.load(app.state.repo), 'maintenance': upcoming(app.state.repo)}
+        from marketmirror.web import page_items
+        try:
+            items = page_items.public(app.state.repo)
+        except Exception:
+            items = {}
+        return {'view': view if view in ('modern', 'classic', 'week1') else 'modern', 'layout': site_layout.load(app.state.repo), 'maintenance': upcoming(app.state.repo),
+                'items': items}
 
     @app.get('/api/public/overview')
     def overview():

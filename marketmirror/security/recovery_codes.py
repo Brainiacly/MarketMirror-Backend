@@ -2,7 +2,7 @@
 """NFR-SEC-05 one-time recovery codes for a lost authenticator device."""
 import hashlib, re, secrets
 from sqlalchemy import select, insert, update, delete
-from marketmirror.database.schema import recovery_codes
+from marketmirror.database.design import recovery_codes, admins
 from marketmirror.database.repository import now
 
 COUNT = 10
@@ -30,11 +30,18 @@ def generate(count=COUNT):
     return codes
 
 
+def _admin(c, username):
+    return c.execute(select(admins.c.admin_id).where(admins.c.username == username, admins.c.removed_at.is_(None))).scalar_one_or_none()
+
+
 def create(c, username, count=COUNT, codes=None):
     """Replace every code for this administrator; caller holds the administrator lock."""
     codes = list(codes) if codes else generate(count)
-    c.execute(delete(recovery_codes).where(recovery_codes.c.username == username))
-    c.execute(insert(recovery_codes), [dict(code_hash=digest(username, code), username=username, created_at=now()) for code in codes])
+    ident = _admin(c, username)
+    if ident is None:
+        raise ValueError(f'No account named {username}.')
+    c.execute(delete(recovery_codes).where(recovery_codes.c.admin_id == ident))
+    c.execute(insert(recovery_codes), [dict(code_hash=digest(username, code), admin_id=ident, created_at=now()) for code in codes])
     return codes
 
 
@@ -42,11 +49,17 @@ def consume(c, username, code):
     """Return True and mark the code used when it is valid and unused."""
     if not looks_like(code):
         return False
-    key = digest(username, code)
-    changed = c.execute(update(recovery_codes).where(recovery_codes.c.code_hash == key, recovery_codes.c.username == username, recovery_codes.c.used_at.is_(None)).values(used_at=now()))
+    ident = _admin(c, username)
+    if ident is None:
+        return False
+    changed = c.execute(update(recovery_codes).where(recovery_codes.c.code_hash == digest(username, code), recovery_codes.c.admin_id == ident,
+                                                     recovery_codes.c.used_at.is_(None)).values(used_at=now()))
     return changed.rowcount == 1
 
 
 def remaining(repo, username):
     with repo.engine.connect() as c:
-        return len(c.execute(select(recovery_codes.c.code_hash).where(recovery_codes.c.username == username, recovery_codes.c.used_at.is_(None))).all())
+        ident = _admin(c, username)
+        if ident is None:
+            return 0
+        return len(c.execute(select(recovery_codes.c.code_hash).where(recovery_codes.c.admin_id == ident, recovery_codes.c.used_at.is_(None))).all())

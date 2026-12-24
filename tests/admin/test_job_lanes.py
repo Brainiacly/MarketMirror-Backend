@@ -6,7 +6,7 @@ from filelock import Timeout
 from fastapi.testclient import TestClient
 from sqlalchemy import insert, select
 from marketmirror.admin import context
-from marketmirror.database import schema
+from marketmirror.database import design as schema
 from marketmirror.operations import pipeline, resources, automation
 from marketmirror.web.api import create_app
 from tests.admin.test_admin_pages import FakeProcess, repo, sign_in, model, fresh_code, PASSWORD  # noqa: F401
@@ -153,12 +153,12 @@ def test_scan_page_has_cpu_sliders_and_says_evaluating_not_best(repo, client):
 def test_dashboard_messages_have_their_own_dismiss(repo, client):
     token = sign_in(client)
     with repo.engine.begin() as c:
-        alert = c.execute(insert(schema.notifications).values(category='failed', message='Download failed. Details.', email_status='skipped', created_at=schema_now())).inserted_primary_key[0]
+        alert = c.execute(insert(schema.alerts).values(category='failed', message='Download failed. Details.', email_status='off', created_at=schema_now())).inserted_primary_key[0]
     page = client.get('/admin').text
     assert 'action="/admin/dashboard/dismiss"' in page and 'aria-label="Dismiss: Failed alert"' in page
     assert client.post('/admin/dashboard/dismiss', data={'token': token, 'kind': 'nope', 'id': '1'}).status_code == 422
     assert client.post('/admin/dashboard/dismiss', data={'token': token, 'kind': 'alert', 'id': str(alert)}, follow_redirects=False).status_code == 303
-    assert repo.rows(select(schema.notifications.c.acknowledged))[0]['acknowledged'] is not None
+    assert repo.rows(select(schema.alerts.c.cleared_at))[0]['cleared_at'] is not None
     assert client.post('/admin/dashboard/dismiss', data={'token': token, 'kind': 'messages', 'id': '7'}, follow_redirects=False).status_code == 303
     assert automation.load(repo, 'dashboard_dismissed') == {'reports_through': 7}
 

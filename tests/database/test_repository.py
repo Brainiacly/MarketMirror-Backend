@@ -1,146 +1,155 @@
 # /tests/database/test_repository.py
-"""Repository unit contracts. No SQLite and no production database writes."""
+"""Repository contracts over the report's tables, in an in-memory SQLite database."""
 from datetime import datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 import pytest
-from sqlalchemy.exc import OperationalError, IntegrityError
+from sqlalchemy import create_engine, select, func, insert
+from sqlalchemy.pool import StaticPool
 from marketmirror.database.repository import Repository, now
-from marketmirror.database import schema, read
+from marketmirror.database import design as d, read, model_store
+
 
 @pytest.fixture
-def db():
-    engine = MagicMock()
-    connection = engine.begin.return_value.__enter__.return_value
-    engine.connect.return_value.__enter__.return_value = connection
-    return Repository(engine), connection
+def repo():
+    r = Repository(create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool))
+    r.initialize()
+    return r
 
-def statement_table(call):
-    return call.args[0].table.name
 
-def test_connect_initialize_and_read(db):
-    repo, c = db
+def count(repo, table, *where):
+    return repo.rows(select(func.count().label('n')).select_from(table).where(*where))[0]['n']
+
+
+def source(sha='a' * 64):
+    return dict(key='home', url='https://example.com/home.csv', retrieved_at=now(), sha256=sha)
+
+
+def obs(*pairs):
+    return [dict(source='home', region='San Diego, CA', month=m, value=v) for m, v in pairs]
+
+
+def test_connect_initialize_and_seed(repo):
     with patch('marketmirror.database.repository.create_engine', return_value=repo.engine) as factory:
         assert Repository.connect('mysql+pymysql://test').engine is repo.engine
         factory.assert_called_once_with('mysql+pymysql://test', pool_pre_ping=True, pool_recycle=1800)
-    with patch.object(schema.metadata, 'create_all') as create_all:
-        repo.initialize()
-        create_all.assert_called_once_with(repo.engine)
-    statement = read.series()
-    c.execute.return_value.mappings.return_value = [{'month':'2020-01','value':1}]
-    assert repo.rows(statement, {'key':'home','region':'city'}) == [{'month':'2020-01','value':1}]
-    c.execute.assert_called_once_with(statement, {'key':'home','region':'city'})
-    assert repo.rows(statement) == [{'month':'2020-01','value':1}]
-    c.execute.assert_called_with(statement, {})
-    c.execute.side_effect = OperationalError('read', {}, Exception('connection lost'))
-    with pytest.raises(OperationalError): repo.rows(statement)
+    assert count(repo, d.market_series) >= 19 and count(repo, d.report_statuses) == 3
+    before = count(repo, d.calculation_values)
+    repo.initialize()
+    assert count(repo, d.calculation_values) == before
+    assert repo.snapshot() == ([], [])
 
-def test_snapshot(db):
-    repo,c=db
-    a,b=MagicMock(),MagicMock()
-    a.mappings.return_value=[{'key':'home'}]
-    b.mappings.return_value=[{'source':'home','value':12}]
-    c.execute.side_effect=[a,b]
-    assert repo.snapshot()==([{'key':'home'}],[{'source':'home','value':12}])
-    repo.engine.begin.assert_called_once()
 
-@pytest.mark.parametrize('existing', [False, True])
-def test_replace(db,existing):
-    repo,c=db
-    source=dict(key='home',url='https://example.com',retrieved_at=now(),sha256='a'*64)
-    rows=[dict(source='home',region='city',month='2020-01',value=123.)]
-    c.execute.return_value.mappings.return_value.all.return_value=[{'key':'other'}]+([{'key':'home'}] if existing else [])
-    repo.replace(source,rows)
-    calls=c.execute.call_args_list
-    assert all(call.args[0].is_select for call in calls[-2:])  # Forecast evaluation lookup after observation insert.
-    calls=calls[:-2]
-    if existing:
-        assert calls[1].args[0].is_select
-        assert [statement_table(x) for x in calls[2:]]==['sources','observations','observations']
-        assert calls[2].args[1]==dict(source_key='home',new_url=source['url'],new_date=source['retrieved_at'],new_sha=source['sha256'])
-        assert calls[3].args[1]=={'source_key':'home'}
-    else:
-        assert [statement_table(x) for x in calls[1:]]==['sources','observations']
-        assert calls[1].args[1]==source
-    assert calls[-1].args[1]==rows
+def test_replace_records_the_update_and_keeps_each_changed_value(repo):
+    repo.replace(source(), obs(('2020-01', 100.), ('2020-02', 101.)))
+    sources, rows = repo.snapshot()
+    assert [s['key'] for s in sources] == ['home'] and sources[0]['sha256'] == 'a' * 64
+    assert sorted((r['month'], r['value']) for r in rows) == [('2020-01', 100.), ('2020-02', 101.)]
+    assert {r['region'] for r in rows} == {'San Diego, CA'}
+    repo.replace(source('b' * 64), obs(('2020-01', 100.), ('2020-02', 105.), ('2020-03', 106.)))
+    assert count(repo, d.data_updates) == 2 and count(repo, d.observations) == 3
+    revision = repo.rows(select(d.observation_revisions))
+    assert [(r['month'], r['old_value'], r['new_value'], r['outcome']) for r in revision] == [('2020-02', 101., 105., 'accepted')]
+    assert repo.snapshot()[0][0]['sha256'] == 'b' * 64
+    with pytest.raises(ValueError, match='more than one region'):
+        repo.replace(source(), obs(('2020-01', 1.)) + [dict(source='home', region='US', month='2020-02', value=2.)])
+    with pytest.raises(ValueError, match='Unknown series'):
+        repo.replace(dict(source(), key='nothing'), [])
 
-def test_write_failure_propagates_to_transaction_manager(db):
-    repo,c=db
-    failure=IntegrityError('insert',{},Exception('duplicate'))
-    c.execute.return_value.mappings.return_value.all.return_value=[]
-    c.execute.side_effect=[c.execute.return_value,None,failure]
-    with pytest.raises(IntegrityError):repo.replace(dict(key='home'),[{}])
-    assert repo.engine.begin.return_value.__exit__.call_args.args[0] is IntegrityError
 
-def test_event_survey_model_forecast(db):
-    repo,c=db
-    repo.event('ok','updated')
-    a,b=c.execute.call_args_list
-    assert statement_table(a)=='events' and a.args[1]['status']=='ok'
-    assert statement_table(b)=='events'
-    assert abs((a.args[1]['created_at']-b.args[1]['cutoff'])-timedelta(days=90))<timedelta(seconds=1)
-    assert isinstance(now(),datetime) and now().tzinfo is None
-    c.execute.reset_mock()
+def test_a_failed_write_changes_nothing(repo):
+    repo.replace(source(), obs(('2020-01', 100.)))
+    with pytest.raises(Exception):
+        repo.replace(source('c' * 64), obs(('2020-01', 100.), ('2020-02', None)))
+    assert count(repo, d.data_updates) == 1 and repo.snapshot()[1][0]['value'] == 100.
+
+
+def test_unchanged_and_failed_downloads_are_recorded(repo):
+    assert repo.record_update('home', 'unchanged', 'Checked; no new data') is not None
+    assert repo.record_update('home', 'failed', 'TimeoutError') is not None
+    assert repo.record_update('nothing', 'failed', 'x') is None
+    assert [r['result'] for r in repo.rows(select(d.data_updates.c.result).order_by(d.data_updates.c.update_id))] == ['unchanged', 'failed']
+    assert repo.snapshot() == ([], [])
+
+
+def test_events_surveys_and_old_events_are_removed(repo):
+    with repo.engine.begin() as c:
+        c.execute(insert(d.events).values(occurred_at=now() - timedelta(days=91), category='ok', description='old'))
+    repo.event('loaded', 'home: Home values downloaded')
+    assert [e['description'] for e in repo.rows(select(d.events))] == ['home: Home values downloaded']
+    assert repo.rows(read.recent_events())[0]['status'] == 'loaded'
     repo.survey('yes')
-    assert statement_table(c.execute.call_args)=='surveys'
-    assert c.execute.call_args.args[1]['answer']=='yes'
-    with patch('marketmirror.database.repository.model_store.add') as add:
-        repo.candidate({'id':'candidate','state':'candidate','artifact':'x','metadata_json':{'eligible':True}})
-        add.assert_called_once_with(c,'candidate','candidate','x',{'eligible':True})
-    with patch('marketmirror.database.repository.model_store.load',return_value=[{'id':'m'}]) as load:
-        assert repo.models()==[{'id':'m'}] and load.call_args.args==(c,)
-    c.execute.reset_mock()
-    repo.event('loaded','home: Home values downloaded')
-    assert c.execute.call_args_list[0].args[1]['source']=='home'
-    c.execute.reset_mock()
-    repo.event('loaded','Database checked: home and rent')
-    assert c.execute.call_args_list[0].args[1]['source'] is None
+    assert count(repo, d.survey_responses) == 1 and isinstance(now(), datetime) and now().tzinfo is None
 
-@pytest.mark.parametrize('state,action,eligible,expected',[
-    ('candidate','approve',True,'approved'),('retired','rollback',True,'approved'),('candidate','reject',False,'rejected'),
-    ('candidate','approve',False,None),('approved','approve',True,None),('candidate','rollback',True,None),
-    ('retired','reject',True,None),('candidate','unknown',True,None),
-])
-def test_transitions(db,state,action,eligible,expected):
-    repo,c=db
-    models=[{'id':'other','state':'approved','metadata_json':{'eligible':True}}, {'id':'target','state':state,'metadata_json':{'eligible':eligible}}]
-    with patch('marketmirror.database.repository.model_store.load',return_value=models) as load:
-        if expected is None:
-            with pytest.raises(ValueError,match='Invalid model transition'):repo.transition('target',action)
-            assert c.execute.call_count==0
-            return
-        repo.transition('target',action)
-        assert load.call_args.kwargs=={'lock':True}
-        writes=[x.args[1] for x in c.execute.call_args_list]
-        assert writes[-1]==dict(version='target',new_state=expected)
-        if expected=='approved':assert writes[0]==dict(version='other',new_state='retired')
-        else:assert len(writes)==1
 
-def test_unknown_version(db):
-    repo,c=db
-    with patch('marketmirror.database.repository.model_store.load',return_value=[]):
-        with pytest.raises(ValueError,match='Unknown model'):repo.transition('missing','approve')
-    assert c.execute.call_count==0
+def record(ident, state='candidate', eligible=True):
+    return {'id': ident, 'state': state, 'artifact': f'runtime/models/{ident}/model.pt',
+            'metadata_json': {'eligible': eligible, 'train_through': '2015-12', 'validation_through': '2018-12', 'lookback': 12, 'hidden': 32,
+                              'layers': 1, 'learning_rate': .001, 'seed': 7, 'training_data_sha256': ident * 4, 'note': 'kept in details'}}
 
-@pytest.mark.parametrize('kind',['healthy','missing','warning','disabled'])
-def test_integrity_contract(db,kind):
-    repo,c=db
-    checks=[{'Table':'marketmirror.'+t.name,'Msg_type':'status','Msg_text':'OK'} for t in schema.metadata.sorted_tables]
-    if kind=='missing':checks.pop()
-    if kind=='warning':checks.append({'Table':'marketmirror.models','Msg_type':'warning','Msg_text':'check failed'})
-    with patch.object(repo,'rows',side_effect=[checks,[{'enabled':0 if kind=='disabled' else 1}]]) as rows:
-        if kind=='healthy':repo.verify_integrity();assert rows.call_count==2
+
+def states(repo):
+    return {m['id']: m['state'] for m in repo.models()}
+
+
+def test_candidates_round_trip_and_transitions(repo):
+    repo.candidate(record('a', 'approved'))
+    repo.candidate(record('b'))
+    repo.candidate(record('c', eligible=False))
+    found = {m['id']: m for m in repo.models()}
+    assert found['b']['metadata_json']['note'] == 'kept in details' and found['b']['metadata_json']['lookback'] == 12
+    assert states(repo) == {'a': 'approved', 'b': 'candidate', 'c': 'candidate'}
+    with pytest.raises(ValueError, match='Invalid model transition'):
+        repo.transition('c', 'approve')
+    repo.transition('b', 'approve', 'admin')
+    assert states(repo) == {'a': 'retired', 'b': 'approved', 'c': 'candidate'}
+    repo.transition('a', 'rollback')
+    assert states(repo) == {'a': 'approved', 'b': 'retired', 'c': 'candidate'}
+    assert repo.rows(select(d.version_decisions.c.decision).where(d.version_decisions.c.version_id == 'a')
+                     .order_by(d.version_decisions.c.decision_id.desc()).limit(1))[0]['decision'] == 'restored'
+    repo.transition('c', 'reject')
+    with pytest.raises(ValueError, match='Invalid model transition'):
+        repo.transition('c', 'reject')
+    with pytest.raises(ValueError, match='Unknown model'):
+        repo.transition('missing', 'approve')
+
+
+def test_rename_and_remove_rejected_only(repo):
+    repo.candidate(record('a', 'approved'))
+    repo.candidate(record('r'))
+    repo.transition('r', 'reject')
+    assert repo.rename_model('a', 'Spring model') == 'Spring model'
+    assert repo.rows(select(d.model_versions.c.label).where(d.model_versions.c.version_id == 'a'))[0]['label'] == 'Spring model'
+    with pytest.raises(ValueError, match='Only rejected'):
+        repo.remove_rejected('a')
+    repo.remove_rejected('r')
+    assert set(states(repo)) == {'a'} and count(repo, d.version_decisions, d.version_decisions.c.version_id == 'r') == 0
+
+
+def test_new_actuals_are_checked_against_approved_forecasts(repo):
+    from marketmirror.database import create
+    repo.replace(source(), obs(('2020-01', 100.)))
+    repo.candidate(record('a', 'approved'))
+    with repo.engine.begin() as c:
+        create.add_series_forecasts(c, [dict(model_id='a', series='home', month='2020-02', method='lstm', value=101., low=99., high=103.,
+                                             generated_at='2020-01-15T00:00:00', as_of='2020-01')])
+    repo.replace(source('d' * 64), obs(('2020-01', 100.), ('2020-02', 102.)))
+    rows = repo.rows(read.evaluation_rows())
+    assert len(rows) == 1 and rows[0]['actual'] == 102. and rows[0]['error'] == pytest.approx(abs(101 / 102 - 1) * 100)
+    repo.replace(source('e' * 64), obs(('2020-01', 100.), ('2020-02', 102.)))
+    assert len(repo.rows(read.evaluation_rows())) == 1
+
+
+@pytest.mark.parametrize('kind', ['healthy', 'missing', 'warning', 'disabled'])
+def test_integrity_contract(repo, kind):
+    checks = [{'Table': 'marketmirror.' + t.name, 'Msg_type': 'status', 'Msg_text': 'OK'} for t in d.metadata.sorted_tables]
+    if kind == 'missing': checks.pop()
+    if kind == 'warning': checks.append({'Table': 'marketmirror.events', 'Msg_type': 'warning', 'Msg_text': 'check failed'})
+    with patch.object(repo, 'rows', side_effect=[checks, [{'enabled': 0 if kind == 'disabled' else 1}]]) as rows:
+        if kind == 'healthy':
+            repo.verify_integrity(); assert rows.call_count == 2
         else:
-            with pytest.raises(RuntimeError):repo.verify_integrity()
-            assert rows.call_count==(2 if kind=='disabled' else 1)
+            with pytest.raises(RuntimeError):
+                repo.verify_integrity()
+            assert rows.call_count == (2 if kind == 'disabled' else 1)
     assert 'CHECK TABLE' in str(read.integrity_checks())
-    assert str(read.foreign_key_checks())=='SELECT @@foreign_key_checks AS enabled'
-
-
-def test_remove_rejected_model_only(db):
-    repo,c=db
-    with patch('marketmirror.database.repository.model_store.load',return_value=[{'id':'r','state':'rejected','metadata_json':{}},{'id':'a','state':'approved','metadata_json':{}}]):
-        repo.remove_rejected('r')
-        assert [statement_table(call) for call in c.execute.call_args_list]==['model_features','model_series_results','model_reports','models']
-        with pytest.raises(ValueError,match='Only rejected'):repo.remove_rejected('a')
-
-
+    assert str(read.foreign_key_checks()) == 'SELECT @@foreign_key_checks AS enabled'

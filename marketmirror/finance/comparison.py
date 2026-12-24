@@ -247,37 +247,48 @@ LOAN_TYPES=('conventional','fha','va')
 TIERS=('lower','middle','upper')
 
 
+TIER_SERIES={'lower':'home_lower','middle':'home','upper':'home_upper'}
+PRICE_KIND={'Historical':'published','Estimated':'estimated','Forecast':'forecast'}
+KIND_WORD={v:k for k,v in PRICE_KIND.items()}
+
+
 def refresh_minimum_cash(repo,progress=lambda _:None):
     """FR-CALC-05 minimum cash for every start year, price level and loan type of the published market data, saved in the database.
-    Runs after each verified download is published and when the calculation settings change. Returns the number of minimum rows saved."""
+    The start price and closing costs are kept once per start year and price level, and the down payment once per loan type; the total
+    cash is their sum and is worked out when read. Runs after each verified download is published and when the calculation settings
+    change. Returns the number of minimum rows saved."""
     from marketmirror.data.prepared_market import published
-    from marketmirror.database.schema import market_start_prices,market_minimum_cash
+    from marketmirror.database.design import start_prices,minimum_cash as minimum_table,market_series,data_updates
     from marketmirror.finance.simulation import minimum_cash
     from marketmirror.finance.expenses import defaults as expense_defaults
-    from sqlalchemy import delete,insert
+    from sqlalchemy import delete,insert,select,func
     p=published(repo)
-    version=p.get('version') if p else None
-    if not version:return 0
+    if not (p and p.get('version')):return 0
     city=CITIES[0]
     years=sorted(int(y) for y in availability(comparison_month_options(repo),city)['years'])
     closing=expense_defaults(repo)[0].get('closing',.03)
+    with repo.engine.connect() as c:
+        ids={code:sid for code,sid in c.execute(select(market_series.c.code,market_series.c.series_id).where(market_series.c.code.in_(TIER_SERIES.values())))}
+        updates={sid:u for sid,u in c.execute(select(market_series.c.series_id,func.max(data_updates.c.update_id)).join(data_updates,data_updates.c.source_id==market_series.c.source_id)
+                                              .where(data_updates.c.result=='loaded').group_by(market_series.c.series_id))}
     prices,minimums=[],[]
-    for tier in TIERS:
+    for tier,code in TIER_SERIES.items():
+        sid=ids.get(code)
+        if sid is None or updates.get(sid) is None:continue
         data,gaps,forecasts,_,_=context(repo,city,30,tier)
         for year in years:
             try:price,kind=target_value(data,forecasts,'home',f'{year:04d}-01',gaps)
             except ValueError:continue
-            if not price or price<=0:continue
+            if not price or price<=0 or str(kind) not in PRICE_KIND:continue
             cost=minimum_cash(price,closing,'conventional')
-            prices.append(dict(version_id=version,start_year=year,price_tier=tier,home_price=round(float(price),2),price_type=str(kind),closing_costs=cost['closing']))
+            prices.append(dict(series_id=sid,start_year=year,update_id=updates[sid],home_price=round(float(price),2),price_kind=PRICE_KIND[str(kind)],closing_costs=cost['closing']))
             for loan in LOAN_TYPES:
-                m=minimum_cash(price,closing,loan)
-                minimums.append(dict(version_id=version,start_year=year,price_tier=tier,loan_type=loan,down_payment=m['down'],total_cash=round(m['down']+cost['closing'],2)))
+                minimums.append(dict(series_id=sid,start_year=year,loan_type=loan,down_payment=minimum_cash(price,closing,loan)['down']))
     with repo.engine.begin() as c:
-        c.execute(delete(market_minimum_cash))
-        c.execute(delete(market_start_prices))
-        if prices:c.execute(insert(market_start_prices),prices)
-        if minimums:c.execute(insert(market_minimum_cash),minimums)
+        c.execute(delete(minimum_table))
+        c.execute(delete(start_prices))
+        if prices:c.execute(insert(start_prices),prices)
+        if minimums:c.execute(insert(minimum_table),minimums)
     progress(f'Minimum cash worked out for {len(prices):,} start years and price levels')
     return len(minimums)
 
@@ -285,14 +296,14 @@ def refresh_minimum_cash(repo,progress=lambda _:None):
 def minimum_cash_lookup(repo):
     """{year: {tier: {'home_price','price_type','closing_costs', loan: {'down_payment','total_cash'}}}} for the published market data."""
     from marketmirror.data.prepared_market import published
-    from marketmirror.database.schema import market_start_prices,market_minimum_cash
+    from marketmirror.database.design import start_prices,minimum_cash as minimum_table,market_series
     from sqlalchemy import select
     p=published(repo)
-    version=p.get('version') if p else None
-    if not version:return {}
+    if not (p and p.get('version')):return {}
+    tier_of={code:tier for tier,code in TIER_SERIES.items()}
     def read():
-        prices=repo.rows(select(market_start_prices).where(market_start_prices.c.version_id==version))
-        loans=repo.rows(select(market_minimum_cash).where(market_minimum_cash.c.version_id==version))
+        prices=repo.rows(select(start_prices,market_series.c.code).join(market_series,market_series.c.series_id==start_prices.c.series_id))
+        loans=repo.rows(select(minimum_table,market_series.c.code).join(market_series,market_series.c.series_id==minimum_table.c.series_id))
         return prices,loans
     prices,loans=read()
     if not prices:
@@ -300,10 +311,11 @@ def minimum_cash_lookup(repo):
         prices,loans=read()
     out={}
     for r in prices:
-        out.setdefault(str(r['start_year']),{})[r['price_tier']]={'home_price':r['home_price'],'price_type':r['price_type'],'closing_costs':r['closing_costs']}
+        if r['code'] in tier_of:
+            out.setdefault(str(r['start_year']),{})[tier_of[r['code']]]={'home_price':r['home_price'],'price_type':KIND_WORD[r['price_kind']],'closing_costs':r['closing_costs']}
     for r in loans:
-        row=out.get(str(r['start_year']),{}).get(r['price_tier'])
-        if row is not None:row[r['loan_type']]={'down_payment':r['down_payment'],'total_cash':r['total_cash']}
+        row=out.get(str(r['start_year']),{}).get(tier_of.get(r['code']))
+        if row is not None:row[r['loan_type']]={'down_payment':r['down_payment'],'total_cash':round(r['down_payment']+row['closing_costs'],2)}
     return out
 
 

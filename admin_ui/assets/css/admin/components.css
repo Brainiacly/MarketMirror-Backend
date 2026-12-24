@@ -517,8 +517,10 @@ dl.facts dt {
 
 /* Sections can be rearranged by their handle; the order is kept per page in this browser. */
 .arrangeable { position: relative; }
-.section-tools { position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; gap: 4px; opacity: .6; transition: opacity .15s; }
+.section-tools { position: absolute; top: 8px; right: 8px; z-index: 2; display: none; gap: 4px; opacity: .6; transition: opacity .15s; }
+.editing-layout .section-tools { display: flex; }
 .arrangeable:hover > .section-tools, .section-tools:focus-within { opacity: 1; }
+.editing-layout .arrangeable { outline: 1px dashed var(--line, #c3d3e3); outline-offset: 4px; }
 .move-btn { width: 30px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); cursor: pointer; font-size: .75rem; line-height: 1; }
 .move-btn:hover { color: var(--blue); border-color: var(--blue); }
 .drag-handle { position: static; width: 30px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); cursor: grab; font-size: 1rem; line-height: 1; }
@@ -713,3 +715,10 @@ details.row-action > summary.btn-danger { color: var(--red); }
 .chips .chip { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text); font-weight: 600; cursor: pointer; }
 .chips .chip[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
 .test-settings-inline { margin: 0 0 14px; }
+
+/* Settings > Calculations: one box per group of values. */
+.calc-group { border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem 1rem; margin: 0 0 1rem; }
+.calc-group legend { padding: 0 .35rem; font-weight: 700; }
+.settings-file { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-top: 1rem; }
+.inline-upload { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.filter-row { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0 0 1rem; }

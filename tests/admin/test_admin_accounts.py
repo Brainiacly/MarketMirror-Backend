@@ -37,10 +37,16 @@ def test_add_sign_in_and_remove(repo, isolated_runtime, monkeypatch):
     admin_accounts.main(['add', 'Clint'], ask=ask, show=show)
     assert auth.accounts(repo) == ['admin', 'clint']
     text = env.read_text(encoding='utf-8')
-    assert f'MM_ADMIN_TOTP_SECRET_CLINT={seen["secret"]}' in text and 'MM_DATABASE_URL=sqlite://' in text
+    assert seen['secret'] not in text and 'MM_DATABASE_URL=sqlite://' in text
+    from sqlalchemy import select
+    from marketmirror.database.design import authenticators
+    from marketmirror.security import enrollment
+    stored = repo.rows(select(authenticators.c.secret_encrypted))
+    assert len(stored) == 1 and all(seen['secret'] not in r['secret_encrypted'] for r in stored)
+    with repo.engine.connect() as c:
+        assert enrollment.secret(c, 'clint') == seen['secret']
     assert recovery_codes.remaining(repo, 'clint') == 10 and not any(seen['secret'] in l for l in seen['lines'] if 'Setup key' not in l and 'otpauth' not in l)
-    # Restarted server reads the new key: the new administrator signs in with their own phone, not the admin's.
-    monkeypatch.setenv('MM_ADMIN_TOTP_SECRET_CLINT', seen['secret'])
+    # The new administrator signs in with their own phone, not the admin's.
     with TestClient(create_app(repo)) as client:
         own = totp.code_at(seen['secret'], totp.counter_now())
         assert client.post('/admin/login', data={'username': 'clint', 'password': PASSWORD + '-clint', 'code': own}, follow_redirects=False).status_code == 303
@@ -48,7 +54,7 @@ def test_add_sign_in_and_remove(repo, isolated_runtime, monkeypatch):
     assert auth.login(repo, 'clint', PASSWORD + '-clint', fresh_code()) is None
     # The last account cannot be removed; removing one account deletes its key and codes.
     admin_accounts.main(['remove', 'clint'], ask=ask, show=show, confirm=lambda _: 'REMOVE')
-    assert auth.accounts(repo) == ['admin'] and 'MM_ADMIN_TOTP_SECRET_CLINT' not in env.read_text(encoding='utf-8')
+    assert auth.accounts(repo) == ['admin'] and repo.rows(select(authenticators)) == []
     with pytest.raises(SystemExit, match='last administrator'):
         admin_accounts.main(['remove', 'admin'], ask=ask, show=show, confirm=lambda _: 'REMOVE')
 

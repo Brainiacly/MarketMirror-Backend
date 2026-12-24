@@ -28,8 +28,18 @@ def qr_svg(link):
 def register(router, ctx):
     pending = {}  # token -> (username, expires, attempts, setup key or None, recovery codes or None); the password is never kept
 
+    ART = ('<figure class="signin-art" aria-hidden="true"><svg viewBox="0 0 260 260" width="260" height="260" focusable="false">'
+           '<circle cx="130" cy="130" r="122" fill="var(--surface-blue, #eaf3fd)"/>'
+           '<path d="M60 128 130 72l70 56v74a8 8 0 0 1-8 8H68a8 8 0 0 1-8-8z" fill="var(--surface, #fff)" stroke="var(--navy, #123e6e)" stroke-width="6" stroke-linejoin="round"/>'
+           '<path d="M44 136 130 64l86 72" fill="none" stroke="var(--navy, #123e6e)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>'
+           '<rect x="112" y="160" width="36" height="50" rx="4" fill="var(--blue, #175ca7)"/><rect x="78" y="140" width="24" height="22" rx="3" fill="var(--gold, #d7ab59)"/>'
+           '<rect x="158" y="140" width="24" height="22" rx="3" fill="var(--gold, #d7ab59)"/>'
+           '<g transform="translate(176 158) rotate(-12)"><circle r="40" fill="var(--gold, #d7ab59)" stroke="#9a6b16" stroke-width="5"/>'
+           '<circle r="30" fill="none" stroke="#fff3c4" stroke-width="3"/><text y="16" text-anchor="middle" font-size="46" font-weight="800" font-family="system-ui, sans-serif" fill="#5c3d06">$</text></g>'
+           '</svg></figure>')
+
     def signin_page(body, status=200, title='Administrator sign-in'):
-        return ctx.page(title, f'<section class="card narrow">{body}</section>', status=status)
+        return ctx.page(title, f'<div class="signin-layout"><section class="card narrow">{body}</section>{ART}</div>', status=status)
 
     def password_form(note=''):
         return signin_page(('<div class="card-head"><h1>Administrator sign-in</h1><p>Enter your username and password. A code from your authenticator app comes next.</p></div>'

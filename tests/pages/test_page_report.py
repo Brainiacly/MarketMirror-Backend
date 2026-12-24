@@ -100,7 +100,7 @@ def test_browser_results(browser_sites, engine):
 @pytest.mark.browser
 def test_browser_survey_response(browser_sites):
     site, _, repo = browser_sites
-    from marketmirror.database.schema import surveys as feedback
+    from marketmirror.database.design import survey_responses as feedback
     from sqlalchemy import select
     with browser_page('chromium') as page:
         open_compare(page, site); run_comparison(page); page.locator('#viewDetails').click(); page.locator('#headline').wait_for()
@@ -163,5 +163,5 @@ def test_pdf_names_each_forecast_method_and_explains_the_letters():
     assert found['Rent'][0] == 'LSTM forecast model'
     assert found['Consumer Price Index'] == ('assumption: inflation keeps its ten-year published average', '2026-12')
     assert 'Stock returns' not in found
-    assert 'H = historical' in KEY and 'E = estimated' in KEY and 'F = forecast' in KEY
+    assert 'H = published' in KEY and 'E = estimated' in KEY and 'F = forecast' in KEY
     assert forecast_methods([]) == []

@@ -16,7 +16,7 @@ NAMES = {'home': 'Home values', 'home_lower': 'Home values (lower)', 'home_upper
 
 
 MARKS = {'Historical': 'H', 'Estimated': 'E', 'Forecast': 'F'}
-KEY = ('How to read the letters: H = historical, published in the downloaded file. E = estimated, filled in where no value was published. '
+KEY = ('How to read the letters: H = published (historical), as in the downloaded file. E = estimated, filled in where no value was published. '
        'F = forecast, not real data yet. Yearly values are calculated from these monthly figures.')
 METHOD_NAMES = {'lstm': 'LSTM forecast model', 'statistical': 'statistical baseline (follows the recent trend; the method that passed testing)',
                 'blend': 'blend of the LSTM forecast model and the statistical baseline',
@@ -89,6 +89,12 @@ def render(result):
     scenario = result['scenario']
     para('Market Mirror comparison report', 'Title')
     para(result['summary'], 'Heading3')
+    # The answer first: both ending totals and, when the run reaches past the published data, how much of it is forecast.
+    table([['', 'Buying', 'Renting and investing'], ['Ending wealth', money(result['final']['buy']), money(result['final']['rent'])]], [170, 150, 150])
+    forecast_months = sum(1 for m in (result.get('monthly') or []) if m.get('month_data_type') == 'Forecast')
+    if forecast_months:
+        para(f'Includes {forecast_months} month{"s" if forecast_months != 1 else ""} of forecasts. Forecasts are estimates based on past data, not guarantees.')
+    para('Rounded figures may not add up exactly.')
     # In plain words: the comparison explained for anyone, the same text as on the Results page.
     if result.get('plain_story'):
         para('In plain words', 'Heading2')
@@ -108,7 +114,7 @@ def render(result):
     for key, label in (('home', 'Home price'), ('rent', 'Monthly rent'), ('rate', 'Mortgage rate')):
         override = scenario.get({'home': 'price_override', 'rent': 'rent_override', 'rate': 'rate_override'}[key])
         value = override if override is not None else defaults[key]
-        rows.append([label, f'{value:.2f}%' if key == 'rate' else money(value), 'User-entered' if override is not None else 'Historical or forecast'])
+        rows.append([label, f'{value:.2f}%' if key == 'rate' else money(value), 'User-entered' if override is not None else 'Published or forecast'])
     for key, label in LABELS.items():
         user = scenario.get(key) is not None
         rows.append([label, assumption(key, scenario[key] if user else defaults[key]), 'User-entered' if user else provenance.get(key, {}).get('label', 'Assumption')])
@@ -140,7 +146,7 @@ def render(result):
     para('Value of each path by year', 'Heading3')
     rows = [['Year (month)', 'Buying', 'Renting', 'Figures']] + [[f"{r['year']} ({r['month']})", money(r['buy']), money(r['rent']), r['label']] for r in result['yearly']]
     table(rows, [110, 110, 110, 140])
-    para('Each figure is labeled Historical, Forecast, Estimated, User-entered or Calculated. Yearly values are Calculated from the labeled market data shown.')
+    para('Each figure is labeled Published, Forecast, Estimated, User-entered or Calculated. Yearly values are Calculated from the labeled market data shown.')
     ranges = result.get('forecast_ranges', [])
     if ranges:
         para('Forecast ranges', 'Heading3')
@@ -157,7 +163,7 @@ def render(result):
     para(result['notice'])
     para('Data sources', 'Heading2')
     for source in result['sources']:
-        para(f"{NAMES.get(source['key'], source['key'])}: {source['url']} (retrieved {str(source['retrieved_at'])[:10]})")
+        para(f"{NAMES.get(source['key'], source['key'])}, downloaded {str(source['retrieved_at'])[:10]}. The file's address is in the appendix.")
     if result.get('model_version'):
         para('Forecast model version: ' + result['model_version'])
 
@@ -165,7 +171,7 @@ def render(result):
     monthly = result.get('monthly') or []
     if monthly:
         para('Appendix: data used, month by month', 'Heading2')
-        para('Each value is marked H (historical, published in the downloaded file), E (estimated where no value was published) or '
+        para('Each value is marked H (published, as in the downloaded file), E (estimated where no value was published) or '
              'F (forecast, not real data yet; the method for each series is listed below). The mortgage rate is fixed for the life of the loan at the rate of the starting month.')
         if methods:
             rows = [['Series', 'Forecast method', 'Forecast months']] + [[name, Paragraph(escape(words), styles['BodyText']), span] for name, words, span in methods]
@@ -176,7 +182,8 @@ def render(result):
             story.append(Spacer(1, 6))
         rate = (monthly[0].get('market_provenance') or {}).get('rate') or {}
         if rate.get('value') is not None:
-            para(f"Mortgage rate: {rate['value']:.2f}% ({rate.get('classification', 'Historical')}, as of {rate.get('as_of', monthly[0]['month'])}).")
+            kind = rate.get('classification') or 'Historical'
+            para(f"Mortgage rate: {rate['value']:.2f}% ({'Published' if kind == 'Historical' else kind}, as of {rate.get('as_of', monthly[0]['month'])}).")
         def cell(m, key, fmt):
             return marked((m.get('market_provenance') or {}).get(key) or {}, fmt)
         rows = [['Month', 'Home value', 'Rent', 'Stock return', 'CPI']]

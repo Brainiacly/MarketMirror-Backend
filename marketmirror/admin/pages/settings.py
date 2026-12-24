@@ -39,6 +39,47 @@ def layout_card(repo, t, view):
             + '<script type="module" src="/static/layout_editor.mjs?v=4"></script>')
 
 
+# The calculation values grouped by what they affect, and when each is charged in the simulation.
+GROUPS = (('mortgage', 'Mortgages'), ('va_loan', 'VA loans'), ('closing', 'Closing costs'), ('ownership', 'Owning a home'), ('renting', 'Renting'),
+          ('selling', 'Selling costs'), ('checks', 'Checks before a comparison runs'))
+WHEN = {'closing': 'Paid once, at purchase.', 'selling': 'Taken out once, at the end, from the home\'s value.', 'ownership': 'A yearly amount charged a twelfth each month.',
+        'renting': 'A yearly amount charged a twelfth each month.', 'mortgage': 'Applies to the loan: financed or monthly, as its label says.',
+        'va_loan': 'An up-front fee added to the VA loan, by down payment.', 'checks': 'Used only to warn visitors before a comparison runs.'}
+
+
+def items_card(repo, t):
+    """Each page's optional sections and graphs: show or hide, order, and the picture for each picture slot."""
+    from marketmirror.web import page_items
+    pictures = page_items.images(repo)
+    out = ''
+    for page, title in page_items.PAGES.items():
+        items = page_items.load(repo, page)
+        rows = []
+        for i, x in enumerate(items):
+            show = ('<span class="hint">Always shown</span>' if x['required'] else
+                    f'<label class="check"><input type="checkbox" name="show_{x["item"]}" value="1"{" checked" if x["shown"] else ""}> Show</label>')
+            order = f'<input type="number" name="order_{x["item"]}" min="1" max="{len(items)}" value="{i + 1}" aria-label="Place of {ui.escape(x["name"])}" class="narrow">'
+            pick = ''
+            if x['picture']:
+                pick = (f'<select name="image_{x["item"]}" aria-label="Picture for {ui.escape(x["name"])}"><option value="">Original picture</option>'
+                        + ''.join(f'<option value="{p["image_id"]}"{" selected" if x["image_id"] == p["image_id"] else ""}>{ui.escape(p["name"])} ({p["width"]}×{p["height"]})</option>' for p in pictures)
+                        + '</select>')
+            rows.append([ui.escape(x['name']), show, order, pick])
+        form = settings_form('settings/items', t, f'Save {title} layout', ui.hidden(page=page) + ui.table(['Part of the page', 'Shown', 'Place', 'Picture'], rows, f'{title} sections'))
+        out += f'<h3>{ui.escape(title)}</h3>' + form + ui.form('settings/items/reset', t, f'Restore the {title} order', ui.hidden(page=page), 'secondary')
+    listing = (ui.table(['Picture', 'Size', 'Uploaded', 'Action'], [[ui.escape(p['name']), f'{p["width"]}×{p["height"]} · {p["bytes"] / 1024:,.0f} KB', ui.when(p['uploaded_at']),
+                        ui.form('settings/images/delete', t, 'Delete', ui.hidden(id=int(p['image_id'])), 'danger',
+                                confirm=('Delete this picture?', 'Every place that used it goes back to its original picture.', 'Delete picture', True))] for p in pictures], 'Custom pictures')
+               if pictures else '<p>No custom pictures yet. The original pictures are used.</p>')
+    upload = (f'<form method="post" action="/admin/settings/images" enctype="multipart/form-data" class="inline-upload"><input type="hidden" name="token" value="{ui.escape(t)}">'
+              '<label>Name <input name="name" maxlength="100" required></label><label>Picture (PNG, JPEG or WebP, up to 5 MB) <input type="file" name="file" accept="image/png,image/jpeg,image/webp" required></label>'
+              '<button class="btn btn-secondary">Upload picture</button></form>')
+    return ui.card('Sections, graphs and pictures', out + '<h3>Custom pictures</h3>' + listing + upload, 'items',
+                   note='Turn optional parts of each page on or off, choose their order (1 is first), and pick a picture for each picture slot. Both paths, their yearly values '
+                        'and the graphs of their growth always stay on Results. The original pictures stay on the site and are used whenever no custom picture is chosen. '
+                        'Visitors see changes the next time a page loads.')
+
+
 def calculations_card(repo, t):
     """Settings > Calculations: every cost and loan rule the comparison uses, a preset list and Restore defaults."""
     from marketmirror.finance import calc_settings
@@ -53,16 +94,23 @@ def calculations_card(repo, t):
     def report_value(name, unit):
         v = calc_settings.REPORT[name]
         return f'{v * 100:g}%' if unit == 'fraction' else f'${v:,.0f}'
-    fields = ''.join(ui.field(f'{label} ({unit_text(unit)})',
-                              f'<input name="{name}" inputmode="decimal" value="{shown(name, unit)}{"%" if unit == "fraction" else ""}" required>'
-                              f'<span class="hint">{ui.escape(help_)} Default: {report_value(name, unit)}.</span>')
-                     for name, (label, unit, _, __, ___, help_) in calc_settings.FIELDS.items())
+    from marketmirror.database.seed import CALCULATION_CATEGORIES
+    def one(name):
+        label, unit, _, __, ___, help_ = calc_settings.FIELDS[name]
+        return ui.field(f'{label} ({unit_text(unit)})',
+                        f'<input name="{name}" inputmode="decimal" value="{shown(name, unit)}{"%" if unit == "fraction" else ""}" required>'
+                        f'<span class="hint">{ui.escape(help_)} {ui.escape(WHEN.get(CALCULATION_CATEGORIES.get(name), ""))} Default: {report_value(name, unit)}.</span>')
+    fields = ''
+    for group, title in GROUPS:
+        names = [n for n in calc_settings.FIELDS if CALCULATION_CATEGORIES.get(n) == group]
+        if names:
+            fields += f'<fieldset class="calc-group"><legend>{ui.escape(title)}</legend><div class="fields three">' + ''.join(one(n) for n in names) + '</div></fieldset>'
     presets = ''.join(f'<option value="{k}"{" selected" if k == current else ""}>{ui.escape(v[0])}</option>' for k, v in calc_settings.PRESETS.items())
     preset_form = ui.form('settings/calculations', t, 'Use this preset', '<div class="fields two">' + ui.field('Preset', f'<select name="preset">{presets}</select>') + '</div>', 'secondary',
                           confirm=('Use this preset?', 'Every calculation value is replaced with the preset. Visitors see the new starting values on their next comparison.', 'Use preset', False))
     reset = ui.form('settings/calculations', t, 'Restore defaults', ui.hidden(preset='report'), 'secondary',
                     confirm=('Reset the calculation settings?', 'Every value goes back to its default.', 'Restore defaults', False))
-    custom = settings_form('settings/calculations', t, 'Save calculation settings', f'<div class="fields three">{fields}</div>')
+    custom = settings_form('settings/calculations', t, 'Save calculation settings', fields)
     status = ui.status_tag(calc_settings.PRESETS[current][0], 'ok' if current == 'report' else 'neutral') if current else ui.status_tag('Custom values', 'warn')
     from marketmirror.finance import loan_terms
     offered = ', '.join(str(x) for x in loan_terms.offered(repo))
@@ -77,6 +125,35 @@ def calculations_card(repo, t):
                    + f'<h3>Loan terms</h3><p>Offered now: {ui.status_tag(offered + " years", "ok" if loan_terms.offered(repo) == list(loan_terms.DEFAULT) else "warn")}</p>{terms}', 'calculations',
                    note='The costs and loan rules every comparison uses. Visitors can still change the costs for their own comparison; these are the starting values. '
                         'Choose a preset, adjust any value, or restore the defaults. Percent values can be typed with or without %.')
+
+
+ZONES = ('America/Los_Angeles', 'America/Denver', 'America/Phoenix', 'America/Chicago', 'America/New_York', 'America/Anchorage', 'Pacific/Honolulu', 'UTC')
+
+
+def schedule_form(repo, t):
+    """When data is downloaded and the weekly tests run, in the site's own time zone (the scheduler converts to UTC itself)."""
+    from datetime import datetime, timezone
+    p = automation.policy(repo)
+    zone = automation.zone_of(p['time_zone'])
+    label = datetime.now(timezone.utc).astimezone(zone).tzname()
+    hours = lambda name, chosen: (f'<select name="{name}">' + ''.join(
+        f'<option value="{h}"{" selected" if chosen == h else ""}>{(h % 12) or 12}:00 {"AM" if h < 12 else "PM"}</option>' for h in range(24)) + '</select>')
+    state = automation.load(repo, 'state') or {}
+    try:
+        due = automation.due_at(p, state, automation.utcnow())
+    except (TypeError, ValueError):
+        due = None
+    nxt = f'<p class="last-check"><strong>Next scheduled download:</strong> {ui.when(due.isoformat()) if due else "Automatic downloads are off"}</p>'
+    controls = (ui.check('download', 'Download and check data each month', p['download'])
+                + ui.check('train', 'Train a new candidate after new data loads (only when no revisions are held and the data passed its checks)', p['train'])
+                + '<div class="fields four">' + ui.field('Monthly update day (1–28)', ui.number('month_day', 1, 28, p['month_day']))
+                + ui.field(f'Update time ({ui.escape(label)})', hours('refresh_hour', p['refresh_hour']))
+                + ui.field('Weekly test day', '<select name="test_weekday">' + ''.join(f'<option value="{i}"{" selected" if p["test_weekday"] == i else ""}>{d}</option>' for i, d in enumerate(DAYS)) + '</select>')
+                + ui.field(f'Weekly test time ({ui.escape(label)})', hours('test_hour', p['test_hour'])) + '</div>'
+                + ui.field('Time zone for these times', '<select name="time_zone">' + ''.join(
+                    f'<option value="{z}"{" selected" if p["time_zone"] == z else ""}>{ui.escape(z.replace("_", " "))}</option>' for z in (ZONES if p['time_zone'] in ZONES else (p['time_zone'],) + ZONES)) + '</select>',
+                           'Times keep their local hour when daylight saving time starts or ends.'))
+    return nxt + settings_form('settings/schedule', t, 'Save schedule', controls)
 
 
 def gaps_form(repo, t):
@@ -103,13 +180,6 @@ def register(router, ctx):
         head = ui.heading('Settings', 'Changes are checked before they are saved. Cancel restores the saved values.')
         # Settings are grouped into tabs; each card goes into one group.
         groups = {'site': '', 'layout': '', 'data': '', 'calc': '', 'alerts': '', 'help': '', 'advanced': ''}
-        schedule = (ui.check('download', 'Download and check data each month', p['download']) + ui.check('train', 'Train a new candidate after new data loads', p['train'])
-                    + '<div class="fields four">' + ui.field('Monthly update day (1–28)', ui.number('month_day', 1, 28, p['month_day']))
-                    + ui.field('Update hour (UTC, 0–23)', ui.number('refresh_hour', 0, 23, p['refresh_hour']))
-                    + ui.field('Weekly test day', '<select name="test_weekday">' + ''.join(f'<option value="{i}"{" selected" if p["test_weekday"] == i else ""}>{d}</option>' for i, d in enumerate(DAYS)) + '</select>')
-                    + ui.field('Weekly test hour (UTC, 0–23)', ui.number('test_hour', 0, 23, p['test_hour'])) + '</div>')
-        groups['data'] += ui.card('Data maintenance and testing schedule', settings_form('settings/schedule', t, 'Save settings', schedule), 'schedule')
-        groups['data'] += ui.card('Missing data points', '<p>How missing months are filled is now chosen with the training settings, on <a href="/admin/models#train">Training, step 2</a>.</p>', 'gaps')
         from marketmirror.operations import automation as _auto
         view = (_auto.load(repo, 'site_view') or {}).get('view', 'modern')
         choices = (('modern', 'As it is now: Day/Night/Eye comfort switch, button rows, sliders, chart types'),
@@ -123,30 +193,40 @@ def register(router, ctx):
                              'and the four details in one row. Every calculation and feature is the same in all three views. '
                              'Visitors see the change the next time a page loads. Use the preview under Site layout to see a view before saving it.',
                         status={'classic': ('Classic', 'warn'), 'week1': ('Week 1 proposal', 'warn')}.get(view, ('As it is now', 'ok')))
-        groups['layout'] += layout_card(repo, t, view)
+        groups['layout'] += layout_card(repo, t, view) + items_card(repo, t)
         from marketmirror.core import secrets as _secrets
-        key_ready = _secrets.is_set(_secrets.FRED_KEY)
-        groups['data'] += ui.card('Data sources', '<p>The FRED key is kept only in the server\'s settings file, never in the database or on this page. '
-                                  'To add or replace it, sign in to the server and run <code>python api/fred_key.py</code> from the backend folder. '
-                                  'The script asks for the key without showing it, tests it with FRED and saves it; downloads use the new key right away.</p>'
-                                  '<p class="hint">Get a free key at fred.stlouisfed.org: sign in, then My Account, then API Keys.</p>', 'fred',
-                                  note='FRED supplies the mortgage rates, CPI, the FHFA index and the economic indicators.',
-                                  status=('All set', 'ok') if key_ready else ('Needs setup', 'warn'))
+        providers = (('FRED (Federal Reserve Bank of St. Louis)', _secrets.is_set(_secrets.FRED_KEY), 'Mortgage rates, inflation, the FHFA index and the economic indicators',
+                      'Sign in to the server and run <code>python api/fred_key.py</code> from the backend folder. It asks for the key without showing it, tests it with FRED and saves it.'),
+                     ('Zillow', True, 'Home values and rents', 'Public files; no key is needed.'),
+                     ('Robert Shiller, Yale University', True, 'Stock returns and the long-run indicators', 'Public file; no key is needed.'))
+        missing = [name for name, ready, _, _ in providers if not ready]
+        rows = [[ui.escape(name), ui.status_tag('All set', 'ok') if ready else ui.status_tag('Needs setup', 'warn'), ui.escape(what),
+                 f'<details><summary>{"Replace key" if ready and "FRED" in name else "Set up" if not ready else "Details"}</summary><p>{how}</p></details>'] for name, ready, what, how in providers]
+        groups['data'] += ui.card('API settings', f'<details class="review"{" open" if missing else ""}><summary>'
+                                  + ('All set: every data provider is ready' if not missing else 'Needs setup: ' + ui.escape(', '.join(missing))) + '</summary>'
+                                  + ui.table(['Provider', 'Status', 'What it supplies', 'Edit or replace'], rows, 'Data providers')
+                                  + '<p class="hint">Keys are kept only in the server\'s settings file, never in the database or on any page. No key or part of a key is ever shown here.</p></details>',
+                                  'fred', note='The data update schedule and the missing-data rules are on <a href="/admin/data#schedule">Data updates</a>.',
+                                  status=('All set', 'ok') if not missing else ('Needs setup', 'warn'))
         groups['calc'] += calculations_card(repo, t)
         e = email_settings(repo)
         groups['alerts'] += ui.card('Notifications', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send alerts by email', e['enabled'] and e['alerts']))
                         + ui.actions(ui.form('settings/test-email', t, 'Send test email', style='secondary')),
                         'email', note='Alerts always appear in Alerts. Email is optional and never used for sign-in. See <a href="/admin/instructions/Email.txt">Email.txt</a>.')
         upcoming = notices.upcoming(repo)
-        listing = ui.table(['Starts', 'Ends', 'Message', 'Action'], [[ui.escape(display_dates(n['starts_at'])), ui.escape(display_dates(n['ends_at'])), ui.escape(n['message']),
+        tz = notices.zone(repo)
+        from datetime import datetime as _dt, timezone as _tz
+        tzname = _dt.now(_tz.utc).astimezone(tz).tzname()
+        both = lambda v: f'{ui.when(v)} <small class="hint">({ui.escape(v.replace("T", " ").replace("Z", " UTC"))})</small>'
+        listing = ui.table(['Starts', 'Ends', 'Message', 'Action'], [[both(n['starts_at']), both(n['ends_at']), ui.escape(n['message']),
                            ui.form('settings/notice-cancel', t, 'Cancel notice', ui.hidden(id=int(n['id'])), 'danger', confirm=('Cancel this notice?', 'Users will no longer see it.', 'Cancel notice', True))]
                           for n in upcoming], 'Scheduled maintenance notices') if upcoming else '<p>No maintenance notices are scheduled.</p>'
-        create = ('<div class="fields two">' + ui.field('Starts (UTC)', '<input type="datetime-local" name="starts_at" required>')
-                  + ui.field('Ends (UTC)', '<input type="datetime-local" name="ends_at" required>') + '</div>'
-                  + ui.field('Message shown to users', '<input name="message" maxlength="500" required value="Market Mirror will be briefly unavailable for scheduled maintenance.">'))
-        groups['site'] += ui.card('Maintenance notices', listing + ui.form('settings/notice', t, 'Schedule notice', create), 'notices',
+        create = ('<div class="fields two">' + ui.field(f'Starts ({ui.escape(tzname)})', '<input type="datetime-local" name="starts_at" required>')
+                  + ui.field(f'Ends ({ui.escape(tzname)})', '<input type="datetime-local" name="ends_at" required>') + '</div>'
+                  + ui.field('Message shown to users', '<input name="message" maxlength="500" required value="Market Mirror will be briefly unavailable for scheduled maintenance.">',
+                             f'Enter the times in {ui.escape(tz.key.replace("_", " "))} time; the list shows the UTC time too. Visitors see the notice in their own time zone.'))
+        groups['site'] += ui.card('Maintenance notices', listing + ui.form('settings/notice', t, 'Add maintenance notice', create), 'notices',
                         note='Users see a notice on the site from when it is scheduled until the window ends. Schedule it at least three days ahead.')
-        groups['help'] += ui.card('Server guides', '<ul class="links">' + ''.join(f'<li><a href="/admin/instructions/{d}">{d}</a></li>' for d in DOCS) + '</ul>')
         from marketmirror.admin import advanced
         locked = 'Another data or model job is running. Wait for it to finish.' if ctx.busy() else None
         picks = ('<p><strong>Check the items you want to set back to defaults.</strong> Only the checked items are reset.</p><ul class="input-list">'
@@ -193,8 +273,8 @@ def register(router, ctx):
                                  'jobs', note=f'Each job runs in its own process. The {resources.CEILING:.0f}% server RAM ceiling applies even when a slot is open: a job that would pass it waits. '
                                               'Data updates always run alone, never beside training or testing. Model Tuning has its own CPU limit on its page.')
         body = head + ui.tabs('settingsTabs', [('tab-site', 'Public site', groups['site']), ('tab-layout', 'Site layout (beta)', groups['layout']),
-                                               ('tab-data', 'Data and schedule', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
-                                               ('tab-jobs', 'Jobs', groups['jobs']), ('tab-alerts', 'Notifications', groups['alerts']), ('tab-help', 'Server guides', groups['help']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
+                                               ('tab-data', 'API settings', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
+                                               ('tab-jobs', 'Jobs', groups['jobs']), ('tab-alerts', 'Notifications', groups['alerts']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
         return ctx.page('Settings', body, row, active='settings')
 
     @router.get('/admin/accounts')
@@ -290,7 +370,13 @@ def register(router, ctx):
 
     @router.post('/admin/settings/schedule')
     async def save_schedule(request: Request):
-        return await saved(request, automation.save_policy, 'Schedule changed', 'schedule')
+        _, data = await ctx.protected(request)
+        try:
+            automation.save_policy(request.app.state.repo, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', 'Data update and test schedule changed')
+        return ctx.back('/admin/data#schedule')
 
     @router.post('/admin/settings/view')
     async def save_view(request: Request):
@@ -302,6 +388,66 @@ def register(router, ctx):
         _auto.save(request.app.state.repo, 'site_view', {'view': view})
         request.app.state.repo.event('settings', f'Public site view set to {view}')
         return ctx.back('/admin/settings#view')
+
+    @router.post('/admin/settings/items')
+    async def save_items(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.web import page_items
+        page = data.get('page', '')
+        if page not in page_items.CATALOG:
+            raise HTTPException(422, 'Choose a listed page.')
+        items = [x['item'] for x in page_items.load(request.app.state.repo, page)]
+        try:
+            places = {i: int(data.get(f'order_{i}', n + 1)) for n, i in enumerate(items)}
+            images = {}
+            for item, _, _, slot in page_items.CATALOG[page]:
+                if slot:
+                    raw = data.get(f'image_{item}', '')
+                    images[item] = int(raw) if raw else None
+            order = sorted(items, key=lambda i: (places[i], items.index(i)))
+            required = {item for item, _, need, _ in page_items.CATALOG[page] if need}
+            page_items.save(request.app.state.repo, page, order, {i for i in items if i not in required and data.get(f'show_{i}') != '1'}, images)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc) if 'invalid literal' not in str(exc) else 'Each place must be a whole number.') from exc
+        request.app.state.repo.event('settings', f'{page_items.PAGES[page]} sections and pictures saved')
+        return ctx.back('/admin/settings#items')
+
+    @router.post('/admin/settings/items/reset')
+    async def reset_items(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.web import page_items
+        if data.get('page') not in page_items.CATALOG:
+            raise HTTPException(422, 'Choose a listed page.')
+        page_items.reset(request.app.state.repo, data['page'])
+        request.app.state.repo.event('settings', f'{page_items.PAGES[data["page"]]} sections back to the original order')
+        return ctx.back('/admin/settings#items')
+
+    @router.post('/admin/settings/images')
+    async def upload_image(request: Request):
+        import secrets as _secrets
+        from marketmirror.web import page_items
+        row = ctx.require(request)
+        form = await request.form(max_files=1, max_fields=4, max_part_size=page_items.MAX_BYTES + 1024)
+        if not _secrets.compare_digest(str(form.get('token', '')), row['csrf']):
+            raise HTTPException(403, 'This form has expired. Reload the page and try again.')
+        upload = form.get('file')
+        if upload is None or not hasattr(upload, 'read'):
+            raise HTTPException(422, 'Choose a picture to upload.')
+        try:
+            ident = page_items.upload(request.app.state.repo, form.get('name'), await upload.read(), row['username'])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', f'Custom picture {ident} uploaded')
+        return ctx.back('/admin/settings#items')
+
+    @router.post('/admin/settings/images/delete')
+    async def delete_image(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.web import page_items
+        if not str(data.get('id', '')).isdigit() or not page_items.remove(request.app.state.repo, int(data['id'])):
+            raise HTTPException(422, 'That picture is already gone.')
+        request.app.state.repo.event('settings', f'Custom picture {data["id"]} deleted; its places use the original picture again')
+        return ctx.back('/admin/settings#items')
 
     @router.post('/admin/settings/layout')
     async def save_layout(request: Request):
@@ -327,7 +473,7 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', 'Interpolation gap limit changed; run a data update to apply it')
-        return ctx.back(ctx.same_site(request, '/admin/models') + '#train')
+        return ctx.back(ctx.same_site(request, '/admin/data') + '#schedule')
 
     @router.post('/admin/settings/email')
     async def save_email(request: Request):
@@ -484,7 +630,7 @@ def register(router, ctx):
         ctx.verify_security(repo, row, data)
         from marketmirror.security import recovery_codes
         from sqlalchemy import select
-        from marketmirror.database.schema import admins
+        from marketmirror.database.design import admins
         with repo.engine.begin() as c:
             c.execute(select(admins).where(admins.c.username == row['username']).with_for_update())
             codes = recovery_codes.create(c, row['username'])

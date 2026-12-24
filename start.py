@@ -203,14 +203,11 @@ def record_test_run(kind, started, passed, summary):
     """Table 18 Test Run record for startup, weekly and manual runs (best effort)."""
     try:
         if live_preview(): return
-        from sqlalchemy import insert
-        from marketmirror.database.schema import test_runs
-        from marketmirror.database.repository import now
+        from marketmirror.operations import test_record
         repo = Repository.connect(database_url())
         try:
             repo.initialize()
-            with repo.engine.begin() as c:
-                c.execute(insert(test_runs).values(kind=kind, started_at=started, finished_at=now(), passed=int(bool(passed)), summary=summary[-60000:]))
+            test_record.record(repo, kind, started, passed, summary)
         finally:
             repo.engine.dispose()
     except Exception as exc:

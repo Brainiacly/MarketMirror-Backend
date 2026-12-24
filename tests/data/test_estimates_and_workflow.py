@@ -71,8 +71,9 @@ def test_gap_policy_settings():
     with pytest.raises(ValueError):
         gap_policy.save(r, {})
     from marketmirror.operations import automation
-    automation.save(r, gap_policy.KEY, {'consecutive': 'x'})
-    assert gap_policy.load(r).consecutive == 2
+    with pytest.raises(ValueError):
+        automation.save(r, gap_policy.KEY, {'consecutive': 'x'})
+    assert gap_policy.load(r).consecutive == 5
     assert 'up to 2 missing months' in gap_policy.GapPolicy().text()
     r.engine.dispose()
 
@@ -159,7 +160,6 @@ def test_status_overview_lists_sources_and_model():
     r = make_repo()
     from marketmirror.web.public_api import overview
     from sqlalchemy import insert
-    from marketmirror.database import schema
     r.replace(dict(key='home', url='https://example.com', retrieved_at=now(), sha256='a' * 64), [dict(source='home', region='San Diego, CA', month='2020-01', value=1.)])
     prepared_market.prepare(r, progress=lambda _: None)
     if True:

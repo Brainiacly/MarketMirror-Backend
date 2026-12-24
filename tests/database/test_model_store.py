@@ -1,11 +1,11 @@
 # /tests/database/test_model_store.py
-# Saved models are split into models, model_features, model_series_results and model_reports, and read back unchanged.
+# Saved models are split into the report's model tables and a details file beside the model, and read back unchanged.
 import json
 from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.pool import StaticPool
-from marketmirror.database import model_store, schema
+from marketmirror.database import model_store, design as d
 from marketmirror.database.repository import Repository
 
 SAMPLE = json.loads((Path(__file__).with_name('model_details_sample.json')).read_text())
@@ -23,13 +23,13 @@ def test_real_model_round_trips_and_is_normalized(repo):
     repo.candidate(dict(id='a' * 32, state='approved', artifact='runtime/models/x/weights.pt', metadata_json=SAMPLE))
     [m] = repo.models()
     assert m == {'id': 'a' * 32, 'state': 'approved', 'artifact': 'runtime/models/x/weights.pt', 'metadata_json': SAMPLE}
-    row = repo.rows(select(schema.models))[0]
-    assert row['seed'] == SAMPLE['seed'] and row['model_precision'] == SAMPLE['precision'] and row['eligible'] is True
-    features = repo.rows(select(schema.model_features).order_by(schema.model_features.c.position))
-    assert [f['feature'] for f in features] == SAMPLE['features'] and [f['mean'] for f in features] == SAMPLE['mean']
-    assert {r['series'] for r in repo.rows(select(schema.model_series_results))} == set(SAMPLE['methods'])
-    reports = {r['name'] for r in repo.rows(select(schema.model_reports))}
-    assert reports == {'training_summary', 'evaluation_policy', 'data_coverage', 'downturn_evaluation'}
+    lstm = repo.rows(select(d.lstm_versions))[0]
+    assert lstm['seed'] == SAMPLE['seed'] and lstm['lookback'] == SAMPLE['lookback'] and lstm['train_through'] == SAMPLE['train_through']
+    features = repo.rows(select(d.model_features).order_by(d.model_features.c.position))
+    assert len(features) == len(SAMPLE['features']) and [f['mean'] for f in features] == SAMPLE['mean']
+    assert repo.rows(select(d.version_decisions.c.decision))[0]['decision'] == 'approved'
+    if SAMPLE.get('admin_tested') and SAMPLE.get('tested_at'):
+        assert {r['check_code'] for r in repo.rows(select(d.acceptance_checks))} >= {'error_limit'}
 
 
 @pytest.mark.parametrize('meta', [
@@ -55,7 +55,7 @@ def test_replacing_details_and_state_guard(repo):
         assert model_store.set_meta(c, 'c' * 32, changed, state='approved') == 0
         assert model_store.set_meta(c, 'missing', changed) == 0
     assert repo.models()[0]['metadata_json'] == changed
-    assert len(repo.rows(select(schema.model_features))) == 2
+    assert len(repo.rows(select(d.model_features))) == 2
     repo.candidate(dict(id='d' * 32, state='retired', artifact='y', metadata_json={'continued_from': 'c' * 32, 'protocol': 'five-v1'}))
     assert [m['id'] for m in repo.models()] == ['c' * 32, 'd' * 32]
     with repo.engine.connect() as c:

@@ -1,7 +1,7 @@
 # /tests/admin/test_admin_pages.py
 # Administrator site (Figure 22): sign-in, two-factor code, first sign-in setup, Dashboard, Data updates, Held revisions, Models, Tests and logs, Alerts, Settings, Accounts, and Backup and restore.
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +14,7 @@ from marketmirror.operations import automation, backup_tools, notices
 from marketmirror.data import maintenance, prepared_market
 from marketmirror.web.api import create_app
 from marketmirror.database.repository import Repository, now
-from marketmirror.database import schema
+from marketmirror.database import design as schema
 from auth_fixture import fresh_code
 
 PASSWORD = 'ExamplePassword12!'
@@ -150,7 +150,8 @@ def test_add_administrator_first_sign_in_reset_and_remove(repo, client):
         assert new.get('/admin').status_code == 200
     # The key is stored encrypted, never in plain text, and normal two-step sign-in now works.
     with repo.engine.connect() as c:
-        stored = c.execute(select(schema.automation_settings.c.payload).where(schema.automation_settings.c.key == 'mfa:clint')).scalar_one()
+        stored = c.execute(select(schema.authenticators.c.secret_encrypted).join(schema.admins, schema.admins.c.admin_id == schema.authenticators.c.admin_id)
+                           .where(schema.admins.c.username == 'clint')).scalar_one()
         assert key not in str(stored) and enrollment.secret(c, 'clint') == key and enrollment.state(c, 'clint') == 'active'
     with TestClient(client.app) as again:
         assert again.post('/admin/login', data={'username': 'clint', 'password': temporary}).status_code == 401
@@ -165,7 +166,7 @@ def test_add_administrator_first_sign_in_reset_and_remove(repo, client):
         assert enrollment.state(c, 'clint') == 'setup' and enrollment.stored_secret(c, 'clint') == ''
     # A temporary password expires.
     with repo.engine.begin() as c:
-        c.execute(schema.automation_settings.update().where(schema.automation_settings.c.key == 'account:clint').values(payload={'setup': True, 'expires': '2000-01-01T00:00:00'}))
+        c.execute(schema.admins.update().where(schema.admins.c.username == 'clint').values(password_expires_at=datetime(2000, 1, 1)))
     temporary = re.search(r'<code id="temporary">([^<]+)</code>', reset.text).group(1)
     with TestClient(client.app) as late:
         assert 'has expired' in late.post('/admin/login', data={'username': 'clint', 'password': temporary}).text
@@ -186,9 +187,9 @@ def test_pending_step_expires(repo, client, monkeypatch):
 def test_frame_sidebar_and_errors(repo, client):
     sign_in(client)
     page = client.get('/admin').text
-    for label in ('Dashboard', 'Model', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
+    for label in ('Dashboard', 'Data updates', 'Models', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
         assert f'<span class="label">{label}</span>' in page
-    for label in ('Data updates', 'Held revisions', 'Training', 'Testing'):
+    for label in ('Held revisions', 'Training', 'Testing'):
         assert f'<span class="label">{label}</span>' not in page
     assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span><span class="who-name">Admin</span>' in page and '<h1 class="top-title">' in page
     assert page.count('aria-current="page"') == 1
@@ -215,7 +216,7 @@ def test_dashboard_and_jobs(repo, client, processes):
     assert client.post('/admin/job/stop', data={'token': token}, follow_redirects=False).status_code == 303
     processes[0].returncode = 0
     assert 'completed successfully' in client.get('/admin/job').json()['label']
-    assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/models#job'
+    assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/models/view#train-model'
     assert processes[1].args[0][-1] == 'train'
     processes[1].returncode = 1
     assert 'failed. See the output below.' in client.get('/admin/job').json()['label']
@@ -305,7 +306,7 @@ def test_model_management(repo, client, processes):
     processes[0].returncode = 0
     assert client.post('/admin/models/delete', data={'token': token, 'version': 'a' * 32}).status_code == 422
     assert client.post('/admin/models/delete', data={'token': token, 'version': 'd' * 32}, follow_redirects=False).status_code == 303
-    assert 'd' * 32 not in [m['id'] for m in repo.rows(select(schema.models))]
+    assert 'd' * 32 not in [m['id'] for m in repo.models()]
 
 
 def test_model_approval_rejection_and_restore(repo, client, monkeypatch):
@@ -320,27 +321,28 @@ def test_model_approval_rejection_and_restore(repo, client, monkeypatch):
     assert post('b' * 32, 'bogus').status_code == 422
     assert post('c' * 32, 'approve').status_code == 422
     assert post('b' * 32, 'approve', follow_redirects=False).status_code == 303
-    assert {m['id'][0]: m['state'] for m in repo.rows(select(schema.models))} == {'a': 'retired', 'b': 'approved', 'c': 'candidate'}
+    assert {m['id'][0]: m['state'] for m in repo.models()} == {'a': 'retired', 'b': 'approved', 'c': 'candidate'}
     assert calls == [('preflight', 'b' * 32), 'prepare']
     recovery = client.get('/admin/backups').text
     assert 'Model aaaaaaaa' in recovery and 'Restore model' in recovery and 'Review model' in recovery
     assert post('a' * 32, 'rollback', headers={'referer': 'http://testserver/admin/backups'}, follow_redirects=False).headers['location'] == '/admin/backups'
     assert post('c' * 32, 'reject', follow_redirects=False).status_code == 303
-    assert {m['id'][0]: m['state'] for m in repo.rows(select(schema.models))} == {'a': 'approved', 'b': 'retired', 'c': 'rejected'}
+    assert {m['id'][0]: m['state'] for m in repo.models()} == {'a': 'approved', 'b': 'retired', 'c': 'rejected'}
     with FileLock(lock_path(client)):
         assert post('c' * 32, 'reject').status_code == 409
 
 
 def test_system_tests(repo, client, processes):
     token = sign_in(client)
+    from marketmirror.operations import test_record
+    test_record.record(repo, 'weekly', now(), True, 'PASS all')
+    test_record.record(repo, 'startup', now(), False, 'FAIL')
     with repo.engine.begin() as c:
-        c.execute(insert(schema.test_runs).values(kind='weekly', started_at=now(), finished_at=now(), passed=1, summary='PASS all'))
-        c.execute(insert(schema.test_runs).values(kind='startup', started_at=now(), finished_at=now(), passed=0, summary='FAIL'))
         c.execute(insert(schema.test_runs).values(kind='manual', started_at=now()))
     page = client.get('/admin/tests').text
     for text in ('Test categories', 'Full suite on the weekly schedule', 'Passed', 'Failed', 'Running', 'Run all tests', 'Latest test run output', 'Results and coverage summary'):
         assert text in page, text
-    first = repo.rows(select(schema.test_runs))[0]['id']
+    first = repo.rows(select(schema.test_runs))[0]['test_run_id']
     assert 'PASS all' in client.get(f'/admin/tests/{first}').text
     assert client.get('/admin/tests/9999').status_code == 404
     assert client.post('/admin/tests/run', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/tests#tests-run'
@@ -368,10 +370,14 @@ def test_alerts_and_logs(repo, client):
 def test_settings_and_notices(repo, client):
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    for text in ('Data maintenance and testing schedule', 'Missing data points', 'Notifications', 'Maintenance notices', 'Server guides', 'type="reset">Cancel'):
+    for text in ('Notifications', 'Maintenance notices', 'Add maintenance notice', 'API settings', 'type="reset">Cancel'):
         assert text in page, text
-    assert client.post('/admin/settings/schedule', data={'token': token, 'download': '1', 'train': '1', 'month_day': '5', 'refresh_hour': '3', 'test_weekday': '2', 'test_hour': '4'}, follow_redirects=False).status_code == 303
-    assert automation.policy(repo)['month_day'] == 5
+    data_page = client.get('/admin/data').text
+    for text in ('Schedule and missing data', 'Missing data points', 'Save schedule'):
+        assert text in data_page, text
+    saved = client.post('/admin/settings/schedule', data={'token': token, 'download': '1', 'train': '1', 'month_day': '5', 'refresh_hour': '3', 'test_weekday': '2', 'test_hour': '4', 'time_zone': 'America/New_York'}, follow_redirects=False)
+    assert saved.status_code == 303 and saved.headers['location'].endswith('/admin/data#schedule')
+    assert automation.policy(repo)['month_day'] == 5 and automation.policy(repo)['time_zone'] == 'America/New_York'
     assert client.post('/admin/settings/schedule', data={'token': token, 'month_day': '40'}).status_code == 422
     assert client.post('/admin/settings/gaps', data={'token': token, 'consecutive': '4'}, follow_redirects=False).status_code == 303
     assert client.post('/admin/settings/gaps', data={'token': token, 'consecutive': '99'}).status_code == 422
@@ -379,7 +385,11 @@ def test_settings_and_notices(repo, client):
     form = {'token': token, 'starts_at': start.strftime('%Y-%m-%dT%H:%M'), 'ends_at': (start + timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M'), 'message': 'Planned.'}
     assert client.post('/admin/settings/notice', data=form, follow_redirects=False).status_code == 303
     assert client.post('/admin/settings/notice', data=form | {'starts_at': 'x'}).status_code == 422
-    assert 'Planned.' in client.get('/admin/settings').text and 'Scheduled maintenance' in client.get('/admin').text
+    listed = client.get('/admin/settings').text
+    assert 'Planned.' in listed and 'UTC' in listed and 'Scheduled maintenance' in client.get('/admin').text
+    from zoneinfo import ZoneInfo
+    entered = start.replace(second=0, microsecond=0, tzinfo=ZoneInfo('America/New_York'))
+    assert notices.upcoming(repo)[0]['starts_at'] == entered.astimezone(ZoneInfo('UTC')).strftime('%Y-%m-%dT%H:%MZ')
     ident = notices.upcoming(repo)[0]['id']
     assert client.post('/admin/settings/notice-cancel', data={'token': token, 'id': str(ident)}, follow_redirects=False).status_code == 303
     assert client.post('/admin/settings/notice-cancel', data={'token': token, 'id': str(ident)}).status_code == 422
@@ -394,7 +404,7 @@ def test_backups_create_and_restore(repo, client, tmp_path, monkeypatch):
     made = Mock(return_value=tmp_path / 'new.sql')
     monkeypatch.setattr(backup_tools, 'backup', made)
     assert client.post('/admin/recovery/backup', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/backups#backups'
-    assert any('Backup created: new.sql' in e['message'] for e in repo.rows(select(schema.events)))
+    assert any('Backup created: new.sql' in e['description'] for e in repo.rows(select(schema.events)))
     made.side_effect = RuntimeError('no mysqldump')
     assert client.post('/admin/recovery/backup', data={'token': token}).status_code == 500
     with FileLock(lock_path(client)):
@@ -409,7 +419,7 @@ def test_backups_create_and_restore(repo, client, tmp_path, monkeypatch):
     restore = Mock(return_value={'restored': 'one.sql', 'safety_backup': 'safe.sql', 'verified': False})
     monkeypatch.setattr(backup_tools, 'restore', restore)
     assert client.post('/admin/recovery/restore', data=form | {'confirm': '1', 'code': fresh_code()}, follow_redirects=False).headers['location'] == '/admin/login'
-    assert any('verification FAILED' in e['message'] for e in repo.rows(select(schema.events)))
+    assert any('verification FAILED' in e['description'] for e in repo.rows(select(schema.events)))
     token = sign_in(client)
     for error, status in ((ValueError('Select a listed backup file.'), 422), (RuntimeError('mysql'), 500)):
         monkeypatch.setattr(backup_tools, 'restore', Mock(side_effect=error))
@@ -479,7 +489,7 @@ def test_training_center(repo, client, processes):
     assert client.get('/admin/training/data?model=bad').status_code == 422
     assert client.post('/admin/models/settings/reset', data={'token': token}, follow_redirects=False).status_code == 303
     assert client.post('/admin/job/train', data={'token': token}, headers={'referer': 'http://testserver/admin/models'},
-                       follow_redirects=False).headers['location'] == '/admin/models#job'
+                       follow_redirects=False).headers['location'] == '/admin/models/view#train-model'
 
 
 def test_calculation_settings_and_gap_methods(repo, client):
@@ -491,8 +501,10 @@ def test_calculation_settings_and_gap_methods(repo, client):
     page = client.get('/admin/settings').text
     for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', 'Adjust each value', 'name="terms" value="5, 10, 15, 20, 25, 30, 35, 40, 45, 50"', '5-year steps'):
         assert text in page, text
-    models_page = client.get('/admin/models').text
-    assert 'How gaps are filled' in models_page and 'Steady growth' in models_page and 'Missing data points' in models_page
+    data_page = client.get('/admin/data').text
+    assert 'How gaps are filled' in data_page and 'Steady growth' in data_page and 'Missing data points' in data_page and 'id="schedule"' in data_page
+    assert 'Next scheduled download:' in data_page and 'name="time_zone"' in data_page and 'Update time (P' in data_page
+    assert 'href="/admin/data#schedule"' in client.get('/admin/models').text
     assert client.post('/admin/settings/calculations', data={'token': token, 'preset': 'higher'}, follow_redirects=False).status_code == 303
     assert defaults(repo)[0]['closing'] == .04 and 'Higher costs' in client.get('/admin/settings').text
     custom = {k: str(v) for k, v in calc_settings.REPORT.items()} | {'token': token, 'conventional_pmi': '1%', 'insurance': '2,000'}
@@ -557,7 +569,7 @@ def test_backups_can_be_deleted_and_storage_is_shown(client, monkeypatch, tmp_pa
     monkeypatch.setattr(backup_tools, 'ROOT', tmp_path)
     token = sign_in(client)
     page = client.get('/admin/backups').text
-    assert 'Storage used' in page and 'Latest copy, always kept' in page and 'Delete backup' in page and 'Whole disk' in page and 'Within Market Mirror' in page
+    assert 'Storage used' in page and 'Protected copy, always kept' in page and 'Delete backup' in page and 'Whole disk' in page and 'Within Market Mirror' in page
     assert page.index('>Open</a>') < page.index('Restore…') < page.index('Delete backup')
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': 'new.sql'}).status_code == 422
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': '../x.sql'}).status_code == 422
@@ -576,13 +588,13 @@ def test_backups_can_be_deleted_and_storage_is_shown(client, monkeypatch, tmp_pa
 
 
 def test_tests_and_logs_can_be_cleared(client):
-    from marketmirror.database.schema import test_runs
+    from marketmirror.database.design import test_runs
     from marketmirror.database.repository import now
-    from sqlalchemy import insert, select
+    from marketmirror.operations import test_record
+    from sqlalchemy import select
     token = sign_in(client)
     repo = client.app.state.repo
-    with repo.engine.begin() as c:
-        c.execute(insert(test_runs), [dict(kind='startup', started_at=now(), finished_at=now(), passed=1, summary='ok')])
+    test_record.record(repo, 'startup', now(), True, 'ok')
     assert 'Clear previous runs' in client.get('/admin/tests').text
     assert client.post('/admin/tests/clear-runs', data={'token': token}, follow_redirects=False).status_code == 303
     assert repo.rows(select(test_runs)) == []
@@ -640,21 +652,29 @@ def test_layout_editor_asset_is_served(client):
     assert client.get('/static/css/admin/site-layout.css').status_code == 200
 
 
-def test_model_workflow_is_one_sidebar_entry_with_tabs(client):
+def test_models_has_unnumbered_tabs_and_data_and_held_are_their_own_pages(client, repo):
     sign_in(client)
     page = client.get('/admin/models').text
-    assert page.count('<span class="label">Model</span>') == 1 and 'aria-current="page"><span class="icon" aria-hidden="true">◈</span><span class="label">Model</span>' in page
+    assert page.count('<span class="label">Models</span>') == 1 and 'aria-current="page"><span class="icon" aria-hidden="true">◈</span><span class="label">Models</span>' in page
+    assert '<span class="label">Data updates</span>' in page and '<span class="label">Held revisions</span>' not in page
     tabs = page[page.index('class="workflow-tabs"'):page.index('</nav>', page.index('class="workflow-tabs"'))]
     at = 0
-    for label in ('Data updates', 'Held revisions', 'Training', 'Testing', 'Models'):
+    for label in ('Train a model', 'View training', 'Testing', 'Saved models'):
         at = tabs.index(f'{label}</a>', at)
-    for n in range(1, 6):
-        assert f'aria-label="Step {n}">{n}</span>' in tabs
-    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training</a><a href="/admin/scan" class="wf-plus" title="Model Tuning"' in tabs
+    assert 'wf-num' not in tabs and 'Data updates' not in tabs
+    assert 'aria-current="page">Train a model</a><a href="/admin/scan" class="wf-plus" title="Model Tuning"' in tabs
     assert tabs.count('class="wf-plus"') == 1 and 'Model Tuning</a>' not in tabs
     scan = client.get('/admin/scan').text
-    assert 'aria-current="step"><span class="wf-num" aria-label="Step 3">3</span>Training' in scan and 'class="wf-plus" title="Model Tuning" aria-label="Model Tuning" aria-current="page"' in scan
-    assert 'class="workflow-tabs"' in client.get('/admin/data').text and 'class="workflow-tabs"' not in client.get('/admin').text
+    assert 'aria-current="page">Train a model' in scan and 'class="wf-plus" title="Model Tuning" aria-label="Model Tuning" aria-current="page"' in scan
+    view = client.get('/admin/models/view').text
+    assert 'aria-current="page">View training</a>' in view and 'Latest training rounds' in view
+    assert 'class="workflow-tabs"' not in client.get('/admin/data').text and 'class="workflow-tabs"' not in client.get('/admin').text
+    from marketmirror.database.design import observation_revisions, data_updates, observations
+    repo.replace(dict(key='home', url='u', retrieved_at=now(), sha256='a' * 64), [dict(source='home', region='San Diego, CA', month='2020-01', value=1.)])
+    from marketmirror.data.maintenance import hold
+    hold(repo, [dict(source='home', month='2020-01', old_value=1., new_value=9.)])
+    page = client.get('/admin/models').text
+    assert '<span class="label">Held revisions</span><span class="nav-count" aria-label="1 waiting">1</span>' in page
 
 
 def test_fred_key_is_status_only_on_settings(client, monkeypatch, tmp_path):
@@ -700,54 +720,52 @@ def test_job_bar_follows_training_into_testing():
 def test_settings_are_grouped_in_tabs_and_steps_show_the_workflow(client):
     sign_in(client)
     page = client.get('/admin/settings').text
-    for label in ('Public site', 'Site layout (beta)', 'Data and schedule', 'Calculations', 'Jobs', 'Notifications', 'Server guides'):
+    for label in ('Public site', 'Site layout (beta)', 'API settings', 'Calculations', 'Jobs', 'Notifications'):
         assert f'>{label}</button>' in page
+    assert '>Server guides</button>' not in page and 'Server guides' in client.get('/admin/learn').text
     assert '>Advanced</button>' in page and 'Clear all models' in page and 'Reset chosen settings' in page
-    assert page.count('role="tabpanel"') == 8 and 'name="max_parallel"' in page and 'id="fred"' in page and 'id="layout"' in page
+    assert page.count('role="tabpanel"') == 7 and 'name="max_parallel"' in page and 'id="fred"' in page and 'id="layout"' in page
     data = client.get('/admin/data').text
-    assert 'class="workflow-tabs"' in data and 'aria-current="step"' in data and 'Last check:' in data
+    assert 'class="workflow-tabs"' not in data and 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data updates</span>' in data and 'Last check:' in data
     assert 'class="workflow-tabs"' not in client.get('/admin/settings').text
 
 
 def test_data_page_shows_when_the_last_check_ran(client):
     from marketmirror.database.repository import now
-    from marketmirror.database.schema import events
-    from sqlalchemy import insert
     sign_in(client)
-    with client.app.state.repo.engine.begin() as c:
-        c.execute(insert(events), [dict(created_at=now(), status='loaded', message='home: loaded', source='home'),
-                                   dict(created_at=now(), status='unchanged', message='rent: unchanged', source='rent')])
+    client.app.state.repo.event('loaded', 'home: loaded')
+    client.app.state.repo.event('unchanged', 'rent: unchanged')
     page = client.get('/admin/data').text
     assert 'Last check:</strong>' in page and '1 downloaded, checked and loaded' in page and '1 checked; no new data' in page
 
 
 def test_visitor_reports_arrive_in_the_messages_inbox(client):
-    from sqlalchemy import select, insert
-    from marketmirror.database.schema import visitor_reports, notifications
-    from marketmirror.database.repository import now
+    from sqlalchemy import select
+    from marketmirror.database.design import problem_reports, alerts
     token = sign_in(client)
     repo = client.app.state.repo
-    # A report received before the inbox existed (only an alert) is copied in.
-    with repo.engine.begin() as c:
-        c.execute(insert(notifications).values(created_at=now(), category='problem', message='data: The rent for March looks wrong', email_status='disabled'))
+    assert client.post('/api/problem', json={'category': 'data', 'message': 'The rent for March looks wrong'}).status_code == 201
     assert client.post('/api/problem', json={'category': 'calculation', 'message': 'The total seems off by $5'}).status_code == 201
     page = client.get('/admin/messages').text
     assert 'The total seems off by $5' in page and 'The rent for March looks wrong' in page and 'New (2)' in page
     assert 'href="/admin/messages"' in client.get('/admin').text
-    reports = repo.rows(select(visitor_reports).order_by(visitor_reports.c.id))
+    reports = repo.rows(select(problem_reports).order_by(problem_reports.c.report_id))
     assert len(reports) == 2 and {r['category'] for r in reports} == {'data', 'calculation'}
+    linked = {a['report_id'] for a in repo.rows(select(alerts))}
+    assert linked == {r['report_id'] for r in reports}
+    assert all('The total seems off' not in a['message'] for a in repo.rows(select(alerts)))
     new = next(r for r in reports if r['category'] == 'calculation')
-    r = client.post('/admin/messages/update', data={'token': token, 'id': str(new['id']), 'status': 'resolved', 'note': 'Rounding; explained in Help.'}, follow_redirects=False)
+    r = client.post('/admin/messages/update', data={'token': token, 'id': str(new['report_id']), 'status': 'resolved', 'note': 'Rounding; explained in Help.'}, follow_redirects=False)
     assert r.status_code == 303
-    done = repo.rows(select(visitor_reports).where(visitor_reports.c.id == new['id']))[0]
-    assert done['status'] == 'resolved' and done['note'] == 'Rounding; explained in Help.' and done['updated_by']
-    assert repo.rows(select(notifications).where(notifications.c.id == done['notification_id']))[0]['acknowledged'] is not None
+    done = repo.rows(select(problem_reports).where(problem_reports.c.report_id == new['report_id']))[0]
+    assert done['status'] == 'resolved' and done['team_note'] == 'Rounding; explained in Help.' and done['updated_by']
+    assert repo.rows(select(alerts).where(alerts.c.report_id == new['report_id']))[0]['cleared_at'] is not None
     assert 'Resolved (1)' in client.get('/admin/messages').text
-    assert client.post('/admin/messages/update', data={'token': token, 'id': str(new['id']), 'status': 'odd'}).status_code == 422
+    assert client.post('/admin/messages/update', data={'token': token, 'id': str(new['report_id']), 'status': 'odd'}).status_code == 422
     other = next(r for r in reports if r['category'] == 'data')
-    assert client.post('/admin/messages/delete', data={'token': token, 'id': str(other['id'])}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/messages/delete', data={'token': token, 'id': str(other['report_id'])}, follow_redirects=False).status_code == 303
     page = client.get('/admin/messages').text
-    assert 'The rent for March looks wrong' not in page and 'All (1)' in page   # hidden, and not copied back from its alert
+    assert 'The rent for March looks wrong' not in page and 'All (1)' in page
 
 
 def test_training_waits_while_revisions_are_held(repo, client, processes, monkeypatch):
@@ -925,12 +943,12 @@ def test_working_keeps_you_signed_in_but_a_sign_in_still_ends(repo, client):
     sign_in(client)
     with repo.engine.connect() as c:
         first = c.execute(select(schema.admin_sessions)).mappings().one()
-    assert first['signed_in_at'] is not None and abs((first['expires_at'] - first['signed_in_at']) - auth.IDLE) < timedelta(seconds=5)
+    assert first['created_at'] is not None and abs((first['expires_at'] - first['created_at']) - auth.IDLE) < timedelta(seconds=5)
     def set_end(minutes, started=None):
         with repo.engine.begin() as c:
             values = {'expires_at': now() + timedelta(minutes=minutes)}
             if started is not None:
-                values['signed_in_at'] = started
+                values['created_at'] = started
             c.execute(schema.admin_sessions.update().values(**values))
     def end():
         with repo.engine.connect() as c:

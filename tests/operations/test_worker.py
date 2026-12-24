@@ -19,11 +19,15 @@ def repo():
 
 def test_persistent_policy_and_due(repo,monkeypatch):
     monkeypatch.setattr(automation,'utcnow',lambda:NOW)
-    assert automation.policy(repo)==automation.DEFAULTS
-    assert automation.due_at(automation.policy(repo),{},NOW)==NOW.replace(day=20,hour=0)
+    assert automation.policy(repo)==automation.DEFAULTS|{'time_zone':'America/Los_Angeles'}
+    # Midnight in San Diego on the 20th is 08:00 UTC in winter.
+    assert automation.due_at(automation.policy(repo),{},NOW)==NOW.replace(day=20,hour=8)
     automation.save_policy(repo,{'download':'1','train':'1','month_day':'4'})
-    assert automation.policy(repo)==(automation.DEFAULTS|{'month_day':4})
+    assert automation.policy(repo)==(automation.DEFAULTS|{'month_day':4,'time_zone':'America/Los_Angeles'})
+    assert automation.due_at(automation.policy(repo),{'checked_at':NOW.isoformat()},NOW)==NOW.replace(year=2027,month=1,hour=8)
+    automation.save_policy(repo,{'download':'1','month_day':'4','time_zone':'UTC'})
     assert automation.due_at(automation.policy(repo),{'checked_at':NOW.isoformat()},NOW)==NOW.replace(year=2027,month=1,hour=0)
+    with pytest.raises(ValueError): automation.save_policy(repo,{'month_day':'4','time_zone':'Nowhere/Else'})
     automation.save_policy(repo,{'month_day':'4'})
     assert automation.due_at(automation.policy(repo),{},NOW) is None
     with pytest.raises(ValueError): automation.save_policy(repo,{'month_day':'invalid'})
@@ -42,7 +46,7 @@ def test_tick_updates_then_trains_only_on_changed_data(repo,monkeypatch):
     calls=[];monkeypatch.setattr(worker.pipeline,'update_data',lambda repo,progress:calls.append('update'))
     monkeypatch.setattr(worker.pipeline,'train',lambda repo,epochs,progress:calls.append(('train',epochs)))
     assert worker.tick(repo,NOW,print) is True and calls==['update',('train',None)]
-    state=automation.load(repo,'state');assert state['fingerprint']=='b' and state['trained_at']==later.isoformat()
+    state=automation.load(repo,'state');assert state['trained_at']==later.isoformat() and state['checked_at']==later.isoformat()
     # Data unchanged at the next due date: no training.
     monkeypatch.setattr(automation,'utcnow',lambda:later.replace(month=1,year=2027,day=21));calls.clear();messages=[]
     assert worker.tick(repo,NOW,messages.append) is True and calls==['update'] and 'skipped' in messages[-1]

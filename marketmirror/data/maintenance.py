@@ -57,6 +57,7 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
             revisions=sum(current[(r['region'],r['month'])]!=r['value'] for r in previous if (r['region'],r['month']) in current)
             if any(s['key']==adapter.key and s['sha256']==record['sha256'] for s in sources):
                 repo.event('unchanged',f'{adapter.key}: checked; no new data')
+                if hasattr(repo,'record_update'):repo.record_update(adapter.key,'unchanged','Checked; no new data',record.get('retrieved_at'),record['sha256'])
                 if progress is not None: progress(f'UNCHANGED {adapter.key}')
                 continue
             held=[]
@@ -79,6 +80,7 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
         except Exception as exc:
             detail=str(exc).replace('\r',' ').replace('\n',' ')[:300] or 'No additional details'
             repo.event('failed',f'{adapter.key}: {type(exc).__name__}: {detail}; retained verified data')
+            if hasattr(repo,'record_update'):repo.record_update(adapter.key,'failed',f'{type(exc).__name__}: {detail}; earlier data kept')
             if progress is not None: progress(f'FAILED {adapter.key}: {type(exc).__name__}: {str(exc)[:250]}; retained verified data')
 
 
@@ -125,49 +127,71 @@ def suspicious_revision(key, old, new, limits=None):
     return abs(new - old) > max(abs(old) * limits['share'], limits['stock_points'] if key == 'stock' else 0)
 
 
+def _held_query():
+    """Held revisions in the shape the pages use: {'id', 'source', 'region', 'month', 'old_value', 'new_value', 'detected_at', 'status', ...}."""
+    from sqlalchemy import select
+    from marketmirror.database.design import observation_revisions as rev, market_series as ms, admins
+    from marketmirror.database.read import CITY, LOCAL
+    from sqlalchemy import case, literal
+    return (select(rev.c.revision_id.label('id'), ms.c.code.label('source'), case((ms.c.code.in_(LOCAL), literal(CITY)), else_=literal('US')).label('region'),
+                   rev.c.month, rev.c.old_value, rev.c.new_value, rev.c.detected_at, rev.c.outcome.label('status'), rev.c.decided_at,
+                   admins.c.username.label('decided_by'))
+            .join(ms, ms.c.series_id == rev.c.series_id).outerjoin(admins, admins.c.admin_id == rev.c.decided_by))
+
+
 def held_keys(repo, source):
     """Pending or previously rejected revisions are not held again for the same value."""
     if not hasattr(repo, 'engine'):
         return set()
+    q = _held_query().subquery()
     from sqlalchemy import select
-    from marketmirror.database.schema import held_revisions as table
-    rows = repo.rows(select(table.c.region, table.c.month, table.c.new_value).where(table.c.source == source, table.c.status.in_(('pending', 'rejected'))))
+    rows = repo.rows(select(q).where(q.c.source == source, q.c.status.in_(('pending', 'rejected'))))
     return {(r['region'], r['month'], r['new_value']) for r in rows}
 
 
 def hold(repo, records):
-    from sqlalchemy import insert
-    from marketmirror.database.schema import held_revisions as table
+    """Hold suspicious revisions for review. The verified value stays in the observation until an administrator accepts the new one."""
+    from sqlalchemy import select, insert, func
+    from marketmirror.database.design import observation_revisions as rev, market_series as ms, data_updates as du, observations as obs
     from marketmirror.database.repository import now
     with repo.engine.begin() as c:
-        c.execute(insert(table), [dict(r, detected_at=now(), status='pending') for r in records])
+        rows = []
+        for r in records:
+            sid = c.execute(select(ms.c.series_id).where(ms.c.code == r['source'])).scalar_one()
+            update_id = c.execute(select(func.max(du.c.update_id)).where(du.c.source_id == r['source'], du.c.result == 'loaded')).scalar_one_or_none()
+            if update_id is None or c.execute(select(obs.c.month).where(obs.c.series_id == sid, obs.c.month == r['month'])).first() is None:
+                continue
+            rows.append(dict(series_id=sid, month=r['month'], update_id=update_id, old_value=r['old_value'], new_value=r['new_value'],
+                             detected_at=now(), outcome='pending'))
+        if rows:
+            c.execute(insert(rev), rows)
 
 
 def pending_revisions(repo):
+    q = _held_query().subquery()
     from sqlalchemy import select
-    from marketmirror.database.schema import held_revisions as table
-    return repo.rows(select(table).where(table.c.status == 'pending').order_by(table.c.source, table.c.month))
+    return repo.rows(select(q).where(q.c.status == 'pending').order_by(q.c.source, q.c.month))
 
 
 def decide(repo, ident, accept, username, backup_fn=None):
-    """FR-ADM-06: accepting updates the observation and keeps its previous value; rejecting keeps the existing verified observation."""
-    from sqlalchemy import select, update, insert
-    from marketmirror.database.schema import held_revisions as table, observations, observation_revisions
+    """FR-ADM-06: accepting updates the observation and keeps its previous value in the revision; rejecting keeps the verified observation."""
+    from sqlalchemy import select, update
+    from marketmirror.database.design import observation_revisions as rev, observations, admins
     from marketmirror.database.repository import now
     if accept:
         (backup_fn or backup)()
     with repo.engine.begin() as c:
-        row = c.execute(select(table).where(table.c.id == ident, table.c.status == 'pending').with_for_update()).mappings().first()
+        q = _held_query().subquery()
+        row = c.execute(select(q).where(q.c.id == ident, q.c.status == 'pending')).mappings().first()
         if row is None:
             raise ValueError('That held revision was already decided or does not exist.')
+        found = c.execute(select(rev).where(rev.c.revision_id == ident).with_for_update()).mappings().first()
+        by = c.execute(select(admins.c.admin_id).where(admins.c.username == username)).scalar_one_or_none()
         if accept:
-            current = c.execute(select(observations.c.value).where(observations.c.source == row['source'], observations.c.region == row['region'], observations.c.month == row['month'])).scalar_one_or_none()
-            old = row['old_value'] if current is None else current
-            if current is None:
-                c.execute(insert(observations).values(source=row['source'], region=row['region'], month=row['month'], value=row['new_value']))
-            else:
-                c.execute(update(observations).where(observations.c.source == row['source'], observations.c.region == row['region'], observations.c.month == row['month']).values(value=row['new_value']))
-            c.execute(insert(observation_revisions).values(source=row['source'], region=row['region'], month=row['month'], old_value=old, new_value=row['new_value'], recorded_at=now()))
-        c.execute(update(table).where(table.c.id == ident).values(status='accepted' if accept else 'rejected', decided_at=now(), decided_by=username))
+            current = c.execute(select(observations.c.value).where(observations.c.series_id == found['series_id'], observations.c.month == found['month'])).scalar_one()
+            c.execute(update(observations).where(observations.c.series_id == found['series_id'], observations.c.month == found['month'])
+                      .values(value=found['new_value'], update_id=found['update_id']))
+            c.execute(update(rev).where(rev.c.revision_id == ident).values(old_value=current))
+        c.execute(update(rev).where(rev.c.revision_id == ident).values(outcome='accepted' if accept else 'rejected', decided_at=now(), decided_by=by))
     repo.event('admin', f"Held revision {row['source']} {row['month']} {'accepted' if accept else 'rejected'}" + ('; prepare data again to publish it' if accept else ''))
-    return row
+    return dict(row)

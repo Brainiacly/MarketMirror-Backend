@@ -4,7 +4,7 @@ import os, smtplib, ssl
 from email.message import EmailMessage
 from sqlalchemy import insert, update
 from marketmirror.database.repository import now
-from marketmirror.database.schema import notifications
+from marketmirror.database.design import alerts
 
 
 def enabled(key='MM_EMAIL_ENABLED'):
@@ -29,14 +29,14 @@ def settings(repo):
     return {'enabled':enabled(), 'alerts':enabled('MM_EMAIL_ALERTS')} | saved
 
 
-def notify(repo,category,message,*,email_body=None):
+def notify(repo,category,message,*,email_body=None,report_id=None):
+    """Save an alert for the Alerts page, then email it when alert emails are turned on. The alert is kept whatever the email does."""
     with repo.engine.begin() as c:
-        ident=c.execute(insert(notifications).values(created_at=now(),category=category,message=message,email_status='pending')).inserted_primary_key[0]
+        ident=c.execute(insert(alerts).values(created_at=now(),category=category[:40],message=message,email_status='queued',report_id=report_id)).inserted_primary_key[0]
     try:
         policy=settings(repo)
-        status=send_email('Market Mirror: '+category,email_body if email_body is not None else message, force=True) if policy['enabled'] and policy['alerts'] else 'disabled'
+        status='sent' if policy['enabled'] and policy['alerts'] and send_email('Market Mirror: '+category,email_body if email_body is not None else message,force=True)=='sent' else 'off'
+    except RuntimeError: status='not_set_up'
     except Exception: status='failed'
-    with repo.engine.begin() as c:c.execute(update(notifications).where(notifications.c.id==ident).values(email_status=status))
+    with repo.engine.begin() as c:c.execute(update(alerts).where(alerts.c.alert_id==ident).values(email_status=status))
     return ident
-
-

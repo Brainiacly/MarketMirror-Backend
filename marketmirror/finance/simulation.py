@@ -145,7 +145,7 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
         initial_renter_investment=cash, initial_buyer_investment=cash - closing_cost - down,
         initial_shortfall=initial_shortfall, requested_down_payment=requested, years_in_home=years_in_home,
         underfunded=bool(initial_shortfall), monthly=monthly_rows, yearly=yearly, final=yearly[-1],
-        closing_cost=closing_cost, down_payment=down, upfront_fee=loan.upfront_fee,
+        closing_cost=closing_cost, down_payment=down, upfront_fee=loan.upfront_fee, home_price=price, loan_amount=loan.principal,
         mortgage_payment=monthly_payment, buy_spend=buy_spend, rent_spend=rent_spend, interest=interest_total,
     )
 

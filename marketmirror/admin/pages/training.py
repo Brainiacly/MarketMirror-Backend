@@ -193,7 +193,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <label>Model <select id="testModel" data-model-select><option value="">Newest model</option>{_choices(models, selected)}</select></label>
 <div class="lab-buttons">{controls}</div>
   </div>
-  <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts available")}{_ring("lstm", "Using the Prediction Engine")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
+  <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted (LSTM or baseline)")}{_ring("lstm", "LSTM qualified (baseline fallbacks do not count)")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <article class="lab-panel wide holdout-panel"><h3>Actual vs predicted, as the test runs</h3><p class="lab-note" id="holdoutNote">Solid: actual held-out values. Dashed: the model's one-month predictions. Shaded: the gap between them.</p>
 <div class="chips" id="holdoutSeries" role="group" aria-label="Output shown"></div><canvas id="holdoutChart" height="300" role="img" aria-label="Actual held-out values against the model's predictions"></canvas>
 <p class="lab-note">Display only: the chart shows the same frozen weights the test scores. The pass and fail rules are unchanged.</p></article>

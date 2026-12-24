@@ -1,17 +1,13 @@
 # /marketmirror/database/delete.py
-from sqlalchemy import delete,bindparam
-from marketmirror.database.schema import observations,events,models,series_forecasts,forecast_evaluations,forecast_runs
-
-def delete_source_observations(): return delete(observations).where(observations.c.source==bindparam('source_key'))
-def purge_events(): return delete(events).where(events.c.created_at<bindparam('cutoff'))
-
-def delete_rejected_model(): return delete(models).where(models.c.id==bindparam("version"),models.c.state=="rejected")
+"""Deletes over the report's tables."""
+from sqlalchemy import delete, bindparam, select
+from marketmirror.database.design import events, forecast_runs
 
 
-def delete_unapproved_model(): return delete(models).where(models.c.id==bindparam("version"),models.c.state.in_(("candidate","rejected")))
-
-def delete_series_forecasts():return delete(series_forecasts).where(series_forecasts.c.model_id==bindparam('version'))
-def delete_forecast_evaluations():return delete(forecast_evaluations).where(forecast_evaluations.c.model_id==bindparam('version'))
+def purge_events():
+    return delete(events).where(events.c.occurred_at < bindparam('cutoff'))
 
 
-def delete_forecast_runs():return delete(forecast_runs).where(forecast_runs.c.model_id==bindparam('version'))
+def delete_model_forecasts():
+    """Every forecast run made for one model (their monthly values and checks go with them)."""
+    return delete(forecast_runs).where(forecast_runs.c.made_with == bindparam('version'))

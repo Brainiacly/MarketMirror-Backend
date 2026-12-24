@@ -1,8 +1,16 @@
 # /marketmirror/database/update.py
-from sqlalchemy import update,bindparam
-from marketmirror.database.schema import sources, models
+"""A model's state is not stored as a value: it is its newest decision (approved, rejected, retired or restored)."""
+from datetime import datetime, timezone
+from sqlalchemy import insert
+from marketmirror.database.design import version_decisions
 
-def update_source(): return update(sources).where(sources.c.key==bindparam('source_key')).values(url=bindparam('new_url'),retrieved_at=bindparam('new_date'),sha256=bindparam('new_sha'))
-def set_model_state(): return update(models).where(models.c.id==bindparam('version')).values(state=bindparam('new_state'))
+DECISION = {'approved': 'approved', 'rejected': 'rejected', 'retired': 'retired', 'restored': 'restored'}
 
 
+def set_model_state(c, version, state, by=None, note=None, evaluation=None):
+    if isinstance(by, str):
+        from sqlalchemy import select
+        from marketmirror.database.design import admins
+        by = c.execute(select(admins.c.admin_id).where(admins.c.username == by)).scalar_one_or_none()
+    c.execute(insert(version_decisions).values(version_id=version, evaluation_id=evaluation, decided_by=by, decision=DECISION[state],
+                                               decided_at=datetime.now(timezone.utc).replace(tzinfo=None), note=note))

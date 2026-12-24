@@ -33,7 +33,7 @@ def tick(repo, ready_at, progress):
     before = automation.fingerprint(repo, TARGETS)
     pipeline.update_data(repo, progress)
     after = automation.fingerprint(repo, TARGETS)
-    state = dict(state, checked_at=automation.utcnow().isoformat(), fingerprint=after)
+    state = dict(state, checked_at=automation.utcnow().isoformat())
     automation.save(repo, 'state', state)
     if settings['train'] and after != before and pipeline.held_message(repo):
         progress('Scheduled training waits: ' + pipeline.held_message(repo))

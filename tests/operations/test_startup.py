@@ -12,6 +12,9 @@ from scripts import setup
 def test_preflight(monkeypatch,failure):
     from unittest.mock import MagicMock
     prod=MagicMock();test=MagicMock()
+    from marketmirror.database import upgrade
+    upgraded=[]
+    monkeypatch.setattr(upgrade,'upgrade',lambda repo,backup=None:upgraded.append(repo) or [])
     monkeypatch.setattr(start.shutil,'which',lambda _: None if failure=='missing_tool' else 'tool')
     monkeypatch.setattr(start,'database_url',lambda is_test: is_test)
     prod.rows.return_value=test.rows.return_value=[{'enabled':1}]
@@ -23,7 +26,7 @@ def test_preflight(monkeypatch,failure):
     if failure:
         with pytest.raises(RuntimeError): start.preflight()
     else:
-        start.preflight();prod.verify_integrity.assert_called_once();test.verify_integrity.assert_not_called()
+        start.preflight();prod.verify_integrity.assert_called_once();test.verify_integrity.assert_not_called();assert upgraded==[prod]
     if failure=='missing_tool':prod.engine.dispose.assert_not_called()
     else:prod.engine.dispose.assert_called_once()
     if failure in (None,'test_connection'):test.engine.dispose.assert_called_once()

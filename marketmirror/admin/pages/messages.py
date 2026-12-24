@@ -4,7 +4,7 @@ from fastapi import HTTPException, Request
 from marketmirror.admin import ui
 
 STATUSES = {'new': ('New', 'warn'), 'progress': ('In progress', 'neutral'), 'resolved': ('Resolved', 'ok')}
-CATEGORIES = {'general': 'General', 'calculation': 'A calculation', 'data': 'The data', 'accessibility': 'Accessibility'}
+CATEGORIES = {'general': 'General', 'calculation': 'A result looks wrong', 'data': 'Data or dates', 'accessibility': 'Accessibility'}
 
 
 def alert_text(category):
@@ -12,42 +12,33 @@ def alert_text(category):
     return f'New problem report ({CATEGORIES.get(category, category).lower()}); read it in Admin > Messages.'
 
 
-def record(repo, category, message, notification_id=None):
-    """Store a report from the public form."""
-    from sqlalchemy import insert
-    from marketmirror.database.schema import visitor_reports
+def record(repo, category, message, alert_id=None):
+    """Store a report from the public form and point its alert at it. Returns the report number."""
+    from sqlalchemy import insert, update
+    from marketmirror.database.design import problem_reports, alerts
     from marketmirror.database.repository import now
     with repo.engine.begin() as c:
-        c.execute(insert(visitor_reports).values(created_at=now(), category=category, message=message, status='new', notification_id=notification_id))
-
-
-def backfill(repo):
-    """Reports received before this inbox existed were only alerts; move them in once (matched by their alert)."""
-    from sqlalchemy import select, insert, update
-    from marketmirror.database.schema import visitor_reports, notifications
-    known = {r['notification_id'] for r in repo.rows(select(visitor_reports.c.notification_id)) if r['notification_id'] is not None}
-    old = [n for n in repo.rows(select(notifications).where(notifications.c.category == 'problem')) if n['id'] not in known and not n['message'].startswith('New problem report (')]
-    if not old:
-        return 0
-    with repo.engine.begin() as c:
-        for n in old:
-            category, _, text = n['message'].partition(': ')
-            if category not in CATEGORIES:
-                category, text = 'general', n['message']
-            c.execute(insert(visitor_reports).values(created_at=n['created_at'], category=category, message=text or n['message'],
-                                                     status='resolved' if n['acknowledged'] else 'new', notification_id=n['id']))
-            # The text now lives with the report; the alert keeps only the notice.
-            c.execute(update(notifications).where(notifications.c.id == n['id']).values(message=alert_text(category)))
-    return len(old)
+        ident = c.execute(insert(problem_reports).values(submitted_at=now(), category=category if category in CATEGORIES else 'general',
+                                                         message=message, status='new')).inserted_primary_key[0]
+        if alert_id is not None:
+            c.execute(update(alerts).where(alerts.c.alert_id == alert_id).values(report_id=ident))
+    return ident
 
 
 def new_count(repo):
     from sqlalchemy import select, func
-    from marketmirror.database.schema import visitor_reports
+    from marketmirror.database.design import problem_reports
     try:
-        return repo.rows(select(func.count()).select_from(visitor_reports).where(visitor_reports.c.status == 'new'))[0]['count_1'] or 0
+        return repo.rows(select(func.count().label('n')).select_from(problem_reports).where(problem_reports.c.status == 'new'))[0]['n'] or 0
     except Exception:
         return 0
+
+
+def _clear_alert(c, report_id):
+    from sqlalchemy import update
+    from marketmirror.database.design import alerts
+    from marketmirror.database.repository import now
+    c.execute(update(alerts).where(alerts.c.report_id == report_id, alerts.c.cleared_at.is_(None)).values(cleared_at=now()))
 
 
 def register(router, ctx):
@@ -57,26 +48,27 @@ def register(router, ctx):
         repo = request.app.state.repo
         t = row['csrf']
         from sqlalchemy import select
-        from marketmirror.database.schema import visitor_reports
-        backfill(repo)
-        reports = repo.rows(select(visitor_reports).where(visitor_reports.c.status != 'deleted').order_by(visitor_reports.c.id.desc()))
+        from marketmirror.database.design import problem_reports, admins
+        reports = repo.rows(select(problem_reports, admins.c.username.label('updated_by_name'))
+                            .outerjoin(admins, admins.c.admin_id == problem_reports.c.updated_by).order_by(problem_reports.c.report_id.desc()))
 
         def item(r):
             label, kind = STATUSES.get(r['status'], (r['status'], 'neutral'))
             options = ''.join(f'<option value="{k}"{" selected" if k == r["status"] else ""}>{v[0]}</option>' for k, v in STATUSES.items())
-            handled = (f'<p class="note">Last updated {ui.when(r["updated_at"])} by {ui.escape(r["updated_by"] or "")}.</p>' if r['updated_at'] else '')
-            ident = int(r['id'])
+            who = r['updated_by_name'] or ''
+            handled = (f'<p class="note">Last updated {ui.when(r["updated_at"])}' + (f' by {ui.escape(who.split("~removed~")[0])}' if who else '') + '.</p>') if r['updated_at'] else ''
+            ident = int(r['report_id'])
             status_box = (f'<label class="field message-status"><span class="field-label">Status</span>'
                           f'<select name="status" form="report-form-{ident}">{options}</select></label>')
             delete = ui.form('messages/delete', t, 'Delete', ui.hidden(id=ident), 'danger',
-                             confirm=('Delete this report?', 'Use this for spam or duplicates. The report is removed from this inbox.', 'Delete report', True))
+                             confirm=('Delete this report?', 'Use this for spam or duplicates. The report is removed for good.', 'Delete report', True))
             note_form = (f'<form method="post" action="/admin/messages/update" id="report-form-{ident}" class="message-note">'
                          f'<input type="hidden" name="token" value="{ui.escape(t)}">{ui.hidden(id=ident)}'
-                         + ui.field('Team note (private)', f'<textarea name="note" rows="3" maxlength="2000">{ui.escape(r["note"] or "")}</textarea>',
+                         + ui.field('Team note (private)', f'<textarea name="note" rows="3" maxlength="2000">{ui.escape(r["team_note"] or "")}</textarea>',
                                     'Only administrators see this note. It is not a reply; the visitor is never sent anything.')
                          + '<div class="actions"><button class="btn btn-secondary">Save status and note</button></div></form>')
             return (f'<article class="message-item" id="report-{ident}"><header class="message-head">{ui.status_tag(label, kind)}'
-                    f'<strong>{ui.escape(CATEGORIES.get(r["category"], r["category"].title()))}</strong><span class="note">Received {ui.when(r["created_at"])}</span></header>'
+                    f'<strong>{ui.escape(CATEGORIES.get(r["category"], r["category"].title()))}</strong><span class="note">Received {ui.when(r["submitted_at"])}</span></header>'
                     f'<blockquote class="message-text">{ui.escape(r["message"])}</blockquote>{handled}'
                     f'<div class="message-row">{status_box}{delete}</div>{note_form}</article>')
 
@@ -102,37 +94,31 @@ def register(router, ctx):
         if len(note) > 2000:
             raise HTTPException(422, 'Keep the note under 2,000 characters.')
         from sqlalchemy import update
-        from marketmirror.database.schema import visitor_reports, notifications
+        from marketmirror.database.design import problem_reports
         from marketmirror.database.repository import now
         repo = request.app.state.repo
-        who = user['username'] if isinstance(user, dict) else str(user)
+        ident = int(data['id'])
         with repo.engine.begin() as c:
-            done = c.execute(update(visitor_reports).where(visitor_reports.c.id == int(data['id']))
-                             .values(status=data['status'], note=note or None, updated_at=now(), updated_by=who)).rowcount
+            done = c.execute(update(problem_reports).where(problem_reports.c.report_id == ident)
+                             .values(status=data['status'], team_note=note or None, updated_at=now(), updated_by=user.get('admin_id') if isinstance(user, dict) else None)).rowcount
             if not done:
                 raise HTTPException(404, 'Report not found')
-            if data['status'] == 'resolved':   # a resolved report no longer needs its alert
-                from sqlalchemy import select
-                nid = c.execute(select(visitor_reports.c.notification_id).where(visitor_reports.c.id == int(data['id']))).scalar()
-                if nid:
-                    c.execute(update(notifications).where(notifications.c.id == nid, notifications.c.acknowledged.is_(None)).values(acknowledged=now()))
-        repo.event('admin', f'Message {data["id"]} marked {STATUSES[data["status"]][0].lower()}')
-        return ctx.back(f'/admin/messages#report-{int(data["id"])}')
+            if data['status'] == 'resolved':
+                _clear_alert(c, ident)
+        repo.event('admin', f'Message {ident} marked {STATUSES[data["status"]][0].lower()}')
+        return ctx.back(f'/admin/messages#report-{ident}')
 
     @router.post('/admin/messages/delete')
     async def messages_delete(request: Request):
         _, data = await ctx.protected(request)
         if not str(data.get('id', '')).isdigit():
             raise HTTPException(422, 'Invalid report')
-        # Kept as 'deleted' (hidden everywhere) so the report is not copied back in from its old alert.
-        from sqlalchemy import update
-        from marketmirror.database.schema import visitor_reports, notifications
-        from marketmirror.database.repository import now
+        from sqlalchemy import delete
+        from marketmirror.database.design import problem_reports
         repo = request.app.state.repo
+        ident = int(data['id'])
         with repo.engine.begin() as c:
-            nid = c.execute(visitor_reports.select().with_only_columns(visitor_reports.c.notification_id).where(visitor_reports.c.id == int(data['id']))).scalar()
-            c.execute(update(visitor_reports).where(visitor_reports.c.id == int(data['id'])).values(status='deleted', updated_at=now()))
-            if nid:
-                c.execute(update(notifications).where(notifications.c.id == nid, notifications.c.acknowledged.is_(None)).values(acknowledged=now()))
-        repo.event('admin', f'Message {data["id"]} deleted')
+            _clear_alert(c, ident)
+            c.execute(delete(problem_reports).where(problem_reports.c.report_id == ident))
+        repo.event('admin', f'Message {ident} deleted')
         return ctx.back('/admin/messages')

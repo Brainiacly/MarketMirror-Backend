@@ -3,9 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
-from sqlalchemy import select, insert, update
-from marketmirror.database.schema import automation_settings
-from marketmirror.database import read
+from marketmirror.database import settings_store
 
 DEFAULTS = {'download': True, 'train': True, 'month_day': 20, 'refresh_hour': 0, 'test_weekday': 6, 'test_hour': 0}
 STARTUP_DELAY = timedelta(minutes=15)
@@ -17,22 +15,37 @@ def utcnow():
 
 
 def load(repo, key):
-    with repo.engine.connect() as connection:
-        return connection.execute(select(automation_settings.c.payload).where(automation_settings.c.key == key)).scalar_one_or_none() or {}
+    """A setting in the shape its page uses, read from its own columns."""
+    with repo.engine.begin() as connection:
+        return settings_store.load(connection, key) or {}
 
 
 def save(repo, key, payload):
     with repo.engine.begin() as connection:
-        found = connection.execute(select(automation_settings.c.key).where(automation_settings.c.key == key).with_for_update()).scalar_one_or_none()
-        if found is None:
-            connection.execute(insert(automation_settings).values(key=key, payload=payload))
-        else:
-            connection.execute(update(automation_settings).where(automation_settings.c.key == key).values(payload=payload))
+        settings_store.save(connection, key, payload)
+
+
+ZONE = 'America/Los_Angeles'
+
+
+def zone_of(name):
+    from zoneinfo import ZoneInfo
+    try:
+        return ZoneInfo(name or ZONE)
+    except Exception:
+        return ZoneInfo('UTC')
 
 
 def policy(repo):
+    """The schedule. Hours are in the site's time zone (time_zone), which the scheduler converts to UTC for each date, so a slot keeps its local hour across daylight saving changes."""
     saved=load(repo,'policy')
-    return DEFAULTS | {k:v for k,v in saved.items() if k in DEFAULTS}
+    return DEFAULTS | {'time_zone': ZONE} | {k:v for k,v in saved.items() if k in DEFAULTS or k=='time_zone'}
+
+
+def local_slot(settings, current, day=None, hour=None):
+    """current (UTC) seen in the site's time zone, moved to the given day and hour there."""
+    local=current.astimezone(zone_of(settings.get('time_zone')))
+    return local.replace(day=local.day if day is None else day,hour=settings['refresh_hour'] if hour is None else hour,minute=0,second=0,microsecond=0)
 
 
 def save_policy(repo, data):
@@ -42,27 +55,30 @@ def save_policy(repo, data):
         except (TypeError,ValueError):raise ValueError('Invalid maintenance schedule') from None
         if not lo<=n<=hi:raise ValueError(f'{key} must be {lo}–{hi}')
         value[key]=n
+    value['time_zone']=data.get('time_zone') or policy(repo)['time_zone']
+    from zoneinfo import ZoneInfo
+    try:ZoneInfo(value['time_zone'])
+    except Exception:raise ValueError('Choose a time zone from the list') from None
     save(repo,'policy',value);return value
 
 
 def due_at(settings,state,ready_at):
     if not settings['download']:return None
-    current=utcnow(); slot=current.replace(day=settings['month_day'],hour=settings['refresh_hour'],minute=0,second=0,microsecond=0)
+    slot=local_slot(settings,utcnow(),settings['month_day'])
     checked=datetime.fromisoformat(state['checked_at']) if state.get('checked_at') else None
+    if checked and checked.tzinfo is None:checked=checked.replace(tzinfo=timezone.utc)
     if checked and checked>=slot:
         slot=slot.replace(year=slot.year+(slot.month==12),month=slot.month%12+1)
-    return max(slot,ready_at+STARTUP_DELAY)
+    return max(slot.astimezone(timezone.utc),ready_at+STARTUP_DELAY)
 
 
 def weekly_slot(settings,current):
-    slot=(current-timedelta(days=(current.weekday()-settings['test_weekday'])%7)).replace(hour=settings['test_hour'],minute=0,second=0,microsecond=0)
-    return slot if current>=slot else slot-timedelta(days=7)
+    local=current.astimezone(zone_of(settings.get('time_zone')))
+    slot=(local-timedelta(days=(local.weekday()-settings['test_weekday'])%7)).replace(hour=settings['test_hour'],minute=0,second=0,microsecond=0)
+    return (slot if local>=slot else slot-timedelta(days=7)).astimezone(timezone.utc)
 
 def fingerprint(repo, features):
     # Hash actual verified selected observations, not provider download timestamps. A provider may change its raw file without changing any training observations.
     _, rows = repo.snapshot()
-    selected = sorted((r['source'], r['region'], r['month'], r['value']) for r in rows
-                      if r['source'] in features and r['region'] == ('San Diego, CA' if r['source'] in ('home', 'home_lower', 'home_upper', 'rent') else 'US'))
+    selected = sorted((r['source'], r['month'], r['value']) for r in rows if r['source'] in features)
     return hashlib.sha256(json.dumps(selected, separators=(',', ':')).encode()).hexdigest()
-
-

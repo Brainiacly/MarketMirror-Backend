@@ -9,7 +9,7 @@ import pytest
 import torch
 from sqlalchemy import create_engine, select
 from marketmirror.database.repository import Repository
-from marketmirror.database.schema import notifications
+from marketmirror.database.design import alerts as notifications
 from marketmirror.forecasting import settings_sweep as sweep, scan_winners, five_series
 from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.operations import pipeline, automation
@@ -58,7 +58,7 @@ def test_a_kept_checkpoint_is_tested_officially_and_saved_byte_for_byte(tmp_path
     assert result['epochs_completed'] == 12 and keep['epochs_completed'] == 12 and keep['seed'] == 1234
     from marketmirror.forecasting import test_settings
     comparison = scan_winners.compare(repo, rows, keep, test_settings.load(repo))
-    assert comparison['passed'] and comparison['live'] is None and 'nothing to beat' in comparison['live_note']
+    assert comparison['passed'] and comparison['live'] is None and 'nothing to beat' in comparison['live_note'], comparison['reasons']
     assert set(comparison['trial']['series']) == set(five_series.TARGETS) and comparison['trial']['validation_loss'] > 0
     place = tmp_path / 'runtime' / 'sweep'
     home, details = scan_winners.preserve(place, 'a' * 64, 0, keep, result, comparison, {'started_at': 'now'})
@@ -208,11 +208,12 @@ def test_a_due_or_missed_download_runs_first_and_a_good_one_is_reused_until_the_
     repo = market_repo()
     settings = automation.policy(repo)
     now = datetime(2026, 12, 22, 20, 0, tzinfo=timezone.utc)
-    assert pipeline.last_slot(settings, now) == datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc)
-    assert pipeline.last_slot(settings, datetime(2026, 1, 5, tzinfo=timezone.utc)) == datetime(2025, 12, 20, tzinfo=timezone.utc)
+    # The schedule is midnight in San Diego on the 20th: 08:00 UTC in winter.
+    assert pipeline.last_slot(settings, now) == datetime(2026, 12, 20, 8, 0, tzinfo=timezone.utc)
+    assert pipeline.last_slot(settings, datetime(2026, 1, 5, tzinfo=timezone.utc)) == datetime(2025, 12, 20, 8, tzinfo=timezone.utc)
     monkeypatch.setattr(automation, 'utcnow', lambda: now)
     assert pipeline.download_due(repo)
-    automation.save(repo, 'state', {'checked_at': datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc).isoformat()})
+    automation.save(repo, 'state', {'checked_at': datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc).isoformat()})
     assert not pipeline.download_due(repo)
     automation.save(repo, 'state', {'checked_at': datetime(2026, 11, 21, tzinfo=timezone.utc).isoformat()})
     assert pipeline.download_due(repo)

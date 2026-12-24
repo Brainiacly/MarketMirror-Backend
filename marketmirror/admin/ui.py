@@ -6,14 +6,16 @@ from string import Template
 from fastapi.responses import HTMLResponse
 from marketmirror.core.display_dates import display_dates
 
-# Sidebar sections: the windows of the Administrator Window Navigation Diagram (Figure 22). The model workflow is one entry; its steps are tabs on its pages.
-SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('workflow', '/admin/data', 'Model', '◈'),
+# Sidebar sections. Data updates and Held revisions are destinations of their own (Held revisions only while revisions wait); training, testing and
+# saved models are unnumbered tabs inside Models.
+SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'), ('held', '/admin/held', 'Held revisions', '⚑'),
+            ('workflow', '/admin/models', 'Models', '◈'),
             ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'), ('messages', '/admin/messages', 'Messages', '✉'),
             ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'),
             ('backups', '/admin/backups', 'Backup and restore', '⟲'), ('learn', '/admin/learn', 'Learn', '?'))
-# The model workflow tabs, in order: (key, address, label, step number or None for a tab that belongs to the step before it).
-WORKFLOW = (('data', '/admin/data', 'Data updates', 1), ('held', '/admin/held', 'Held revisions', 2), ('models', '/admin/models', 'Training', 3),
-            ('testing', '/admin/testing', 'Testing', 4), ('library', '/admin/model-library', 'Models', 5))
+# The tabs inside Models, in order: (key, address, label, None: unnumbered).
+WORKFLOW = (('models', '/admin/models', 'Train a model', None), ('view', '/admin/models/view', 'View training', None),
+            ('testing', '/admin/testing', 'Testing', None), ('library', '/admin/model-library', 'Saved models', None))
 STEPS = {key: n for key, _, _, n in WORKFLOW}
 # Pages reached from a small + in the corner of a tab: key -> (tab it belongs to, address, name).
 CORNERS = {'scan': ('models', '/admin/scan', 'Model Tuning')}
@@ -33,8 +35,10 @@ def page(root, title, body, row=None, status=200, active=None):
     template = Template((root / 'admin_ui' / 'templates' / 'shell.html').read_text(encoding='utf-8'))
     if row:
         current = 'workflow' if active in IN_WORKFLOW else active
+        held = int(row.get('held') or 0) if hasattr(row, 'get') else 0
         links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == current else ""}><span class="icon" aria-hidden="true">{icon}</span>'
-                        f'<span class="label">{label}</span></a>' for key, href, label, icon in SECTIONS)
+                        f'<span class="label">{label}</span>' + (f'<span class="nav-count" aria-label="{held} waiting">{held}</span>' if key == 'held' and held else '') + '</a>'
+                        for key, href, label, icon in SECTIONS if key != 'held' or held or active == 'held')
         sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
                    f'<nav id="sidebarNav" aria-label="Administration">{links}</nav></aside>')
@@ -72,9 +76,9 @@ def page(root, title, body, row=None, status=200, active=None):
             page, href, name = corner[key]
             return (f'<a href="{href}" class="wf-plus" title="{escape(name)}" aria-label="{escape(name)}"'
                     f'{" aria-current=\"page\"" if page == active else ""}><span aria-hidden="true">+</span></a>')
-        strip = ''.join(f'<span class="wf-tab"><a href="{href}" class="wf-step"{" aria-current=\"step\"" if key == tab else ""}>'
-                        f'<span class="wf-num" aria-label="Step {n}">{n}</span>{escape(label)}</a>{plus(key)}</span>' for key, href, label, n in WORKFLOW)
-        body = f'<nav class="workflow-tabs" aria-label="Model workflow">{strip}</nav>' + body
+        strip = ''.join(f'<span class="wf-tab"><a href="{href}" class="wf-step"{" aria-current=\"page\"" if key == tab else ""}>'
+                        + (f'<span class="wf-num" aria-label="Step {n}">{n}</span>' if n else '') + f'{escape(label)}</a>{plus(key)}</span>' for key, href, label, n in WORKFLOW)
+        body = f'<nav class="workflow-tabs" aria-label="Models">{strip}</nav>' + body
     site = escape(public_site())
     links = ('<a href="/admin/learn">Learn</a><a href="/admin/tests">Tests and logs</a><a href="/admin/alerts">Alerts</a>' if row else '') + f'<a href="{site}" data-keep-theme>Main site</a>'
     footer = (f'<footer class="admin-footer"><span>Market Mirror Admin · an educational buy-versus-rent simulator</span>'

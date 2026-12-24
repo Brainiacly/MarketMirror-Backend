@@ -111,11 +111,11 @@ def test_every_result_names_its_series_so_the_data_page_can_show_it(tmp_path,mon
 def test_data_page_reads_results_saved_with_only_the_series_name():
     from sqlalchemy import create_engine,insert
     from marketmirror.database.repository import Repository,now
-    from marketmirror.database.schema import events
+    from marketmirror.database.design import events
     from marketmirror.admin.pages.data import latest_events,result_cell
     repo=Repository(create_engine('sqlite://'));repo.initialize()
     with repo.engine.begin() as c:
-        c.execute(insert(events),[dict(created_at=now(),status='failed',message='rate30: HTTPError; retained verified data',source='rate30'),
-                                  dict(created_at=now(),status='loaded',message='rate30',source=None)])
+        c.execute(insert(events),[dict(occurred_at=now(),category='failed',description='rate30: HTTPError; retained verified data'),
+                                  dict(occurred_at=now(),category='loaded',description='rate30')])
     newest=next(e for e in latest_events(repo) if e['source']=='rate30')
     assert newest['status']=='loaded' and 'Downloaded, checked and loaded' in result_cell(newest)

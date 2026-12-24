@@ -101,11 +101,12 @@ def publish(repo, progress=print):
 
 
 def last_slot(settings, current):
-    """The most recent scheduled download time at or before now (the monthly day and hour from Settings, in UTC)."""
-    slot = current.replace(day=settings['month_day'], hour=settings['refresh_hour'], minute=0, second=0, microsecond=0)
+    """The most recent scheduled download time at or before now: the monthly day and hour from Data updates, in the site's time zone, returned in UTC."""
+    from marketmirror.operations.automation import local_slot
+    slot = local_slot(settings, current, settings['month_day'])
     if slot > current:
         slot = slot.replace(year=slot.year - (slot.month == 1), month=(slot.month - 2) % 12 + 1)
-    return slot
+    return slot.astimezone(timezone.utc)
 
 
 def download_due(repo):
@@ -151,7 +152,7 @@ def ensure_current(repo, progress=print, stop_requested=None, wait_seconds=15):
             return False
         after = automation.fingerprint(repo, TARGETS)
         state = automation.load(repo, 'state')
-        automation.save(repo, 'state', dict(state, checked_at=automation.utcnow().isoformat(), fingerprint=after))
+        automation.save(repo, 'state', dict(state, checked_at=automation.utcnow().isoformat()))
         progress('Data download finished; ' + ('new verified data loaded' if after != before else 'verified data unchanged'))
         return True
     return False

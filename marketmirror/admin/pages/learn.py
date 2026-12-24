@@ -23,7 +23,21 @@ def guide(ctx):
         ('accuracy', 'Testing and accuracy'), ('approve', 'Approving, restoring and deleting'), ('tests', 'System tests and model tests'),
         ('security', 'Sign-in and accounts')))
     body = ui.heading('Learn', 'How Market Mirror works and how to run it. Each term is shown with its official name and what it means.')
-    body += ui.card('Contents', f'<ol class="toc">{contents}</ol>')
+    tasks = (('Update data', '/admin/data', 'Data updates → Update data. Watch Last attempted turn to “New data downloaded” or “Checked; no new data”. A failure keeps the earlier data; try again later.'),
+             ('Review a held revision', '/admin/held', 'Held revisions → compare the verified and new value → Accept if the source corrected itself, Reject if it looks wrong. Training waits until none are left.'),
+             ('Train and review a candidate', '/admin/models', 'Models → Training → Train new model. When testing finishes, open Testing and read each forecast\'s scorecard before you approve.'),
+             ('Restore safely', '/admin/backups', 'Backup and restore → pick the newest verified copy → Restore. A restore replaces the whole database; to change only the model in use, restore a model on Models instead.'),
+             ('Add or reset an administrator', '/admin/accounts', 'Accounts → choose the action first; it then asks for your password and code.'))
+    quick = ('<p><strong>Example:</strong> new data arrived on the 20th. Open Data updates, select Update data, then open Held revisions. If nothing is held, '
+             'go to Models and train a new model; approve it only if Testing shows it beat the baseline.</p><ol class="tasks">'
+             + ''.join(f'<li><a href="{href}"><strong>{ui.escape(name)}</strong></a> {ui.escape(how)}</li>' for name, href, how in tasks) + '</ol>')
+    body += ui.card('What do you need to do?', quick, 'tasks')
+    from marketmirror.admin.pages.signin import DOCS
+    guides = {'Authenticator.txt': 'Set up or replace an authenticator app', 'Email.txt': 'Turn on alert emails', 'ServerSetup.txt': 'Set up the server',
+              'Installation.txt': 'Install Market Mirror from the start'}
+    body += ui.card('Server guides', '<ul class="links">' + ''.join(f'<li><a href="/admin/instructions/{d}">{ui.escape(guides.get(d, d))}</a> <span class="hint">({d})</span></li>' for d in DOCS) + '</ul>',
+                    'guides', note='Step-by-step guides for work done on the server itself.')
+    body += ui.card('Contents', f'<details class="review"><summary>All reference topics</summary><ol class="toc">{contents}</ol></details>')
     body += ui.card('What Market Mirror does', (
         '<p>Market Mirror is an educational simulator. A visitor enters how much cash they have and when they would start, and the site compares two paths month by month: '
         '<strong>buying a home</strong> (down payment, mortgage, taxes, insurance, upkeep, then selling) and <strong>renting and investing</strong> the money instead (rent, with the rest invested in the stock market).</p>'
@@ -37,7 +51,7 @@ def guide(ctx):
         ['Models', 'Download, train, test and approve forecasting models; open any model to see its details.'],
         ['Tests and logs', 'Run the system tests that check the program itself works, and read the logs.'],
         ['Alerts', 'See problems that need attention, then clear them.'],
-        ['Settings', 'Change schedules, the gap limit for estimates and email alerts.'],
+        ['Settings', 'Change what appears on the public site, API settings, calculations, jobs and email alerts. The data schedule and missing-data rules are on Data updates.'],
         ['Accounts', 'Add administrators, reset sign-in, change your password, make new recovery codes.'],
         ['Backup and restore', 'Make a backup or put an earlier backup back.'],
         ['Learn', 'This guide.']], 'Pages'), 'pages')
@@ -47,7 +61,7 @@ def guide(ctx):
         '<li>Check <strong>Alerts</strong>, fix what they describe, then clear them.</li>'
         '<li>Once a month, after new data arrives: <strong>Models</strong> → Train model. When training and testing finish, approve the candidate if it is eligible.</li>'
         '<li>Make sure a recent backup exists in <strong>Backup and restore</strong>.</li></ol>'
-        '<p>Data updates, backups and monthly training also run on their own schedule (Settings); these steps are for checking them.</p>'), 'week')
+        '<p>Data updates, backups and monthly training also run on their own schedule (Data updates → Schedule and missing data); these steps are for checking them.</p>'), 'week')
     body += ui.card('Where the numbers come from', ui.table(['Data', 'Source', 'Plain meaning'], [
         ['Home values (lower, middle, upper tier)', 'Zillow Home Value Index (ZHVI)', 'The typical home value each month, for cheaper, typical and pricier homes.'],
         ['Rent', 'Zillow Observed Rent Index (ZORI)', 'The typical asking rent each month.'],

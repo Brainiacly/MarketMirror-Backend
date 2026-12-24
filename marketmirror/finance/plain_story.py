@@ -75,7 +75,9 @@ def story(result):
     if abs(gap) < 1:
         bottom = f'After {span}, both paths ended up with about the same amount: {money(buy)}.'
     else:
-        bottom = (f'After {span} ({month_name(rows[0]["month"])} to {month_name(rows[-1]["month"])}), {winner.lower()} came out ahead by '
+        opened = result.get('comparison_start') or rows[0]['month']
+        bottom = (f'After {span} (from the start in {month_name(opened)} to {month_name(rows[-1]["month"])}; the first monthly payment was in '
+                  f'{month_name(rows[0]["month"])}), {winner.lower()} came out ahead by '
                   f'{money(abs(gap))}. The buyer would end with {money(buy)}: the home is worth {money(final["home"])}, minus {money(final["loan"])} '
                   f'still owed on the loan and {money(final["selling_cost"])} in selling costs, plus {money(final["buyer_investment"])} in investments. '
                   f'The renter would end with {money(rent)} in investments.')
@@ -83,13 +85,14 @@ def story(result):
                      f'{money(scenario.get("cash"))} and spent the same amount each month. The difference comes from buying instead of renting over these dates and under these assumptions; '
                      'other dates or assumptions can give a different answer.'})
 
-    # 2. Who was ahead, and when
+    # 2. Who had more wealth, and when (having more is not the same as paying less that month)
     months = [r['month'] for r in rows]
     ahead = ['buy' if r['wealth_difference'] > 0 else 'rent' for r in rows]
     runs = _runs(months, ahead)
     buy_months = ahead.count('buy')
     lead = []
-    lead.append(f'Buying was ahead in {plural(buy_months, "month")} and renting was ahead in {plural(n - buy_months, "month")}.')
+    lead.append(f'Buying was ahead in {plural(buy_months, "month")} and renting was ahead in {plural(n - buy_months, "month")}. '
+                'Ahead means that path had more wealth at the end of the month, counting everything it owned; it says nothing about which path cost less that month.')
     if len(runs) == 1:
         lead.append(f'{"Buying" if runs[0][0] == "buy" else "Renting"} stayed ahead the whole time.')
     else:
@@ -106,9 +109,45 @@ def story(result):
         lead.append(f'Buying\'s biggest lead was {money(best_buy["wealth_difference"])} in {month_name(best_buy["month"])}.')
     if best_rent['wealth_difference'] < 0:
         lead.append(f'Renting\'s biggest lead was {money(-best_rent["wealth_difference"])} in {month_name(best_rent["month"])}.')
-    sections.append({'title': 'Who was ahead, and when', 'text': ' '.join(lead)})
+    sections.append({'title': 'Who had more wealth, and when', 'text': ' '.join(lead)})
 
-    # 3. Where the monthly money went
+    # 3. Who paid less each month
+    costed = [r for r in rows if 'owner_cost' in r and 'rent_cost' in r]
+    cheaper_own = sum(1 for r in costed if r['owner_cost'] < r['rent_cost'])
+    cheaper_rent = sum(1 for r in costed if r['rent_cost'] < r['owner_cost'])
+    paid = [f'Owning cost less than renting in {plural(cheaper_own, "month")} and renting cost less in {plural(cheaper_rent, "month")}.']
+    if len(costed) - cheaper_own - cheaper_rent:
+        paid.append(f'In {plural(len(costed) - cheaper_own - cheaper_rent, "month")} they cost the same.')
+    paid.append('Whichever path paid less that month invested the difference, so both paths always spent the same.')
+    mixed = next((r for r in costed if r['wealth_difference'] > 0 and r['owner_cost'] > r['rent_cost'] and 'buy' in r and 'rent' in r), None)
+    if mixed:
+        paid.append(f'For example, in {month_name(mixed["month"])} buying had more wealth ({money(mixed["buy"])} against {money(mixed["rent"])}) '
+                    f'but owning cost more that month ({money(mixed["owner_cost"])} against {money(mixed["rent_cost"])}), so the renter invested about '
+                    f'{money(mixed["owner_cost"] - mixed["rent_cost"])}.')
+    if costed:
+        sections.append({'title': 'Who paid less each month', 'text': ' '.join(paid)})
+
+    # 4. Day one and month one, item by item: nothing paid up front is charged again each month.
+    first = rows[0]
+    price, borrowed = result.get('home_price'), result.get('loan_amount')
+    if price and borrowed is not None and 'owner_cost' in first and 'rent_cost' in first:
+        down, closing, fee = result.get('down_payment') or 0, result.get('closing_cost') or 0, result.get('upfront_fee') or 0
+        day = [f'On day one the buyer paid {money(down)} as the down payment and {money(closing)} in closing costs, '
+               f'{money(down + closing)} in all. The down payment only lowers the loan: a {money(price)} home with {money(down)} down '
+               + (f'and a {money(fee)} loan fee added to the loan ' if fee else '') + f'leaves {money(borrowed)} to borrow. '
+               'Closing costs are paid once and never again.']
+        principal = first.get('principal_paid', 0)
+        month = (f'In {month_name(first["month"])}, owning cost {money(first["owner_cost"])}: {money(first["interest_paid"])} interest and '
+                 f'{money(principal)} toward the loan (the {money(first["interest_paid"] + principal)} mortgage payment), {money(first["property_tax"])} '
+                 f'property tax, {money(first["upkeep_insurance"])} home insurance and upkeep'
+                 + (f', and {money(first["mortgage_insurance"])} mortgage insurance' if first.get('mortgage_insurance') else '') + '. '
+                 f'Renting cost {money(first["rent_cost"])} (rent and renters insurance). '
+                 'Taxes and insurance are counted once, inside these monthly amounts, not again as a separate prepaid charge. '
+                 'Selling costs are only taken out of the buyer\'s total at the end, as if the home were sold then.')
+        day.append(month)
+        sections.append({'title': 'Day one and month one, item by item', 'text': ' '.join(day)})
+
+    # 5. Where the monthly money went
     renter_saved = [r['renter_contribution'] for r in rows if r['renter_contribution'] > 0]
     buyer_saved = [r['owner_contribution'] for r in rows if r['owner_contribution'] > 0]
     text = (f'Owning cost {money(picture.get("average_owner_cost"))} a month on average (mortgage, property tax, insurance, upkeep'
@@ -134,7 +173,7 @@ def story(result):
             text += f'Rent kept rising while the mortgage payment stayed the same, so from {month_name(flip)} owning became the cheaper path. '
     sections.append({'title': 'Where the monthly money went', 'text': text.strip()})
 
-    # 4. What the money grew into
+    # 6. What the money grew into
     home_start, home_end = rows[0]['home'], final['home']
     change = (home_end / home_start - 1) * 100 if home_start else 0
     grow = (f'The home went from about {money(home_start)} to {money(home_end)}, '
@@ -147,7 +186,7 @@ def story(result):
                  'for the renter the whole time.')
     sections.append({'title': 'What the money grew into', 'text': grow})
 
-    # 5. Costs that are easy to forget
+    # 7. Costs that are easy to forget
     interest = sum(r['interest_paid'] for r in rows)
     mi = [r for r in rows if r['mortgage_insurance'] > 0]
     costs = [f'Buying needed {money(result.get("down_payment"))} as a down payment and {money(result.get("closing_cost"))} in closing costs (loan fees, title and other '
@@ -162,7 +201,7 @@ def story(result):
     costs.append(f'Selling the home at the end would cost about {money(final["selling_cost"])} (agent fees and other selling costs); that is already taken out of the buyer\'s total.')
     sections.append({'title': 'Costs that are easy to forget', 'text': ' '.join(costs)})
 
-    # 6. Inflation
+    # 8. Inflation
     cpi0 = (rows[0].get('market_provenance') or {}).get('cpi', {}).get('value')
     cpi1 = (final.get('market_provenance') or {}).get('cpi', {}).get('value')
     if cpi0 and cpi1:
@@ -173,7 +212,7 @@ def story(result):
             'bought at the start. Rent, insurance and upkeep were raised with inflation each year. The amounts on this page are in the dollars of '
             f'their own month, not adjusted for inflation. In start-of-period dollars, the {money(abs(gap))} difference is worth about {money(abs(gap) / ratio)}.'})
 
-    # 7. Where the numbers came from, and what had to be estimated
+    # 9. Where the numbers came from, and what had to be estimated
     used = []
     notes = []
     for key, (label, source) in SOURCES.items():
@@ -208,7 +247,7 @@ def story(result):
     sections.append({'title': 'Where these numbers came from', 'text': ' '.join(used) + ' ' + honest
                      + ' Estimated and forecast months are labeled in every chart and table, and the further a month is from real data, the less certain it is.'})
 
-    # 8. What this leaves out
+    # 10. What this leaves out
     sections.append({'title': 'What this does not include', 'text':
         'This is an estimate for learning, not financial advice. It does not include income taxes or taxes on investment gains, the mortgage interest '
         'tax deduction, investment account fees, homeowners association (HOA) fees, moving costs, rental deposits, or major repairs beyond normal upkeep. '

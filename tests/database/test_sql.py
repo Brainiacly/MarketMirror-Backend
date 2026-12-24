@@ -1,11 +1,11 @@
 # /tests/database/test_sql.py
 from sqlalchemy.schema import CreateTable
 from sqlalchemy.dialects.mysql import dialect
-from marketmirror.database import schema,create,read,update,delete
+from marketmirror.database import design as schema,create,read,update,delete
 from marketmirror.core.config import database_url
 import pytest
 
-@pytest.mark.parametrize('module,functions',[(create,['add_source','add_observations','add_survey','add_event']),(read,['source_rows','all_observations','series','recent_events','survey_count']),(update,['update_source','set_model_state']),(delete,['delete_source_observations','purge_events'])])
+@pytest.mark.parametrize('module,functions',[(create,['add_survey','add_event']),(read,['source_rows','all_observations','series','recent_events','survey_count','integrity_checks']),(delete,['delete_model_forecasts','purge_events'])])
 def test_sql_compiles(module,functions):
     for name in functions: assert str(getattr(module,name)().compile(dialect=dialect()))
 def test_mysql_ddl():
@@ -19,7 +19,7 @@ def test_config(monkeypatch):
 
 
 def test_rebuild_sql_matches_the_code():
-    """db/01 and db/03 are exactly what scripts/generate_sql.py writes from schema.py and the estimate methods, and the db folder holds only the three rebuild scripts and its README."""
+    """db/01, 02 and 03 are exactly what scripts/generate_sql.py writes from design.py and seed.py, and the db folder holds only the three rebuild scripts and its README."""
     import re
     from pathlib import Path
     from scripts import generate_sql
@@ -33,6 +33,7 @@ def test_rebuild_sql_matches_the_code():
     expected=generate_sql.HEADER+generate_sql.database('marketmirror',generate_sql.ddl())+generate_sql.database('marketmirror_test',generate_sql.ddl())
     assert normalized(build)==normalized(expected)
     assert normalized((root/'03_seed.sql').read_text())==normalized(generate_sql.seed())
+    assert normalized((root/'02_views_procedures.sql').read_text())==normalized(generate_sql.VIEWS)
     assert build.count('CREATE USER IF NOT EXISTS')==2 and build.count('IDENTIFIED BY RANDOM PASSWORD')==2
     assert 'GRANT ALL PRIVILEGES ON marketmirror_test.*' in build and 'GRANT ALL PRIVILEGES ON marketmirror.*' not in build
     assert build.count('CREATE TABLE')==2*len(schema.metadata.tables)

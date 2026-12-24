@@ -98,7 +98,7 @@ def inputs_fieldset(repo):
 
 def settings_form(repo, t, parts=False):
     """Training settings form: the basics, with every other setting under an expandable Advanced settings section."""
-    from marketmirror.forecasting.training_settings import load_saved, FIELDS, EPOCHS, admin_defaults, ADVANCED, SAVED, form_value
+    from marketmirror.forecasting.training_settings import load_saved, FIELDS, EPOCHS, admin_defaults, ADVANCED, SAVED, form_value, OPTIMIZER_PRESETS, EXPERT, TARGET, preset_of
     settings, epochs = load_saved(repo)
     values = {'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}}
     defaults = {'epochs': EPOCHS, **{k: form_value(admin_defaults(), k) for k in SAVED}}
@@ -115,13 +115,27 @@ def settings_form(repo, t, parts=False):
             fields += ui.field(label, control(name, kind, rest[0], None, None, None))
         else:
             fields += ui.field(label, control(name, 'number', None, kind, rest[0], rest[1]))
-    changed = sum(values[name] != defaults[name] for name, *_ in ADVANCED)
+    chosen = preset_of(settings)
+    exact = lambda v: ', '.join(f'{k.replace("adam_", "").replace("_", " ")} {x:g}' for k, x in v.items())
+    fields += ui.field('Optimizer constants', '<select name="optimizer_preset">' + ''.join(
+        f'<option value="{k}"{" selected" if chosen == k else ""}>{ui.escape(label)}</option>' for k, (label, _, _) in OPTIMIZER_PRESETS.items())
+        + f'<option value="custom"{" selected" if chosen == "custom" else ""}>Custom (Expert settings)</option></select>',
+        ' '.join(f'{label}: {why} ({exact(v)}).' for label, why, v in OPTIMIZER_PRESETS.values()))
+    expert = ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in EXPERT)
+    target = (ui.check('train_to_target', 'Train to target: stop as soon as one checkpoint meets every target that is on (after the fewest epochs)', values['train_to_target'] == 'true')
+              + '<div class="fields three">' + ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in TARGET) + '</div>'
+              + '<p class="hint">Only validation months are used; the final test months stay untouched. At a plateau the best checkpoint is kept and alpha is lowered within its limits; '
+                'each change and the reason training stopped (targets met, or the budget ran out) are recorded with the model. Nothing is published automatically.</p>')
+    changed = sum(values[name] != defaults[name] for name, *_ in ADVANCED) + sum(values[name] != defaults[name] for name, *_ in EXPERT)
     inputs_html, inputs_chosen = inputs_fieldset(repo)
     changed += bool(inputs_chosen)
     controls += (f'<details class="review advanced"><summary>Advanced settings{f" ({changed} changed)" if changed else ""}</summary>'
-                 '<p class="note">Weight update method, layer activation, smart alpha, optimizer constants and the ranges for the random starting weights and biases. '
+                 '<p class="note">Weight update method, layer activation, smart alpha, an optimizer preset and the ranges for the random starting weights and biases. '
                  'Each weight and bias starts at its own random value within its range. The defaults suit most data. <a href="/admin/learn#settings">What each setting means</a></p>'
-                 f'<div class="fields three">{fields}</div>{inputs_html}</details>')
+                 f'<div class="fields three">{fields}</div>'
+                 f'<details class="review expert"><summary>Expert settings (optimizer constants one by one; used when the preset is Custom)</summary><div class="fields four">{expert}</div></details>'
+                 f'{inputs_html}</details>'
+                 f'<details class="review target"><summary>Train to target{" (on)" if values["train_to_target"] == "true" else ""}</summary>{target}</details>')
     form = ('<div class="settings-forms">' + ui.form('models/settings', t, 'Save settings', controls, 'secondary')
             + ui.form('models/settings/reset', t, 'Reset to defaults', '', 'secondary',
                       confirm=('Reset the training settings?', 'Every training setting goes back to its recommended default, and the model inputs go back to the five market series only. Saved models are not changed.', 'Reset to defaults', False))
@@ -147,7 +161,7 @@ def test_settings_form(repo, t):
             f'even if your setting is looser.</caption><thead><tr><th scope="col">Series</th>{head}</tr></thead><tbody>{body}</tbody></table>')
     others = ''.join(ui.field(label, ui.number(name, low, high, f'{getattr(current, name):g}', step) + f'<small class="hint">{ui.escape(hint)}</small>')
                      for name, label, hint, low, high, step in tests_config.OTHER_FIELDS)
-    beat = (f'<select name="beat_baseline"><option value="true"{" selected" if current.beat_baseline else ""}>Yes (report rule)</option>'
+    beat = (f'<select name="beat_baseline"><option value="true"{" selected" if current.beat_baseline else ""}>Yes (the standard rule)</option>'
             f'<option value="false"{"" if current.beat_baseline else " selected"}>No, the limit is enough (below the standard)</option></select>')
     others += ui.field('LSTM must beat the baseline', beat + '<small class="hint">Beating the baseline is the main test.</small>')
     if tests_config.is_default(current):
@@ -376,7 +390,6 @@ def register(router, ctx):
         approved = [m for m in models if m['state'] == 'approved']
         candidates = [m for m in models if m['state'] == 'candidate']
         from marketmirror.admin.pages.training import training_dashboard, testing_dashboard
-        from marketmirror.admin.pages.settings import gaps_form
         test_form, rules = test_settings_form(repo, t)
         rules_text = (f'Beating the baseline is the main test. A series uses the LSTM only when its error is {rules.rule_text()} and within the 12-month limit: '
                       f'{rules.effective_limit("home"):g}% for home values, {rules.effective_limit("rent"):g}% for rent and {rules.effective_limit("stock"):g} points for stock returns; '
@@ -409,16 +422,28 @@ def register(router, ctx):
             f'{values.get("hidden")} units' if isinstance(values, dict) and values.get('hidden') else '',
             f'{values.get("lookback")}-month lookback' if isinstance(values, dict) and values.get('lookback') else '',
             f'learning rate {float(lr):.6g}' if isinstance(lr, (int, float, str)) and str(lr).replace('.', '', 1).replace('e-', '', 1).isdigit() else '') if x)
+        from marketmirror.forecasting.training_settings import size_estimate
+        try:
+            size = size_estimate(int(values['hidden']), int(values['layers']), int(values['lookback']), epochs=max(int(values['epochs']), int(values.get('max_epochs') or 0)))
+            sized = (f'<p class="hint">Size: {size["weights"]:,} weights, about {size["memory_mb"]:,.0f} MB of memory; a round takes roughly '
+                     + (f'{size["minutes"]:,.0f} minutes' if size['minutes'] < 120 else f'{size["minutes"] / 60:,.1f} hours') + ' (a rough guide; it depends on the server).'
+                     + (' <strong>This is a heavy setup.</strong>' if size['heavy'] else '') + '</p>')
+        except (TypeError, ValueError, KeyError):
+            sized = ''
         summary = (f'<p class="recipe"><strong>Saved recipe:</strong> {ui.escape(recipe) or "the default settings"} '
                    + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok'))
-                   + ' <a href="#train">Change the settings</a></p>')
+                   + ' <a href="#train">Change the settings</a></p>' + sized)
         tbody += ui.card('Train a model', summary + flow + training_dashboard(ctx, request, row), 'train-model',
                         note=('When training finishes, the new model is tested automatically: the bar at the top switches to "Testing model …" and follows its five steps.'
                               if auto_test else 'When training finishes, the new model waits on the Testing page until you test it.'), status=train_status)
         tbody += ui.card('Training settings',
                         '<details class="review" id="trainSettings"><summary>Show and change how the model learns '
                         + (ui.status_tag('Default values') if values == defaults else ui.status_tag('Your values saved', 'ok')) + '</summary>'
-                        + form + gaps_form(repo, t) + '</details>', 'train',
+                        + form + '<p class="hint">How missing months are filled is set under Schedule and missing data on <a href="/admin/data#schedule">Data updates</a>.</p>'
+                        + '<div class="settings-file"><a class="btn btn-secondary" href="/admin/models/settings.json" download>Download these settings</a>'
+                        + f'<form method="post" action="/admin/models/settings/import" enctype="multipart/form-data" class="inline-upload"><input type="hidden" name="token" value="{ui.escape(t)}">'
+                        + '<label>Load settings from a file <input type="file" name="file" accept=".json,application/json" required></label>'
+                        + '<button class="btn btn-secondary">Load settings</button></form></div></details>', 'train',
                         note='Training settings shape how the model learns. They are used the next time a model is trained, by you or by the monthly schedule; the defaults suit most data. '
                              'Training uses a copy of the verified data and never uses estimated values.')
         # 3. Test and approve candidates
@@ -543,6 +568,105 @@ def register(router, ctx):
         request.app.state.repo.event('admin', f'Model {version[:8]} ' + (f'named "{name}"' if name else 'name cleared'))
         return ctx.back(f'/admin/models/{version}#name')
 
+    def recipe_of(meta):
+        """A model's exact training settings and inputs, in the shape the Training form saves."""
+        from marketmirror.forecasting.training_settings import SAVED
+        used = (meta.get('training_summary') or {}).get('settings') or {}
+        if not used:
+            return None
+        values = {k: used[k] for k in SAVED if k in used}
+        return {'format': 'market-mirror-training-settings', 'version': 1, 'epochs': int(meta.get('epochs') or 1000), 'settings': values,
+                'inputs': list((meta.get('features') or [])[5:])}
+
+    def apply_recipe(repo, recipe):
+        """Load a recipe into the Training form as the saved draft. Saved models are never changed."""
+        from marketmirror.forecasting.training_settings import save_from_form, SAVED
+        from marketmirror.data import indicators
+        if not isinstance(recipe, dict) or recipe.get('format') != 'market-mirror-training-settings' or not isinstance(recipe.get('settings'), dict):
+            raise ValueError('This file is not a Market Mirror training settings file.')
+        values = {k: (('true' if v else 'false') if isinstance(v, bool) else str(v)) for k, v in recipe['settings'].items() if k in SAVED}
+        inputs = [str(x) for x in recipe.get('inputs') or []]
+        unknown = [x for x in inputs if x not in indicators.KEYS and x not in indicators.MARKET_EXTRAS and x not in indicators.NAMES_ALSO]
+        if unknown:
+            raise ValueError('The file names inputs this site does not have: ' + ', '.join(unknown))
+        missing = [x for x in inputs if x not in indicators.choices(repo)]
+        if missing:
+            raise ValueError('These inputs have no downloaded data yet: ' + ', '.join(indicators.names(missing)) + '. Download them on Data updates > Economic indicators first.')
+        save_from_form(repo, {'epochs': str(recipe.get('epochs', 1000)), **values})
+        return indicators.save_chosen(repo, inputs)
+
+    @router.post('/admin/models/clone')
+    async def clone_settings(request: Request):
+        _, data = await ctx.protected(request)
+        repo = request.app.state.repo
+        found = next((m for m in repo.models() if m['id'] == data.get('version')), None)
+        recipe = recipe_of(found['metadata_json']) if found else None
+        if recipe is None:
+            raise HTTPException(422, 'This model has no recorded settings to copy.')
+        try:
+            apply_recipe(repo, recipe)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        repo.event('settings', f'Training settings copied from model {found["id"][:8]} into a new draft; the model itself is unchanged')
+        return ctx.back('/admin/models#train')
+
+    @router.get('/admin/models/view')
+    def view_training(request: Request):
+        """View training: the live training graph, its progress and the latest finished rounds, apart from the settings."""
+        row = ctx.require(request)
+        repo = request.app.state.repo
+        from marketmirror.admin.pages.training import training_dashboard
+        recent = sorted((m for m in repo.models() if m['metadata_json'].get('training_summary')), key=lambda m: m['metadata_json'].get('trained_at', ''), reverse=True)[:5]
+        rows = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>', ui.when(m['metadata_json'].get('trained_at')),
+                 f'{int(m["metadata_json"]["training_summary"].get("epochs_completed") or 0):,}', ui.escape(str(m['metadata_json']['training_summary'].get('stop_reason', '—'))),
+                 f'<a href="/admin/testing#candidates">Test or review</a>' if m['state'] == 'candidate' else ui.escape(STATES.get(m['state'], (m['state'],))[0])]
+                for m in recent]
+        body = ui.heading('View training', 'The live graph while a model trains: epoch, elapsed time, learning rate and losses. The settings are on Train a model.')
+        body += ui.card('Training now', training_dashboard(ctx, request, row), 'train-model')
+        body += ui.card('Latest training rounds', ui.table(['Model', 'Trained', 'Epochs', 'Why it stopped', 'Next'], rows, 'Latest training rounds') if rows
+                        else '<p>No model has been trained yet.</p>', 'rounds')
+        body += ctx.job_panel(row)
+        return ctx.page('View training', body, row, active='view')
+
+    @router.get('/admin/models/settings.json')
+    def current_settings_file(request: Request):
+        ctx.require(request)
+        from fastapi.responses import JSONResponse
+        from marketmirror.forecasting.training_settings import load_saved, SAVED, form_value
+        from marketmirror.data import indicators
+        settings, epochs = load_saved(request.app.state.repo)
+        body = {'format': 'market-mirror-training-settings', 'version': 1, 'epochs': epochs, 'settings': {k: getattr(settings, k) for k in SAVED},
+                'inputs': list(indicators.chosen(request.app.state.repo))}
+        return JSONResponse(body, headers={'Content-Disposition': 'attachment; filename="training-settings.json"', 'Cache-Control': 'no-store'})
+
+    @router.post('/admin/models/settings/import')
+    async def import_settings(request: Request):
+        import secrets as _secrets, json
+        row = ctx.require(request)
+        form = await request.form(max_files=1, max_fields=4, max_part_size=200_000)
+        if not _secrets.compare_digest(str(form.get('token', '')), row['csrf']):
+            raise HTTPException(403, 'This form has expired. Reload the page and try again.')
+        upload = form.get('file')
+        if upload is None or not hasattr(upload, 'read'):
+            raise HTTPException(422, 'Choose a training settings file (.json) to load.')
+        try:
+            recipe = json.loads((await upload.read()).decode('utf-8'))
+            apply_recipe(request.app.state.repo, recipe)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise HTTPException(422, str(exc) if isinstance(exc, ValueError) and 'JSON' not in type(exc).__name__ else 'The file could not be read as training settings.') from exc
+        request.app.state.repo.event('settings', 'Training settings loaded from a file; review them, then train')
+        return ctx.back('/admin/models#train')
+
+    @router.get('/admin/models/{version}/settings.json')
+    def model_settings_file(version: str, request: Request):
+        ctx.require(request)
+        from fastapi.responses import JSONResponse
+        found = next((m for m in request.app.state.repo.models() if m['id'] == version), None)
+        recipe = recipe_of(found['metadata_json']) if found else None
+        if recipe is None:
+            raise HTTPException(404, 'This model has no recorded settings.')
+        return JSONResponse(recipe, headers={'Content-Disposition': f'attachment; filename="model-{version[:8]}-settings.json"', 'Cache-Control': 'no-store'})
+
     @router.get('/admin/models/{version}')
     def model_detail(version: str, request: Request):
         row = ctx.require(request)
@@ -577,6 +701,23 @@ def register(router, ctx):
                                                                  'Up to 60 characters. Leave it empty to go back to the version number. Only the name changes; the model, its tests and its forecasts stay the same.'),
                          'secondary')
         body += ui.card('Name', rename, 'name')
+        recipe = recipe_of(meta)
+        if recipe:
+            from marketmirror.forecasting.training_settings import preset_of, TrainingSettings, OPTIMIZER_PRESETS
+            try:
+                preset = OPTIMIZER_PRESETS.get(preset_of(TrainingSettings(**{k: v for k, v in (meta.get('training_summary') or {}).get('settings', {}).items() if k in TrainingSettings.__dataclass_fields__})), ('Custom',))[0]
+            except (TypeError, ValueError):
+                preset = 'Custom'
+            shown = [[ui.escape(k.replace('_', ' ')), ui.escape(f'{v:.6g}' if isinstance(v, float) else str(v))] for k, v in recipe['settings'].items()]
+            targets = (meta.get('training_summary') or {}).get('targets') or {}
+            body += ui.card('Exact settings and inputs', ui.table(['Setting', 'Value'], [['Fewest epochs', f'{recipe["epochs"]:,}'], ['Optimizer preset', ui.escape(preset)],
+                                                                                    ['Extra inputs', ui.escape(', '.join(recipe['inputs']) or 'none')]] + shown, 'Exact settings')
+                            + (f'<p class="note">Train to target: {"targets met at epoch " + format(targets.get("met_at"), ",") if targets.get("met") else "targets not met"}; '
+                               f'{targets.get("restarts", 0)} restart(s).</p>' if targets.get('on') else '')
+                            + ui.actions(ui.form('models/clone', row['csrf'], 'Start a new candidate from these settings', ui.hidden(version=m['id']), 'secondary',
+                                                 confirm=('Copy these settings?', 'The Training form gets these exact settings and inputs as a new draft. This model is not changed. Review them, then select Train new model.', 'Copy settings', False)),
+                                         f'<a class="btn btn-secondary" href="/admin/models/{ui.escape(m["id"])}/settings.json" download>Download these settings</a>'),
+                            'recipe', note='Copying never overwrites this model; it only fills the Training form so you can adjust and train a new candidate.')
         body += ui.card('Summary', ui.table(['Item', 'Value'], facts, 'Model summary') + ui.actions(*manage_buttons(dict(m, _repo=repo), row['csrf'], 'Another job is running. Wait for it to finish.' if ctx.busy() else None)), 'summary')
         body += ui.card('Accuracy against the test rules', accuracy(meta) if meta.get('protocol') == 'five-v1' else '<p>Older model format.</p>', 'accuracy',
                         note=ui.escape(str(meta.get('reason', ''))))
@@ -638,7 +779,7 @@ def register(router, ctx):
         if not re.fullmatch(r'[0-9a-f]{32}', version):
             raise HTTPException(422, 'Choose a saved candidate.')
         ctx.start_job(f'Model tests for {version[:8]}', ['test', version], stoppable=True, repo=request.app.state.repo)
-        return ctx.back(ctx.same_site(request, '/admin/models') + '#job')
+        return ctx.back('/admin/models/view#train-model')
 
     @router.post('/admin/models/blend')
     async def model_blend(request: Request):

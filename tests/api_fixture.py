@@ -1,7 +1,7 @@
 # /tests/api_fixture.py
 from fastapi.testclient import TestClient
 from marketmirror.web.api import create_app
-from marketmirror.database import schema
+from marketmirror.database import design as schema
 from sqlalchemy.dialects import mysql
 from datetime import datetime
 

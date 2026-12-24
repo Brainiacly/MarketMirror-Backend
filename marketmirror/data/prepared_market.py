@@ -15,7 +15,6 @@ from marketmirror.core.config import ROOT
 from marketmirror.forecasting.artifact_paths import model_path
 from marketmirror.data.estimates import inflation_basis
 from marketmirror.database import read
-from marketmirror.database.schema import automation_settings
 from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.forecasting.forecast_policy import publication_policy, operational_endpoint
 
@@ -216,14 +215,10 @@ def prepare(repo,progress=print,stop_requested=None):
     estimates={k:{m:{'value':e['value'],'source':e.get('source') or k,'method':e['method']} for m,e in v.items()} for k,v in estimates.items()}
     version=uuid.uuid4().hex;stamp=datetime.now(timezone.utc).isoformat();payload={'version':version,'created_at':stamp,'data_sha256':snapshot_hash(data),'verified':data,'estimates':estimates,'forecasts':projections,'model_id':model['id'] if model and any(projections.values()) else None,'report':report}
     # One SQL transaction publishes the version and moves the active pointer together.
-    from marketmirror.database import market_store
-    table=automation_settings
+    from marketmirror.database import market_store, settings_store
     with repo.engine.begin() as c:
         market_store.save(c,payload)
-        found=c.execute(select(table.c.key).where(table.c.key==ACTIVE).with_for_update()).scalar_one_or_none()
-        pointer={'version':version}
-        if found:c.execute(update(table).where(table.c.key==ACTIVE).values(payload=pointer))
-        else:c.execute(insert(table).values(key=ACTIVE,payload=pointer))
+        settings_store.save(c,ACTIVE,{'version':version})
     report_dir=ROOT/'runtime'/'prepared'/version;report_dir.mkdir(parents=True,exist_ok=True);(report_dir/'PreparationSummary.json').write_text(json.dumps(report,indent=2,allow_nan=False),encoding='utf8');progress(f'Published market data version {version}')
     # FR-CALC-05: the minimum cash for every start year, price level and loan type, ready for Compare before anyone enters cash.
     try:
@@ -238,7 +233,7 @@ def published(repo):
     if not version:return {}
     from marketmirror.database import market_store
     from marketmirror.data.estimates import SERIES
-    from marketmirror.database.schema import observations
+    from marketmirror.database.read import observation_view as observations
     with repo.engine.connect() as c:
         rows=[dict(r) for r in c.execute(select(observations).where(observations.c.source.in_(SERIES))).mappings()]
         payload=market_store.load(c,version,SERIES,gap_engine.observed_maps(rows))

@@ -129,12 +129,27 @@ export function initArrange(doc, storage, path = globalThis.location?.pathname |
   const panels = [...(content.querySelectorAll?.('[role=tabpanel]') || [])];
   const areas = panels.length ? panels.map(panel => [panel, `mm-admin-layout:${path}#${panel.id}`]) : [[content, `mm-admin-layout:${path}`]];
   for (const [area, storeKey] of areas) arrangeIn(doc, area, storeKey, storage);
+  // The move and reset controls stay out of everyday work: they appear only after Edit layout is pressed.
+  const edit = doc.createElement('button');
+  edit.type = 'button'; edit.className = 'head-btn layout-edit';
+  edit.innerHTML = '<span class="head-icon" aria-hidden="true">✎</span><span class="head-label">Edit layout</span>';
+  edit.title = 'Show the controls that move the sections of this page'; edit.setAttribute('aria-pressed', 'false');
   const reset = doc.createElement('button');
   reset.type = 'button'; reset.className = 'head-btn layout-reset';
   reset.innerHTML = '<span class="head-icon" aria-hidden="true">⟲</span><span class="head-label">Reset layout</span>';
   reset.title = 'Put the sections of this page back in their original order'; reset.setAttribute('aria-label', 'Reset page layout');
+  reset.hidden = true;
   reset.addEventListener('click', () => { try { for (const [, key] of areas) storage?.removeItem(key); } catch { /* ignore */ } globalThis.location?.reload(); });
-  headTools(doc, storage, path).appendChild(reset);
+  edit.addEventListener('click', () => {
+    const on = edit.getAttribute('aria-pressed') !== 'true';
+    edit.setAttribute('aria-pressed', String(on));
+    edit.querySelector('.head-label').textContent = on ? 'Done editing' : 'Edit layout';
+    doc.body?.classList.toggle('editing-layout', on);
+    reset.hidden = !on;
+  });
+  const tools = headTools(doc, storage, path);
+  tools.appendChild(edit);
+  tools.appendChild(reset);
   return true;
 }
 

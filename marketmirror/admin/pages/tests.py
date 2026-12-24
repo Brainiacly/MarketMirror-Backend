@@ -14,18 +14,18 @@ def result(r):
 
 def register(router, ctx):
     @router.get('/admin/tests')
-    def tests_page(request: Request, log: str = 'jobs'):
+    def tests_page(request: Request, log: str = 'jobs', runs_shown: str = 'all'):
         row = ctx.require(request)
         repo = request.app.state.repo
-        from sqlalchemy import select
-        from marketmirror.database.schema import test_runs
-        runs = repo.rows(select(test_runs).order_by(test_runs.c.id.desc()).limit(20))
+        from marketmirror.operations import test_record
+        runs = test_record.runs(repo)
         busy = ctx.running('tests') is not None
         categories = ui.table(['Category', 'When it runs'], [['Critical tests', 'Every time the server starts; the server does not start if one fails.'],
                                                             ['Full suite', 'Weekly, at the time set in Settings, or when you select Run all tests.'],
                                                             ['Coverage', 'Measured during full runs; see the summary below.']], 'Test categories')
         body = ui.heading('Tests and logs', 'System tests check that the Market Mirror program itself works: pages, calculations, data checks and security. '
                           'They do not measure forecast accuracy; model tests are on <a href="/admin/testing">Testing</a>. <a href="/admin/learn#tests">Learn more</a>')
+        body += '<!--latest-results-->'
         status = tests_status()
         run = '' if busy else ui.actions(ui.form('tests/run', row['csrf'], 'Run all tests', confirm=('Run all tests?', 'The full suite takes several minutes. The site stays available while it runs.', 'Run all tests', False)))
         tag = ui.status_tag('Running', 'warn') if busy else (ui.status_tag('Last run passed', 'ok') if status['passed'] else ui.status_tag('Last run failed', 'bad') if status['passed'] is False else ui.status_tag('Not run yet'))
@@ -33,14 +33,30 @@ def register(router, ctx):
                  f'<div class="card-head"><h2>Run system tests {tag}</h2><p id="test-label" role="status" aria-live="polite">{ui.escape(status["label"])}</p></div>'
                  + run + ui.output('test-output', status['log'], 'Latest test run output') + '</section>')
         body += ui.card('Test categories', categories)
-        rows = [[f'<a href="/admin/tests/{int(r["id"])}">{ui.escape(KINDS.get(r["kind"], r["kind"]))}</a>', ui.when(r['started_at']), ui.when(r['finished_at']), result(r)] for r in runs]
+        runs_shown = runs_shown if runs_shown in ('all', 'passed', 'failed') else 'all'
+        listed = [r for r in runs if runs_shown == 'all' or (runs_shown == 'passed' and r['passed']) or (runs_shown == 'failed' and r['passed'] is False)]
+        rows = [[f'<a href="/admin/tests/{int(r["id"])}">{ui.escape(KINDS.get(r["kind"], r["kind"]))}</a>', ui.when(r['started_at']), ui.when(r['finished_at']), result(r),
+                 str(max(0, (r['failed'] or 0) - (1 if r['passed'] is False else 0))) if r['passed'] is False else '0'] for r in listed]
+        picker_runs = ('<div class="segmented" role="group" aria-label="Show runs">' + ''.join(
+            f'<a href="/admin/tests?runs_shown={k}&log={log}#previous"{" aria-current=\"true\"" if k == runs_shown else ""}>{v}</a>'
+            for k, v in (('all', 'All'), ('passed', 'Passed'), ('failed', 'Failed'))) + '</div>')
+        latest = runs[0] if runs else None
+        if latest:
+            detail = test_record.one(repo, latest['id'])
+            names = detail['failures'] if detail else []
+            top = (f'<p class="last-check"><strong>Last recorded run:</strong> {ui.escape(KINDS.get(latest["kind"], latest["kind"]))}, {ui.when(latest["started_at"])} · {result(latest)}</p>'
+                   + (f'<p><strong>{len(names)} failing test{"s" if len(names) != 1 else ""}:</strong></p><ul>' + ''.join(f'<li><code>{ui.escape(n)}</code></li>' for n in names[:20]) + '</ul>'
+                      if names else ''))
+        else:
+            top = '<p class="last-check"><strong>Last recorded run:</strong> none recorded yet.</p>'
         clear_runs = ui.form('tests/clear-runs', row['csrf'], 'Clear previous runs', style='secondary',
                              confirm=('Clear the list of previous runs?', 'Every recorded test run is removed from this list. New runs are recorded as usual.', 'Clear runs', True)) if rows else ''
         passed = sum(1 for r in runs if r['passed']); failed = sum(1 for r in runs if r['passed'] == 0)
         chart = (f'<div class="pass-bar" role="img" aria-label="{passed} passed, {failed} failed of the last {len(runs)} runs">'
                  f'<span class="ok" style="flex:{passed}">{passed} passed</span><span class="bad" style="flex:{failed}">{failed} failed</span></div>') if passed or failed else ''
-        body += ui.card('Previous runs', chart + (ui.table(['Run', 'Started', 'Finished', 'Result'], rows, 'Previous test runs') if rows else '<p>No test runs recorded yet.</p>') + ui.actions(clear_runs),
-                        note='Select a run for its details. The bar shows how many of the last runs passed.')
+        body += ui.card('Previous runs', chart + picker_runs + (ui.table(['Run', 'Started', 'Finished', 'Result', 'Failing tests'], rows, 'Previous test runs') if rows else '<p>No test runs match.</p>') + ui.actions(clear_runs),
+                        'previous', note='Select a run for its details. The bar shows how many of the last runs passed. Clear previous runs deletes the saved history; Clear this view on an output box only hides it.')
+        body = body.replace('<!--latest-results-->', ui.card('Latest results', top, 'latest', note='The newest recorded suite, separate from anything started on this page since the server started.'))
         summary = '\n\n'.join(p.read_text(encoding='utf-8', errors='replace') for p in (ctx.reports / n for n in ('startup-summary.txt', 'python-summary.txt', 'javascript-summary.txt')) if p.is_file())
         body += ui.card('Results and coverage summary', ui.output('summary', summary or 'No summary yet.', 'Summary'))
         log = log if log in LOGS else 'jobs'
@@ -71,25 +87,22 @@ def register(router, ctx):
     @router.get('/admin/tests/{ident}')
     def test_run(ident: int, request: Request):
         row = ctx.require(request)
-        from sqlalchemy import select
-        from marketmirror.database.schema import test_runs
-        found = request.app.state.repo.rows(select(test_runs).where(test_runs.c.id == ident))
-        if not found:
+        from marketmirror.operations import test_record
+        r = test_record.one(request.app.state.repo, ident)
+        if not r:
             raise HTTPException(404, 'Test run not found')
-        r = found[0]
         facts = ui.table(['Item', 'Value'], [['Category', ui.escape(KINDS.get(r['kind'], r['kind']))], ['Started', ui.when(r['started_at'])],
-                                             ['Finished', ui.when(r['finished_at'])], ['Result', result(r)]], 'Test run')
+                                             ['Finished', ui.when(r['finished_at'])], ['Result', result(r)]]
+                         + [['Failed test', ui.escape(name)] for name in r['failures']], 'Test run')
         body = ui.heading('Test run details', '<a href="/admin/tests">Back to Tests and logs</a>') + ui.card('Run', facts + ui.output('run-summary', r['summary'] or 'No details recorded.', 'Details'))
         return ctx.page('Test run', body, row, active='tests')
 
     @router.post('/admin/tests/clear-runs')
     async def tests_clear_runs(request: Request):
         await ctx.protected(request)
-        from sqlalchemy import delete
-        from marketmirror.database.schema import test_runs
+        from marketmirror.operations import test_record
         repo = request.app.state.repo
-        with repo.engine.begin() as c:
-            n = c.execute(delete(test_runs).where(test_runs.c.passed.is_not(None))).rowcount
+        n = test_record.clear_finished(repo)
         repo.event('tests', f'Cleared {n} previous test runs')
         return ctx.back('/admin/tests')
 

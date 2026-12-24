@@ -18,7 +18,8 @@ from marketmirror.finance import comparison as service
 from marketmirror.web.api import create_app
 from marketmirror.data.providers import FredAdapter
 from marketmirror.database.repository import Repository, now
-from marketmirror.database import schema
+from marketmirror.database import design as schema
+from marketmirror.database.read import observation_view
 from auth_fixture import fresh_code
 
 
@@ -40,11 +41,11 @@ def test_suspicious_revision_is_held_and_valid_revisions_load(tmp_path, monkeypa
     with patch.object(FredAdapter, 'download', return_value=new):
         maintenance.refresh(r, [a], backup)
     backup.assert_called_once()
-    stored = {row['month']: row['value'] for row in r.rows(select(schema.observations))}
+    stored = {row['month']: row['value'] for row in r.rows(select(observation_view))}
     assert stored == {'2020-01': 3.1, '2020-02': 4.0, '2020-03': 5.0}
     held = maintenance.pending_revisions(r)
     assert [(h['month'], h['old_value'], h['new_value']) for h in held] == [('2020-02', 4.0, 9.0)]
-    alerts = r.rows(select(schema.notifications))
+    alerts = r.rows(select(schema.alerts))
     assert any(n['category'] == 'review' for n in alerts)
     # A repeated download does not hold the same revision twice.
     with patch.object(FredAdapter, 'download', return_value=new + b'2020-04-01,5\n'):
@@ -54,9 +55,9 @@ def test_suspicious_revision_is_held_and_valid_revisions_load(tmp_path, monkeypa
     decision_backup = Mock()
     maintenance.decide(r, held[0]['id'], True, 'admin', decision_backup)
     decision_backup.assert_called_once()
-    stored = {row['month']: row['value'] for row in r.rows(select(schema.observations))}
+    stored = {row['month']: row['value'] for row in r.rows(select(observation_view))}
     assert stored['2020-02'] == 9.0
-    assert any(x['month'] == '2020-02' and x['old_value'] == 4.0 and x['new_value'] == 9.0 for x in r.rows(select(schema.observation_revisions)))
+    assert any(x['month'] == '2020-02' and x['old_value'] == 4.0 and x['new_value'] == 9.0 and x['outcome'] == 'accepted' for x in r.rows(select(schema.observation_revisions)))
     with pytest.raises(ValueError):
         maintenance.decide(r, held[0]['id'], False, 'admin')
     r.engine.dispose()
@@ -72,7 +73,7 @@ def test_rejected_revision_keeps_value_and_is_not_held_again(tmp_path, monkeypat
         maintenance.refresh(r, [a], Mock())
     ident = maintenance.pending_revisions(r)[0]['id']
     maintenance.decide(r, ident, False, 'admin')
-    assert r.rows(select(schema.observations))[0]['value'] == 4.0
+    assert r.rows(select(observation_view))[0]['value'] == 4.0
     with patch.object(FredAdapter, 'download', return_value=b'DATE,RATE\n2020-01-01,9\n2020-02-01,4\n'):
         maintenance.refresh(r, [a], Mock())
     assert maintenance.pending_revisions(r) == []
@@ -91,7 +92,7 @@ def test_maintenance_notices_need_three_days_and_show_publicly():
         notices.schedule(r, start.isoformat(), start.isoformat(), 'Bad', 'admin')
     with pytest.raises(ValueError, match='1 to 500'):
         notices.schedule(r, start.isoformat(), (start + timedelta(hours=1)).isoformat(), ' ', 'admin')
-    with pytest.raises(ValueError, match='UTC'):
+    with pytest.raises(ValueError, match='date and time'):
         notices.parse('not a date')
     ident = notices.schedule(r, start.isoformat(timespec='minutes'), (start + timedelta(hours=2)).isoformat(timespec='minutes'), 'Planned  update.', 'admin')
     upcoming = notices.upcoming(r)
@@ -145,9 +146,10 @@ def test_startup_records_test_runs_and_restart_alert(monkeypatch):
     started = now()
     start.record_test_run('weekly', started, True, 'PASS')
     start.record_restart()
-    run = r.rows(select(schema.test_runs))[0]
-    assert run['kind'] == 'weekly' and run['passed'] == 1 and run['summary'] == 'PASS'
-    assert r.rows(select(schema.notifications))[0]['category'] == 'restart'
+    from marketmirror.operations import test_record
+    [run] = test_record.runs(r)
+    assert run['kind'] == 'weekly' and run['passed'] is True and test_record.one(r, run['id'])['summary'] == 'PASS'
+    assert r.rows(select(schema.alerts))[0]['category'] == 'restart'
     monkeypatch.setattr(start, 'live_preview', lambda: True)
     start.record_test_run('manual', started, False, 'FAIL')
     assert len(r.rows(select(schema.test_runs))) == 1

@@ -648,8 +648,11 @@ details.output[open] > .output-buttons { margin: 8px 0; }
 .message-note textarea { width: 100%; min-height: 5rem; }
 
 /* The same footer on every Admin page. */
-.admin-footer { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: space-between; margin-top: 28px; padding: 14px 4px; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; }
-.admin-footer nav { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.footer-frame { max-width: 1200px; width: 100%; min-width: 0; margin: 0 auto; padding: 0 16px 16px; }
+.admin-footer { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: space-between; min-width: 0; margin: 0; padding: 14px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; }
+.admin-footer > span { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
+.admin-footer nav { display: flex; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; gap: 6px 14px; }
+.admin-footer nav a { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .why-detail > summary { cursor: pointer; }
 .why-detail[open] > summary { font-weight: 650; }
 .why-detail p { margin: 6px 0 0; max-width: 46rem; }
@@ -722,3 +725,13 @@ details.row-action > summary.btn-danger { color: var(--red); }
 .settings-file { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-top: 1rem; }
 .inline-upload { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .filter-row { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0 0 1rem; }
+
+/* Workflow navigation stays visible in the scrolling main pane; links remain readable on phones. */
+.workflow-tabs { position: sticky; top: 0; z-index: 20; background: var(--surface); padding: 8px 0; min-width: 0; }
+.workflow-tabs .wf-step[aria-current=page] { color: var(--blue); background: var(--surface-grey); border-color: var(--line); font-weight: 800; }
+.workflow-tabs .wf-tab { min-width: 0; }
+@media (max-width: 600px) {
+  .workflow-tabs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
+  .workflow-tabs .wf-step { font-size: .85rem; min-width: 0; width: 100%; padding: 5px 8px; line-height: 1.2; white-space: normal; }
+  .workflow-tabs > .head-tools { grid-column: 1/-1; padding: 0; margin: 0; flex-wrap: wrap; }
+}

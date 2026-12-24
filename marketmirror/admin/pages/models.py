@@ -206,10 +206,16 @@ def register(router, ctx):
         details = (f'<p>Trained {ui.when(meta.get("trained_at"))}. Data {ui.escape(str(meta.get("first_month", "?")))} to {ui.escape(str(meta.get("last_month", "?")))}.</p>'
                    + (accuracy(meta, name_of(m)) if current else ui.message('Older model format. It cannot be approved; train a new model.', 'warn'))
                    + (f'<p class="note">{ui.escape(str(meta["reason"]))}</p>' if meta.get('reason') else ''))
-        review = f'<details class="review"{" open" if state != "retired" else ""}><summary>Review candidate</summary>{details}</details>' if state == 'candidate' else details
-        buttons += manage_buttons(m, t, locked)
+        methods=meta.get('methods') or {}
+        counts={method:sum(isinstance(v,dict) and v.get('method')==method for v in methods.values()) for method in ('lstm','statistical','blend')}
+        summary=meta.get('training_summary') or {}
+        loss=summary.get('best_validation_loss')
+        loss_text=f'{loss:.5f}' if isinstance(loss,(int,float)) and __import__('math').isfinite(loss) else 'Unavailable'
+        metrics=(f'<p class="model-metrics">{int(meta.get("total_epochs") or meta.get("epochs") or 0):,} epochs · Validation loss {loss_text} · '
+                 f'LSTM {counts["lstm"]}/5 · Baseline {counts["statistical"]}/5 · Blend {counts["blend"]}/5</p>')
+        review = metrics + f'<details class="review"><summary>Evidence and actions</summary>{details}{ui.actions(*buttons, *manage_buttons(m, t, locked))}</details>'
         return (f'<article class="card model"><div class="card-head"><h3><a href="/admin/models/{version}">{ui.escape(name_of(m))}</a> {ui.status_tag(label, kind)}</h3>{f'<p class="hint">Version {version[:8]}</p>' if meta.get('display_name') else ''}</div>{review}'
-                f'{ui.actions(*buttons) if buttons else ""}</article>')
+                '</article>')
 
     def manage_buttons(m, t, locked):
         """Restore (an earlier approved version) and Delete. Every model is trained from the start; none is continued from another."""
@@ -462,7 +468,7 @@ def register(router, ctx):
                           '<p class="note">Test settings decide whether a model is good enough to use; they do not change how it learns. '
                           f'After you change one, select Test selected model to judge a model by the new rules.</p>{test_form}</details>')
         xbody = ui.card('Test a model', testing_dashboard(ctx, request, row, settings_block), 'test-model',
-                        note='Each new model is tested automatically when training finishes. Model tests are here, not on Tests and logs. This page refreshes when a test finishes.',
+                        note='Each new model is tested automatically when training finishes. Model tests are here, not on Tests and logs. Live charts update without changing your selection. Refresh results explicitly when you are ready.',
                         status=('Testing now', 'warn') if testing else None)
         xbody += ui.card('Approve or reject', ''.join(model_card(m, t, locked) for m in candidates) or '<p>No candidates. Train a model on <a href="/admin/models">Training</a> to create one.</p>',
                          'candidates', note='Review each candidate against the test settings, then approve it to put it in use or reject it. Approving changes the forecasts visitors see.',
@@ -479,14 +485,14 @@ def register(router, ctx):
         history = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>' + (f'<br><small class="hint">{ui.escape(m["id"][:8])}</small>' if m['metadata_json'].get('display_name') else ''), ui.status_tag(*(candidate_state(m['metadata_json']) if m['state'] == 'candidate' else STATES.get(m['state'], (m['state'], 'neutral')))),
                     ui.when(m['metadata_json'].get('trained_at')), 'Yes' if m['metadata_json'].get('admin_tested') else 'No',
                     'Yes' if m['metadata_json'].get('eligible') else 'No', lstm_count(m['metadata_json']), f'{int(m["metadata_json"].get("total_epochs", m["metadata_json"].get("epochs", 0)) or 0):,}',
-                    ui.actions(*manage_buttons(m, t, locked), *(['<a class="btn btn-secondary" href="/admin/testing#candidates">Review on Testing</a>'] if m['state'] == 'candidate' else []))] for m in models]
+                    ui.actions(*manage_buttons(m, t, locked), *(['<a class="btn btn-secondary" href="/admin/testing#candidates">Review on Testing</a>'] if m['state'] == 'candidate' else []))] for m in models if m['state'] != 'approved']
         counts = {}
         for m in models:
             counts[m['state']] = counts.get(m['state'], 0) + 1
         summary = ''.join(f'<span class="model-count">{ui.status_tag(label, kind)} <strong>{counts.get(state, 0)}</strong></span>'
                           for state, label, kind in (('approved', 'In use', 'ok'), ('candidate', 'Candidates', 'warn'), ('retired', 'Earlier versions', 'neutral'), ('rejected', 'Rejected', 'bad')))
-        lbody += ui.card('2. All models', f'<div class="model-counts">{summary}</div>'
-                         + (ui.table(['Model', 'Status', 'Trained', 'Tested', 'Passed the tests', 'Series using the LSTM', 'Epochs', 'Actions'], history, 'All models') if history else '<p>No models yet.</p>'),
+        lbody += ui.card('Other saved models', f'<div class="model-counts">{summary}</div>'
+                         + (ui.table(['Model', 'Status', 'Trained', 'Tested', 'Passed the tests', 'Series using the LSTM', 'Epochs', 'Actions'], history, 'Other saved models') if history else '<p>No models yet.</p>'),
                          'history', note='Select a model to see its details or give it a name. Restore puts an earlier approved version back in use; Delete removes a model that is not in use.',
                          status=(f'{len(models)} version{"s" if len(models) != 1 else ""}', 'neutral'))
         if part == 'library':
@@ -779,7 +785,7 @@ def register(router, ctx):
         if not re.fullmatch(r'[0-9a-f]{32}', version):
             raise HTTPException(422, 'Choose a saved candidate.')
         ctx.start_job(f'Model tests for {version[:8]}', ['test', version], stoppable=True, repo=request.app.state.repo)
-        return ctx.back('/admin/models/view#train-model')
+        return ctx.back('/admin/testing?model=' + version)
 
     @router.post('/admin/models/blend')
     async def model_blend(request: Request):

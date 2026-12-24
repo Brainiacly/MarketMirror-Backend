@@ -216,7 +216,7 @@ def test_dashboard_and_jobs(repo, client, processes):
     assert client.post('/admin/job/stop', data={'token': token}, follow_redirects=False).status_code == 303
     processes[0].returncode = 0
     assert 'completed successfully' in client.get('/admin/job').json()['label']
-    assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/models/view#train-model'
+    assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/models'
     assert processes[1].args[0][-1] == 'train'
     processes[1].returncode = 1
     assert 'failed. See the output below.' in client.get('/admin/job').json()['label']
@@ -258,12 +258,17 @@ def test_model_management(repo, client, processes):
     model(repo, 'e' * 32, 'retired', admin_tested=True, eligible=True)
     model(repo, 'f' * 32, 'rejected', protocol='legacy', reason='old')
     page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
-    for text in ('Approved — in use', 'Ready to approve', 'Waiting for tests', 'Not eligible', 'Review candidate', 'Approve model', 'Reject model', 'Run model tests',
-                 'Available after the model tests pass', 'Training settings', 'Save settings', 'Train new model', 'All models', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
+    for text in ('Approved — in use', 'Ready to approve', 'Waiting for tests', 'Not eligible', 'Evidence and actions', 'Approve model', 'Reject model', 'Run model tests',
+                 'Available after the model tests pass', 'Training settings', 'Save settings', 'Train new model', 'Other saved models', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
         assert text in page, text
     assert 'Older model format' not in page
     assert client.post('/admin/models/test', data={'token': token, 'version': 'bad'}).status_code == 422
-    assert client.post('/admin/models/test', data={'token': token, 'version': 'c' * 32}, follow_redirects=False).status_code == 303
+    response = client.post('/admin/models/test', data={'token': token, 'version': 'c' * 32}, follow_redirects=False)
+    assert response.status_code == 303 and response.headers['location'] == '/admin/testing?model=' + 'c' * 32
+    selected = client.get('/admin/training/data?model=' + 'c' * 32).json()
+    other = client.get('/admin/training/data?model=' + 'b' * 32).json()
+    assert selected['live']['running'] and selected['live']['test_label']
+    assert not other['live']['running'] and other['live']['test_label'] is None
     assert processes[0].args[0][-2:] == ['test', 'c' * 32]
     assert client.post('/admin/models/transition', data={'token': token, 'version': 'b' * 32, 'action': 'approve'}).status_code == 409
     assert client.post('/admin/models/settings', data={'token': token, 'epochs': '0'}).status_code == 422
@@ -489,7 +494,7 @@ def test_training_center(repo, client, processes):
     assert client.get('/admin/training/data?model=bad').status_code == 422
     assert client.post('/admin/models/settings/reset', data={'token': token}, follow_redirects=False).status_code == 303
     assert client.post('/admin/job/train', data={'token': token}, headers={'referer': 'http://testserver/admin/models'},
-                       follow_redirects=False).headers['location'] == '/admin/models/view#train-model'
+                       follow_redirects=False).headers['location'] == '/admin/models'
 
 
 def test_calculation_settings_and_gap_methods(repo, client):
@@ -695,8 +700,8 @@ def test_models_page_lists_every_model(repo, client):
     model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
     model(repo, 'b' * 32, 'retired', admin_tested=True, eligible=True)
     page = client.get('/admin/model-library').text
-    assert '1. Model in use' in page and '2. All models' in page and 'Restore' in page and '<h1 class="top-title">Models</h1>' in page
-    assert 'All models' not in client.get('/admin/models').text and 'Model in use' not in client.get('/admin/testing').text
+    assert '1. Model in use' in page and 'Other saved models' in page and 'Restore' in page and '<h1 class="top-title">Models</h1>' in page
+    assert 'Other saved models' not in client.get('/admin/models').text and 'Model in use' not in client.get('/admin/testing').text
 
 
 def test_automatic_testing_after_training_can_be_turned_off(client):

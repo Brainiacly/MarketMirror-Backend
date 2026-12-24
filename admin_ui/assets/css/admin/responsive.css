@@ -3,6 +3,7 @@
   .content {
     padding: 24px 24px 48px;
   }
+  .footer-frame { padding-inline: 24px; }
 
   .card {
     padding: 24px;
@@ -43,11 +44,11 @@
 
 @media (min-width: 900px) {
   .with-sidebar .frame {
-    grid-template-columns: 250px 1fr;
+    grid-template-columns: 250px minmax(0, 1fr);
   }
 
   .with-sidebar.collapsed .frame {
-    grid-template-columns: 64px 1fr;
+    grid-template-columns: 64px minmax(0, 1fr);
   }
 
   .sidebar .label {

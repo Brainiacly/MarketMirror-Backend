@@ -7,6 +7,7 @@ interactive site, so the same inputs give the same answer. Nothing a visitor ent
 an event that says which page fell back and why.
 """
 from html import escape
+import re
 from urllib.parse import parse_qs
 
 from fastapi.responses import HTMLResponse
@@ -18,10 +19,10 @@ PAGES = ('home', 'compare', 'results', 'status', 'learn', 'report', 'data-used',
 HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}
 PIXEL = (b'GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;')
-STYLE = ('body{font:16px/1.5 system-ui,sans-serif;margin:0;color:#1d2a36;background:#f7f9fb}main{max-width:62rem;margin:0 auto;padding:16px}'
-         'header,footer{background:#17344d;color:#fff;padding:12px 16px}header a,footer a{color:#fff}h1{font-size:1.6rem;margin:.2em 0}'
+STYLE = ('*{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;margin:0;color:#1d2a36;background:#f7f9fb;min-height:100vh;display:flex;flex-direction:column}main{max-width:62rem;width:100%;margin:0 auto;padding:16px;flex:1;min-width:0}'
+         'header,footer{background:#17344d;color:#fff;padding:12px 16px;overflow-wrap:anywhere}header a,footer a{color:#fff}header nav,footer nav{display:flex;flex-wrap:wrap;gap:6px 18px}footer{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}footer span{flex:1 1 24rem;min-width:0}h1{font-size:1.6rem;margin:.2em 0}'
          '.card{background:#fff;border:1px solid #d5dde5;border-radius:10px;padding:16px;margin:14px 0}.field{display:grid;gap:4px;margin:10px 0}'
-         'label{font-weight:650}input,select{font:inherit;padding:8px;border:1px solid #9aa9b8;border-radius:6px;max-width:22rem}'
+         'label{font-weight:650}input,select{font:inherit;padding:8px;border:1px solid #9aa9b8;border-radius:6px;max-width:min(22rem,100%);min-width:0}'
          'button{font:inherit;font-weight:700;padding:10px 18px;border:0;border-radius:8px;background:#17344d;color:#fff;cursor:pointer}'
          '.totals{display:flex;flex-wrap:wrap;gap:12px}.total{flex:1 1 14rem;border:1px solid #d5dde5;border-radius:10px;padding:12px}.total strong{font-size:1.5rem;display:block}'
          '.warn{border-left:5px solid #b7791f;background:#fff8e6;padding:10px 12px;border-radius:6px}.error{border-left:5px solid #b42318;background:#fdecec;padding:10px 12px;border-radius:6px}'
@@ -40,11 +41,11 @@ def page(title, body, site, status=200):
     site = escape(site)
     html = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{escape(title)} | Market Mirror (basic)</title><style>{STYLE}</style></head><body>'
-            f'<header><a href="{site}">Market Mirror</a> · basic version</header><main id="main">'
+            f'<header><a href="{site}">Market Mirror</a> · basic version<nav aria-label="Site"><a href="{site}learn.html">Help</a><a href="{site}status.html">Status</a><a href="{site}problem.html">Report a problem</a></nav></header><main id="main">'
             f'<h1>{escape(title)}</h1><p class="hint">This is the basic version of the comparison. It works without scripts and gives the same answer as the interactive site, '
             f'without the interactive charts or saved runs. <a href="{site}compare.html">Try the interactive comparison</a>.</p>{body}</main>'
-            f'<footer>For educational purposes only. Comparisons are currently limited to San Diego. Figures are estimates and forecasts, not financial advice. '
-            f'<a href="{site}learn.html">Help</a> · <a href="{site}credits.html">Data sources and credits</a> · <a href="{site}problem.html">Report a problem</a></footer>'
+            f'<footer class="site-footer"><span class="footer-note">Market Mirror is an educational simulator, not financial advice.</span>'
+            f'<nav class="footer-links" aria-label="Site information"><a href="{site}index.html#about">About</a><a href="{site}credits.html">Credits and licenses</a><a href="{site}problem.html">Report a problem</a><a href="/admin/login" target="_blank" rel="noopener">Admin sign in (opens a new tab)</a></nav></footer>'
             '</body></html>')
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 
@@ -75,7 +76,12 @@ def read_form(raw):
     out = {'city': fields.get('city') or 'San Diego, CA'}
     for name in ('year', 'years', 'term'):
         out[name] = fields.get(name, '')
-    out['cash'] = fields.get('cash', '').replace('$', '').replace(',', '')
+    cash = fields.get('cash', '')
+    # Keep invalid syntax intact for the existing Scenario validation and user-facing error.
+    if re.fullmatch(r'\$?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?', cash):
+        out['cash'] = cash.lstrip('$').replace(',', '')
+    else:
+        out['cash'] = ''  # reject malformed input, including exponent and ambiguous commas
     out['loan'] = fields.get('loan') or 'conventional'
     out['price_tier'] = fields.get('price_tier') or 'middle'
     return out

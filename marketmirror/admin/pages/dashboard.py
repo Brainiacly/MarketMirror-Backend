@@ -177,7 +177,7 @@ def register(router, ctx):
         if waiting:
             raise HTTPException(409, waiting)
         ctx.start_job('Model training (new candidate)', ['train'], stoppable=True, repo=request.app.state.repo)
-        return ctx.back('/admin/models/view#train-model')
+        return ctx.back(ctx.same_site(request, '/admin/models'))
 
     @router.post('/admin/job/stop')
     async def job_stop(request: Request):

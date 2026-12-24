@@ -355,28 +355,47 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   let latest = null, hover = null, timer = null;
   const picks = () => doc.querySelectorAll("[data-selected-model]");
   const choose = (id) => { for (const input of picks()) input.value = id || ""; };
+  const key = `mm-admin-model:${root.id}`;
+  let requestNumber = 0;
   let wasRunning = null;
+  const remembered = () => { try { return globalThis.sessionStorage?.getItem(key); } catch { return null; } };
+  const remember = id => { try { globalThis.sessionStorage?.setItem(key, id); } catch {} };
   const tick = async () => {
     const id = select.value;
+    const request = ++requestNumber;
     try {
       const response = await fetcher(`${root.dataset.url}${id ? `?model=${encodeURIComponent(id)}` : ""}`, { credentials: "same-origin", cache: "no-store" });
       if (response.ok) {
-        latest = await response.json();
-        // A job just finished: reload so the buttons and the model list are current.
-        if (wasRunning && !latest.live.running && root.dataset.reload !== "off") { globalThis.location?.reload(); return; }
+        const received = await response.json();
+        if (request !== requestNumber) return;
+        latest = received;
+        if (wasRunning && !latest.live.running) {
+          const status = doc.getElementById("modelRefresh");
+          if (status) status.hidden = false;
+        }
         wasRunning = latest.live.running;
         if (!id && latest.latest_model) choose(latest.latest_model);
         render(doc, latest, hover);
         renderMemory(doc, latest.live);
       }
     } catch { /* keep the last picture if the connection drops */ }
+    if (request !== requestNumber) return;
     timer = schedule(tick, latest && latest.live && latest.live.running ? 2000 : 10000);
   };
   // Both dashboards look at the same model: changing one list changes the other.
   const chips = doc.getElementById("holdoutSeries");
   if (chips) chips.addEventListener("click", (event) => { const b = event.target.closest("button[data-key]"); if (!b) return; chips.dataset.chosen = b.dataset.key; if (latest) render(doc, latest, hover); });
-  for (const box of selects) box.addEventListener("change", () => { for (const other of selects) other.value = box.value; choose(box.value); if (timer) clearTimeout(timer); tick(); });
-  if (root.dataset.selected) { for (const box of selects) box.value = root.dataset.selected; choose(root.dataset.selected); }
+  for (const box of selects) box.addEventListener("change", () => { for (const other of selects) other.value = box.value; choose(box.value); remember(box.value); if (timer) clearTimeout(timer); tick(); });
+  const initial = root.dataset.selected || remembered();
+  if (initial && [...select.options].some(option => option.value === initial)) {
+    for (const box of selects) box.value = initial;
+    choose(initial); remember(initial);
+  }
+  const refresh = doc.createElement("p");
+  refresh.id = "modelRefresh"; refresh.className = "note"; refresh.hidden = true;
+  refresh.textContent = "Job finished. Your selected model and position are unchanged. ";
+  const link = doc.createElement("a"); link.href = ""; link.textContent = "Refresh saved model list";
+  refresh.append(link); root.append(refresh);
   const canvas = doc.getElementById("lossChart");
   if (canvas) canvas.addEventListener("mousemove", (e) => { hover = e.offsetX; if (latest) drawLoss(canvas, latest, hover); });
   if (canvas) canvas.addEventListener("mouseleave", () => { hover = null; if (latest) drawLoss(canvas, latest, null); });

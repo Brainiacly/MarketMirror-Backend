@@ -154,7 +154,7 @@ export function initArrange(doc, storage, path = globalThis.location?.pathname |
 }
 
 function arrangeIn(doc, area, storeKey, storage) {
-  const blocks = () => [...area.children].filter(el => !el.classList.contains('page-head') && !el.classList.contains('tabs') && !el.classList.contains('workflow-tabs') && el.tagName !== 'SCRIPT');
+  const blocks = () => [...area.children].filter(el => !el.classList.contains('page-head') && !el.classList.contains('tabs') && !el.classList.contains('workflow-tabs') && el.tagName !== 'FOOTER' && el.tagName !== 'SCRIPT');
   const keyOf = el => el.id || el.querySelector('h2, h3')?.textContent.trim().slice(0, 60) || el.className;
   const save = () => { try { storage?.setItem(storeKey, JSON.stringify(blocks().map(keyOf))); } catch { /* storage unavailable */ } };
   try {
@@ -335,6 +335,18 @@ export function watchJob(doc, fetcher = fetch, schedule = setTimeout, interval =
   return true;
 }
 
+// Keep the Models sidebar destination on the last explicitly visited workflow page.
+export function initModelNavigation(doc, storage, path = globalThis.location?.pathname || '') {
+  const allowed = ['/admin/models', '/admin/models/view', '/admin/testing', '/admin/model-library', '/admin/scan'];
+  const key = 'mm-admin-model-page';
+  try {
+    if (allowed.includes(path)) storage?.setItem(key, path);
+    const last = storage?.getItem(key);
+    const sidebarLink = doc.querySelector('#sidebarNav a[href="/admin/models"]');
+    if (sidebarLink && allowed.includes(last)) sidebarLink.href = last;
+  } catch { /* storage unavailable */ }
+}
+
 if (typeof document !== 'undefined') {
   initSidebar(document, globalThis.localStorage);
   initSidebarScroll(document, globalThis.sessionStorage);
@@ -346,6 +358,7 @@ if (typeof document !== 'undefined') {
   initArrange(document, globalThis.localStorage);
   initAnchors(document);
   watchJobBar(document);
-  watchJob(document);
+  initModelNavigation(document, globalThis.sessionStorage);
+  if (!document.querySelector?.('.workflow-tabs')) watchJob(document);
   watchJob(document, fetch, setTimeout, 5000, 'tests-run');
 }

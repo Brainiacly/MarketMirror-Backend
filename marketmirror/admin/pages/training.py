@@ -167,10 +167,10 @@ def training_dashboard(ctx, request, row):
 <article class="lab-panel"><h3>Ranges</h3><p class="lab-note">Average validation loss of each range of consecutive epochs. Greener is better.</p><canvas id="rangeChart" height="240"></canvas></article>
 <article class="lab-panel"><h3>Model layout</h3><p class="lab-note">How the data flows through the network.</p><div id="architecture" class="arch"></div></article>
 <article class="lab-panel wide"><h3>Where things happened</h3><p class="lab-note">Alpha changes, stops and saves, by epoch.</p><ol class="lab-events" id="trainEvents" tabindex="0" aria-label="Where things happened"><li>Nothing yet.</li></ol></article>
-<article class="lab-panel wide"><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
+<details class="lab-panel wide"><summary>Training messages</summary><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></details>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=8"></script>'''
+<script type="module" src="/static/training.mjs?v=9"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -184,7 +184,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
     pick = '<input type="hidden" name="version" value="" data-selected-model>'
     controls = (ui.form('models/test', t, 'Test selected model', pick, disabled_reason=locked) if models else '<p class="lab-note">Train a model first.</p>') + _stop(t, 'testing')
     return f'''
-<section class="lab lab-test" id="testLab">
+<section class="lab lab-test" id="testLab" data-url="/admin/training/data" data-selected="{ui.escape(selected)}">
   <header class="lab-top">
 <div><h2 class="lab-title">Testing dashboard</h2><p>Test a model on months it never saw and on a real housing downturn, against the test settings. <a href="/admin/learn#accuracy">How testing works</a></p></div>
 <div class="lab-status"><span class="lab-pill" id="testPill">Idle</span><span id="testJob">No test is running.</span></div>
@@ -202,10 +202,10 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel"><h3>Accuracy against the limits</h3><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="260"></canvas></article>
 <article class="lab-panel"><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="260"></canvas></article>
 <article class="lab-panel wide"><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
-<article class="lab-panel wide"><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
+<details class="lab-panel wide"><summary>Testing messages</summary><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></details>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=8"></script>'''
+<script type="module" src="/static/training.mjs?v=9"></script>'''
 
 
 def register(router, ctx):
@@ -233,7 +233,13 @@ def register(router, ctx):
             m = next((x for x in repo.models() if x['id'] == version), None)
             if m is None:
                 raise HTTPException(404, 'Model not found')
-            return JSONResponse({'mode': 'model', 'live': live, **model_view(m)}, headers={'Cache-Control': 'no-store'})
+            matching=[j for j in tests if j.get('model')==version]
+            view=model_view(m)
+            selected_live=dict(live,running=bool(matching),test_label=ctx.describe(matching[-1])['title'] if matching else None)
+            if matching:
+                parsed=parse_job_log(ctx.read_log(matching[-1],LOG_BYTES))
+                view.update(stage=parsed['stage'],test_messages=parsed['test_messages'],test_chart=parsed['test_chart'])
+            return JSONResponse({'mode': 'model', 'live': selected_live, **view}, headers={'Cache-Control': 'no-store'})
         from marketmirror.forecasting.training_settings import load_saved
         settings, fewest = load_saved(repo)
         parsed = parse_job_log(ctx.job_log('train', LOG_BYTES))

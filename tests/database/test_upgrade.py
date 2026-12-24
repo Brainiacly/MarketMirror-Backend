@@ -28,10 +28,19 @@ def test_the_old_structure_stops_the_start_and_changes_nothing():
         c.execute(text("CREATE TABLE automation_settings (`key` VARCHAR(80) PRIMARY KEY, payload TEXT)"))
         c.execute(text("CREATE TABLE admins (username VARCHAR(64) PRIMARY KEY, password_hash VARCHAR(255))"))
     [line] = upgrade.plan(repo.engine)
-    assert 'old structure' in line and 'rebuild_database.py' in line
-    with pytest.raises(upgrade.OldStructure, match='rebuild_database.py'):
+    assert 'old structure' in line and 'rebuild_database' in line
+    with pytest.raises(upgrade.OldStructure, match='rebuild_database'):
         upgrade.upgrade(repo)
     assert set(inspect(repo.engine).get_table_names()) == {'automation_settings', 'admins'}
+
+
+def test_nothing_else_can_add_tables_beside_the_old_structure():
+    repo = fresh()
+    with repo.engine.begin() as c:
+        c.execute(text("CREATE TABLE models (id VARCHAR(32) PRIMARY KEY, state VARCHAR(20))"))
+    with pytest.raises(upgrade.OldStructure, match='rebuild_database'):
+        repo.initialize()
+    assert set(inspect(repo.engine).get_table_names()) == {'models'}
 
 
 def test_a_table_missing_a_column_stops_the_start():

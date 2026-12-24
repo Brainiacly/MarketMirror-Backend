@@ -28,7 +28,15 @@ class Repository:
     def connect(cls, url): return cls(create_engine(url, pool_pre_ping=True, pool_recycle=1800))
 
     def initialize(self):
-        from marketmirror.database import seed
+        """Create the report's tables and fixed rows where they are missing. Never on the old structure: tables added beside the old
+        ones would stop the one-time rebuild."""
+        from sqlalchemy import inspect
+        from marketmirror.database import seed, upgrade
+        with self.engine.connect() as c:
+            old = sorted(set(inspect(c).get_table_names()) & set(upgrade.OLD_MARKERS))
+        if old:
+            raise upgrade.OldStructure(f'The database is in the old structure ({", ".join(old)}). Stop the service and run: '
+                                       '.venv/bin/python -m scripts.rebuild_database')
         design.metadata.create_all(self.engine)
         with self.engine.begin() as c:
             seed.seed(c)

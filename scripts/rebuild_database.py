@@ -331,14 +331,35 @@ def release_names(c, held, renamed=False):
         _swap(c, item, prefix + item['table'], held_name(item['name']), item['name'], prefix + item.get('ref_table', ''))
 
 
+def strays(c, tables):
+    """Tables of the new design that a start on the old structure created beside the old tables: same columns as the design, no rows.
+    Old tables that share a name with a new one have different columns, so they are never counted here."""
+    from marketmirror.database import design as d
+    found, filled = [], []
+    for name in sorted(set(tables) & set(d.metadata.tables)):
+        columns = {col['name'] for col in inspect(c).get_columns(name)}
+        if columns != {col.name for col in d.metadata.tables[name].columns}:
+            continue
+        rows_in = c.execute(select(func.count()).select_from(d.metadata.tables[name])).scalar()
+        (filled if rows_in else found).append(name)
+    return found, filled
+
+
 def rebuild(engine, progress=print, check_only=False):
-    from marketmirror.database import design as d, seed
+    from marketmirror.database import design as d, seed, upgrade
     with engine.connect() as c:
-        old = sorted(set(inspect(c).get_table_names()))
-        if 'model_versions' in old or 'old_admins' in old:
-            raise Stop('This database already has the new design (or a rebuild was interrupted). Nothing was changed.')
+        tables = set(inspect(c).get_table_names())
+        if 'old_admins' in tables:
+            raise Stop('A rebuild was interrupted: the old tables still have old_ names. Nothing was changed.')
+        if not tables & set(upgrade.OLD_MARKERS):
+            raise Stop('This database already has the new design. Nothing was changed.')
+        empty, filled = strays(c, tables)
+        if filled:
+            raise Stop('These new-design tables already hold rows next to the old tables: ' + ', '.join(filled)
+                       + '. Nothing was changed; send this message to the team.')
+        old = sorted(tables - set(empty))
         kept = read_kept(c)
-        constraints = named_constraints(c)
+        constraints = [item for item in named_constraints(c) if item['table'] not in empty]
         taken = {item['name'] for item in constraints}
         if any(held_name(item['name']) in taken for item in constraints if not item['name'].startswith('old_') and not automatic(item)):
             raise Stop('A constraint already uses a temporary old_ name, so this database is not the one this script expects. Nothing was changed.')
@@ -347,9 +368,15 @@ def rebuild(engine, progress=print, check_only=False):
              f"{sum(1 for a in kept['admins'] if a['secret_encrypted'])} authenticator(s), {len(kept['codes'])} recovery code(s), "
              + (f"and the live model {kept['model']['id']} with {len(kept['features'])} inputs and {len(kept['results'])} tested forecasts."
                 if kept['model'] else 'and no live model (none is approved).'))
+    if empty:
+        progress(f"{'Would remove' if check_only else 'Removing'} {len(empty)} empty new-design table(s) that a blocked start created "
+                 f"beside the old tables (they hold no rows): {', '.join(empty)}.")
     if check_only:
         progress('Check only: nothing was changed.')
         return None
+    if empty:
+        with engine.begin() as c:
+            drop(c, empty)
     pairs = [(t, 'old_' + t) for t in old]
     with engine.begin() as c:
         rename(c, pairs)

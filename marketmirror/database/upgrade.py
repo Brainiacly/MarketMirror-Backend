@@ -19,7 +19,7 @@ def plan(engine):
         found = {t: {col['name'] for col in inspect(c).get_columns(t)} for t in tables & set(design.metadata.tables)}
     old = sorted(tables & set(OLD_MARKERS))
     if old:
-        return [f'The database is in the old structure ({", ".join(old)}). Stop the service and run: .venv/bin/python scripts/rebuild_database.py']
+        return [f'The database is in the old structure ({", ".join(old)}). Stop the service and run: .venv/bin/python -m scripts.rebuild_database']
     lines = []
     missing = [t.name for t in design.metadata.sorted_tables if t.name not in tables]
     if missing:

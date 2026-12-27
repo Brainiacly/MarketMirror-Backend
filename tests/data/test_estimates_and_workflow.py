@@ -83,8 +83,13 @@ def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(pipeline, 'refresh', lambda repo, progress, stop_requested=None, force=False, only=None: calls.append('refresh'))
     monkeypatch.setattr(prepared_market, 'prepare', lambda repo, progress, stop_requested=None: calls.append('prepare'))
+    # National numbers are brought up to date after the data, whether or not this machine has service keys.
+    from marketmirror.core import secrets
+    from marketmirror.finance import national_values
+    monkeypatch.setattr(secrets, 'fred_key', lambda root=None: 'k')
+    monkeypatch.setattr(national_values, 'refresh', lambda repo, progress=None, **_: calls.append('national'))
     pipeline.update_data(Mock(), calls.append)
-    assert calls[1:] == ['refresh', 'prepare', 'Data update finished']
+    assert calls[1:] == ['refresh', 'prepare', 'national', 'Data update finished']
     calls.clear()
     pipeline.update_data(Mock(), calls.append, stop_requested=lambda: True)
     assert calls[-1].startswith('Data update stopped') and 'prepare' not in calls

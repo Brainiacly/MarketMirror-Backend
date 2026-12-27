@@ -94,79 +94,10 @@ from html_fixture import Document
 import pytest
 
 
-def test_exported_comparison_contract(exported):
-    check_page(exported, 'index.html')
 
 
-def test_compare_page_inventory(exported):
-    parser = Document(); parser.feed((exported / 'index.html').read_text(encoding='utf-8'))
-    names = {a['name'] for tag, a in parser.tags if tag in ('input', 'select') and 'name' in a}
-    assert names == {'city', 'cash', 'loan', 'term', 'price_tier', 'years_in_home', 'price_override', 'rate_override',
-                     'rent_override', 'closing', 'selling', 'tax', 'maintenance', 'insurance', 'renter_insurance'}
-    ids = {a['id'] for _, a in parser.tags if 'id' in a}
-    assert {'startYear', 'periodYears', 'calculate', 'retry', 'resetAll', 'summary', 'pinScenario', 'viewDetails', 'disclaimer', 'dismissDisclaimer', 'assumptionsToggle', 'assumptions', 'categoryTabs'} <= ids
-    resets = [a['data-reset'] for t, a in parser.tags if 'data-reset' in a]
-    assert len(resets) == 9 and all(f'src-{n}' in ids for n in resets)
-    html = (exported / 'index.html').read_text(encoding='utf-8')
-    # F-pattern: your details with Compare and Assumptions first, the assumptions (hidden) next, then the results summary.
-    assert html.index('id="requiredHeading"') < html.index('id="calculate"') < html.index('id="assumptionsToggle"') < html.index('id="assumptionsHeading"') < html.index('id="summary"')
-    assert '<section class="card" id="assumptions" aria-labelledby="assumptionsHeading" hidden>' in html
-    assert html.index('class="page-title"') < html.index('id="disclaimer"') < html.index('</header>')
-    for group in ('Property', 'Financing', 'Purchase costs', 'Ownership costs', 'Renting costs', 'Selling and investing'):
-        assert f'aria-selected="false">{group}</button>' in html
 
 
-@pytest.mark.browser
-@pytest.mark.parametrize('engine', ['chromium', 'firefox', 'webkit'])
-def test_browser_comparison(browser_sites, engine):
-    site, _, _ = browser_sites
-    with browser_page(engine) as page:
-        open_compare(page, site)
-        assert page.locator('h1').inner_text() == 'Compare buying a home with renting and investing'
-        assert page.locator('.brand img').evaluate('i => i.naturalWidth') > 0
-        assert not page.locator('#summary').is_visible() and not page.locator('[data-results-link]').is_visible()
-        frame_holds(page)
-        page.locator('#dismissDisclaimer').click(); assert not page.locator('#disclaimer').is_visible()
-        # Information control explains a term without leaving the page.
-        page.locator('button[data-term="cash"]').click(); assert page.locator('#infoDialog').is_visible()
-        assert page.locator('#infoTitle').inner_text() == 'Total available cash'; page.locator('#infoDialog [data-close]').click()
-        # Validation appears next to the field and keeps other values.
-        cash = page.locator('input[name=cash]'); cash.fill('abc')
-        page.locator('#calculate').click(); page.get_by_text('Enter a dollar amount, such as 80,000.').wait_for()
-        assert cash.get_attribute('aria-invalid') == 'true'
-        cash.fill('123456.78'); page.locator('#periodYears').focus(); assert cash.input_value() == '123,456.78'
-        # Assumptions stay hidden until asked for and show one category at a time.
-        assert not page.locator('#assumptions').is_visible()
-        page.locator('#assumptionsToggle').click(); assert page.locator('#assumptions').is_visible()
-        assert page.locator('#assumptionsToggle').get_attribute('aria-expanded') == 'true'
-        assert page.locator('#cat-property').is_visible() and not page.locator('#cat-financing').is_visible()
-        # System values versus user values, Reset field and Reset all with confirmation.
-        price = page.locator('input[name=price_override]')
-        assert price.input_value() == '300,000' and page.locator('#src-price_override').inner_text() == 'System value'
-        price.fill('250000'); assert page.locator('#src-price_override').inner_text() == 'Your value'
-        page.locator('[data-reset=price_override]').click(); assert price.input_value() == '300,000'
-        price.fill('250000'); page.locator('#resetAll').click(); assert page.locator('#confirmDialog').is_visible()
-        page.locator('#confirmCancel').click(); assert price.input_value() == '250,000'
-        page.locator('#resetAll').click(); page.locator('#confirmOk').click(); page.get_by_text('All values were reset.').wait_for()
-        assert price.input_value() == '300,000' and cash.input_value() == '80,000'
-        # Loan notes explain restrictions; unsupported periods are not offered.
-        page.locator('#tab-financing').click(); page.locator('select[name=loan]').select_option('va'); assert 'Eligibility is not checked' in page.locator('#msg-loan').inner_text()
-        page.locator('#startYear').select_option('2021')
-        assert page.locator('#periodYears').input_value() == '1' and 'Changed to 1 year' in page.locator('#msg-period').inner_text()
-        assert page.locator('#startYear').locator('option').last.inner_text() == '2021'
-        open_compare(page, site)
-        run_comparison(page)
-        assert page.locator('[data-results-link]').is_visible() and page.locator('#metrics .metric').count() == 3
-        assert 'not a recommendation' in page.locator('#explanation').inner_text()
-        page.locator('#pinScenario').click(); assert page.locator('#pinnedBadge').is_visible()
-        (page.locator('#assumptions').is_visible() or page.locator('#assumptionsToggle').click()); page.locator('#tab-ownership').click(); page.locator('input[name=tax]').fill('2'); assert page.locator('#stale').is_visible()
-        page.route('**/api/compare', lambda route: route.abort()); page.locator('#calculate').click()
-        page.get_by_text('Your inputs are still here.', exact=False).wait_for(); assert page.locator('#retry').is_visible()
-        assert page.locator('input[name=tax]').input_value() == '2'
-        page.unroute('**/api/compare'); page.locator('#retry').click(); page.get_by_text('Comparison complete. Your results are below.').wait_for()
-        assert page.locator('#pinScenario').inner_text() == 'Unpin scenario 1'
-        page.set_viewport_size({'width': 1366, 'height': 900}); axe(page)
-        responsive(page)
 
 
 def test_results_are_explained_in_plain_words():

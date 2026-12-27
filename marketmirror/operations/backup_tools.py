@@ -146,7 +146,8 @@ def restore(name,run=subprocess.run):
     safety=backup()
     args,env=_connection();database=os.getenv('MM_DB_NAME','marketmirror')
     with source.open('rb') as f:
-        run(['mysql',*args,database],env=env,stdin=f,check=True,timeout=600)
+        # A table another connection is still reading would make the restore wait; after 60 seconds it stops with a clear error instead.
+        run(['mysql',*args,'--init-command=SET SESSION lock_wait_timeout=60',database],env=env,stdin=f,check=True,timeout=600)
     check=ROOT/'runtime'/'backups'/('verify-'+source.stem+'.tmp')
     try:
         with check.open('wb') as f:

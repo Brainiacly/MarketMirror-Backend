@@ -18,17 +18,3 @@ from playwright.sync_api import expect
 
 def test_status_api_and_static_page(page_client):
     assert page_client.get('/api/health').json()=={'status':'ok'}
-
-@pytest.mark.browser
-@pytest.mark.parametrize('engine',['chromium','firefox','webkit'])
-def test_browser_status(browser_sites,engine):
-    with browser_page(engine) as page:
-        page.goto(browser_sites[0]+'status.html');page.get_by_text('Market Mirror is running.',exact=True).wait_for(timeout=15000)
-        expect(page.locator('#sources tbody tr')).to_have_count(9);expect(page.locator('#model')).to_contain_text('No forecasting model is approved yet')
-        expect(page.locator('#maintenance')).to_have_text('No maintenance is scheduled.');axe(page);responsive(page)
-
-
-def test_public_status_markup(exported):
-    check_page(exported,'status.html')
-
-

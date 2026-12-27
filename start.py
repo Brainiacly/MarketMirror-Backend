@@ -257,13 +257,33 @@ def main():
     record_restart()
     worker = subprocess.Popen([sys.executable, '-m', 'marketmirror.operations.worker'], cwd=ROOT)
     scheduler = subprocess.Popen([sys.executable, '-m', 'marketmirror.operations.scheduled_tests'], cwd=ROOT)
+    visitors = public_process()
     try:
         return subprocess.call([sys.executable, '-m', 'uvicorn', 'marketmirror.web.api:app',
                                 '--host', '127.0.0.1', '--port', '8000', '--no-access-log'], cwd=ROOT)
     finally:
+        if visitors is not None:
+            visitors.terminate(); visitors.wait()
         scheduler.terminate(); scheduler.wait()
         worker.terminate()
         worker.wait()
+
+
+def public_worker_count():
+    """How many copies of the public API serve visitors on port 8002 (MM_PUBLIC_WORKERS, 3 by default; 0 turns them off)."""
+    try:
+        return max(0, min(8, int(os.getenv('MM_PUBLIC_WORKERS', '3'))))
+    except ValueError:
+        return 3
+
+
+def public_process():
+    """NFR-PA-06: visitors' comparisons run in their own processes, so 50 people at once stay within NFR-PA-01. Admin stays on port 8000."""
+    count = public_worker_count()
+    if not count:
+        return None
+    return subprocess.Popen([sys.executable, '-m', 'uvicorn', 'marketmirror.web.api:public_app', '--host', '127.0.0.1', '--port', '8002',
+                             '--workers', str(count), '--no-access-log'], cwd=ROOT)
 
 
 if __name__ == '__main__':

@@ -243,7 +243,8 @@ def register(router, ctx):
                 raise HTTPException(422, str(exc)) from exc
             except Exception as exc:
                 repo.event('failed', f'Database restore failed: {type(exc).__name__}')
-                raise HTTPException(500, 'The restore failed. The backup made just before it is listed under Database backups.') from exc
+                raise HTTPException(500, 'The restore failed part way (for example, the database was busy for over a minute), so some tables may not match '
+                                         'the backup yet. Select Restore again; the backup made just before it is listed under Database backups.') from exc
         repo.event('admin' if result['verified'] else 'failed', f"Database restored from {result['restored']}; verification {'passed' if result['verified'] else 'FAILED'}; safety backup {result['safety_backup']}")
         response = RedirectResponse('/admin/login', 303)
         response.delete_cookie(COOKIE)

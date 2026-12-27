@@ -111,3 +111,37 @@ def test_status_publishes_how_the_model_was_made_but_not_its_weights():
     assert d['testing']['series'][0]['method'] == 'lstm' and d['data']['estimates_used_for_training'] is False
     text = str(d)
     assert 'runtime/models' not in text and 'secret-ish' not in text and 'state_dict' not in text
+
+
+def test_the_public_api_runs_alone_without_admin_pages():
+    """NFR-PA-06: the visitor processes serve every public route but no Admin page, and nginx sends public requests to them."""
+    from marketmirror.web.api import public_app, app
+    public = {r.path for r in public_app.routes}
+    assert '/api/compare' in public and '/api/public/view' in public and not any(p.startswith('/admin') for p in public)
+    assert any(r.path.startswith('/admin') for r in app.routes)
+    from pathlib import Path
+    conf = (Path(__file__).resolve().parents[2] / 'docs' / 'nginx-marketmirror-api.conf').read_text()
+    assert 'proxy_pass http://127.0.0.1:8002' in conf and '127.0.0.1:8000' not in conf
+
+
+def test_start_runs_the_visitor_processes_on_port_8002(monkeypatch):
+    import start
+    made = []
+    monkeypatch.setattr(start.subprocess, 'Popen', lambda args, cwd=None: made.append(args) or 'process')
+    monkeypatch.setenv('MM_PUBLIC_WORKERS', '4')
+    assert start.public_process() == 'process'
+    assert 'marketmirror.web.api:public_app' in made[0] and made[0][made[0].index('--workers') + 1] == '4' and '8002' in made[0]
+    monkeypatch.setenv('MM_PUBLIC_WORKERS', '0')
+    assert start.public_process() is None
+    monkeypatch.setenv('MM_PUBLIC_WORKERS', '99')
+    assert start.public_worker_count() == 8
+
+
+def test_warming_builds_each_price_level_once(monkeypatch):
+    from marketmirror.finance import comparison
+    seen = []
+    monkeypatch.setattr(comparison, 'context', lambda repo, city, term, tier: seen.append((city, term, tier)))
+    comparison.warm(object())
+    assert len(seen) == len(comparison.CITIES) * 6
+    monkeypatch.setattr(comparison, 'context', lambda *a: (_ for _ in ()).throw(RuntimeError('no data')))
+    comparison.warm(object())

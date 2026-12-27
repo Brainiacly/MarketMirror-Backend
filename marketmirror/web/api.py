@@ -54,18 +54,23 @@ class Feedback(BaseModel):
     model_config=ConfigDict(extra='forbid')
     answer:Literal['yes','no','partly']
 
-def create_app(repo=None):
+def create_app(repo=None, admin=True):
+    """admin=False builds the public API alone (no Admin pages or jobs), so several copies can serve visitors side by side (NFR-PA-06)."""
     @asynccontextmanager
     async def lifespan(app):
         if repo is None:
             app.state.repo=Repository.connect(database_url())
-            if not live_preview():
+            if admin and not live_preview():
                 app.state.repo.initialize()
                 bootstrap(app.state.repo,os.getenv("MM_ADMIN_PASSWORD",""))
         else: app.state.repo=repo
         from marketmirror.web import public_api
         from datetime import datetime, timezone
         public_api.STARTED=datetime.now(timezone.utc)
+        if not admin:
+            # Each visitor process reads the published data once at start, so the first comparisons are as quick as the rest.
+            import threading
+            threading.Thread(target=service.warm,args=(app.state.repo,),name='warm-comparisons',daemon=True).start()
         yield
         # Shutting down: waiting training and testing jobs are dropped rather than started by a stopping app.
         admin_context=getattr(app.state,'admin',None)
@@ -127,12 +132,13 @@ def create_app(repo=None):
         return HTMLResponse(body,status_code=exc.status_code,headers={'Cache-Control':'no-store'})
     mimetypes.add_type('text/javascript', '.mjs', strict=True)
     mimetypes.add_type('text/javascript', '.js', strict=True)
-    admin = admin_router(ROOT)
-    app.include_router(admin)
-    app.state.admin = admin.context
-    # Only private administrator assets are served by the backend; the public site is separate.
-    admin_assets = ROOT / 'admin_ui' / 'assets'
-    app.mount('/static', StaticFiles(directory=admin_assets), name='admin_static')
+    if admin:
+        router = admin_router(ROOT)
+        app.include_router(router)
+        app.state.admin = router.context
+        # Only private administrator assets are served by the backend; the public site is separate.
+        admin_assets = ROOT / 'admin_ui' / 'assets'
+        app.mount('/static', StaticFiles(directory=admin_assets), name='admin_static')
     @app.get('/api/public/view')
     def public_view(image: int | None = None):
         # A custom picture chosen in Settings > Site layout (?image=N). It rides on this address, which the proxy already lets through.
@@ -208,8 +214,13 @@ def create_app(repo=None):
             # Coverage Limitation (Figure 21): a period past the available data is answered with the range that is available, so the Review Assumptions screen can explain it.
             limited=service.coverage_limit(app.state.repo,s)
             if limited:return limited
-            return service.compare(app.state.repo,s)
+            result=service.compare(app.state.repo,s)
         except ValueError as e: raise HTTPException(422,str(e)) from e
+        # NFR-PA-01 and NFR-PA-06: a comparison is a large plain dictionary, so it is written out directly instead of being walked
+        # value by value first; anything that is not plain JSON still goes through the usual encoder.
+        import json as _json
+        from fastapi.encoders import jsonable_encoder
+        return Response(_json.dumps(result,allow_nan=False,separators=(',',':'),default=jsonable_encoder),media_type='application/json')
     @app.post('/api/report.pdf')
     def pdf(s:Scenario):
         from marketmirror.web.report_pdf import render
@@ -267,5 +278,5 @@ def create_app(repo=None):
     return app
 
 app=create_app()
-
-
+# The public API alone, for the visitor processes start.py runs beside the main one (MM_PUBLIC_WORKERS).
+public_app=create_app(admin=False)

@@ -131,11 +131,6 @@ def _in_use(c, ident):
     return c.execute(select(layout_items.c.page).where(layout_items.c.image_id == ident).limit(1)).first() is not None
 
 
-def set_alt(repo, ident, alt):
-    with repo.engine.begin() as c:
-        return c.execute(update(site_images).where(site_images.c.image_id == ident).values(alt_text=clean_alt(alt))).rowcount
-
-
 def archive(repo, ident, on=True):
     """Archive an unused picture (it leaves the picture lists) or restore it. A picture a page uses cannot be archived."""
     with repo.engine.begin() as c:

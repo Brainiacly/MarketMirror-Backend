@@ -102,7 +102,8 @@ def test_launcher_process_cleanup(monkeypatch,failure,no_real_database):
         server.side_effect=KeyboardInterrupt
         with pytest.raises(KeyboardInterrupt):start.main()
     else:assert start.main()==0
-    assert worker.terminate.call_count==2 and worker.wait.call_count==2
+    # The data worker, the scheduled tests and the visitor processes (MM_PUBLIC_WORKERS) are all stopped when the server stops.
+    assert worker.terminate.call_count==3 and worker.wait.call_count==3
 
 
 def test_entry_point():

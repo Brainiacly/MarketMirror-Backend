@@ -2,6 +2,7 @@
 """Read prepared shared market values; never run a neural network in public requests."""
 import pandas as pd
 from marketmirror.database import read
+from sqlalchemy import select
 from marketmirror.finance.simulation import simulate
 from marketmirror.data.providers import CITIES
 
@@ -48,13 +49,30 @@ def early_rates(data,gaps,treasury):
         if m not in published and str(gaps.get('rate',{}).get(m,{}).get('method','')).startswith('Estimated backward'):
             gaps['rate'][m]=entry
 
+def data_stamp(repo):
+    """(publication version, number of stored values, newest update, sum of values): changes whenever what a comparison reads changes."""
+    if not hasattr(repo,'engine'):return None
+    from marketmirror.data.prepared_market import active
+    from sqlalchemy import func
+    from marketmirror.database.design import observations
+    try:
+        with repo.engine.connect() as c:
+            n,newest,total=c.execute(select(func.count(),func.max(observations.c.update_id),func.sum(observations.c.value))).one()
+    except Exception:
+        return None
+    return ((active(repo) or {}).get('version'),int(n or 0),newest,round(float(total or 0),6))
+
 def context(repo,city,term,price_tier='middle'):
     """Market values for every month from 1950 to 2100: verified data, Table 15 estimates, approved forecasts, estimates before the data and forecasts extended past the published forecast (extend.py)."""
     from marketmirror.finance import extend
     from marketmirror.data.prepared_market import published
-    term=int(term);p=published(repo);treasury=treasury_rates(repo)
-    key=(p.get('version') if p else None,city,term,price_tier,len(treasury),max(treasury) if treasury else None)
-    if p and key in _CACHE:return _CACHE[key]
+    term=int(term)
+    # NFR-PA-01 and NFR-PA-06: the cache key is a quick look at the publication and the stored data, so a repeat comparison skips reading
+    # every observation again; a new publication, load or accepted revision changes the key.
+    stamp=data_stamp(repo)
+    key=(stamp,city,term,price_tier)
+    if stamp and stamp[0] and key in _CACHE:return _CACHE[key]
+    p=published(repo);treasury=treasury_rates(repo)
     base=15 if term==15 else 30
     data,gaps,forecasts,model,p=_published_context(repo,city,base,price_tier)
     extend.extend(data,gaps,forecasts)
@@ -68,10 +86,18 @@ def context(repo,city,term,price_tier='middle'):
         data['rate']={};gaps['rate']=extend.term_rate(rate15,rate30,term)
         for row in forecasts.values():row.pop('rate',None);row.pop('rate_info',None)
     result=(data,gaps,forecasts,model,p)
-    if p:
+    if p and stamp:
         if len(_CACHE)>64:_CACHE.clear()
         _CACHE[key]=result
     return result
+
+def warm(repo):
+    """Build the comparison data for every city, price level and published loan rate once, ahead of the first visitor."""
+    for city in CITIES:
+        for tier in ('lower','middle','upper'):
+            for term in (15,30):
+                try:context(repo,city,term,tier)
+                except Exception:return
 
 def verified_range(repo,city=None):
     """First and last month where home values, rent and stock returns all have verified data."""

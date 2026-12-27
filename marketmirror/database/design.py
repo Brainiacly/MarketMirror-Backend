@@ -47,12 +47,14 @@ observation_revisions = Table('observation_revisions', metadata,
     Column('decided_at', DateTime), Column('decided_by', Integer, ForeignKey('admins.admin_id', ondelete='SET NULL')),
     ForeignKeyConstraint(['series_id', 'month'], ['observations.series_id', 'observations.month'], ondelete='CASCADE', name='fk_revision_observation'),
     CheckConstraint("outcome IN ('pending','accepted','rejected')", name='ck_revision_outcome'))
-# Added: months a later download fills in where the series had a gap. They wait here, like large revisions, until an admin accepts or rejects them.
+# Added: new values held instead of loaded (FR-DATA-02): months a later download fills in where the series had a gap, and values that fail a
+# range or jump check. They wait here, like large revisions, until an admin accepts or rejects them; reason says why each was held.
 held_backfills = Table('held_backfills', metadata,
     Column('backfill_id', Integer, primary_key=True), Column('series_id', Integer, ForeignKey('market_series.series_id', ondelete='CASCADE'), nullable=False),
     Column('month', String(MONTH), nullable=False), Column('value', Double, nullable=False), Column('update_id', Integer, ForeignKey('data_updates.update_id', ondelete='SET NULL')),
     Column('detected_at', DateTime, nullable=False), Column('outcome', String(10), nullable=False), Column('decided_at', DateTime),
     Column('decided_by', Integer, ForeignKey('admins.admin_id', ondelete='SET NULL')),
+    Column('reason', String(250), nullable=False, server_default=''),
     CheckConstraint("outcome IN ('pending','accepted','rejected')", name='ck_backfill_outcome'))
 estimation_methods = Table('estimation_methods', metadata,
     Column('method_id', Integer, primary_key=True), Column('name', String(80), nullable=False, unique=True), Column('description', Text, nullable=False),

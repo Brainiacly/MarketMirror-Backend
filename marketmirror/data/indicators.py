@@ -111,6 +111,16 @@ def download(repo, progress=print, stop_requested=None, only=None, backup_fn=Non
             raw = adapter.download()
             rows = adapter.parse(raw)
             check(rows, adapter.key)
+            # Values outside the indicator's usual range (a unit mix-up or a bad row) are left out, so they never reach training.
+            from marketmirror.data import guardrails
+            low, high = guardrails.RANGES.get(adapter.key, (float('-inf'), float('inf')))
+            odd = [r for r in rows if not low <= r['value'] <= high]
+            if odd:
+                rows = [r for r in rows if low <= r['value'] <= high]
+                repo.event('review', f'{adapter.key}: {len(odd)} values outside {low:g} to {high:g} were left out, first {odd[0]["month"]} = {odd[0]["value"]:g}')
+                progress(f'{adapter.key}: {len(odd)} values outside the usual range were left out')
+                if not rows:
+                    raise ValueError('Every value was outside the usual range')
             record = adapter.record(raw)
             sources, _ = repo.snapshot()
             if any(x['key'] == adapter.key and x['sha256'] == record['sha256'] for x in sources):

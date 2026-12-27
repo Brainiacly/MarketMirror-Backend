@@ -13,7 +13,8 @@ RETIRED = (('job_settings', 'ck_cpu_share', ('tuning_cpu_share', 'tuning_cpu_sha
 
 # Columns added after the rebuild, with how to add them to a database that predates them: (table, column, MySQL definition, SQLite definition).
 ADDED_COLUMNS = (('site_images', 'alt_text', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"),
-                 ('site_images', 'archived', 'BOOLEAN NOT NULL DEFAULT 0', 'BOOLEAN NOT NULL DEFAULT 0'))
+                 ('site_images', 'archived', 'BOOLEAN NOT NULL DEFAULT 0', 'BOOLEAN NOT NULL DEFAULT 0'),
+                 ('held_backfills', 'reason', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"))
 # Check rules that were widened: (table, name, new rule). Startup replaces the old rule on MySQL.
 WIDENED_CHECKS = (('site_images', 'ck_image_type', "mime_type IN ('image/png','image/jpeg','image/webp','image/gif')"),)
 

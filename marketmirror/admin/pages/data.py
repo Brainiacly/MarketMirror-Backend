@@ -115,7 +115,13 @@ def register(router, ctx):
             ident = ui.hidden(id=int(h['id']))
             filled = h['old_value'] is None
             name = SERIES.get(h['source'], h['source'])
-            if filled:
+            reason = str(h.get('reason') or '')
+            checked = filled and reason and not reason.startswith('Filled in')
+            if checked:
+                what = f"{name}, {h['month']}: {reason}"
+                yes = (f'{what}. Accept loads it as reported.', 'Accept')
+                no = (f'{what}. Reject keeps it out of the data; this value is not held again.', 'Reject')
+            elif filled:
                 what = f"{name}, {h['month']}: a missing month now reported as {h['new_value']:,.4g}"
                 yes = (f'{what}. It replaces the estimate for that month.', 'Accept')
                 no = (f'{what}. The month stays missing and keeps its estimate; this value is not held again.', 'Reject')
@@ -127,8 +133,8 @@ def register(router, ctx):
                 ui.form('revision-decision', t, 'Accept', ident + ui.hidden(decision='accept'), 'primary', confirm=('Accept this value?', yes[0], 'Accept', False)),
                 ui.form('revision-decision', t, 'Reject', ident + ui.hidden(decision='reject'), 'danger', confirm=('Reject this value?', no[0], 'Reject', True)))
             change = (h['new_value'] - h['old_value']) / h['old_value'] * 100 if h['old_value'] else None
-            out.append([ui.escape(name), ui.escape(h['month']), 'Missing (estimated)' if filled else f'{h["old_value"]:,.4g}', f'{h["new_value"]:,.4g}',
-                        'Filled in' if filled else f'{change:+.1f}%' if change is not None else '—', decide])
+            out.append([ui.escape(name), ui.escape(h['month']), 'Not loaded' if checked else 'Missing (estimated)' if filled else f'{h["old_value"]:,.4g}', f'{h["new_value"]:,.4g}',
+                        f'Failed a check: {ui.escape(reason)}' if checked else 'Filled in' if filled else f'{change:+.1f}%' if change is not None else '—', decide])
         return out
 
     @router.get('/admin/data')
@@ -220,7 +226,8 @@ def register(router, ctx):
         row = ctx.require(request)
         from marketmirror.data.maintenance import pending_revisions
         held = pending_revisions(request.app.state.repo)
-        body = ui.heading('Held revisions', 'Two kinds of new data wait here for you: big changes to past values, and months that were missing but a later update filled in. '
+        body = ui.heading('Held revisions', 'New data waits here for you when it looks wrong: big changes to past values, values that fail a range or jump check, '
+                          'and months that were missing but a later update filled in. '
                           'Nothing here is used until you select Accept. <a href="/admin/learn#revisions">Learn more</a>')
         if held:
             body += ui.message(f'{len(held)} to review. Training waits until each one is accepted or rejected; the model in use keeps serving visitors meanwhile.', 'warn')

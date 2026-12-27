@@ -62,6 +62,12 @@ def test_publication_reused_and_actual_priority(tmp_path,monkeypatch):
     assert mixed['data_through']=='2020-04'
     late=service.compare(repo,Scenario(city=ge.CITY,year=2029,start_month=1,years=1,duration_months=12,cash=100000))
     assert late['coverage_counts']['Forecast']==13
+    # Table 10 and FR-MISS-02: each result says where the supported forecast ends and how many months only continue a trend.
+    # This publication has no approved model, so every month after the data only continues the data's trend.
+
+    assert late['beyond_supported_months']==13 and late['supported_years']==0 and late['supported_through']<'2029-01'
+    inside=service.compare(repo,Scenario(city=ge.CITY,year=2018,years=1,cash=100000))
+    assert inside['beyond_supported_months']==0 and inside['supported_through']==inside['data_through']
     early=service.compare(repo,Scenario(city=ge.CITY,year=1990,years=2,cash=100000))
     assert early['coverage_counts']['Estimated']==25 and early['estimates'][0]['method'].startswith('Estimated backward')
     assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))['monthly'])==600
@@ -95,7 +101,10 @@ def test_full_ten_year_projection_from_frozen_model(tmp_path,monkeypatch):
     assert result['forecasts']['stock']['2021-12']['value']==pytest.approx(.005)
     assert pm.published(repo)['version']==result['version'];assert len(repo.models())==1
     stored=pm.published(repo);assert stored['forecasts']==result['forecasts'] and stored['estimates']==result['estimates'] and stored['verified']==result['verified'] and stored['report']==result['report']
-    assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))['monthly'])==600
+    fifty=service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))
+    assert len(fifty['monthly'])==600
+    # The supported period ends with the published forecast (10 years past the data); the rest of the 50 years only continues its trend.
+    assert fifty['supported_through']==end and fifty['beyond_supported_months']>0 and fifty['supported_years']==(pd.Period(end,'M').ordinal-pd.Period('2019-01','M').ordinal)//12
     assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=2,cash=100000))['monthly'])==24
     pm.save_forecast_years(repo,25)
     assert pm.forecast_years(repo)==25

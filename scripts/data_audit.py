@@ -9,20 +9,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-# Plausible ranges by series, in the units the database stores (dollars, percent points, index levels, monthly return as a fraction).
-RANGES = {'home': (30_000, 5_000_000), 'home_lower': (20_000, 4_000_000), 'home_upper': (40_000, 10_000_000), 'rent': (200, 20_000),
-          'rate30': (1, 25), 'rate15': (1, 25), 'cpi': (5, 1_000), 'stock': (-.6, .6), 'fhfa': (10, 2_000),
-          'yield10': (-1, 20), 'unemployment_sd': (0, 40), 'gas_west': (.2, 10), 'treasury_long': (0, 20), 'cape': (1, 100), 'dividend_yield': (0, 20)}
-# Stock returns allow +/-60% because August 1932 really rose about 51%.
+# The same range and jump rules the data load uses (marketmirror/data/guardrails.py), so the audit and the load never disagree.
+from marketmirror.data.guardrails import RANGES, JUMP, JUMPS_FROM, KNOWN_JUMPS  # noqa: E402
 # Known gaps in the real data: FHFA San Diego is quarterly, and BLS published no October 2025 figures (government shutdown).
 QUARTERLY = {'fhfa'}
-# Prices really jumped over 5% a month during World War I and its aftermath, so CPI jumps are checked from 1921 on.
-JUMPS_FROM = {'cpi': '1921-01'}
-# Single months with real jumps: July 1946, when wartime price controls ended (CPI 18.7 to 19.8).
-KNOWN_JUMPS = {('cpi', '1946-07')}
 KNOWN_MISSING = {'2025-10'}
-# A month-to-month change bigger than this share is flagged as a possible jump or unit mix-up (stock returns are not checked this way).
-JUMP = {'home': .08, 'home_lower': .08, 'home_upper': .08, 'rent': .10, 'cpi': .05, 'fhfa': .08}
 MONTH = re.compile(r'^\d{4}-(0[1-9]|1[0-2])$')
 counts = defaultdict(int)
 

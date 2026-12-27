@@ -69,8 +69,18 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
                     known=held_keys(repo,adapter.key);kept={(r['region'],r['month']):r['value'] for r in suspicious}
                     rows=[dict(row,value=kept[(row['region'],row['month'])]) if (row['region'],row['month']) in kept else row for row in rows]
                     held=[dict(source=adapter.key,region=r['region'],month=r['month'],old_value=r['value'],new_value=current[(r['region'],r['month'])]) for r in suspicious if (r['region'],r['month'],current[(r['region'],r['month'])]) not in known]
-            # A month filled in where the series had a gap waits in Held revisions instead of loading, unless the same value was rejected before.
+            # Every new value is checked against its range and the month before it; one that fails is held with the reason, never loaded.
+            from marketmirror.data import guardrails
+            had_values={(r['region'],r['month']):r['value'] for r in previous}
+            fresh=[row for row in rows if (row['region'],row['month']) not in had_values]
+            _,flagged=guardrails.screen(adapter.key,fresh,had_values)
             filled=[]
+            if flagged and hasattr(repo,'engine'):
+                rejected=backfill_keys(repo,adapter.key)
+                skip={(r['region'],r['month']) for r,_ in flagged}
+                rows=[row for row in rows if (row['region'],row['month']) not in skip]
+                filled=[dict(source=adapter.key,region=r['region'],month=r['month'],value=r['value'],reason=why) for r,why in flagged if (r['region'],r['month'],r['value']) not in rejected]
+            # A month filled in where the series had a gap waits in Held revisions instead of loading, unless the same value was rejected before.
             if previous and hasattr(repo,'engine'):
                 span={}
                 for r in previous:
@@ -81,12 +91,12 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
                     rejected=backfill_keys(repo,adapter.key)
                     skip={(g['region'],g['month']) for g in gap}
                     rows=[row for row in rows if (row['region'],row['month']) not in skip]
-                    filled=[dict(source=adapter.key,region=g['region'],month=g['month'],value=g['value']) for g in gap if (g['region'],g['month'],g['value']) not in rejected]
+                    filled+=[dict(source=adapter.key,region=g['region'],month=g['month'],value=g['value'],reason='Filled in a month that was missing') for g in gap if (g['region'],g['month'],g['value']) not in rejected]
             backup_fn(); repo.replace(record,rows); repo.event('loaded',f'{adapter.key}: downloaded, checked and loaded ({len(rows):,} observations)')
             if filled:
                 hold_backfills(repo,filled)
-                repo.event('review',f'{adapter.key}: {len(filled)} months filled in where the data had a gap are held for administrator review')
-                if progress is not None:progress(f'REVIEW {adapter.key}: {len(filled)} filled-in months held for administrator review')
+                repo.event('review',f'{adapter.key}: {len(filled)} new values held for administrator review (filled-in months or failed checks)')
+                if progress is not None:progress(f'REVIEW {adapter.key}: {len(filled)} new values held for administrator review')
             if held:
                 hold(repo,held)
                 repo.event('review',f'{adapter.key}: {len(held)} revisions exceed the revision limit and are held for administrator review; verified values retained')
@@ -190,7 +200,7 @@ def _backfill_query():
     from marketmirror.database.design import held_backfills as hb, market_series as ms
     from marketmirror.database.read import CITY, LOCAL
     return (select((-hb.c.backfill_id).label('id'), ms.c.code.label('source'), case((ms.c.code.in_(LOCAL), literal(CITY)), else_=literal('US')).label('region'),
-                   hb.c.month, hb.c.value.label('new_value'), hb.c.detected_at, hb.c.outcome.label('status'), hb.c.update_id, hb.c.series_id)
+                   hb.c.month, hb.c.value.label('new_value'), hb.c.detected_at, hb.c.outcome.label('status'), hb.c.update_id, hb.c.series_id, hb.c.reason)
             .join(ms, ms.c.series_id == hb.c.series_id))
 
 
@@ -210,7 +220,7 @@ def hold_backfills(repo, records):
         for r in records:
             sid = c.execute(select(ms.c.series_id).where(ms.c.code == r['source'])).scalar_one()
             update_id = c.execute(select(func.max(du.c.update_id)).where(du.c.source_id == r['source'], du.c.result == 'loaded')).scalar_one_or_none()
-            rows.append(dict(series_id=sid, month=r['month'], value=float(r['value']), update_id=update_id, detected_at=now(), outcome='pending'))
+            rows.append(dict(series_id=sid, month=r['month'], value=float(r['value']), update_id=update_id, detected_at=now(), outcome='pending', reason=str(r.get('reason', ''))[:250]))
         if rows:
             c.execute(insert(hb), rows)
 

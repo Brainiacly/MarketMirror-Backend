@@ -490,6 +490,8 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   if (canvas) canvas.addEventListener("mousemove", (e) => { hover = e.offsetX; if (latest) drawLoss(canvas, latest, hover); });
   if (canvas) canvas.addEventListener("mouseleave", () => { hover = null; if (latest) drawLoss(canvas, latest, null); });
   globalThis.addEventListener?.("resize", () => latest && render(doc, latest, hover));
+  // Charts in a tab that was hidden have no size; draw them when their tab opens.
+  doc.addEventListener?.("click", (event) => { if (event.target.closest?.('[role="tab"]') && latest) setTimeout(() => render(doc, latest, hover), 0); });
   doc.addEventListener?.("themechange", () => latest && render(doc, latest, hover));
   tick();
   return true;

@@ -417,12 +417,14 @@ def register(router, ctx):
                              ui.status_tag(words, kind) + two_scores(meta) + when + why + scores, buttons])
             body = ui.heading('Test', 'Every new model is checked on months it never saw. Approve one that passes to use it for the forecasts. '
                               '<a href="/admin/learn#accuracy">How testing works</a>')
-            body += ui.card('1. Test rules', f'<p class="note">A forecast uses the model only when it is more accurate than the simple baseline and within the allowed error. '
+            # Three tabs, so only one part of testing shows at a time: the models to test, the live test, and the rules.
+            rules = ui.card('Test rules', f'<p class="note">A forecast uses the model only when it is more accurate than the simple baseline and within the allowed error. '
                             f'Otherwise the baseline is used if it is accurate enough, or there is no forecast.</p>{test_form}', 'rules')
-            body += ui.card('2. New models', ui.table(['Model', 'Trained', 'Result', 'Actions'], rows, 'New models') if rows
-                            else '<p>No new models. Train one on <a href="/admin/models">Train</a>.</p>', 'candidates',
-                            note='Testing the same model again gives the same scores: its weights and data are frozen, and the test checks they still match. Train a new model to get new scores. Models that pass also show on Saved models.')
-            body += ui.card('3. Watch a test', testing_dashboard(ctx, request, row), 'test-model')
+            new = ui.card('New models', ui.table(['Model', 'Trained', 'Result', 'Actions'], rows, 'New models') if rows
+                          else '<p>No new models. Train one on <a href="/admin/models">Train</a>.</p>', 'candidates',
+                          note='Testing the same model again gives the same scores: its weights and data are frozen, and the test checks they still match. Train a new model to get new scores. Models that pass also show on Saved models.')
+            watch = ui.card('Watch a test', testing_dashboard(ctx, request, row), 'test-model')
+            body += ui.tabs('testTabs', [('test-new', f'New models ({len(rows)})', new), ('test-watch', 'Watch a test', watch), ('test-rules', 'Test rules', rules)], 'Testing')
             return ctx.page('Test', body, row, active='testing')
         approved = [m for m in models if m['state'] == 'approved']
         # Models that can be put in use: new models that passed their test, and models that were in use before.

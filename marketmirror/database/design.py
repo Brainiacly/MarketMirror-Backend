@@ -187,6 +187,10 @@ job_settings = Table('job_settings', metadata,
     Column('cleanup_older_than_days', Integer, nullable=False), Column('cleanup_every_days', Integer, nullable=False), Column('cleanup_last_run', DateTime),
     CheckConstraint('settings_id = 1', name='ck_job_settings_one_row'), CheckConstraint('parallel_limit BETWEEN 1 AND 6', name='ck_parallel_limit'),
     CheckConstraint('memory_ceiling_pct BETWEEN 50 AND 95', name='ck_memory_ceiling'))
+# Added: how many years past the last verified data the forecasts run (Settings > Schedules and limits). The report's default is 10.
+forecast_settings = Table('forecast_settings', metadata,
+    Column('settings_id', Integer, primary_key=True, autoincrement=False), Column('years_past_data', Integer, nullable=False),
+    CheckConstraint('settings_id = 1', name='ck_forecast_settings_one_row'), CheckConstraint('years_past_data BETWEEN 1 AND 100', name='ck_years_past_data'))
 # Added: what the public site shows (the three colour choices and which version of the site is live).
 site_settings = Table('site_settings', metadata,
     Column('settings_id', Integer, primary_key=True, autoincrement=False), Column('public_view', String(12), nullable=False), Column('default_theme', String(12), nullable=False),
@@ -296,7 +300,7 @@ REPORT_TABLES = ('measures', 'horizons', 'regions', 'check_types', 'data_sources
                  'test_results', 'backups', 'restores', 'survey_responses')
 ADDED_TABLES = ('start_prices', 'minimum_cash', 'job_settings', 'site_settings', 'calculation_values', 'site_images', 'layout_items',
                 'dashboard_dismissals', 'report_categories', 'report_statuses', 'problem_reports', 'site_fonts', 'training_settings',
-                'training_inputs', 'loan_terms', 'national_values', 'calculation_sources', 'held_backfills')
+                'training_inputs', 'loan_terms', 'national_values', 'calculation_sources', 'held_backfills', 'forecast_settings')
 
 for _table in metadata.tables.values():
     _table.dialect_kwargs.update(mysql_engine='InnoDB', mysql_charset='utf8mb4', mysql_collate='utf8mb4_0900_ai_ci')

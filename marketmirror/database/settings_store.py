@@ -95,6 +95,14 @@ def _save_jobs(c, v):
     _set(c, d.job_settings, parallel_limit=int(v.get('max_parallel', 2)))
 
 
+def _forecast(c):
+    return {'years': _row(c, d.forecast_settings)['years_past_data']}
+
+
+def _save_forecast(c, v):
+    _set(c, d.forecast_settings, years_past_data=int(v.get('years', 10)))
+
+
 def _flow(c):
     return {'auto_test': _row(c, d.job_settings)['auto_test']}
 
@@ -327,7 +335,7 @@ KEYS = {
     'policy': (_policy, _save_policy), 'state': (_state, _save_state), 'weekly_tests': (_weekly, _save_weekly),
     'email_alerts': (_email, _save_email), 'job_limits': (_jobs, _save_jobs), 'training_flow': (_flow, _save_flow),
     'model_cleanup': (_cleanup, _save_cleanup), 'revision_limits': (_revisions, _save_revisions), 'historical_gap_limits': (_gaps, _save_gaps),
-    'national_values': (_national, _save_national), 'calculation_sources': (_sources, _save_sources),
+    'forecast_limit': (_forecast, _save_forecast), 'national_values': (_national, _save_national), 'calculation_sources': (_sources, _save_sources),
     'site_view': (_view, _save_view), 'site_layout': (_layout, _save_layout), 'calculation_settings': (_calculations, _save_calculations),
     'training_settings': (_training, _save_training), 'test_settings': (_test, _save_test), 'training_inputs': (_inputs, _save_inputs),
     'loan_terms': (_terms, _save_terms), 'prepared_market_active': (_market, _save_market), 'dashboard_dismissed': (_dismissed, _save_dismissed),

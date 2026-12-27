@@ -67,6 +67,7 @@ SYSTEM = dict(settings_id=1, refresh_day=20, weekly_test_day=6, weekly_test_time
               revision_share=.5, revision_stock_points=.1, calculation_preset='report')
 JOBS = dict(settings_id=1, parallel_limit=2, memory_ceiling_pct=85, auto_test=True,
             cleanup_enabled=False, cleanup_keep=10, cleanup_older_than_days=90, cleanup_every_days=7)
+FORECAST = dict(settings_id=1, years_past_data=10)
 SITE = dict(settings_id=1, public_view='modern', default_theme='day', beta_layout=False, title_align='center')
 HEADER = ('brand', 'title', 'theme')
 SIDEBAR = ('home', 'compare', 'results', 'runs', 'divider-1', 'help', 'status', 'divider-2', 'problem')
@@ -131,7 +132,7 @@ def seed(c):
     from dataclasses import asdict
     from marketmirror.forecasting.training_settings import TrainingSettings, EPOCHS
     from marketmirror.finance.loan_terms import DEFAULT as TERMS
-    for table, row in ((d.system_settings, SYSTEM), (d.job_settings, JOBS), (d.site_settings, SITE),
+    for table, row in ((d.system_settings, SYSTEM), (d.job_settings, JOBS), (d.site_settings, SITE), (d.forecast_settings, FORECAST),
                        (d.training_settings, dict(settings_id=1, epochs=EPOCHS, **asdict(TrainingSettings())))):
         added += _add(c, table, 'settings_id', [row])
     added += _add(c, d.loan_terms, 'term_years', [dict(term_years=t) for t in TERMS])

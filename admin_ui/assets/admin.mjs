@@ -352,6 +352,9 @@ export function initKeepPlace(doc, storage, win = globalThis) {
   if (!saved) return false;
   const target = saved.land && doc.getElementById?.(saved.land);
   if (target) {
+    // A place inside a tab opens that tab first.
+    const panel = target.closest?.('[role=tabpanel]');
+    if (panel && panel.hidden) doc.getElementById?.('tab-' + panel.id)?.click?.();
     const go = () => target.scrollIntoView?.({block: 'start'});
     go(); (win.requestAnimationFrame || (f => f()))(go);
     return true;

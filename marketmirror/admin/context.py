@@ -172,7 +172,7 @@ class Context:
 
     @staticmethod
     def kind_of(args):
-        return 'data' if args[0] in ('update', 'indicators') else 'train' if args[0] == 'train' else 'test'
+        return 'data' if args[0] in ('update', 'indicators', 'publish') else 'train' if args[0] == 'train' else 'test'
 
     def parallel_limit(self):
         """Settings > Jobs: how many training and testing jobs may run at once (1 to 6, 2 if never set)."""

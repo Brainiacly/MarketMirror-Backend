@@ -137,6 +137,16 @@ def schedule_form(repo, t):
     return nxt + settings_form('settings/schedule', t, 'Save schedule', controls)
 
 
+def forecast_form(repo, t):
+    """How many years past the last verified data the forecasts run. Saving prepares the forecasts again."""
+    from marketmirror.data.prepared_market import forecast_years, FORECAST_YEARS, LOWEST_YEARS, HIGHEST_YEARS
+    years = forecast_years(repo)
+    return settings_form('settings/forecast-limit', t, 'Save', '<div class="fields two">' + ui.field(
+        'Years past the last data', ui.number('years', LOWEST_YEARS, HIGHEST_YEARS, years),
+        f'Any whole number from {LOWEST_YEARS} to {HIGHEST_YEARS}. The report uses {FORECAST_YEARS}. '
+        'Longer forecasts are less certain; past this point a comparison continues the trend.') + '</div>')
+
+
 def gaps_form(repo, t):
     """Missing data points: chosen with the training settings because it decides which months are estimated."""
     gp = gap_policy.load(repo)
@@ -265,7 +275,11 @@ def register(router, ctx):
                                  'jobs', note=f'Each job runs in its own process. The {resources.CEILING:.0f}% server RAM ceiling applies even when a slot is open: a job that would pass it waits. '
                                               'Data updates always run alone, never beside training or testing.')
         from marketmirror.admin.pages.data import limits_form
+        from marketmirror.data.prepared_market import forecast_years
         groups['schedule'] = (ui.card('Monthly update and weekly tests', schedule_form(repo, t), 'schedule')
+                              + ui.card('How far forecasts go', forecast_form(repo, t), 'forecast-limit',
+                                        note='Saving prepares the forecasts again in the background, so visitors see the new length in a few minutes.',
+                                        status=(f'{forecast_years(repo)} years', 'ok'))
                               + ui.card('Missing months', gaps_form(repo, t), 'gaps')
                               + ui.card('Hold limits for revisions', limits_form(repo, t), 'limits',
                                         note='A revised past value larger than these limits waits in Held revisions; smaller corrections load normally. The defaults are 50% and 10 points.'))
@@ -342,6 +356,20 @@ def register(router, ctx):
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', 'Calculation settings changed' + (f" to the {data['preset']} preset" if data.get('preset') else ''))
         return ctx.back('/admin/settings#calculations')
+
+    @router.post('/admin/settings/forecast-limit')
+    async def save_forecast_limit(request: Request):
+        from marketmirror.data.prepared_market import save_forecast_years
+        _, data = await ctx.protected(request)
+        repo = request.app.state.repo
+        try:
+            years = save_forecast_years(repo, data.get('years'))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        repo.event('settings', f'Forecasts set to run {years} years past the last verified data')
+        if not ctx.busy():
+            ctx.start_job(f'Prepare forecasts ({years} years)', ['publish'], stoppable=False, repo=repo)
+        return ctx.back('/admin/settings#forecast-limit')
 
     @router.post('/admin/settings/calculations/national')
     async def get_national(request: Request):

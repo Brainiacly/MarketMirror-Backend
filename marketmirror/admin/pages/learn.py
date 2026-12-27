@@ -88,7 +88,7 @@ def guide(ctx):
     body += ui.card('The forecasting model', (
         '<p>The model is an <strong>LSTM</strong> (long short-term memory network), a kind of neural network built for sequences. It reads the last few years of monthly data '
         '(the <em>lookback</em>) and predicts next month for five series at once: home values in three tiers, rent and stock returns. '
-        'Repeating that month after month gives a forecast up to 30 years ahead.</p>'
+        'Repeating that month after month gives a forecast as far ahead as Settings allows: 10 years past the data by default.</p>'
         '<p>The data is split by time into three parts: <strong>training</strong> (the model learns from it), <strong>validation</strong> (used while training to pick the best weights) '
         'and <strong>test</strong> (held back until the end to measure accuracy honestly). The test months are never seen during training.</p>'), 'model')
     body += ui.card('Training a model', (

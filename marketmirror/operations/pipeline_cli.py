@@ -1,5 +1,5 @@
 # /marketmirror/operations/pipeline_cli.py
-"""Administrator-started background job: update | indicators | train [epochs] | test <version>."""
+"""Administrator-started background job: update | indicators | publish | train [epochs] | test <version>."""
 import os
 import sys
 from pathlib import Path
@@ -34,6 +34,8 @@ def main(argv=None):
             pipeline.update_indicators(repo, progress, stop, force=force, only=chosen)
         elif action == 'train':
             pipeline.train(repo, int(argv[1]) if len(argv) > 1 and argv[1].isdigit() else None, progress, stop, settings_file=picked.get('settings'))
+        elif action == 'publish':
+            pipeline.publish(repo, progress)
         elif action == 'test':
             pipeline.test(repo, argv[1], progress, stop)
         else:

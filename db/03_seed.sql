@@ -53,6 +53,9 @@ INSERT IGNORE INTO `data_sources` (`source_id`, `name`, `publisher`, `url`, `fre
   ('cape', 'Stock valuation (CAPE)', 'Robert Shiller, Yale University', 'https://shillerdata.com/', 'monthly'),
   ('dividend_yield', 'Stock dividend yield', 'Robert Shiller, Yale University', 'https://shillerdata.com/', 'monthly');
 
+INSERT IGNORE INTO `forecast_settings` (`settings_id`, `years_past_data`) VALUES
+  (1, 10);
+
 INSERT IGNORE INTO `horizons` (`horizon_months`) VALUES
   (1),
   (12),
@@ -187,6 +190,7 @@ SELECT 'acceptance_policies' AS table_name, COUNT(*) AS row_count, 1 AS expected
 UNION ALL SELECT 'calculation_values' AS table_name, COUNT(*) AS row_count, 16 AS expected FROM `calculation_values`
 UNION ALL SELECT 'check_types' AS table_name, COUNT(*) AS row_count, 6 AS expected FROM `check_types`
 UNION ALL SELECT 'data_sources' AS table_name, COUNT(*) AS row_count, 19 AS expected FROM `data_sources`
+UNION ALL SELECT 'forecast_settings' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `forecast_settings`
 UNION ALL SELECT 'horizons' AS table_name, COUNT(*) AS row_count, 6 AS expected FROM `horizons`
 UNION ALL SELECT 'job_settings' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `job_settings`
 UNION ALL SELECT 'loan_terms' AS table_name, COUNT(*) AS row_count, 10 AS expected FROM `loan_terms`

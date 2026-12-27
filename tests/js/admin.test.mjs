@@ -188,3 +188,16 @@ test('a button that names a place lands there after the page reloads; others kee
   initKeepPlace(page, storage, win);
   assert.equal(main.scrollTop, 300);
 });
+
+test('landing on a place inside a closed tab opens that tab first', async () => {
+  const { initKeepPlace } = await import('../../admin_ui/assets/admin.mjs');
+  const store = new Map([['mm-admin-place', JSON.stringify({ path: '/admin/model-library', tops: [0], land: 'test-model' })]]);
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  const order = [];
+  const panel = { hidden: true, id: 'test-watch' };
+  const target = { closest: () => panel, scrollIntoView: () => order.push('scroll') };
+  const tab = { click: () => { order.push('tab'); panel.hidden = false; } };
+  const page = { addEventListener: () => {}, getElementById: (id) => ({ 'test-model': target, 'tab-test-watch': tab, main: { scrollTop: 0 } })[id] ?? null };
+  assert.equal(initKeepPlace(page, storage, { location: { pathname: '/admin/testing', search: '', hash: '' }, requestAnimationFrame: (f) => f() }), true);
+  assert.deepEqual(order.slice(0, 2), ['tab', 'scroll']);
+});

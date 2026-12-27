@@ -555,7 +555,9 @@ def test_training_and_testing_are_separate(client):
     training, testing = client.get('/admin/models').text, client.get('/admin/testing').text
     assert training.index('1. Settings') < training.index('Start from a preset') < training.index('2. Train and watch') < training.index('lossChart')
     assert 'Test rules' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
-    assert testing.index('1. Test rules') < testing.index('Start from a preset') < testing.index('2. New models') < testing.index('3. Watch a test') < testing.index('holdoutChart')
+    # Three tabs: the models to test first, then the live test, then the rules.
+    assert testing.index('>New models (') < testing.index('>Watch a test</button>') < testing.index('>Test rules</button>')
+    assert testing.index('id="test-new"') < testing.index('id="test-watch"') < testing.index('holdoutChart') < testing.index('id="test-rules"') < testing.index('Start from a preset')
     assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Default values' in testing
     assert '/static/training.mjs' in testing and 'href="/admin/testing"' in training
     assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '4.5', 'limit_home_24': '9', 'margin': '0', 'tolerance': '0',

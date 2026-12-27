@@ -187,7 +187,7 @@ def training_dashboard(ctx, request, row):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=11"></script>'''
+<script type="module" src="/static/training.mjs?v=12"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -197,7 +197,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
     return f'''
 <section class="lab lab-test" id="testLab" data-url="/admin/training/data">
   <header class="lab-top">
-<div><h2 class="lab-title">Watch testing</h2><p>A test checks the model on months it never saw. Start one with Test on a model above.</p></div>
+<div><h2 class="lab-title">Watch testing</h2><p>A test checks the model on months it never saw. Start one with Test on the New models tab.</p></div>
 <div class="lab-status"><span class="lab-pill" id="testPill">Idle</span><span id="testJob">No test is running.</span></div>
   </header>
   <div class="lab-controls">
@@ -217,7 +217,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=11"></script>'''
+<script type="module" src="/static/training.mjs?v=12"></script>'''
 
 
 def register(router, ctx):

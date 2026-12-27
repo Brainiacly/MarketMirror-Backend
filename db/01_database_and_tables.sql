@@ -100,6 +100,14 @@ CREATE TABLE events (
 	PRIMARY KEY (event_id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE forecast_settings (
+	settings_id INTEGER NOT NULL, 
+	years_past_data INTEGER NOT NULL, 
+	PRIMARY KEY (settings_id), 
+	CONSTRAINT ck_forecast_settings_one_row CHECK (settings_id = 1), 
+	CONSTRAINT ck_years_past_data CHECK (years_past_data BETWEEN 1 AND 100)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE horizons (
 	horizon_months INTEGER NOT NULL, 
 	PRIMARY KEY (horizon_months), 
@@ -793,6 +801,14 @@ CREATE TABLE events (
 	category VARCHAR(40) NOT NULL, 
 	description TEXT NOT NULL, 
 	PRIMARY KEY (event_id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE forecast_settings (
+	settings_id INTEGER NOT NULL, 
+	years_past_data INTEGER NOT NULL, 
+	PRIMARY KEY (settings_id), 
+	CONSTRAINT ck_forecast_settings_one_row CHECK (settings_id = 1), 
+	CONSTRAINT ck_years_past_data CHECK (years_past_data BETWEEN 1 AND 100)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE horizons (

@@ -18,7 +18,28 @@ from marketmirror.database import read
 from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.forecasting.forecast_policy import publication_policy, operational_endpoint
 
-FORECAST_YEARS=30  # comparisons can run up to 30 years from today
+FORECAST_YEARS=10  # the report's default: forecasts run 10 years past the last verified data; Settings > Schedules and limits can change it
+LOWEST_YEARS,HIGHEST_YEARS=1,100
+
+
+def forecast_years(repo=None):
+    """How many years past the last verified data the forecasts run, as set by an administrator (the report's 10 by default)."""
+    if repo is None or not hasattr(repo,'engine'):return FORECAST_YEARS
+    try:
+        from marketmirror.operations import automation
+        years=int((automation.load(repo,'forecast_limit') or {}).get('years',FORECAST_YEARS))
+    except Exception:
+        return FORECAST_YEARS
+    return years if LOWEST_YEARS<=years<=HIGHEST_YEARS else FORECAST_YEARS
+
+
+def save_forecast_years(repo,value):
+    try:years=int(str(value).strip())
+    except (TypeError,ValueError):raise ValueError('Enter a whole number of years') from None
+    if not LOWEST_YEARS<=years<=HIGHEST_YEARS:raise ValueError(f'Choose {LOWEST_YEARS} to {HIGHEST_YEARS} years')
+    from marketmirror.operations import automation
+    automation.save(repo,'forecast_limit',{'years':years})
+    return years
 
 ACTIVE='prepared_market_active'
 
@@ -102,7 +123,7 @@ def path_check(path,a):
         evidence[k]={'historical_annual_min':lo,'historical_annual_max':hi,'projection_annual_min':float(annual.min()),'projection_annual_max':float(annual.max()),'projection_annualized':cagr,'annual_tolerance':margin,'historical_ten_year_cagr_min':float(long.min()) if len(long) else None,'historical_ten_year_cagr_max':float(long.max()) if len(long) else None,'ten_year_cagr_tolerance':.03,'passed':not failed}
     return bad,evidence
 
-def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
+def forecast(data,estimates,record,progress=print,horizon=None,extra=None,years=FORECAST_YEARS):
     meta=record['metadata_json'];
     if meta.get('baseline_policy')!=five.BASELINE_POLICY:raise ValueError('Model was tested under an earlier baseline policy; retrain and independently test it under the carry-forward baseline')
     methods,allowed=qualified_methods(meta);net,settings,frozen,a,tr,va,mean,sd,base=read_projection_model(record)
@@ -114,7 +135,7 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
     if not all(data.get(k) for k in five.TARGETS):raise ValueError('Verified history is missing for one or more required series')
     ends={k:max(data[k]) for k in five.TARGETS};anchor=min(ends.values());latest=max(ends.values());start=pd.Period(anchor,'M');last=pd.Period(latest,'M')
     # Use calendar-period arithmetic for the common endpoint; an explicit smaller request is allowed.
-    end=pd.Period(datetime.now(timezone.utc).strftime('%Y-%m'),'M')+FORECAST_YEARS*12
+    end=last+years*12
     available=end.ordinal-last.ordinal
     horizon=available if horizon is None else min(horizon,available)
     if horizon<1:raise ValueError('No months to forecast')
@@ -166,13 +187,13 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None):
             v=last_value*(1+basis[0])**((pd.Period(m,'M').ordinal-pd.Period(end,'M').ordinal)/12) if basis else last_value
             projections[k][m]={'value':v,'method':'Ten-year published CPI average assumption' if basis else 'Last published rate assumption','model':None,'as_of':end,'generated_at':stamp}
     progress(f'Prepared {horizon} months after {latest}; no user assumptions used')
-    return projections,{'methods':methods,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':'Forecasts run 30 years past today using the methods that qualified in testing. Uncertainty grows with distance; the range widens with the square root of the horizon.'}
+    return projections,{'methods':methods,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':f'Forecasts run {years} years past the last verified data using the methods that qualified in testing. Uncertainty grows with distance; the range widens with the square root of the horizon.'}
 
 def preflight_candidate(repo,record,progress=print):
     """Read-only check of the actual publication pipeline before changing model state."""
     _,rows=repo.snapshot();data=gap_engine.observed_maps(rows)
     estimates,_=gap_engine.reconstruct(data,gap_policy.load(repo),progress)
-    projections,evidence=forecast(data,estimates,record,progress)
+    projections,evidence=forecast(data,estimates,record,progress,years=forecast_years(repo))
     if not any(projections.get(k) for k in five.TARGETS):raise ValueError('No qualified forecast outputs')
     return evidence
 
@@ -190,7 +211,7 @@ def prepare(repo,progress=print,stop_requested=None):
     if stop_requested and stop_requested():raise RuntimeError("Preparation cancelled; published dataset retained")
     estimates,gaps=gap_engine.reconstruct(data,policy,progress);projections={k:{} for k in data};report={'gaps':gaps,'forecast_policy':publication_policy(data)};model=next((m for m in repo.models() if m['state']=='approved' and m['metadata_json'].get('protocol')=='five-v1' and m['metadata_json'].get('baseline_policy')==five.BASELINE_POLICY and m['metadata_json'].get('eligible') and m['metadata_json'].get('admin_tested')),None)
     if model:
-        try:projections,report['forecast']=forecast(data,estimates,model,progress,extra=indicator_maps(rows))
+        try:projections,report['forecast']=forecast(data,estimates,model,progress,extra=indicator_maps(rows),years=forecast_years(repo))
         except (ValueError,KeyError,OSError,RuntimeError) as exc:report['forecast']={'blocked':str(exc),**getattr(exc,'evidence',{})};progress('Forecast blocked: '+str(exc))
     else:report['forecast']={'blocked':'No independently tested approved five-output model'}
     previous=published(repo)

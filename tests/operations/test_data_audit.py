@@ -189,3 +189,10 @@ def test_running_it_as_a_script(monkeypatch):
     import pytest
     with pytest.raises(ConnectionRefusedError):
         runpy.run_path(str(Path(audit.__file__)), run_name='__main__')
+
+
+def test_quarterly_months_filled_in_and_stored_as_real_data_fail():
+    _, out = run(audit.check_values, 'fhfa', rows('fhfa', [('2020-01', 300.), ('2020-02', 300.), ('2020-03', 300.), ('2020-04', 305.)]))
+    assert any(l == 'FAIL' and '2 months between quarters are stored as real data' in t and 'first 2020-02' in t for l, t in out)
+    _, out = run(audit.check_values, 'fhfa', rows('fhfa', [('2020-01', 300.), ('2020-04', 305.)]))
+    assert not any(l == 'FAIL' for l, _ in out)

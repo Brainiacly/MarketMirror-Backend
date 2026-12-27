@@ -691,7 +691,7 @@ CREATE TABLE version_decisions (
 	decided_at DATETIME NOT NULL, 
 	note TEXT, 
 	PRIMARY KEY (decision_id), 
-	CONSTRAINT ck_decision CHECK (decision IN ('approved','rejected','retired','restored')), 
+	CONSTRAINT ck_decision CHECK (decision IN ('approved','rejected','retired','restored','deleted')), 
 	FOREIGN KEY(version_id) REFERENCES lstm_versions (version_id), 
 	FOREIGN KEY(evaluation_id) REFERENCES evaluations (evaluation_id), 
 	FOREIGN KEY(decided_by) REFERENCES admins (admin_id) ON DELETE SET NULL
@@ -1405,7 +1405,7 @@ CREATE TABLE version_decisions (
 	decided_at DATETIME NOT NULL, 
 	note TEXT, 
 	PRIMARY KEY (decision_id), 
-	CONSTRAINT ck_decision CHECK (decision IN ('approved','rejected','retired','restored')), 
+	CONSTRAINT ck_decision CHECK (decision IN ('approved','rejected','retired','restored','deleted')), 
 	FOREIGN KEY(version_id) REFERENCES lstm_versions (version_id), 
 	FOREIGN KEY(evaluation_id) REFERENCES evaluations (evaluation_id), 
 	FOREIGN KEY(decided_by) REFERENCES admins (admin_id) ON DELETE SET NULL

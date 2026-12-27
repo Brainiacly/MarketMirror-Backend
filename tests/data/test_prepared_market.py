@@ -57,6 +57,11 @@ def test_publication_reused_and_actual_priority(tmp_path,monkeypatch):
     future=service.compare(repo,Scenario(city=ge.CITY,year=2021,start_month=1,years=1,duration_months=11,cash=100000))
     assert future['comparison_months']==11 and future['data_through']=='2021-12'
     assert future['final']==future['monthly'][-1] and future['coverage_counts']['Forecast']==12
+    # NFR-MOD-03: the notice says rents could also fall exactly when the rent history has no downturn and rent forecasts are used.
+    from marketmirror.finance.comparison import has_downturn, RENT_DOWNTURN_NOTICE
+    from marketmirror.data.prepared_market import published
+    rent_history={m:v for m,v in published(repo)['verified']['rent'].items()} if 'verified' in published(repo) else {}
+    assert (RENT_DOWNTURN_NOTICE in future['notice'])==(not has_downturn(rent_history))
     mixed=service.compare(repo,Scenario(city=ge.CITY,year=2019,start_month=10,years=1,duration_months=6,cash=100000))
     assert mixed['coverage_counts']['Historical']==3 and mixed['coverage_counts']['Forecast']==4
     assert mixed['data_through']=='2020-04'

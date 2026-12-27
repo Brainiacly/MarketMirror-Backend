@@ -63,9 +63,15 @@ def check_values(key, rows):
     if jumps:
         m, a, b = jumps[0]
         say('WARN', f'{key}: {len(jumps)} month-to-month changes over {JUMP[key]:.0%}; first {m}: {a:,.6g} to {b:,.6g}')
+    filled = []
+    if key in QUARTERLY:
+        # Table 15 Monthly conversion: only the published quarterly value is stored; months between quarters are estimates and must not be stored.
+        filled = [r for r in good if int(r['month'][5:]) not in (1, 4, 7, 10)]
+        if filled:
+            say('FAIL', f'{key}: {len(filled)} months between quarters are stored as real data (they are estimates); first {filled[0]["month"]}')
     if key == 'stock' and good and abs(sum(float(r['value']) for r in good) / len(good)) > .05:
         say('FAIL', f'stock: the average monthly return is over 5%; returns may be stored as percent instead of a fraction')
-    if good and not (out or bad_type or bad_num or bad_month or dupes):
+    if good and not (out or bad_type or bad_num or bad_month or dupes or filled):
         say('OK', f'{key}: {len(good):,} values, {good[0]["month"]} to {good[-1]["month"]}, all numbers within {low:g} to {high:g}')
     return {(r['region'], r['month']): float(r['value']) for r in good}
 

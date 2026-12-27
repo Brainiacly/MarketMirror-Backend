@@ -15,8 +15,9 @@ RETIRED = (('job_settings', 'ck_cpu_share', ('tuning_cpu_share', 'tuning_cpu_sha
 ADDED_COLUMNS = (('site_images', 'alt_text', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"),
                  ('site_images', 'archived', 'BOOLEAN NOT NULL DEFAULT 0', 'BOOLEAN NOT NULL DEFAULT 0'),
                  ('held_backfills', 'reason', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"))
-# Check rules that were widened: (table, name, new rule). Startup replaces the old rule on MySQL.
-WIDENED_CHECKS = (('site_images', 'ck_image_type', "mime_type IN ('image/png','image/jpeg','image/webp','image/gif')"),)
+# Check rules that were widened: (table, name, new rule, text only the new rule has). Startup replaces the old rule on MySQL.
+WIDENED_CHECKS = (('site_images', 'ck_image_type', "mime_type IN ('image/png','image/jpeg','image/webp','image/gif')", 'image/gif'),
+                  ('version_decisions', 'ck_decision', "decision IN ('approved','rejected','retired','restored','deleted')", 'deleted'))
 
 
 def added(c):
@@ -35,11 +36,11 @@ def widened(c):
         return []
     tables = set(inspect(c).get_table_names())
     out = []
-    for table, name, rule in WIDENED_CHECKS:
+    for table, name, rule, marker in WIDENED_CHECKS:
         if table not in tables:
             continue
         found = {k['name']: str(k.get('sqltext', '')) for k in inspect(c).get_check_constraints(table)}
-        if name not in found or 'image/gif' not in found[name]:
+        if name not in found or marker not in found[name]:
             out.append((table, name, rule, name in found))
     return out
 

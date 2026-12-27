@@ -132,7 +132,7 @@ version_decisions = Table('version_decisions', metadata,
     Column('decision_id', Integer, primary_key=True), Column('version_id', String(64), ForeignKey('lstm_versions.version_id'), nullable=False),
     Column('evaluation_id', Integer, ForeignKey('evaluations.evaluation_id')), Column('decided_by', Integer, ForeignKey('admins.admin_id', ondelete='SET NULL')),
     Column('decision', String(12), nullable=False), Column('decided_at', DateTime, nullable=False), Column('note', Text),
-    CheckConstraint("decision IN ('approved','rejected','retired','restored')", name='ck_decision'))
+    CheckConstraint("decision IN ('approved','rejected','retired','restored','deleted')", name='ck_decision'))
 forecast_runs = Table('forecast_runs', metadata,
     Column('run_id', Integer, primary_key=True), Column('series_id', Integer, ForeignKey('market_series.series_id'), nullable=False),
     Column('version_id', String(64), ForeignKey('model_versions.version_id'), nullable=False), Column('data_date', String(MONTH), nullable=False),

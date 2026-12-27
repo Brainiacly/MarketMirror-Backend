@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlalchemy import select, insert, update, delete, func
 from marketmirror.database import design as d
 
-STATE = {'approved': 'approved', 'restored': 'approved', 'retired': 'retired', 'rejected': 'rejected'}
+STATE = {'approved': 'approved', 'restored': 'approved', 'retired': 'retired', 'rejected': 'rejected', 'deleted': 'deleted'}
 GROUP_MEASURES = ('home', 'rent', 'stock')
 
 
@@ -235,8 +235,9 @@ def set_meta(c, ident, meta, state=None):
     return 1
 
 
-def load(c, lock=False, ident=None):
-    """Every model (or one) as {'id', 'state', 'artifact', 'metadata_json'}, in id order."""
+def load(c, lock=False, ident=None, deleted=False):
+    """Every model (or one) as {'id', 'state', 'artifact', 'metadata_json'}, in id order. Deleted models (files removed, forecasts and
+    accuracy history kept) are left out unless deleted=True."""
     q = (select(d.lstm_versions, d.model_versions.c.label, d.model_versions.c.created_at, d.training_datasets.c.sha256.label('training_data_sha256'),
                 d.training_datasets.c.stored_path.label('training_data_path'), d.training_datasets.c.through_month)
          .join(d.model_versions, d.model_versions.c.version_id == d.lstm_versions.c.version_id)
@@ -250,6 +251,11 @@ def load(c, lock=False, ident=None):
         return []
     ids = [r['version_id'] for r in rows]
     state = states(c, ids)
+    if not deleted:
+        rows = [r for r in rows if state.get(r['version_id']) != 'deleted']
+        if not rows:
+            return []
+        ids = [r['version_id'] for r in rows]
     codes = {sid: code for code, sid in _series(c).items()}
     features = {}
     for f in c.execute(select(d.model_features).where(d.model_features.c.version_id.in_(ids)).order_by(d.model_features.c.position)).mappings():
@@ -299,6 +305,24 @@ def remove(c, ident):
         path.parent.rmdir()
     except OSError:
         pass
+
+
+def mark_deleted(c, ident):
+    """Table 10 Version retention: removing a model deletes its files only. Its record, forecasts and accuracy history stay, marked deleted."""
+    c.execute(insert(d.version_decisions).values(version_id=ident, decision='deleted', decided_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                                                 note='Files removed; forecasts and accuracy history kept'))
+    path = _details_path(ident)
+    path.unlink(missing_ok=True)
+    try:
+        path.parent.rmdir()
+    except OSError:
+        pass
+
+
+def undelete(c, ident, artifact, meta):
+    """Bring back a deleted model's files from an export: it returns to the state it had before it was deleted, with new details."""
+    c.execute(delete(d.version_decisions).where(d.version_decisions.c.version_id == ident, d.version_decisions.c.decision == 'deleted'))
+    write(c, ident, meta, artifact)
 
 
 def remove_all(c):

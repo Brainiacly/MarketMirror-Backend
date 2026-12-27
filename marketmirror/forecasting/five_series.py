@@ -37,6 +37,8 @@ def within(error,limit,tolerance=TOLERANCE):return error is not None and limit i
 from marketmirror.forecasting.test_settings import TestSettings
 ACCEPTANCE={'home':(12,5.0),'home_lower':(12,5.0),'home_upper':(12,5.0),'rent':(12,6.0),'stock':(12,4.0)}
 CITY='San Diego, CA'
+# Table 10 Minimum history: rent forecasting needs at least 60 verified months; home value LSTM forecasts need 10 years (checked in score).
+MINIMUM_MONTHS={'rent':60}
 
 class FiveOutputNet(nn.Module):
     def __init__(self,features,hidden=16,layers=1,bias=True,bias_init=0.,output_head='linear',dtype=torch.float64,seed=None,initialize=True,weight_min=-1.,weight_max=1.,bias_min=-1.,bias_max=1.):
@@ -313,7 +315,7 @@ def score(net,a,settings,mean,sd,train_end,val_end,series,legacy=False,test=None
         def avg(values):return float(np.mean(values)) if len(values) else None
         ve=errors(pred[val,j],actual[val],j);vb=errors(base[j],actual[val],j);te=errors(pred[test,j],actual[test],j);tb=errors(base[j],actual[test],j)
         record={'lstm_validation':avg(ve),'baseline_validation':avg(vb),'lstm_error':avg(te),'baseline_error':avg(tb),'test_months':int(test.sum()),'validation_months':int(val.sum()),'training_targets':int(fit),'verified_months':len(series[key]),'method':'none','reason':'Insufficient verified data','error_limit':None,'residual_quantile':None,'lstm_eligible':False,'baseline_eligible':False,'supported_months':0,'horizons':[],'qualify_rule':rules.rule_text()}
-        if fit>=24 and val.sum()>=12 and test.sum()>=12 and len(series[key])>=48 and np.isfinite(base[j]):
+        if fit>=24 and val.sum()>=12 and test.sum()>=12 and len(series[key])>=MINIMUM_MONTHS.get(key,48) and np.isfinite(base[j]):
             horizon,setting_limit=rules.acceptance(key);limit=rules.effective_limit(key,horizon);looser=rules.looser_than_report(key,horizon)
             record.update(error_limit=limit,setting_limit=setting_limit,report_limit=rules.report_limit(key,horizon),error_allowance=round(limit*(1+tol),6),horizon_months=horizon,tolerance=rules.tolerance,report_standard=not looser and rules.tolerance==0)
             held=recursive_errors(net,a,settings,mean,sd,base,val_end,len(a),horizon)[key];checked=recursive_errors(net,a,settings,mean,sd,base,train_end,val_end,horizon)[key]
@@ -540,7 +542,9 @@ def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,t
     for r in inputs['inputs']:progress(f"Input {r['input']}: {r['holdout_months_with_data']}/{r['holdout_months']} holdout months with data; {'in' if r['available_now'] else 'NOT in'} today's data")
     eligible=bool(reproduced and inputs['passed'] and any(v['method']!='none' for v in methods.values()))
     stage('Testing 5/5: cumulative diagnostics and saving evidence')
-    write_report(weights.parent,'TestingSummary.txt',{'model':version,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'inputs':inputs,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
+    rent_note=None if any(series['rent'][b]<series['rent'][a] for a,b in zip(sorted(series['rent']),sorted(series['rent'])[12:])) else 'The rent history has no downturn: the rent forecast was never tested in a falling market, and rents could also fall if home values decline at the same time (NFR-MOD-03).'
+    write_report(weights.parent,'TestingSummary.txt',{'model':version,'rent_downturn_note':rent_note,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'inputs':inputs,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
+    if rent_note:methods['rent']['reason']=(methods['rent'].get('reason') or '')+'. '+rent_note
     return {'methods':methods,'base':base,'stored':stored,'reproduced':reproduced,'downturn':downturn,'compatible':compatible,'compatibility_details':compatibility_details,
             'available':sorted(available),'inputs':inputs,'eligible':eligible,'first_test':first_test}
 
@@ -591,14 +595,15 @@ def test_candidate(repo,record,progress=print,stop_requested=None):
 
 
 def delete_model(repo,version):
-    """Delete a model that is not in use: its record, stored forecasts, test results and files. The approved model cannot be deleted."""
+    """Delete a model that is not in use (Table 10 Version retention): its files are removed, while its record, its stored forecasts and their
+    accuracy history are kept, marked deleted, so forecast evaluation history survives (NFR-MNT-07). The approved model cannot be deleted."""
     import shutil
     with repo.engine.begin() as c:
         found=model_store.load(c,lock=True,ident=version)
         if not found:raise ValueError('No such model')  # pragma: no branch (a raise inside "with" is reported as a missing exit)
         record=found[0]
         if record['state']=='approved':raise ValueError('The approved model is in use and cannot be deleted. Approve or restore another model first.')  # pragma: no branch (a raise inside "with" is reported as a missing exit)
-        model_store.remove(c,version)
+        model_store.mark_deleted(c,version)
     try:folder=model_path(ROOT,record['artifact']).parent
     except ValueError:return record['state']
     root=(ROOT/'runtime'/'models').resolve()

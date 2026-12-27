@@ -168,6 +168,15 @@ def comparison_estimates(repo,city,data,forecasts=None,policy=None,term=30,price
     # Retained public API for callers; no legacy interpolation or rent-ratio calculation.
     return context(repo,city,term,price_tier)[1]
 
+def has_downturn(observed):
+    """True when the verified history has a 12-month stretch that ended lower than it started (a decline, as in the downturn test)."""
+    months=sorted(observed)
+    return any(observed[b]<observed[a] for a,b in zip(months,months[12:]))
+
+
+RENT_DOWNTURN_NOTICE='Rent data has no period when rents fell, so the rent forecast has never been tested in a downturn. Rents could also fall if home values decline at the same time.'
+
+
 def target_value(data,forecasts,key,month,estimates=None):
     observed=data[key]
     if month in observed:return observed[month],'Historical'
@@ -249,6 +258,8 @@ def compare(repo,scenario):
         if backward:notice.append(f'{len(backward)} come from before the market data begins and are estimated from the trend of its first ten years; the further back, the less reliable they are.')
     if used_forecasts:
         notice.append('Future values are forecasts from the approved LSTM model or its baseline, not guarantees. Uncertainty increases over longer forecast periods. Future inflation uses the ten-year CPI growth rate and the mortgage rate stays at the last published rate.')
+        # NFR-MOD-03: with no downturn in the rent history, the results notice says that rents could also fall when home values do.
+        if any(f.get('series')=='rent' for f in used_forecasts) and not has_downturn(data.get('rent') or {}):notice.append(RENT_DOWNTURN_NOTICE)
         if any('trend' in str(f.get('method','')) for f in used_forecasts):notice.append('Some months are past the end of the published forecast and continue its trend; treat them as rough estimates.')
     if scenario.term not in (15,30):notice.append(f'The {scenario.term}-year mortgage rate is calculated from Freddie Mac\'s published 15- and 30-year rates; only those two are published.')
     notice.append('Educational estimates, not guarantees or recommendations. Excludes income and investment taxes, investment account fees, HOA fees, moving costs and rental deposits.')

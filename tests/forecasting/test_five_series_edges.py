@@ -151,6 +151,16 @@ def test_each_series_gets_lstm_baseline_or_unavailable(trained, monkeypatch):
     assert results['rent']['method'] == 'lstm' and results['rent']['horizons']
 
 
+def test_rent_needs_sixty_verified_months(trained, monkeypatch):
+    net, mean, sd, months, a, series, features, tr, va = trained
+    monkeypatch.setattr(fs, 'recursive_errors', lambda *args: {k: (np.full(5, 1.), np.full(5, 2.)) for k in fs.TARGETS})
+    short = dict(series, rent=dict(list(series['rent'].items())[-59:]))
+    results, _ = fs.score(net, a, SMALL, mean, sd, tr, va, short)
+    assert results['rent']['method'] == 'none' and results['rent']['reason'] == 'Insufficient verified data' and results['stock']['method'] == 'lstm'
+    results, _ = fs.score(net, a, SMALL, mean, sd, tr, va, dict(series, rent=dict(list(series['rent'].items())[-60:])))
+    assert results['rent']['method'] == 'lstm'
+
+
 def record(method, baseline_eligible=True):
     return {'method': method, 'reason': 'held-out result', 'error_limit': 5.0, 'baseline_eligible': baseline_eligible, 'baseline_residual_quantile': 1.0}
 
@@ -258,7 +268,21 @@ def test_deleting_models(saved):
     with pytest.raises(ValueError, match='No such model'):
         fs.delete_model(repo, 'f' * 32)
     folder = (root / record['artifact']).parent
+    with repo.engine.begin() as c:
+        from marketmirror.database import create
+        create.add_series_forecasts(c, [dict(model_id=version, series='home', region=fs.CITY, month='2020-01', generated_at=__import__('datetime').datetime(2020, 1, 1),
+                                             as_of='2019-12', method='lstm', value=1.0, low=.9, high=1.1)])
     assert fs.delete_model(repo, version) == 'candidate' and not folder.exists()
+    # Table 10 Version retention: the files go, the model leaves the lists, and its forecasts and accuracy history stay.
+    from sqlalchemy import select, func
+    from marketmirror.database import design as d
+    assert version not in [m['id'] for m in repo.models()]
+    with repo.engine.connect() as c:
+        assert c.execute(select(func.count()).select_from(d.forecast_runs).where(d.forecast_runs.c.version_id == version)).scalar() == 1
+        assert fs.model_store.load(c, ident=version, deleted=True)[0]['state'] == 'deleted'
+        assert fs.model_store.load(c, ident=version) == []
+    with pytest.raises(ValueError, match='No such model'):
+        fs.delete_model(repo, version)
     with repo.engine.begin() as c:
         fs.model_store.add(c, 'a' * 32, 'approved', 'runtime/models/x/weights.pt', {})
         fs.model_store.add(c, 'b' * 32, 'candidate', '../outside/weights.pt', {})

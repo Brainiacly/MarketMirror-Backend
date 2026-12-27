@@ -66,6 +66,7 @@ def test_a_real_training_then_test_saves_files_scores_each_series_and_stores_for
     assert tested['input_tests']['inputs'][0]['input'] == 'rate15' and tested['input_tests']['inputs'][0]['available_now']
     assert any(s.startswith('Chart ') for s in steps) and any(s.startswith('Input rate15:') for s in steps)
     summary = (folder / 'TestingSummary.txt').read_text(encoding='utf-8')
+    assert 'never tested in a falling market' in tested['methods']['rent']['reason'] and '"rent_downturn_note": "The rent history has no downturn' in summary
     assert 'TestingSummary' in summary and json.loads((folder / 'metadata.json').read_text())['admin_tested']
 
     # A second test replays against the stored forecast rows instead of reloading the weights.

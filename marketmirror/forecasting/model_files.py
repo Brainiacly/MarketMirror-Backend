@@ -158,6 +158,8 @@ def import_zip(repo, data, root=None):
     except zipfile.BadZipFile:
         raise ValueError('This is not a Market Mirror model export (.zip).') from None
     known = {r['id'] for r in repo.models()}
+    with repo.engine.connect() as c:
+        gone = {r['id'] for r in model_store.load(c, deleted=True)} - known  # deleted here earlier: their history is kept, so the files are restored to it
     grouped = {}
     for info in archive.infolist():
         if info.is_dir():
@@ -193,7 +195,10 @@ def import_zip(repo, data, root=None):
                     training_data_path=str((place / 'training-data.json').relative_to(base)))
         (place / 'metadata.json').write_text(json.dumps(meta, indent=2, allow_nan=False), encoding='utf-8')
         with repo.engine.begin() as c:
-            model_store.add(c, version, 'candidate', str((place / 'weights.pt').relative_to(base)), meta)
+            if version in gone:
+                model_store.undelete(c, version, str((place / 'weights.pt').relative_to(base)), meta)
+            else:
+                model_store.add(c, version, 'candidate', str((place / 'weights.pt').relative_to(base)), meta)
         imported.append(version)
     return imported
 

@@ -65,8 +65,9 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
         interest = balance * rate / 1200
         paid = min(monthly_payment, balance + interest)
         balance = max(0, balance + interest - paid)
-        # FR-CALC-03: conventional PMI ends at 78% of original value or the loan midpoint.
-        if loan_type == 'conventional' and (balance <= price * .78 or month_number >= term * 6):
+        # FR-CALC-03: conventional PMI ends when the scheduled balance reaches 78% of the original value, or at the midpoint: the month after
+        # the middle of the loan (a 30-year loan pays PMI through month 180, none from month 181; CFPB, 2026).
+        if loan_type == 'conventional' and (balance <= price * .78 or month_number > term * 6):
             mortgage_insurance_active = False
         mortgage_insurance = loan.insurance(month_number, scheduled) if mortgage_insurance_active else 0
 

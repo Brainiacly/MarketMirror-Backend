@@ -44,8 +44,8 @@ def independent(rows, cash, loan, term, closing, selling, tax, maintenance, insu
         interest = balance * r
         paid = min(pay, balance + interest)
         balance = max(D(0), balance + interest - paid)
-        if loan == 'conventional' and (balance <= price * D('0.78') or i >= term * 6):
-            mi_on = False                                     # FR-CALC-03: PMI ends at 78% or the loan's midpoint
+        if loan == 'conventional' and (balance <= price * D('0.78') or i > term * 6):
+            mi_on = False                                     # FR-CALC-03: PMI ends at 78%, or the month after the loan's midpoint
         mi = monthly_mi if mi_on else D(0)
         owner = paid + assessed * d(tax) / 12 + (d(insurance) + price * d(maintenance)) * scale / 12 + mi
         renting = rent + d(renter_insurance) * scale / 12
@@ -87,3 +87,18 @@ def test_a_hand_worked_month_one():
     # The renter invests the 781.89 difference; the buyer's equity is 400,000 less 6% selling cost less the 319,681.44 balance.
     assert month['renter_contribution'] == pytest.approx(781.8950, abs=.0001) and round(month['loan'], 2) == 319681.44
     assert month['buy'] == pytest.approx(400_000 * .94 - month['loan']) and month['rent'] == pytest.approx(92_000 + 781.8950, abs=.0001)
+
+
+def test_pmi_is_paid_through_the_loan_midpoint_and_stops_the_month_after():
+    # At 15% the balance is still above 78% of the price at the midpoint, so the midpoint rule ends PMI: paid in month 180, not in 181.
+    rows = [{'month': f'{2000 + i // 12}-{i % 12 + 1:02d}', 'home': 400_000., 'rent': 2_000., 'stock': 0., 'cpi': 300., 'rate': 15.0} for i in range(186)]
+    result = simulate(rows, 400_000 * .06, 'conventional', 30, closing=.03, selling=.06, tax=.012, maintenance=.01, insurance=1800, renter_insurance=240)
+    months = result['monthly']
+    assert months[179]['loan'] > 400_000 * .78 and months[179]['mortgage_insurance'] > 0 and months[180]['mortgage_insurance'] == 0
+
+
+def test_a_downturn_is_a_year_that_ended_lower():
+    from marketmirror.finance.comparison import has_downturn
+    rising = {f'2020-{m:02d}': 100 + m for m in range(1, 13)} | {f'2021-{m:02d}': 113 + m for m in range(1, 13)}
+    assert not has_downturn(rising) and not has_downturn({})
+    assert has_downturn(dict(rising, **{'2021-06': 100.0}))

@@ -200,7 +200,7 @@ def register(router, ctx):
             # Any model not in use can be deleted, tested or not, even while another job runs; only the model the running job is using is locked.
             busy_with_it = ctx.using(version)
             out.append(ui.form('models/delete', t, 'Delete model', ident, 'danger',
-                               confirm=('Delete this model?', f'{full_name(m)}, its forecasts and its files are deleted. This cannot be undone.', 'Delete model', True),
+                               confirm=('Delete this model?', f'The files of {full_name(m)} are deleted and it leaves the model lists. Its past forecasts and their accuracy history are kept. This cannot be undone.', 'Delete model', True),
                                disabled_reason='The running job is using this model.' if busy_with_it else None))
         return out
 
@@ -218,7 +218,7 @@ def register(router, ctx):
         bulk = (f'<form method="post" action="/admin/models/files/export">{token}'
                 + (ui.table(['Select', 'Model', 'Status', 'Size on disk', 'Protected'], rows, 'Model files') if rows else '<p>No models yet.</p>')
                 + f'<p><strong>Total model storage: {ui.escape(mf.readable(stock["total"]))}</strong></p>'
-                + ui.check('confirm_delete', 'I understand deleting removes the selected models, their forecasts and their files, and cannot be undone', False)
+                + ui.check('confirm_delete', 'I understand deleting removes the selected models and their files (past forecasts and their accuracy history are kept), and cannot be undone', False)
                 + '<div class="actions"><button class="btn btn-secondary">Export selected (.zip)</button>'
                 + '<button class="btn btn-danger" formaction="/admin/models/files/delete">Delete selected</button></div></form>')
         orphans = ''

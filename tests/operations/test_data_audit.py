@@ -90,3 +90,8 @@ def test_world_war_one_inflation_is_not_flagged_but_later_jumps_are():
     assert [l for l, _ in out] == ['OK']
     _, out = run(audit.check_values, 'cpi', rows('cpi', [('1990-03', 100.), ('1990-04', 110.)], 'US'))
     assert any('changes over 5%' in t for _, t in out)
+
+
+def test_the_end_of_wartime_price_controls_is_not_flagged():
+    _, out = run(audit.check_values, 'cpi', rows('cpi', [('1946-06', 18.7), ('1946-07', 19.8)], 'US'))
+    assert [l for l, _ in out] == ['OK']

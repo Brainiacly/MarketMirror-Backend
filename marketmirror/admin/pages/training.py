@@ -135,9 +135,15 @@ def _picker(ident, label, views):
             + '</div>')
 
 
-def _stop(t, kind):
+def _stop(t, kind, state):
+    """Stop training or Stop testing, usable only while that kind of job runs; training.mjs keeps it current from the live data."""
     from marketmirror.admin.context import stop_button
-    return stop_button(t, 'Model training' if kind == 'training' else 'Model tests', 'kind:train' if kind == 'training' else 'kind:test')
+    key = 'train' if kind == 'training' else 'test'
+    html = stop_button(t, 'Model training' if kind == 'training' else 'Model tests', 'kind:' + key)
+    if not state[key]:
+        html = html.replace('<button class="btn btn-danger">', f'<button class="btn btn-danger" disabled aria-describedby="why-stop-{key}">', 1)
+        html = html.replace('</form>', f'<p class="why" id="why-stop-{key}">{ui.escape(state[key + "_reason"])}</p></form>', 1)
+    return f'<div class="stop-control" data-stop="{key}">{html}</div>'
 
 
 def memory_meter(ram):
@@ -160,7 +166,7 @@ def training_dashboard(ctx, request, row):
     waiting = held_message(request.app.state.repo)
     locked = waiting or ctx.model_lock_reason()
     t = row['csrf']
-    controls = ui.form('job/train', t, 'Train new model', disabled_reason=locked, land='train-model') + _stop(t, 'training')
+    controls = ui.form('job/train', t, 'Train new model', disabled_reason=locked, land='train-model') + _stop(t, 'training', ctx.stop_state())
     ram = ctx.resources_now()
     notice = ui.message(waiting + ' <a href="/admin/held">Go to Held revisions</a>', 'warn') if waiting else ''
     return notice + f'''
@@ -187,13 +193,13 @@ def training_dashboard(ctx, request, row):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=12"></script>'''
+<script type="module" src="/static/training.mjs?v=13"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
     """Test page, step 3: the live picture of the test picked in the dropdown: each stage, accuracy against the limits and the downturn result."""
     t = row['csrf']
-    controls = _stop(t, 'testing')
+    controls = _stop(t, 'testing', ctx.stop_state())
     return f'''
 <section class="lab lab-test" id="testLab" data-url="/admin/training/data">
   <header class="lab-top">
@@ -217,7 +223,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=12"></script>'''
+<script type="module" src="/static/training.mjs?v=13"></script>'''
 
 
 def register(router, ctx):
@@ -246,7 +252,7 @@ def register(router, ctx):
                 'test_label': ctx.describe(testing)['title'] if testing else None, 'ram': status['ram'], 'jobs': [{k: j[k] for k in ('id', 'title', 'state', 'mb', 'seconds')} for j in status['jobs']],
                 'queue': status['queue'], 'job': str(shown['id']) if shown else None,
                 'trainings': [{'id': str(j['id']), 'title': ctx.describe(j)['title'], 'seconds': int(time.monotonic() - j['started'])} for j in trains],
-                'test': str(testing['id']) if testing else None,
+                'stop': ctx.stop_state(), 'test': str(testing['id']) if testing else None,
                 'tests': [{'id': str(j['id']), 'title': ctx.describe(j)['title'] + (' (testing its new model)' if j.get('kind') == 'train' else ''),
                            'seconds': int(time.monotonic() - j['started'])} for j in tests]}
         if version:

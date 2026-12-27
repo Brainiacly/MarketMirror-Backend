@@ -745,6 +745,10 @@ details.row-action > summary.btn-danger { color: var(--red); }
 .preset-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 0 0 12px; }
 .preset-row label { display: grid; gap: 4px; font-weight: 700; }
 .preset-row .preset-why { flex-basis: 100%; }
+.beta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.beta-row form { margin: 0; }
+.stop-control { display: contents; }
+.stop-control .why { flex-basis: 100%; margin: 4px 0 0; }
 .preset-notes { margin: 6px 0 0; padding-left: 1.2rem; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .fields.four { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 14px; }

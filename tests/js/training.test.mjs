@@ -69,3 +69,31 @@ test('chart picker: one chart shows at a time and the choice is remembered', () 
   assert.deepEqual(panels.map((p) => p.hidden), [true, false], 'the remembered chart shows when the page opens again');
   assert.deepEqual(shown, ['guess']);
 });
+
+const { syncStop } = await import('../../admin_ui/assets/training.mjs');
+
+function stopBox(kind) {
+  const attrs = {};
+  const button = { disabled: false, setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; }, attrs };
+  const form = { children: [], append(el) { this.children.push(el); } };
+  const box = { dataset: { stop: kind }, querySelector: (sel) => (sel === 'button' ? button : sel === 'form' ? form : sel === '.why' ? form.children[0] || null : null) };
+  return { box, button, form };
+}
+
+test('Stop training and Stop testing turn on only while that kind of job runs, with the reason when off', () => {
+  const train = stopBox('train'), testing = stopBox('test');
+  const doc = { querySelectorAll: () => [train.box, testing.box], createElement: () => ({ hidden: false, textContent: '' }) };
+  syncStop(doc, { stop: { train: false, train_reason: 'Training is done. Its automatic test is running: stop it under Watch testing.', test: true } });
+  assert.equal(train.button.disabled, true);
+  assert.match(train.form.children[0].textContent, /Watch testing/);
+  assert.equal(train.button.attrs['aria-describedby'], 'why-stop-train');
+  assert.equal(testing.button.disabled, false);
+  syncStop(doc, { stop: { train: true, test: false } });
+  assert.equal(train.button.disabled, false);
+  assert.equal(train.form.children[0].hidden, true);
+  assert.equal(train.button.attrs['aria-describedby'], undefined);
+  assert.equal(testing.button.disabled, true);
+  assert.equal(testing.form.children[0].textContent, 'No test is running.');
+  syncStop(doc, null);
+  assert.equal(train.button.disabled, true);
+});

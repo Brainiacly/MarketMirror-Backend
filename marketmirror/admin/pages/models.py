@@ -132,6 +132,10 @@ def settings_form(repo, t, parts=False):
               + '</select></label><button class="btn btn-secondary">Use this preset</button>'
               + '<details class="preset-why"><summary>What the presets mean</summary><ul class="preset-notes">'
               + ''.join(f'<li><strong>{ui.escape(label)}:</strong> {ui.escape(why)}</li>' for label, why, _ in presets.values()) + '</ul></details></form>')
+    beta = ui.form('models/settings/random', t, 'Random settings (Beta)', style='secondary',
+                   confirm=('Fill every training setting at random?', 'Beta: every training setting gets a random value inside its allowed range, kept to a size this server can train. '
+                            'Your current training settings are replaced; model inputs and test rules stay the same. Use Reset to defaults to go back.', 'Fill at random', False))
+    preset += f'<div class="beta-row">{beta}</div>'
     from marketmirror.operations import automation as _auto
     auto_test = (_auto.load(repo, 'training_flow') or {}).get('auto_test', True)
     after = ui.field('When training finishes', '<select name="auto_test">'
@@ -525,6 +529,20 @@ def register(router, ctx):
         automation.save(request.app.state.repo, KEY, {'epochs': fewest, **{k: form_value(checked, k) for k in SAVED}})
         request.app.state.repo.event('settings', f'Training settings set from the preset: {presets[data["preset"]][0]}')
         return ctx.back('/admin/models')
+
+    @router.post('/admin/models/settings/random')
+    async def random_training_settings(request: Request):
+        """Beta: replace the training settings with random values inside their allowed ranges; the model inputs stay as they are."""
+        _, _ = await ctx.protected(request)
+        from marketmirror.forecasting.training_settings import random_settings, settings_from_form, form_value, SAVED, KEY
+        try:
+            checked, fewest = settings_from_form(random_settings(*preset_inputs(request.app.state.repo)))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        from marketmirror.operations import automation
+        automation.save(request.app.state.repo, KEY, {'epochs': fewest, **{k: form_value(checked, k) for k in SAVED}})
+        request.app.state.repo.event('settings', 'Training settings filled at random (Beta)')
+        return ctx.back('/admin/models#train')
 
     @router.post('/admin/models/test-settings')
     async def save_test_settings(request: Request):

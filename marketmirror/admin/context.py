@@ -411,7 +411,10 @@ class Context:
                         return 'unqueued'
             now = self.active()
             if ident and ident.startswith('kind:'):
-                of_kind = self.active((ident[5:],))
+                # A training that has moved on to its automatic test belongs to Stop testing, not Stop training.
+                after = {id(j) for j, _ in self.testing_in_training()}
+                trains = [j for j in self.active(('train',)) if id(j) not in after]
+                of_kind = {'kind:train': trains, 'kind:test': self.active(('test',)) + [j for j in self.active(('train',)) if id(j) in after]}.get(ident, self.active((ident[5:],)))
                 current = of_kind[-1] if of_kind else None
                 ident = None
             else:
@@ -423,6 +426,23 @@ class Context:
             if current.get('paused') and resources.resume(current['process'].pid):
                 current['paused'] = False
             return 'stopping'
+
+    def stop_state(self):
+        """Whether Stop training and Stop testing can be used now, with the reason shown when they cannot."""
+        after = {id(j) for j, _ in self.testing_in_training()}
+        trains = [j for j in self.active(('train',)) if id(j) not in after]
+        tests = self.active(('test',)) + [j for j in self.active(('train',)) if id(j) in after]
+
+        def can(jobs, idle):
+            jobs = [j for j in jobs if j.get('marker')]
+            if not jobs:
+                return False, idle
+            if all(j['marker'].exists() for j in jobs):
+                return False, 'Stopping at the next step.'
+            return True, ''
+        train, train_reason = can(trains, 'Training is done. Its automatic test is running: stop it under Watch testing.' if after else 'No training is running.')
+        test, test_reason = can(tests, 'No test is running.')
+        return {'train': train, 'train_reason': train_reason, 'test': test, 'test_reason': test_reason}
 
     def start_tests(self):
         with self.lock:

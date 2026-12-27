@@ -135,7 +135,7 @@ EPOCHS = 1000  # every training round runs at least 1,000 epochs
 MIN_EPOCHS = 1000
 MAX_EPOCHS = 10000
 DEFAULT_MOST = 3000  # keep improving past the minimum, up to 3,000 epochs
-FIELDS = (('epochs', 'Fewest epochs per round (at least 1,000)', MIN_EPOCHS, MAX_EPOCHS, 1), ('max_epochs', 'Most epochs per round', MIN_EPOCHS, 20000, 1), ('learning_rate', 'Learning rate (alpha)', .000001, .1, 'any'),
+FIELDS = (('epochs', 'Fewest epochs per round (at least 1,000)', MIN_EPOCHS, MAX_EPOCHS, 1), ('max_epochs', 'Most epochs per round (0 = stop at the fewest)', 0, 20000, 1), ('learning_rate', 'Learning rate (alpha)', .000001, .1, 'any'),
           ('hidden', 'Hidden units per layer', 8, MOST_HIDDEN, 1), ('layers', 'LSTM layers', 1, MOST_LAYERS, 1),
           ('lookback', 'Months of history per forecast (lookback)', 2, 600, 1), ('patience', 'Consecutive passes averaged to choose the best model', 1, 2000, 1))
 
@@ -226,3 +226,36 @@ def size_presets(training_months, inputs, outputs=5):
         'two_layers': (f'Two layers ({max(8, by_data // 2)} units each)', 'The same size as "Sized to the data", split over two layers, with two years of history per step.',
                        dict(base, hidden=max(8, by_data // 2), layers=2, lookback=24)),
     }
+
+
+def random_settings(months, inputs, rng=None, tries=500):
+    """Beta: every training setting picked at random within its allowed range, kept to a network the server can train (not heavy, not too big).
+    Returns the form values (strings) ready for settings_from_form; the model inputs are not touched."""
+    import math
+    import random
+    rng = rng or random.SystemRandom()
+    log = lambda lo, hi: math.exp(rng.uniform(math.log(lo), math.log(hi)))
+    rows = max(24, months)
+    for _ in range(tries):
+        hidden, layers = round(log(8, MOST_HIDDEN)), rng.randint(1, MOST_LAYERS)
+        lookback = rng.randint(2, max(2, min(600, rows // 2)))
+        epochs = rng.randint(MIN_EPOCHS, MAX_EPOCHS)
+        most = rng.randint(epochs, 20000)
+        size = size_estimate(hidden, layers, lookback, inputs=inputs // 2 or 5, rows=rows, epochs=most)
+        if size['heavy'] or size['too_big']:
+            continue
+        w = sorted(round(rng.uniform(-10, 10), 3) for _ in range(2))
+        b = sorted(round(rng.uniform(-10, 10), 3) for _ in range(2))
+        values = {'epochs': epochs, 'max_epochs': most, 'learning_rate': f'{log(1e-6, .1):.6g}', 'hidden': hidden, 'layers': layers,
+                  'lookback': lookback, 'patience': rng.randint(1, min(2000, epochs)), 'optimizer': rng.choice(list(OPTIMIZERS)),
+                  'output_head': rng.choice(list(OUTPUT_HEADS)), 'automatic': rng.choice(('true', 'false')), 'recovery_factor': round(rng.uniform(.1, .9), 2),
+                  'bias': rng.choice(('true', 'false')), 'weight_min': w[0], 'weight_max': w[1], 'bias_min': b[0], 'bias_max': b[1],
+                  'optimizer_preset': rng.choice([*OPTIMIZER_PRESETS, 'custom']), 'adam_beta1': round(rng.uniform(0, .9999), 4),
+                  'adam_beta2': round(rng.uniform(0, .99999), 5), 'adam_epsilon': f'{log(1e-12, 1e-3):.3g}', 'weight_decay': round(rng.uniform(0, .1), 4)}
+        values = {k: str(v) for k, v in values.items()}
+        try:
+            settings_from_form(values)
+        except ValueError:
+            continue
+        return values
+    raise ValueError('No random settings fit the server; try again.')

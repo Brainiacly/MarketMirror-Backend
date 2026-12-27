@@ -342,6 +342,7 @@ export function render(doc, data, hover = null) {
   const tpill = doc.getElementById("testPill");
   if (tpill) { tpill.textContent = testing ? "Testing" : data.tested ? (data.eligible ? "Passed" : "Not eligible") : saved ? "Not tested" : "Idle"; tpill.dataset.state = testing ? "running" : data.tested && !data.eligible ? "bad" : "idle"; }
   setText(doc, "testJob", testing ? (data.live.test_label || data.live.label) : saved || (data.latest_model ? `Newest model ${data.latest_model.slice(0, 8)}` : "No test is running."));
+  syncStop(doc, data.live);
   const maximum = data.maximum || last.epoch || 0;
   meter(root, "progress", maximum ? (last.epoch || 0) / maximum : 0, last.epoch ? `${last.epoch.toLocaleString()} / ${maximum.toLocaleString()}` : "—", COLORS.training);
   meter(root, "alpha", last.alpha ? (Math.log10(last.alpha) + 6) / 4 : 0, fmt(last.alpha, 6), COLORS.alpha);
@@ -405,6 +406,22 @@ export function render(doc, data, hover = null) {
   const testList = doc.getElementById("labEvents"); if (testList) testList.innerHTML = stageList(data, testing);
   setLog(doc, "labLog", data.messages || [], saved ? `Saved model. ${data.reason || ""}` : "Waiting…");
   setLog(doc, "testLog", data.test_messages || [], saved ? (data.tested ? `Tested. ${data.reason || ""}` : "This model has not been tested yet. Select Test selected model.") : "Waiting…");
+}
+
+/** Stop training and Stop testing work only while that kind of job runs; otherwise they are off, with the reason under them. */
+export function syncStop(doc, live) {
+  const state = (live && live.stop) || {};
+  for (const box of doc.querySelectorAll("[data-stop]")) {
+    const kind = box.dataset.stop, button = box.querySelector("button"), form = box.querySelector("form");
+    if (!button || !form) continue;
+    const can = Boolean(state[kind]);
+    let why = box.querySelector(".why");
+    button.disabled = !can;
+    if (can) { button.removeAttribute("aria-describedby"); if (why) why.hidden = true; continue; }
+    if (!why) { why = doc.createElement("p"); why.className = "why"; why.id = `why-stop-${kind}`; form.append(why); }
+    why.hidden = false; why.textContent = state[`${kind}_reason`] || (kind === "train" ? "No training is running." : "No test is running.");
+    button.setAttribute("aria-describedby", why.id);
+  }
 }
 
 /** Live server RAM against the ceiling, the slots in use, and each running or waiting job. */

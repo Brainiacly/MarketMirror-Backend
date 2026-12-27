@@ -71,3 +71,43 @@ def test_bad_names_wrong_code_and_unknown_users(repo, isolated_runtime, monkeypa
         unknown = client.post('/admin/login', data={'username': 'nobody', 'password': PASSWORD})
         wrong = client.post('/admin/login', data={'username': 'admin', 'password': PASSWORD + 'x'})
         assert unknown.status_code == wrong.status_code == 401 and unknown.text == wrong.text
+
+
+def test_listing_usage_duplicates_mismatched_passwords_replacing_a_phone_and_keeping_on_no(repo, isolated_runtime, monkeypatch):
+    (isolated_runtime / '.env').write_text('MM_ADMIN_TOTP_SECRET=old\n', encoding='utf-8'); monkeypatch.setattr(admin_accounts, 'ROOT', isolated_runtime)
+    lines = []
+    for bad in ([], ['delete', 'x'], ['add']):
+        with pytest.raises(SystemExit, match='Usage'):
+            admin_accounts.main(bad, show=lines.append)
+    admin_accounts.main(['list'], show=lines.append)
+    assert lines[-1].startswith('admin  authenticator ') and lines[-1].endswith('recovery codes left 0')
+    with pytest.raises(SystemExit, match='already exists'):
+        admin_accounts.main(['add', 'admin'], ask=lambda p: PASSWORD, show=lines.append)
+    replies = iter([PASSWORD, PASSWORD + 'x'])
+    with pytest.raises(SystemExit, match='do not match'):
+        admin_accounts.main(['add', 'brian'], ask=lambda p: next(replies), show=lines.append)
+    for command in ('authenticator', 'remove'):
+        with pytest.raises(SystemExit, match='No account named ghost'):
+            admin_accounts.main([command, 'ghost'], show=lines.append, confirm=lambda _: 'REMOVE')
+    seen = {}
+
+    def show(line):
+        if 'Setup key:' in line:
+            seen['secret'] = line.split()[-1]
+        lines.append(line)
+    admin_accounts.main(['authenticator', 'admin'], ask=lambda p: totp.code_at(seen['secret'], totp.counter_now()), show=show)
+    assert lines[-1].startswith('Authenticator replaced for admin') and 'MM_ADMIN_TOTP_SECRET' not in (isolated_runtime / '.env').read_text()
+    admin_accounts.main(['list'], show=lines.append)
+    assert lines[-1] == 'admin  authenticator set  recovery codes left 10'
+    assert admin_accounts.main(['remove', 'admin'], show=lines.append, confirm=lambda _: 'no') is None and auth.accounts(repo) == ['admin']
+
+
+def test_the_key_file_is_written_with_a_key_kept_and_running_it_as_a_script(tmp_path, monkeypatch):
+    path = tmp_path / '.env'
+    admin_accounts.save_secret('clint', 'ABC', path)
+    assert path.read_text().strip().endswith('=ABC')
+    import runpy
+    from pathlib import Path
+    monkeypatch.setattr('sys.argv', ['admin_accounts'])
+    with pytest.raises(SystemExit, match='Usage'):
+        runpy.run_path(str(Path(admin_accounts.__file__)), run_name='__main__')

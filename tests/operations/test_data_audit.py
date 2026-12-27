@@ -95,3 +95,97 @@ def test_world_war_one_inflation_is_not_flagged_but_later_jumps_are():
 def test_the_end_of_wartime_price_controls_is_not_flagged():
     _, out = run(audit.check_values, 'cpi', rows('cpi', [('1946-06', 18.7), ('1946-07', 19.8)], 'US'))
     assert [l for l, _ in out] == ['OK']
+
+
+def test_say_counts_and_prints(capsys):
+    audit.counts.clear()
+    audit.say('OK', 'fine')
+    assert audit.counts['OK'] == 1 and capsys.readouterr().out == 'OK   fine\n'
+
+
+def test_regions_are_checked_apart_and_a_clean_download_matches(tmp_path):
+    stored, out = run(audit.check_values, 'rent', rows('rent', [('2020-01', 2500.)]) + rows('rent', [('2020-02', 2510.)], 'US'))
+    assert [l for l, _ in out] == ['OK'] and len(stored) == 2
+    raw = tmp_path / 'runtime' / 'raw'; raw.mkdir(parents=True); (raw / 'ok.bin').write_bytes(b'x'); (raw / 'bad.bin').write_bytes(b'x')
+
+    class Clean:
+        def parse(self, data):
+            return rows('rent', [('2020-01', 2500.)]) + rows('home', [('2020-01', 1.)])
+
+    class Broken:
+        def parse(self, data):
+            raise ValueError('columns changed')
+    _, out = run(audit.check_download, 'rent', Clean(), 'ok', {('San Diego, CA', '2020-01'): 2500.}, tmp_path)
+    assert out == [('OK', 'rent: all 1 values in the saved download match the database')]
+    _, out = run(audit.check_download, 'rent', Broken(), 'bad', {}, tmp_path)
+    assert out[0][0] == 'FAIL' and 'no longer parses: ValueError: columns changed' in out[0][1]
+
+
+def model(tmp_path, frozen, meta=None, name=None):
+    path = tmp_path / 'runtime' / 'models' / 'm' / 'training-data.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if frozen is not None:
+        path.write_text(json.dumps(frozen))
+    meta = dict(meta or {}, training_data_path='runtime/models/m/training-data.json')
+    if name:
+        meta['display_name'] = name
+    return {'id': 'a' * 32, 'state': 'candidate', 'metadata_json': meta}
+
+
+MONTHS = ['2020-01', '2020-02', '2020-03', '2020-04']
+VERIFIED = {'home': {('San Diego, CA', m): 1.0 for m in MONTHS}, 'stock': {('US', m): .01 for m in MONTHS}}
+
+
+def test_frozen_training_files_are_checked(tmp_path):
+    _, out = run(audit.check_model, {'id': 'b' * 32, 'state': 'approved', 'metadata_json': {}}, VERIFIED, tmp_path)
+    assert out == [('WARN', 'model bbbbbbbb (approved): no frozen training file on disk')]
+    _, out = run(audit.check_model, model(tmp_path, {'months': [], 'split': None}), VERIFIED, tmp_path)
+    assert out[0][0] == 'FAIL' and 'no months or no split' in out[0][1]
+    good = {'months': MONTHS, 'split': [2, 3], 'features': ['home', 'stock'], 'series': {'home': {m: 1.0 for m in MONTHS}, 'stock': {m: .01 for m in MONTHS}}}
+    _, out = run(audit.check_model, model(tmp_path, good, {'evaluation_policy': {'test_months': ['2020-04']}}, 'Spring'), VERIFIED, tmp_path)
+    assert [l for l, _ in out] == ['OK', 'OK'] and 'model Spring (candidate): learns from 2020-01 to 2020-02' in out[0][1]
+    _, out = run(audit.check_model, model(tmp_path, good, {'evaluation_policy': {'test_months': ['2020-03']}}), VERIFIED, tmp_path)
+    assert 'recorded test months do not match' in out[0][1]
+    bad = dict(good, split=[3, 2], series={'home': {'2020-01': 'x', '2020-02': 2.0, '2019-12': 1.0}})
+    _, out = run(audit.check_model, model(tmp_path, bad), VERIFIED, tmp_path)
+    text = ' '.join(t for _, t in out)
+    assert 'not finite numbers' in text and 'no verified value' in text and 'differ from today' in text and 'not in time order' in text
+    assert not any(l == 'OK' for l, _ in out)
+
+
+def test_the_whole_audit_reads_the_database_and_returns_a_failure_code(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    from marketmirror.database.repository import Repository
+    from marketmirror.core import config
+    from marketmirror.data import providers, indicators
+    repo = Repository(create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)); repo.initialize()
+    values = rows('home', [('2020-01', 700000.), ('2020-02', 702000.)])
+    monkeypatch.setattr(Repository, 'connect', staticmethod(lambda url: repo))
+    monkeypatch.setattr(config, 'database_url', lambda test=False: 'sqlite://')
+    monkeypatch.setattr(config, 'ROOT', tmp_path)
+    monkeypatch.setattr(repo, 'rows', lambda q: values if 'observation' in str(q).lower() else [{'key': 'home', 'sha256': None}])
+    monkeypatch.setattr(repo, 'models', lambda: [{'id': 'c' * 32, 'state': 'candidate', 'metadata_json': {}}])
+    monkeypatch.setattr(repo.engine, 'dispose', lambda: None)
+
+    class Adapter:
+        def __init__(self, key): self.key = key
+    monkeypatch.setattr(providers, 'adapters', lambda: [Adapter('home'), Adapter('rent')])
+    monkeypatch.setattr(indicators, 'adapters', lambda: [])
+    audit.counts.clear()
+    assert audit.main() == 0
+    values.append({'source': 'home', 'region': 'San Diego, CA', 'month': '2020-13', 'value': 1.})
+    audit.counts.clear()
+    assert audit.main() == 1
+
+
+def test_running_it_as_a_script(monkeypatch):
+    import runpy
+    from pathlib import Path
+    from marketmirror.database.repository import Repository
+    from marketmirror.core import config
+    monkeypatch.setattr(config, 'database_url', lambda test=False: 'mysql+pymysql://u@db/mm')
+    monkeypatch.setattr(Repository, 'connect', staticmethod(lambda url: (_ for _ in ()).throw(ConnectionRefusedError('no database'))))
+    import pytest
+    with pytest.raises(ConnectionRefusedError):
+        runpy.run_path(str(Path(audit.__file__)), run_name='__main__')

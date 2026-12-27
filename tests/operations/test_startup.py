@@ -150,3 +150,81 @@ def test_test_only(monkeypatch):
     assert start.main()==0;popen.assert_not_called()
 
 
+
+
+def test_preflight_on_the_read_only_live_preview_only_reads(monkeypatch):
+    from unittest.mock import MagicMock
+    prod = MagicMock(); prod.rows.return_value = [{'enabled': 1}]
+    monkeypatch.setattr(start.shutil, 'which', lambda _: 'tool')
+    monkeypatch.setattr(start, 'database_url', lambda is_test: is_test)
+    monkeypatch.setattr(start.Repository, 'connect', lambda url: prod)
+    monkeypatch.setattr(start, 'live_preview', lambda: True)
+    start.preflight()
+    prod.verify_integrity.assert_not_called() and None
+    assert prod.rows.call_count >= 3
+
+
+def test_critical_startup_blocks_on_a_failed_critical_or_ui_check(gate_deps, monkeypatch):
+    pre, run, py, js, stmt, accept, root = gate_deps
+    monkeypatch.setenv('MM_TEST_MODE', 'critical')
+    monkeypatch.setattr(start, 'verify_selected_js', Mock())
+    start.gate()
+    assert 'FINAL: PASS (critical' in (root / 'runtime/quality/startup-summary.txt').read_text()
+    run.side_effect = lambda name, *a: (1, 'failed') if name == 'Critical-UI' else (0, 'ok')
+    with pytest.raises(RuntimeError, match='Critical-UI'):
+        start.gate()
+    run.side_effect = lambda name, *a: (1, 'failed') if name == 'Critical' else (0, 'ok')
+    with pytest.raises(RuntimeError, match='Critical'):
+        start.gate()
+    assert 'FINAL: BLOCKED' in (root / 'runtime/quality/startup-summary.txt').read_text()
+
+
+def test_a_noncritical_group_failure_is_recorded_as_a_warning(gate_deps, monkeypatch):
+    pre, run, py, js, stmt, accept, root = gate_deps
+    monkeypatch.setenv('MM_TEST_MODE', 'group'); monkeypatch.setenv('MM_TEST_GROUP', '2'); monkeypatch.setenv('MM_REQUIRE_ACCEPTANCE', 'false')
+    monkeypatch.setattr(start, 'verify_selected_js', Mock())
+    run.side_effect = lambda name, *a: (1, 'failed') if name == 'Python' else (0, 'ok')
+    repo = Mock()
+    monkeypatch.setattr(start, 'live_preview', lambda: False)
+    monkeypatch.setattr(start, 'database_url', lambda test=False: 'url')
+    monkeypatch.setattr(start.Repository, 'connect', lambda url: repo)
+    start.gate()
+    assert repo.event.call_args.args[0] == 'failed' and 'group 2' in repo.event.call_args.args[1]
+    monkeypatch.setattr(start, 'live_preview', lambda: True)
+    start.gate()
+    assert repo.event.call_count == 1
+
+
+def test_the_read_only_preview_starts_only_the_api(monkeypatch):
+    import sys
+    monkeypatch.setattr(start, 'gate', Mock()); monkeypatch.setattr(sys, 'argv', ['start.py'])
+    monkeypatch.setattr(start, 'live_preview', lambda: True)
+    monkeypatch.setattr(start, 'record_test_run', lambda *a: None)
+    called = []
+    monkeypatch.setattr(start.subprocess, 'call', lambda cmd, cwd=None: called.append(cmd) or 0)
+    popen = Mock(); monkeypatch.setattr(start.subprocess, 'Popen', popen)
+    assert start.main() == 0 and called[0][-5:] == ['--host', '127.0.0.1', '--port', '8000', '--no-access-log'] and not popen.called
+
+
+@pytest.mark.parametrize('value,count', [('5', 5), ('99', 8), ('-2', 0), ('many', 3)])
+def test_visitor_process_count(monkeypatch, value, count):
+    monkeypatch.setenv('MM_PUBLIC_WORKERS', value)
+    assert start.public_worker_count() == count
+
+
+def test_visitor_processes_can_be_turned_off(monkeypatch, no_real_database):
+    import sys
+    monkeypatch.setenv('MM_PUBLIC_WORKERS', '0')
+    assert start.public_process() is None
+    monkeypatch.setattr(start, 'gate', lambda: None); monkeypatch.setattr(sys, 'argv', ['start.py'])
+    monkeypatch.setattr(start, 'record_test_run', lambda *a: None); monkeypatch.setattr(start, 'record_restart', lambda: None)
+    worker = Mock(); monkeypatch.setattr(start.subprocess, 'Popen', Mock(return_value=worker)); monkeypatch.setattr(start.subprocess, 'call', Mock(return_value=0))
+    assert start.main() == 0 and worker.terminate.call_count == 2
+
+
+def test_a_blocked_start_on_the_live_preview_writes_nothing(monkeypatch):
+    import sys
+    monkeypatch.setattr(start, 'gate', Mock(side_effect=RuntimeError('tests failed'))); monkeypatch.setattr(sys, 'argv', ['start.py', '--test-only'])
+    monkeypatch.setattr(start, 'record_test_run', lambda *a: None); monkeypatch.setattr(start, 'live_preview', lambda: True)
+    connect = Mock(); monkeypatch.setattr(start.Repository, 'connect', connect)
+    assert start.main() == 1 and not connect.called

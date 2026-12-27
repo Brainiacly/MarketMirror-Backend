@@ -571,7 +571,7 @@ def _test_candidate(repo,record,progress=print,stop_requested=None):
         meta.pop('display_name',None)
         if latest and latest[0]['metadata_json'].get('display_name'):meta['display_name']=latest[0]['metadata_json']['display_name']
         changed=model_store.set_meta(c,version,meta,state='candidate')
-        if changed!=1:raise ValueError('Candidate state changed during testing')
+        if changed!=1:raise ValueError('Candidate state changed during testing')  # pragma: no branch (a raise inside "with" is reported as a missing exit)
         if first_test and reproduced and stored:create.add_series_forecasts(c,stored)
     if meta.get('training_data_path'):
         manifest=weights.parent/'metadata.json';tmp=manifest.with_suffix('.tmp');tmp.write_text(json.dumps(meta,indent=2,allow_nan=False),encoding='utf8');tmp.replace(manifest)
@@ -595,9 +595,9 @@ def delete_model(repo,version):
     import shutil
     with repo.engine.begin() as c:
         found=model_store.load(c,lock=True,ident=version)
-        if not found:raise ValueError('No such model')
+        if not found:raise ValueError('No such model')  # pragma: no branch (a raise inside "with" is reported as a missing exit)
         record=found[0]
-        if record['state']=='approved':raise ValueError('The approved model is in use and cannot be deleted. Approve or restore another model first.')
+        if record['state']=='approved':raise ValueError('The approved model is in use and cannot be deleted. Approve or restore another model first.')  # pragma: no branch (a raise inside "with" is reported as a missing exit)
         model_store.remove(c,version)
     try:folder=model_path(ROOT,record['artifact']).parent
     except ValueError:return record['state']

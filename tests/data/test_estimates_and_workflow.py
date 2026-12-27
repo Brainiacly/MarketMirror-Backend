@@ -79,7 +79,7 @@ def test_gap_policy_settings():
 
 
 def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
-    monkeypatch.setattr(pipeline, 'LOCK', tmp_path / 'lock')
+    monkeypatch.setattr(pipeline, 'ROOT', tmp_path)
     calls = []
     monkeypatch.setattr(pipeline, 'refresh', lambda repo, progress, stop_requested=None, force=False, only=None: calls.append('refresh'))
     monkeypatch.setattr(prepared_market, 'prepare', lambda repo, progress, stop_requested=None: calls.append('prepare'))

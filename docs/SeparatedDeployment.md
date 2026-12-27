@@ -45,7 +45,7 @@ git diff --stat HEAD origin/main
 
 Review the change list. Stop the app service (not MySQL), complete the verified backup, then use `git pull --ff-only origin main`. Old tracked `frontend/` files will be removed by Git; move any verified obsolete untracked public assets into the private backup, rather than deleting unknown files. `git ls-files frontend` must be empty. Preserve `runtime/`, `.env`, virtual environments, original source backup, database schema and models. The new admin files belong under `admin_ui/`.
 
-Keep the existing production settings; edit or add the single `MM_PUBLIC_FRONTEND_ORIGIN=https://brainiacly.github.io` entry to `.env`. Leave `MM_LOCAL_FRONTEND_ORIGIN` blank in production and do not set `MM_FRONTEND_ROOT` on the production service. Keep the existing database credentials and authenticator configuration. Run `.venv/bin/python -m scripts.update_env`, `.venv/bin/python -m pip install -r requirements.txt`, `.venv/bin/python -m pip check`, and `npm ci`. Stop on errors. Use the existing installed Playwright browser engines. Do not run database setup against production.
+Keep the existing production settings; edit or add the single `MM_PUBLIC_FRONTEND_ORIGIN=https://brainiacly.github.io` entry to `.env`. Leave `MM_LOCAL_FRONTEND_ORIGIN` blank in production and do not set `MM_FRONTEND_ROOT` on the production service. Keep the existing database credentials and authenticator configuration. Run `.venv/bin/python -m pip install -r requirements.txt`, `.venv/bin/python -m pip check`, and `npm ci`. Stop on errors. Use the existing installed Playwright browser engines. Do not run database setup against production.
 
 ## Public API and private admin cutover
 

@@ -77,7 +77,7 @@ def main(argv=None, ask=getpass.getpass, show=print, confirm=input):
             show(f'Authenticator replaced for {username}; their old phone and codes no longer work. Restart Market Mirror.')
         else:
             if username not in names: raise SystemExit(f'No account named {username}.')
-            if confirm(f'Type REMOVE to delete the account {username}: ') != 'REMOVE': return
+            if confirm(f'Type REMOVE to delete the account {username}: ') != 'REMOVE': return  # pragma: no branch (a return through "finally" is reported as a missing exit)
             with repo.engine.begin() as c: auth.remove_account(c, username)
             save_secret(username, '')
             show(f'Account {username} removed. Restart Market Mirror.')

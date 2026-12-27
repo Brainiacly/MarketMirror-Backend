@@ -69,14 +69,17 @@ def inventory(repo, root=None):
     records = repo.models()
     keep = protected(records)
     rows, known = [], set()
+    base = models_root(root)
     for r in records:
         place = folder_of(r, root)
+        details = base / r['id']  # each model's details.json folder (model_store) belongs to that model, never a leftover
+        known.add(details.resolve())
         if place is not None:
             known.add(place.resolve())
-        rows.append({'id': r['id'], 'state': r['state'], 'bytes': size_of(place), 'missing': place is None or not place.is_dir(),
+        extra = size_of(details) if details.is_dir() and (place is None or details.resolve() != place.resolve()) else 0
+        rows.append({'id': r['id'], 'state': r['state'], 'bytes': size_of(place) + extra, 'missing': place is None or not place.is_dir(),
                      'protected': r['id'] in keep, 'trained_at': (r.get('metadata_json') or {}).get('trained_at'),
                      'name': (r.get('metadata_json') or {}).get('display_name')})
-    base = models_root(root)
     orphans = []
     if base.is_dir():
         for place in sorted(p for p in base.iterdir() if p.is_dir()):

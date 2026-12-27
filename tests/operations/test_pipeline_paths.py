@@ -1,0 +1,163 @@
+# /tests/operations/test_pipeline_paths.py
+# The data and model workflow's other paths: held job locks, indicator downloads, the monthly schedule (a due or missed download runs
+# before training, or training waits for one already running), one-off training settings, missing inputs and automatic testing turned off.
+import json
+from datetime import datetime, timezone
+from unittest.mock import Mock
+import pytest
+from filelock import FileLock, Timeout
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from marketmirror.database.repository import Repository
+from marketmirror.operations import pipeline, automation
+from marketmirror.forecasting import five_series
+from marketmirror.forecasting.training_settings import TrainingSettings
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, 'ROOT', tmp_path)
+    monkeypatch.setattr(pipeline, 'JOBS', tmp_path / 'runtime' / 'jobs')
+    return tmp_path
+
+
+@pytest.fixture
+def repo():
+    r = Repository(create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)); r.initialize(); return r
+
+
+def test_held_job_locks_are_listed_and_a_lock_file_already_gone_is_fine(root):
+    jobs = root / 'runtime' / 'jobs'; jobs.mkdir(parents=True)
+    (jobs / 'old.lock').write_text('')  # left behind by a finished job: not held
+    held = FileLock(str(jobs / 'train-1.lock')); held.acquire()
+    try:
+        assert pipeline.model_jobs_running() == ['train-1']
+        with pytest.raises(Timeout, match='train-1'):
+            with pipeline.exclusive():
+                pass
+    finally:
+        held.release()
+    with pipeline.model_job('test-2'):
+        (jobs / 'test-2.lock').unlink()
+    assert not (jobs / 'test-2.lock').exists()
+
+
+def test_a_failed_national_update_does_not_stop_the_data_update(root, monkeypatch):
+    said = []
+    monkeypatch.setattr(pipeline, 'refresh', lambda *a, **k: None)
+    from marketmirror.data import prepared_market
+    from marketmirror.core import secrets
+    from marketmirror.finance import national_values
+    monkeypatch.setattr(prepared_market, 'prepare', lambda *a, **k: None)
+    monkeypatch.setattr(secrets, 'is_set', lambda key, root=None: True)
+    monkeypatch.setattr(national_values, 'refresh', lambda *a, **k: (_ for _ in ()).throw(ConnectionError()))
+    pipeline.update_data(Mock(), said.append)
+    assert 'National numbers not updated: ConnectionError' in said and said[-1] == 'Data update finished'
+    said.clear()
+    monkeypatch.setattr(secrets, 'is_set', lambda key, root=None: False)
+    monkeypatch.setattr(secrets, 'fred_key', lambda root=None: '')
+    monkeypatch.setattr(national_values, 'refresh', lambda *a, **k: said.append('national'))
+    pipeline.update_data(Mock(), said.append)
+    assert 'national' not in said
+
+
+def test_indicator_downloads_report_how_many_arrived(root, monkeypatch):
+    from marketmirror.data import indicators
+    said = []
+    monkeypatch.setattr(indicators, 'download', lambda repo, **k: {'yield10': True, 'gas_west': False})
+    pipeline.update_indicators(Mock(), said.append)
+    assert said[-1] == 'Economic indicators download finished: 1 of 2 downloaded'
+    monkeypatch.setattr(indicators, 'download', lambda repo, **k: {'yield10': False})
+    with pytest.raises(RuntimeError, match='No economic indicator'):
+        pipeline.update_indicators(Mock(), said.append)
+    monkeypatch.setattr(indicators, 'download', lambda repo, **k: {})
+    pipeline.update_indicators(Mock(), said.append)
+
+
+def at(text):
+    return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
+
+
+def test_the_last_scheduled_time_and_whether_a_download_is_due(repo, monkeypatch):
+    settings = dict(automation.policy(repo), month_day=5, refresh_hour=3, time_zone='UTC')
+    assert pipeline.last_slot(settings, at('2026-12-10T12:00:00')) == at('2026-12-05T03:00:00')
+    assert pipeline.last_slot(settings, at('2026-12-02T12:00:00')) == at('2026-11-05T03:00:00')
+    assert pipeline.last_slot(settings, at('2026-01-02T12:00:00')) == at('2025-12-05T03:00:00')
+    monkeypatch.setattr(automation, 'policy', lambda r: dict(settings, download=False))
+    assert pipeline.download_due(repo) is False
+    monkeypatch.setattr(automation, 'policy', lambda r: dict(settings, download=True))
+    assert pipeline.download_due(repo) is True  # nothing downloaded yet
+    monkeypatch.setattr(repo, 'rows', lambda q: [{'source': 'home'}])
+    monkeypatch.setattr(automation, 'load', lambda r, key: {})
+    assert pipeline.download_due(repo) is True  # never checked
+    monkeypatch.setattr(automation, 'utcnow', lambda: at('2026-12-10T12:00:00'))
+    monkeypatch.setattr(automation, 'load', lambda r, key: {'checked_at': '2026-12-06T00:00:00'})
+    assert pipeline.download_due(repo) is False
+    monkeypatch.setattr(automation, 'load', lambda r, key: {'checked_at': '2026-12-04T00:00:00+00:00'})
+    assert pipeline.download_due(repo) is True
+
+
+def test_a_due_download_runs_first_or_waits_for_one_already_running(root, repo, monkeypatch):
+    said, due = [], iter([True, True, True, False])
+    monkeypatch.setattr(pipeline, 'download_due', lambda r: next(due))
+    prints = iter(range(100))
+    monkeypatch.setattr(automation, 'fingerprint', lambda r, f: next(prints))
+    saved = {}
+    monkeypatch.setattr(automation, 'save', lambda r, k, v: saved.update({k: v}))
+    attempts = iter([Timeout('busy'), Timeout('busy'), None])
+
+    def update(*a):
+        e = next(attempts)
+        if e:
+            raise e
+    monkeypatch.setattr(pipeline, 'update_data', update)
+    assert pipeline.ensure_current(repo, said.append, wait_seconds=0) is True
+    assert any('already running; waiting' in s for s in said) and said[-1] == 'Data download finished; new verified data loaded' and 'checked_at' in saved['state']
+    monkeypatch.setattr(pipeline, 'download_due', lambda r: True)
+    assert pipeline.ensure_current(repo, said.append, stop_requested=lambda: True) is False
+    stops = iter([False, True])
+    monkeypatch.setattr(pipeline, 'update_data', lambda *a: None)
+    assert pipeline.ensure_current(repo, said.append, stop_requested=lambda: next(stops)) is False
+    monkeypatch.setattr(pipeline, 'download_due', lambda r: False)
+    assert pipeline.ensure_current(repo, said.append) is False
+
+
+@pytest.fixture
+def training(root, monkeypatch):
+    from marketmirror.data import indicators, maintenance
+    from marketmirror.forecasting import training_settings
+    monkeypatch.setattr(pipeline, 'ensure_current', lambda *a, **k: False)
+    monkeypatch.setattr(maintenance, 'pending_revisions', lambda r: [])
+    monkeypatch.setattr(training_settings, 'load_saved', lambda r: (TrainingSettings(hidden=16), 1000))
+    monkeypatch.setattr(indicators, 'chosen', lambda r: ())
+    monkeypatch.setattr(indicators, 'choices', lambda r: {})
+    trained = []
+    monkeypatch.setattr(five_series, 'train_candidate', lambda repo, epochs, settings, progress, stop_requested=None, optional=(): trained.append((epochs, settings.hidden)) or 'a' * 32)
+    monkeypatch.setattr(five_series, 'test_candidate', lambda *a, **k: {'eligible': False, 'reason': 'not yet'})
+    repo = Mock(); repo.models.return_value = [{'id': 'a' * 32}]
+    return repo, trained
+
+
+def test_one_off_settings_are_used_once_and_deleted(training, tmp_path):
+    repo, trained = training
+    once = tmp_path / 'once.json'
+    once.write_text(json.dumps({'settings': {'hidden': 32}, 'epochs': 1500}), encoding='utf-8')
+    said = []
+    pipeline.train(repo, None, said.append, settings_file=str(once))
+    assert trained == [(1500, 32)] and not once.exists() and 'Training with settings that were not saved' in said
+    assert said[-1].startswith('Model testing finished: not eligible')
+
+
+def test_missing_inputs_stop_training_and_automatic_testing_can_be_off(training, monkeypatch):
+    repo, trained = training
+    from marketmirror.data import indicators
+    monkeypatch.setattr(indicators, 'chosen', lambda r: ('yield10',))
+    with pytest.raises(ValueError, match='Chosen inputs have no downloaded data'):
+        pipeline.train(repo, 1000, lambda _: None)
+    monkeypatch.setattr(indicators, 'chosen', lambda r: ())
+    monkeypatch.setattr(automation, 'load', lambda r, k: {'auto_test': False})
+    said = []
+    assert pipeline.train(repo, 1000, said.append) == 'a' * 32 and said[-1].startswith('Automatic testing is off')
+    monkeypatch.setattr(automation, 'load', lambda r, k: (_ for _ in ()).throw(RuntimeError()))
+    pipeline.train(repo, 1000, said.append)
+    assert said[-1].startswith('Model testing finished')

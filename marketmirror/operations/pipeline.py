@@ -12,15 +12,8 @@ from marketmirror.core.config import ROOT
 from marketmirror.data.maintenance import refresh
 from marketmirror.database import read
 
-LOCK = ROOT / 'runtime' / 'model-pipeline.lock'
 JOBS = ROOT / 'runtime' / 'jobs'
 START_WAIT = 30
-
-
-def lock():
-    """The data lane alone. Use exclusive() for work that must also wait for training and testing to finish."""
-    LOCK.parent.mkdir(parents=True, exist_ok=True)
-    return FileLock(str(LOCK), timeout=0)
 
 
 def model_jobs_running(jobs=None):

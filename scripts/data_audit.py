@@ -16,6 +16,8 @@ RANGES = {'home': (30_000, 5_000_000), 'home_lower': (20_000, 4_000_000), 'home_
 # Stock returns allow +/-60% because August 1932 really rose about 51%.
 # Known gaps in the real data: FHFA San Diego is quarterly, and BLS published no October 2025 figures (government shutdown).
 QUARTERLY = {'fhfa'}
+# Prices really jumped over 5% a month during World War I and its aftermath, so CPI jumps are checked from 1921 on.
+JUMPS_FROM = {'cpi': '1921-01'}
 KNOWN_MISSING = {'2025-10'}
 # A month-to-month change bigger than this share is flagged as a possible jump or unit mix-up (stock returns are not checked this way).
 JUMP = {'home': .08, 'home_lower': .08, 'home_upper': .08, 'rent': .10, 'cpi': .05, 'fhfa': .08}
@@ -61,7 +63,7 @@ def check_values(key, rows):
         skipped = {f'{int(a["month"][:4]) + (int(a["month"][5:]) + i - 1) // 12}-{(int(a["month"][5:]) + i - 1) % 12 + 1:02}' for i in range(1, step)}
         if step > 1 and not (key in QUARTERLY and step == 3) and not skipped <= KNOWN_MISSING:
             gaps.append((a['month'], b['month'], step - 1))
-        if key in JUMP and step == 1 and float(a['value']) > 0 and abs(float(b['value']) / float(a['value']) - 1) > JUMP[key]:
+        if key in JUMP and step == 1 and b['month'] >= JUMPS_FROM.get(key, '') and float(a['value']) > 0 and abs(float(b['value']) / float(a['value']) - 1) > JUMP[key]:
             jumps.append((b['month'], float(a['value']), float(b['value'])))
     if gaps:
         say('WARN', f'{key}: {len(gaps)} gaps, {sum(g[2] for g in gaps)} missing months in all; first after {gaps[0][0]} ({gaps[0][2]} missing)')

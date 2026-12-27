@@ -83,3 +83,10 @@ def test_real_history_is_not_flagged():
     assert [l for l, _ in out] == ['OK'], 'no October 2025 figures were published'
     _, out = run(audit.check_values, 'cpi', rows('cpi', [('2024-09', 314.), ('2024-11', 315.)], 'US'))
     assert any('gaps' in t for _, t in out), 'other missing months are still reported'
+
+
+def test_world_war_one_inflation_is_not_flagged_but_later_jumps_are():
+    _, out = run(audit.check_values, 'cpi', rows('cpi', [('1917-03', 12.), ('1917-04', 12.6)], 'US'))
+    assert [l for l, _ in out] == ['OK']
+    _, out = run(audit.check_values, 'cpi', rows('cpi', [('1990-03', 100.), ('1990-04', 110.)], 'US'))
+    assert any('changes over 5%' in t for _, t in out)

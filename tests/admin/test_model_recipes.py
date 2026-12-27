@@ -22,7 +22,7 @@ def test_clone_download_and_load_settings(repo, client):
     ident = 'c' * 32
     trained(repo, ident, hidden=64, layers=2, lookback=36, learning_rate=.0003, weight_decay=.01)
     page = client.get(f'/admin/models/{ident}').text
-    assert 'Exact settings and inputs' in page and 'Start a new candidate from these settings' in page and 'Keep weights small' in page and 'targets met at epoch 1,100' in page
+    assert 'Exact settings and inputs' in page and 'Start a new candidate from these settings' in page and 'Keep weights small' in page and 'Train to target' not in page
     before = json.dumps(repo.models()[0]['metadata_json'], sort_keys=True)
     assert client.post('/admin/models/clone', data={'token': token, 'version': ident}, follow_redirects=False).headers['location'].endswith('/admin/models#train')
     settings, epochs = load_saved(repo)

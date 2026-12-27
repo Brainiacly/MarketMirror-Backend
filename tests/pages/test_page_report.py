@@ -142,7 +142,7 @@ def test_pdf_appendix_marks_each_value_by_its_label():
     from marketmirror.web.report_pdf import marked
     money = lambda v: f'${v:,.0f}'
     assert marked({'value': 917844, 'classification': 'Forecast', 'method': 'statistical'}, money) == '$917,844 F'
-    assert marked({'value': 917844, 'classification': 'Forecast', 'method': 'blend'}, money) == '$917,844 F (blend)'
+    assert marked({'value': 917844, 'classification': 'Forecast', 'method': 'blend'}, money) == '$917,844 F'
     assert marked({'value': 1, 'classification': 'Historical'}, money) == '$1 H' and marked({'value': 2, 'classification': 'Estimated'}, money) == '$2 E'
     assert marked({}, money) == '—'
     with TestClient(create_app(FixtureRepo())) as client:

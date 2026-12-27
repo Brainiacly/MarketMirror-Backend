@@ -6,6 +6,7 @@ import secrets
 import subprocess
 import sys
 import time
+from contextvars import ContextVar
 from threading import RLock, Thread
 from urllib.parse import parse_qs
 from fastapi import HTTPException
@@ -14,6 +15,9 @@ from filelock import FileLock, Timeout
 from marketmirror.security import auth
 from marketmirror.operations import automation
 from marketmirror.admin import ui
+
+# The admin page a button was pressed on; after the action the administrator goes back to that same page (admin.mjs restores the scroll).
+CAME_FROM = ContextVar('came_from', default='')
 
 COOKIE = 'mm_admin'
 LOGS = {'jobs': ('admin-jobs.log', 'Administrator jobs'), 'scheduled': ('pipeline.log', 'Scheduled updates'),
@@ -106,8 +110,10 @@ class Context:
         return path or fallback
 
     @staticmethod
-    def back(path):
-        return RedirectResponse(path, 303)
+    def back(path, stay=True):
+        """After a button: back to the page it was pressed on (stay), else to path. A page that no longer exists, like a deleted model, passes stay=False."""
+        came = CAME_FROM.get() if stay else ''
+        return RedirectResponse(came or path, 303)
 
     # ---------- session and forms ----------
     def session(self, request):
@@ -117,7 +123,7 @@ class Context:
         return row
 
     # Requests the page makes by itself while it is open; they do not count as the administrator being active.
-    BACKGROUND = ('/admin/job', '/admin/scan/live')
+    BACKGROUND = ('/admin/job',)
 
     def require(self, request):
         row = self.session(request)
@@ -144,6 +150,9 @@ class Context:
         data = await self.fields(request)
         if not secrets.compare_digest(data.get('token', ''), row['csrf']):
             raise HTTPException(403, 'This form has expired. Reload the page and try again.')
+        referer, base = request.headers.get('referer', ''), str(request.base_url).rstrip('/')
+        path = referer[len(base):].split('#')[0] if referer.startswith(base + '/admin') else ''
+        CAME_FROM.set(path if path.startswith('/admin') and not path.startswith('/admin/login') else '')
         return row, data
 
     @staticmethod

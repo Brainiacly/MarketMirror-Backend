@@ -173,15 +173,13 @@ system_settings = Table('system_settings', metadata,
     CheckConstraint("gap_method IN ('linear','growth','carry')", name='ck_gap_method'),
     CheckConstraint('settings_id = 1', name='ck_system_settings_one_row'), CheckConstraint('refresh_day BETWEEN 1 AND 28', name='ck_refresh_day'),
     CheckConstraint('weekly_test_day BETWEEN 0 AND 6', name='ck_test_day'), CheckConstraint('gap_limit_months BETWEEN 0 AND 24', name='ck_gap_limit'))
-# Added: server protection for background jobs (Settings > Jobs) and Model Tuning's share of the processor.
+# Added: server protection for background jobs (Settings > Jobs).
 job_settings = Table('job_settings', metadata,
     Column('settings_id', Integer, primary_key=True, autoincrement=False), Column('parallel_limit', Integer, nullable=False), Column('memory_ceiling_pct', Integer, nullable=False),
-    Column('tuning_cpu_share', Integer, nullable=False), Column('tuning_cpu_share_busy', Integer, nullable=False),
     Column('auto_test', Boolean, nullable=False), Column('cleanup_enabled', Boolean, nullable=False), Column('cleanup_keep', Integer, nullable=False),
     Column('cleanup_older_than_days', Integer, nullable=False), Column('cleanup_every_days', Integer, nullable=False), Column('cleanup_last_run', DateTime),
     CheckConstraint('settings_id = 1', name='ck_job_settings_one_row'), CheckConstraint('parallel_limit BETWEEN 1 AND 6', name='ck_parallel_limit'),
-    CheckConstraint('memory_ceiling_pct BETWEEN 50 AND 95', name='ck_memory_ceiling'),
-    CheckConstraint('tuning_cpu_share BETWEEN 5 AND 100 AND tuning_cpu_share_busy BETWEEN 5 AND 100', name='ck_cpu_share'))
+    CheckConstraint('memory_ceiling_pct BETWEEN 50 AND 95', name='ck_memory_ceiling'))
 # Added: what the public site shows (the three colour choices and which version of the site is live).
 site_settings = Table('site_settings', metadata,
     Column('settings_id', Integer, primary_key=True, autoincrement=False), Column('public_view', String(12), nullable=False), Column('default_theme', String(12), nullable=False),
@@ -222,10 +220,7 @@ training_settings = Table('training_settings', metadata,
     Column('output_head', String(12), nullable=False), Column('weight_min', Double, nullable=False), Column('weight_max', Double, nullable=False),
     Column('bias_min', Double, nullable=False), Column('bias_max', Double, nullable=False), Column('optimizer', String(12), nullable=False),
     Column('adam_beta1', Double, nullable=False), Column('adam_beta2', Double, nullable=False), Column('adam_epsilon', Double, nullable=False),
-    Column('weight_decay', Double, nullable=False),
-    Column('train_to_target', Boolean, nullable=False), Column('target_loss', Double, nullable=False), Column('target_error', Double, nullable=False),
-    Column('min_improvement', Double, nullable=False), Column('stale_epochs', Integer, nullable=False), Column('time_cap_minutes', Integer, nullable=False),
-    Column('max_restarts', Integer, nullable=False), CheckConstraint('settings_id = 1', name='ck_training_settings_one_row'))
+    Column('weight_decay', Double, nullable=False), CheckConstraint('settings_id = 1', name='ck_training_settings_one_row'))
 # Added: the extra series chosen as model inputs, in order.
 training_inputs = Table('training_inputs', metadata,
     Column('series_id', Integer, ForeignKey('market_series.series_id'), primary_key=True), Column('position', Integer, nullable=False, unique=True))

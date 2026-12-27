@@ -14,7 +14,7 @@ from marketmirror.core.config import ROOT
 from marketmirror.forecasting.artifact_paths import model_path
 from marketmirror.database.design import forecast_runs as stored_runs
 from marketmirror.database import create, read, model_store
-from marketmirror.forecasting.training_settings import TrainingSettings, TARGET_METRIC
+from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.core.initialization import new_seed, resolve_seed, random_initial_parameters, parameter_checksum
 
 TARGETS=('home','rent','stock','home_lower','home_upper')
@@ -144,13 +144,6 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
     last_check=float('inf');since_check=0
     # Fewest and most epochs: every round runs at least `epochs`.
     maximum=max(epochs,settings.max_epochs or epochs);improved_at=0;ranges=[];block=[]
-    # Train to target: both active targets must be met by the same checkpoint (validation months only; the test months stay untouched).
-    targeting=bool(getattr(settings,'train_to_target',False));target_loss=getattr(settings,'target_loss',0.) or 0.;target_error=getattr(settings,'target_error',0.) or 0.
-    restarts=0;plateau_best=float('inf');plateau_at=0;adjustments=[];met=None
-    home_mean,home_sd=float(mean[0]),float(sd[0])
-    def validation_error(output):
-        actual=y[valid][:,0]*home_sd+home_mean;guess=output[:,0]*home_sd+home_mean;ok=mask[valid][:,0]&torch.isfinite(actual)&(actual!=0)
-        return float((torch.abs(guess[ok]-actual[ok])/torch.abs(actual[ok])).mean()*100) if bool(ok.any()) else float('inf')
     if initial_optimizer is not None:
         net.eval()
         with torch.no_grad():best_score=float(balanced_loss(net(x[valid]),y[valid],mask[valid]))
@@ -166,7 +159,6 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
         net.eval()
         with torch.no_grad():
             output=net(x[valid]);score=float(balanced_loss(output,y[valid],mask[valid]))
-            error=validation_error(output) if targeting and target_error else None
         if not (torch.isfinite(loss) and math.isfinite(grad) and math.isfinite(score)):
             if not settings.automatic or not run:raise ValueError('Nonfinite training loss, gradient or validation loss')
             net.load_state_dict(run[-1][2]);lr=float(opt.param_groups[0]['lr']);new=max(1e-6,lr*settings.recovery_factor)
@@ -197,31 +189,14 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
             checkpoint_folder.mkdir(parents=True,exist_ok=True);p=checkpoint_folder/f'epoch-{epoch:06}.pt';tmp=p.with_suffix('.tmp');torch.save({'model':net.state_dict(),'optimizer':opt.state_dict(),'epoch':epoch,'validation':score},tmp);tmp.replace(p);recent.append((epoch,p));ranked.append((score,epoch,p));recent=recent[-settings.checkpoint_recent:];ranked=sorted(ranked)[:settings.checkpoint_best];keep={v[1] for v in recent}|{v[2] for v in ranked}
             for old in checkpoint_folder.glob('epoch-*.pt'):
                 if old not in keep:old.unlink()
-        if targeting:
-            # The same checkpoint must meet every target that is on; only checked after the fewest epochs.
-            if epoch>=epochs and (not target_loss or score<=target_loss) and (not target_error or (error is not None and error<=target_error)):
-                met=(epoch,score,error);best_epoch,best_score,best=epoch,score,copy.deepcopy(net.state_dict())
-                reason=f'Targets met at epoch {epoch:,}: validation loss {score:.6f}'+(f'; {TARGET_METRIC} {error:.3f}%' if error is not None else '');break
-            if score<plateau_best*(1-settings.min_improvement):plateau_best=score;plateau_at=epoch
-            elif epoch-plateau_at>=settings.stale_epochs:
-                if restarts<settings.max_restarts:
-                    restarts+=1;lr=float(opt.param_groups[0]['lr']);new=max(1e-6,settings.learning_rate/10,lr*settings.recovery_factor)
-                    net.load_state_dict(best)
-                    for group in opt.param_groups:group['lr']=new
-                    why=f'plateau for {settings.stale_epochs:,} epochs; back to the best checkpoint (epoch {best_epoch:,}), alpha {lr:g} -> {new:g} (restart {restarts} of {settings.max_restarts})'
-                    adjustments.append({'epoch':epoch,'reason':why});progress(f'Epoch {epoch}: {why}');plateau_at=epoch
-                elif epoch>=epochs:
-                    reason=f'Budget ran out at epoch {epoch:,}: targets not met after {restarts} restart{"s" if restarts!=1 else ""}; the best checkpoint is kept';break
-            if settings.time_cap_minutes and time.monotonic()-started>=settings.time_cap_minutes*60 and epoch>=epochs:
-                reason=f'Time cap of {settings.time_cap_minutes} minutes reached at epoch {epoch:,}; targets not met; the best checkpoint is kept';break
-        elif epoch>=epochs and maximum>epochs and epoch-improved_at>=STALL_RANGES*window:
+        if epoch>=epochs and maximum>epochs and epoch-improved_at>=STALL_RANGES*window:
             reason=f'Stopped after {epoch:,} epochs: past the minimum of {epochs:,} and no better range in the last {STALL_RANGES*window:,} epochs';break
         progress(f'Epoch {epoch}/{maximum}: training loss {float(loss.detach()):.6f}; validation loss {score:.6f}; alpha {float(opt.param_groups[0]["lr"]):g}')
     if best is None:raise ValueError('Training stopped before any candidate could be saved')
     net.load_state_dict(best);net.eval()
     if diagnostics is not None:
-        diagnostics.update(output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else 'independent uniform five-decimal grid [-1, 1]',initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,targets={'on':targeting,'validation_loss':target_loss or None,'error':target_error or None,'metric':TARGET_METRIC,'met':met is not None,'met_at':met[0] if met else None,'restarts':restarts,'adjustments':adjustments},weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
-    progress(f'{reason}; chosen epoch {best_epoch}' + (' (the checkpoint that met the targets)' if met else f' (middle of the best {window} consecutive epochs, average validation loss {best_average:.6f})') + f'; its validation loss {best_score:.6f}')
+        diagnostics.update(output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else 'independent uniform five-decimal grid [-1, 1]',initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
+    progress(f'{reason}; chosen epoch {best_epoch} (middle of the best {window} consecutive epochs, average validation loss {best_average:.6f}); its validation loss {best_score:.6f}')
     return net,mean,sd,best_epoch
 
 def predict_rows(net,a,lookback,mean,sd):
@@ -253,10 +228,9 @@ def validation_metrics(net,a,settings,mean,sd,tr,va):
         out[k]={'months':int(mask.sum()),'lstm':float(errors(p[mask],v[mask],j).mean()) if mask.any() else None,'statistical':float(errors(base[j],v[mask],j).mean()) if mask.any() and np.isfinite(base[j]) else None}
     return out
 
-def recursive_errors(net,a,settings,mean,sd,base,start,end,h,weights=None):
+def recursive_errors(net,a,settings,mean,sd,base,start,end,h):
     """Rolling-origin recursive h-month-ahead errors with every origin and target inside [start,end).
-    Home values and rent are scored on the change over the h months; stock returns on the return of month h itself (Table 10).
-    With weights ({series: LSTM share}), those series are blended with the baseline at every step, exactly as a published blend is."""
+    Home values and rent are scored on the change over the h months; stock returns on the return of month h itself (Table 10)."""
     origins=[i for i in range(max(start,settings.lookback),end-h+1)]
     out={k:(np.array([]),np.array([])) for k in TARGETS}
     if not origins:return out
@@ -265,8 +239,6 @@ def recursive_errors(net,a,settings,mean,sd,base,start,end,h,weights=None):
         for _ in range(h):
             present=np.isfinite(hist);inp=np.concatenate((np.where(present,(hist-mean)/sd,0),present.astype(hist.dtype)),axis=2)
             step=net(tensor_for(net,inp)).numpy().astype(np.float64)*sd[:5]+mean[:5]
-            for j,k in enumerate(TARGETS):
-                if weights and k in weights:step[:,j]=weights[k]*step[:,j]+(1-weights[k])*base[j]
             step=np.where(np.isfinite(step)&(step>-1),step,np.nan);pred.append(step)
             nextrow=np.concatenate((step,np.full((len(origins),a.shape[1]-5),np.nan)),axis=1)
             hist=np.concatenate((hist[:,1:,:],nextrow[:,None,:]),axis=1)
@@ -522,7 +494,7 @@ def lstm_count(methods):
 
 
 def chart_lines(net,a,settings,mean,sd,va,months,progress):
-    """For the Testing page's live chart only: each output's held-out months, the actual values and the model's one-month predictions, one line per output.
+    """For the Test page's live chart only: each output's held-out months, the actual values and the model's one-month predictions, one line per output.
     It reads the same frozen weights and changes nothing that is scored."""
     try:
         pred=predict_rows(net,a,settings.lookback,mean,sd)

@@ -1,5 +1,5 @@
 # /tests/admin/test_indicators_and_advanced.py
-# Economic indicators (Data updates), model inputs (Training > Advanced settings), and Settings > Advanced.
+# Economic indicators (Data updates), model inputs (Train > Advanced settings), and Settings > Advanced.
 import re
 import numpy as np
 import pytest
@@ -125,7 +125,7 @@ def test_data_tab_training_inputs_and_csv(repo, client, monkeypatch):
     indicators.download(repo, progress=lambda _: None, backup_fn=lambda: None)
     t = sign_in(client)
     data = client.get('/admin/data').text
-    assert '>Economic indicators</button>' in data and 'Download indicators' in data and 'SAND706UR' in data
+    assert '>Economic indicators</button>' in data and '<legend>Economic indicators</legend>' in data and 'name="i_gas_west"' in data and 'SAND706UR' in data
     assert 'training a completely new model' in data and '/admin/data/indicators/gas_west.csv' in data
     csv = client.get('/admin/data/indicators/gas_west.csv')
     assert csv.headers['content-type'].startswith('text/csv') and '2020-04,3.1' in csv.text
@@ -137,6 +137,7 @@ def test_data_tab_training_inputs_and_csv(repo, client, monkeypatch):
     form = re.search(r'<form[^>]*action="/admin/models/settings".*?</form>', page, re.S).group(0)
     boxes = {n for n in re.findall(r'type="checkbox" name="([a-z0-9_]+)" value="1"(?! checked)', form)}
     fields = {n: v for n, v in re.findall(r'name="([a-z0-9_]+)"[^>]*value="([^"]*)"', form) if n not in boxes}
+    fields.pop('then', None)  # the buttons: a browser sends only the one pressed
     fields.update(token=t, input_gas_west='1')
     assert client.post('/admin/models/settings', data=fields, follow_redirects=False).status_code == 303
     assert indicators.chosen(repo) == ('gas_west',)

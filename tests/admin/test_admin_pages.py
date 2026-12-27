@@ -187,10 +187,12 @@ def test_pending_step_expires(repo, client, monkeypatch):
 def test_frame_sidebar_and_errors(repo, client):
     sign_in(client)
     page = client.get('/admin').text
-    for label in ('Dashboard', 'Data updates', 'Models', 'Tests and logs', 'Learn', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
-        assert f'<span class="label">{label}</span>' in page
-    for label in ('Held revisions', 'Training', 'Testing'):
-        assert f'<span class="label">{label}</span>' not in page
+    labels = [l for l in __import__('re').findall(r'<span class="label">([^<]+)</span>', page) if l != 'Collapse sidebar']
+    assert labels == ['Dashboard', 'Data updates', 'Held revisions', 'Models', 'Tests and logs', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'], \
+        'the Dashboard and the eight windows of the report, in its order'
+    tabs = client.get('/admin/messages').text
+    assert 'aria-label="Alerts"' in tabs and '>Alerts</a>' in tabs and '>Visitor reports</a>' in tabs
+    assert '>Sign out</button>' in page[page.index('admin-footer'):] and '?admin=1" data-keep-theme>Main site</a>' in page
     assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span><span class="who-name">Admin</span>' in page and '<h1 class="top-title">' in page
     assert page.count('aria-current="page"') == 1
     missing = client.get('/admin/data/unknown', headers={'referer': 'http://testserver/admin/data'})
@@ -203,10 +205,10 @@ def test_dashboard_and_jobs(repo, client, processes):
     model(repo, 'a' * 32, 'approved')
     model(repo, 'b' * 32, 'candidate')
     page = client.get('/admin').text
-    for text in ('Data updates', 'aaaaaaaa', '1 to review', '0 open', 'Held revisions', '0 waiting', 'Tests and logs', 'No runs yet', 'Accounts', 'Backup and restore', 'Update data', 'Train a model', 'Main site', 'id="jobBar"'):
+    for text in ('Data updates', 'aaaaaaaa', '1 to review', '0 open', 'Held revisions', '0 waiting', 'Tests and logs', 'Accounts', 'Backup and restore', 'Main site', 'id="jobBar"'):
         assert text in page, text
     assert client.post('/admin/job/stop', data={'token': token}).status_code == 409
-    assert client.post('/admin/job/update', data={'token': token}, headers={'referer': 'http://testserver/admin/data'}, follow_redirects=False).headers['location'] == '/admin/data#job'
+    assert client.post('/admin/job/update', data={'token': token}, headers={'referer': 'http://testserver/admin/data'}, follow_redirects=False).headers['location'] == '/admin/data', 'back to the page the button was on'
     status = client.get('/admin/job').json()
     assert status['running'] and 'In progress: Data update' in status['label'] and '=== Data update started' in status['log']
     busy = client.get('/admin/data').text
@@ -243,7 +245,7 @@ def test_data_management_and_held_revisions(repo, client, monkeypatch):
     ident = str(maintenance.pending_revisions(repo)[0]['id'])
     monkeypatch.setattr(maintenance, 'backup', Mock())
     done = client.post('/admin/revision-decision', data={'token': token, 'id': ident, 'decision': 'accept'}, headers={'referer': 'http://testserver/admin/data/home'}, follow_redirects=False)
-    assert done.headers['location'] == '/admin/data/home#held'
+    assert done.headers['location'] == '/admin/data/home'
     assert repo.rows(select(schema.observations))[0]['value'] == 3.
     assert client.post('/admin/revision-decision', data={'token': token, 'id': ident, 'decision': 'reject'}).status_code == 422
     assert 'No revisions are waiting for review' in client.get('/admin/held').text
@@ -258,9 +260,16 @@ def test_model_management(repo, client, processes):
     model(repo, 'e' * 32, 'retired', admin_tested=True, eligible=True)
     model(repo, 'f' * 32, 'rejected', protocol='legacy', reason='old')
     page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
-    for text in ('Approved — in use', 'Ready to approve', 'Waiting for tests', 'Not eligible', 'Evidence and actions', 'Approve model', 'Reject model', 'Run model tests',
-                 'Available after the model tests pass', 'Training settings', 'Save settings', 'Train new model', 'Other saved models', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
+    for text in ('In use', 'Passed: ready to approve', 'Not tested yet', 'Did not pass', 'See the scores', '>Approve<', '>Reject<', '>Test<', '>Test again<',
+                 'A model can be approved after it passes its test.', '1. Settings', 'Save settings', 'Save and train', 'Train with these settings (not saved)',
+                 'Start from a preset', 'Default (recommended)', 'Train new model', 'Earlier and rejected models', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
         assert text in page, text
+    testing = client.get('/admin/testing').text
+    for version in ('b', 'c', 'd'):
+        assert testing.count(f'href="/admin/models/{version * 32}"') == 1, 'each new model is listed once, on Test'
+    library = client.get('/admin/model-library').text
+    library = library[:library.index('files-box')]
+    assert 'c' * 32 not in library and 'a' * 32 in library and 'e' * 32 in library, 'Saved models lists the model in use and earlier ones, not new ones'
     assert 'Older model format' not in page
     assert client.post('/admin/models/test', data={'token': token, 'version': 'bad'}).status_code == 422
     response = client.post('/admin/models/test', data={'token': token, 'version': 'c' * 32}, follow_redirects=False)
@@ -377,11 +386,10 @@ def test_settings_and_notices(repo, client):
     page = client.get('/admin/settings').text
     for text in ('Notifications', 'Maintenance notices', 'Add maintenance notice', 'API settings', 'type="reset">Cancel'):
         assert text in page, text
-    data_page = client.get('/admin/data').text
-    for text in ('Schedule and missing data', 'Missing data points', 'Save schedule'):
-        assert text in data_page, text
+    for text in ('Schedules and limits', 'Missing data points', 'Save schedule'):
+        assert text in page, text
     saved = client.post('/admin/settings/schedule', data={'token': token, 'download': '1', 'train': '1', 'month_day': '5', 'refresh_hour': '3', 'test_weekday': '2', 'test_hour': '4', 'time_zone': 'America/New_York'}, follow_redirects=False)
-    assert saved.status_code == 303 and saved.headers['location'].endswith('/admin/data#schedule')
+    assert saved.status_code == 303 and saved.headers['location'].endswith('/admin/settings#tab-schedule')
     assert automation.policy(repo)['month_day'] == 5 and automation.policy(repo)['time_zone'] == 'America/New_York'
     assert client.post('/admin/settings/schedule', data={'token': token, 'month_day': '40'}).status_code == 422
     assert client.post('/admin/settings/gaps', data={'token': token, 'consecutive': '4'}, follow_redirects=False).status_code == 303
@@ -474,8 +482,8 @@ def test_training_center(repo, client, processes):
     testing = client.get('/admin/testing')
     assert testing.status_code == 200 and 'Advanced settings' not in testing.text and 'lossChart' not in testing.text
     both = page.text + testing.text
-    for text in ('Training dashboard', 'Testing dashboard', 'lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model',
-                 'Test selected model', 'Advanced settings', 'Reset to defaults', '/static/training.mjs', 'Testing'):
+    for text in ('Watch training', 'Watch testing', 'lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model',
+                 'data-job-select', 'Advanced settings', 'Default (recommended)', '/static/training.mjs', 'Test rules'):
         assert text in both, text
     from marketmirror.admin.pages import training
     parsed = training.parse_job_log('old\n=== Model training started x ===\nTraining five-output candidate abc\nEpoch 1/40: training loss 0.9; validation loss 1.0\n'
@@ -506,10 +514,11 @@ def test_calculation_settings_and_gap_methods(repo, client):
     page = client.get('/admin/settings').text
     for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', 'Adjust each value', 'name="terms" value="5, 10, 15, 20, 25, 30, 35, 40, 45, 50"', '5-year steps'):
         assert text in page, text
-    data_page = client.get('/admin/data').text
-    assert 'How gaps are filled' in data_page and 'Steady growth' in data_page and 'Missing data points' in data_page and 'id="schedule"' in data_page
-    assert 'Next scheduled download:' in data_page and 'name="time_zone"' in data_page and 'Update time (P' in data_page
-    assert 'href="/admin/data#schedule"' in client.get('/admin/models').text
+    # FR-ADM-07: the refresh date, weekly tests, gap limit and hold limits are on Settings (the report's Settings screen), on one tab.
+    sched = page[page.index('id="tab-schedule"'):page.index('id="tab-site"')]
+    assert 'How gaps are filled' in sched and 'Steady growth' in sched and 'Missing data points' in sched and 'Hold limits for revisions' in sched
+    assert 'Next scheduled download:' in sched and 'name="time_zone"' in sched and 'Update time (P' in sched and 'Weekly test day' in sched
+    assert 'href="/admin/settings#tab-schedule"' in client.get('/admin/models').text and 'href="/admin/settings#tab-schedule"' in client.get('/admin/data').text
     assert client.post('/admin/settings/calculations', data={'token': token, 'preset': 'higher'}, follow_redirects=False).status_code == 303
     assert defaults(repo)[0]['closing'] == .04 and 'Higher costs' in client.get('/admin/settings').text
     custom = {k: str(v) for k, v in calc_settings.REPORT.items()} | {'token': token, 'conventional_pmi': '1%', 'insurance': '2,000'}
@@ -541,26 +550,34 @@ def test_admin_times_show_in_the_site_time_zone(monkeypatch):
 
 
 def test_training_and_testing_are_separate(client):
-    """Training and Testing are separate pages: training settings and the training dashboard on one, test settings and the testing dashboard on the other."""
+    """Train: settings first, then train and watch. Test: the rules first, then the new models, then watch a test."""
     token = sign_in(client)
     training, testing = client.get('/admin/models').text, client.get('/admin/testing').text
-    assert 'Download the data' not in training and training.index('Train a model') < training.index('Training dashboard') < training.index('lossChart') < training.index('Training settings') and 'Saved recipe:' in training
-    assert 'Test settings' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
-    assert testing.index('Test a model') < testing.index('Testing dashboard') < testing.index('holdoutChart') < testing.index('show and change the pass rules') < testing.index('accuracyChart') < testing.index('Approve or reject')
-    assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Default values' in testing and 'Report values' not in testing
+    assert training.index('1. Settings') < training.index('Start from a preset') < training.index('2. Train and watch') < training.index('lossChart')
+    assert 'Test rules' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
+    assert testing.index('1. Test rules') < testing.index('Start from a preset') < testing.index('2. New models') < testing.index('3. Watch a test') < testing.index('holdoutChart')
+    assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Default values' in testing
     assert '/static/training.mjs' in testing and 'href="/admin/testing"' in training
     assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '4.5', 'limit_home_24': '9', 'margin': '0', 'tolerance': '0',
                        'downturn_allowance': '0', 'beat_baseline': 'true'}, follow_redirects=False).status_code == 303
     from marketmirror.forecasting import test_settings
     saved = test_settings.load(client.app.state.repo)
     assert saved.limit('home_lower') == 4.5 and saved.effective_limit('home', 24) == 8 and saved.looser_than_report('home', 24) and saved.acceptance('home_lower') == (12, 4.5)
-    page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
-    assert 'Looser than the standard limits' in page and '4.5% for home values' in page and 'yours is looser' in page and 'Table 10' not in page
+    page = client.get('/admin/testing').text
+    assert 'Looser than the standard limits' in page and 'yours is looser' in page and 'Table 10' not in page
     assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '500'}).status_code == 422
     assert client.post('/admin/models/test-settings', data={'token': token, 'margin': '5', 'beat_baseline': 'true'}, follow_redirects=False).status_code == 303
     margin = test_settings.load(client.app.state.repo)
     assert margin.beats(5.2, 5.0) and not margin.beats(5.3, 5.0) and test_settings.meets_report(margin) and not test_settings.DEFAULTS.beats(5.0, 5.0)
     assert client.post('/admin/models/test-settings/reset', data={'token': token}, follow_redirects=False).status_code == 303
+    assert test_settings.load(client.app.state.repo) == test_settings.DEFAULTS
+    # Presets, Default first: stricter makes every limit 20% smaller; Default restores the report's rules.
+    assert client.post('/admin/models/test-settings/preset', data={'token': token, 'preset': 'stricter'}, follow_redirects=False).status_code == 303
+    assert test_settings.load(client.app.state.repo).limit_home_12 == 4.0 and test_settings.load(client.app.state.repo).limit_rent_120 == 20.0
+    assert client.post('/admin/models/test-settings/preset', data={'token': token, 'preset': 'margin'}, follow_redirects=False).status_code == 303
+    assert test_settings.load(client.app.state.repo).margin == 5.0
+    assert client.post('/admin/models/test-settings/preset', data={'token': token, 'preset': 'nope'}).status_code == 422
+    assert client.post('/admin/models/test-settings/preset', data={'token': token, 'preset': 'default'}, follow_redirects=False).status_code == 303
     assert test_settings.load(client.app.state.repo) == test_settings.DEFAULTS
 
 
@@ -608,71 +625,37 @@ def test_tests_and_logs_can_be_cleared(client):
 
 
 def test_classic_view_setting(client):
+    """Four fixed views, chosen in one place: Week 1 proposal, Classic, Newer and Sidebar. No layout editor."""
     token = sign_in(client)
     assert client.get('/api/public/view').json()['view'] == 'modern'
-    assert 'Public site view' in client.get('/admin/settings').text
-    assert client.post('/admin/settings/view', data={'token': token, 'view': 'classic'}, follow_redirects=False).status_code == 303
-    assert client.get('/api/public/view').json()['view'] == 'classic'
+    page = client.get('/admin/settings').text
+    picks = page[page.index('class="view-picks"'):]
+    assert picks.index('Week 1 proposal') < picks.index('Classic') < picks.index('Newer') < picks.index('Sidebar')
+    assert 'layoutEditor' not in page and 'layout_editor.mjs' not in page and 'Site layout (beta)' not in page
+    for view in ('classic', 'week1', 'modern'):
+        assert client.post('/admin/settings/view', data={'token': token, 'view': view}, follow_redirects=False).status_code == 303
+        served = client.get('/api/public/view').json()
+        assert served['view'] == view and served['layout']['beta'] is False
+    assert client.post('/admin/settings/view', data={'token': token, 'view': 'sidebar'}, follow_redirects=False).status_code == 303
+    served = client.get('/api/public/view').json()
+    assert served['view'] == 'sidebar' and served['layout']['beta'] is True, 'Sidebar is Newer with the links in a left sidebar'
+    assert 'value="sidebar" checked' in client.get('/admin/settings').text
     assert client.post('/admin/settings/view', data={'token': token, 'view': 'odd'}).status_code == 422
-    assert client.post('/admin/settings/view', data={'token': token, 'view': 'week1'}, follow_redirects=False).status_code == 303
-    assert client.get('/api/public/view').json()['view'] == 'week1'
-    page = client.get('/admin/settings').text
-    assert 'Week 1 proposal: the layout proposed in Week 1' in page and 'Week 1 proposal view is on' in page
-
-
-def test_beta_layout_is_off_by_default_and_saved_from_settings(client):
-    import json
-    from marketmirror.web import site_layout
-    token = sign_in(client)
-    layout = client.get('/api/public/view').json()['layout']
-    assert layout['beta'] is False and layout['header'] == ['brand', 'title', 'theme']
-    page = client.get('/admin/settings').text
-    assert 'Site layout (beta)' in page and 'id="layoutEditor"' in page and '/static/layout_editor.mjs' in page
-    assert '&quot;site&quot;:' in page   # the preview window opens the public site with the unsaved settings
-    mine = dict(site_layout.default(), header=['brand', 'title', 'divider', 'help', 'space', 'theme'],
-                sidebar=['home', 'compare', 'divider', 'status'], fonts={'title': {'family': 'serif', 'size': 26, 'weight': 700},
-                                                                        'header': {'family': 'site', 'size': 16, 'weight': 600},
-                                                                        'sidebar': {'family': 'rounded', 'size': 17, 'weight': 500}})
-    r = client.post('/admin/settings/layout', data={'token': token, 'beta': '1', 'layout': json.dumps(mine)}, follow_redirects=False)
-    assert r.status_code == 303
-    served = client.get('/api/public/view').json()['layout']
-    assert served['beta'] is True and served['header'] == mine['header'] and served['fonts']['sidebar']['family'] == 'rounded'
-    # Unchecking the box turns beta off but keeps the arrangement.
-    client.post('/admin/settings/layout', data={'token': token, 'layout': json.dumps(mine)}, follow_redirects=False)
-    served = client.get('/api/public/view').json()['layout']
-    assert served['beta'] is False and served['sidebar'] == mine['sidebar']
-    for bad in (dict(mine, header=['brand', 'theme'], sidebar=['title', 'compare']),          # title must stay in the header
-                dict(mine, header=['title'], sidebar=['home']),                               # Compare must be shown
-                dict(mine, sidebar=['compare', 'space']),                                     # no spaces in the sidebar
-                dict(mine, header=['title', 'help'], sidebar=['compare', 'help']),            # placed twice
-                dict(mine, fonts={'title': {'family': 'comic', 'size': 20, 'weight': 700}}),
-                dict(mine, fonts={'title': {'family': 'site', 'size': 90, 'weight': 700}})):
-        assert client.post('/admin/settings/layout', data={'token': token, 'beta': '1', 'layout': json.dumps(bad)}).status_code == 422
-    assert client.post('/admin/settings/layout', data={'token': token, 'layout': 'not json'}).status_code == 422
-    assert client.get('/api/public/view').json()['layout']['sidebar'] == mine['sidebar']
-
-
-def test_layout_editor_asset_is_served(client):
-    assert client.get('/static/layout_editor.mjs').status_code == 200
-    assert client.get('/static/css/admin/site-layout.css').status_code == 200
+    assert client.post('/admin/settings/layout', data={'token': token, 'layout': '{}'}).status_code in (404, 405)
+    assert client.get('/static/layout_editor.mjs').status_code == 404
 
 
 def test_models_has_unnumbered_tabs_and_data_and_held_are_their_own_pages(client, repo):
     sign_in(client)
     page = client.get('/admin/models').text
     assert page.count('<span class="label">Models</span>') == 1 and 'aria-current="page"><span class="icon" aria-hidden="true">◈</span><span class="label">Models</span>' in page
-    assert '<span class="label">Data updates</span>' in page and '<span class="label">Held revisions</span>' not in page
+    assert '<span class="label">Data updates</span>' in page and '<span class="label">Held revisions</span>' in page
     tabs = page[page.index('class="workflow-tabs"'):page.index('</nav>', page.index('class="workflow-tabs"'))]
     at = 0
-    for label in ('Train a model', 'View training', 'Testing', 'Saved models'):
-        at = tabs.index(f'{label}</a>', at)
-    assert 'wf-num' not in tabs and 'Data updates' not in tabs
-    assert 'aria-current="page">Train a model</a><a href="/admin/scan" class="wf-plus" title="Model Tuning"' in tabs
-    assert tabs.count('class="wf-plus"') == 1 and 'Model Tuning</a>' not in tabs
-    scan = client.get('/admin/scan').text
-    assert 'aria-current="page">Train a model' in scan and 'class="wf-plus" title="Model Tuning" aria-label="Model Tuning" aria-current="page"' in scan
-    view = client.get('/admin/models/view').text
-    assert 'aria-current="page">View training</a>' in view and 'Latest training rounds' in view
+    for label in ('Train', 'Test', 'Saved models'):
+        at = tabs.index(f'>{label}</a>', at)
+    assert 'View training' not in tabs and 'wf-num' not in tabs and 'Model Tuning' not in page and client.get('/admin/scan').status_code == 404
+    assert client.get('/admin/models/view', follow_redirects=False).headers['location'] == '/admin/models#train-model'
     assert 'class="workflow-tabs"' not in client.get('/admin/data').text and 'class="workflow-tabs"' not in client.get('/admin').text
     from marketmirror.database.design import observation_revisions, data_updates, observations
     repo.replace(dict(key='home', url='u', retrieved_at=now(), sha256='a' * 64), [dict(source='home', region='San Diego, CA', month='2020-01', value=1.)])
@@ -700,17 +683,17 @@ def test_models_page_lists_every_model(repo, client):
     model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
     model(repo, 'b' * 32, 'retired', admin_tested=True, eligible=True)
     page = client.get('/admin/model-library').text
-    assert '1. Model in use' in page and 'Other saved models' in page and 'Restore' in page and '<h1 class="top-title">Models</h1>' in page
-    assert 'Other saved models' not in client.get('/admin/models').text and 'Model in use' not in client.get('/admin/testing').text
+    assert 'Model in use' in page and 'Earlier and rejected models' in page and 'Restore' in page and '<h1 class="top-title">Saved models</h1>' in page
+    assert 'Earlier and rejected models' not in client.get('/admin/models').text and 'Model in use' not in client.get('/admin/testing').text
 
 
 def test_automatic_testing_after_training_can_be_turned_off(client):
     token = sign_in(client)
-    assert 'Test the new model automatically' in client.get('/admin/models').text
+    assert 'Test the new model right away' in client.get('/admin/models').text
     assert client.post('/admin/models/flow', data={'token': token, 'auto_test': 'false'}, follow_redirects=False).status_code == 303
     from marketmirror.operations import automation
     assert automation.load(client.app.state.repo, 'training_flow') == {'auto_test': False}
-    assert 'waits on the Testing page' in client.get('/admin/models').text
+    assert 'value="false" selected' in client.get('/admin/models').text
 
 
 def test_job_bar_follows_training_into_testing():
@@ -725,13 +708,15 @@ def test_job_bar_follows_training_into_testing():
 def test_settings_are_grouped_in_tabs_and_steps_show_the_workflow(client):
     sign_in(client)
     page = client.get('/admin/settings').text
-    for label in ('Public site', 'Site layout (beta)', 'API settings', 'Calculations', 'Jobs', 'Notifications'):
+    for label in ('Public site', 'API settings', 'Calculations', 'Jobs', 'Notifications'):
         assert f'>{label}</button>' in page
     assert '>Server guides</button>' not in page and 'Server guides' in client.get('/admin/learn').text
     assert '>Advanced</button>' in page and 'Clear all models' in page and 'Reset chosen settings' in page
-    assert page.count('role="tabpanel"') == 7 and 'name="max_parallel"' in page and 'id="fred"' in page and 'id="layout"' in page
+    assert page.count('role="tabpanel"') == 7 and '>Schedules and limits</button>' in page and 'name="max_parallel"' in page and 'id="fred"' in page and '>Site layout (beta)</button>' not in page
+    site = page[page.index('id="tab-site"'):page.index('id="tab-data"')]
+    assert 'How the public site looks' in page and page.index('How the public site looks') < page.index('id="items"') if 'id="items"' in page else True
     data = client.get('/admin/data').text
-    assert 'class="workflow-tabs"' not in data and 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data updates</span>' in data and 'Last check:' in data
+    assert 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data updates</span>' in data and 'Last check:' in data
     assert 'class="workflow-tabs"' not in client.get('/admin/settings').text
 
 
@@ -784,71 +769,14 @@ def test_training_waits_while_revisions_are_held(repo, client, processes, monkey
     assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).status_code == 303 and processes
 
 
-def test_best_settings_scan_start_pause_resume_stop_use_and_live_updates(repo, client, processes, monkeypatch):
-    from marketmirror.forecasting import settings_sweep as sweep
-    from marketmirror.forecasting.training_settings import TrainingSettings, load_saved
-    from dataclasses import asdict
-    token = sign_in(client)
-    assert 'Open Model Tuning' in client.get('/admin/models').text and 'tries them for you' in client.get('/admin/models').text
-    page = client.get('/admin/scan').text
-    assert 'name="random_order"' in page and 'Start Model Tuning' in page and 'This can take weeks or longer' in page and 'name="vary_inputs"' in page and 'Not started' in page
-    assert 'id="sweepEstimate"' in page and '/static/sweep.mjs' in page and 'name="order_hidden"' in page and 'data-values="4"' in page
-    assert 'name="auto_candidate" value="1" checked' in page and 'Save a qualifying winner as a candidate' in page
-    assert 'never made live automatically' in page and 'value="1001"' in page
-    refused = client.post('/admin/scan/start', data={'token': token, 'vary_bias': '1', 'epochs': '20', 'auto_candidate': '1'})
-    assert refused.status_code == 422 and 'at least 1,001 epochs' in refused.text and sweep.state().get('status') != 'running'
-    started = client.post('/admin/scan/start', data={'token': token, 'vary_hidden': '1', 'vary_bias': '1', 'order_bias': '1', 'order_hidden': '2', 'epochs': '20'},
-                          follow_redirects=False)
-    assert started.status_code == 303 and sweep.state()['status'] == 'running' and sweep.state()['total'] == 4 + 2 + 8
-    assert sweep.state()['plan']['vary'] == ['bias', 'hidden']
-    assert any('settings_sweep' in ' '.join(map(str, p.args[0])) for p in processes)
-    page = client.get('/admin/scan').text
-    assert 'Running' in page and 'Evaluating trial 1 of 14' in page and 'Start Model Tuning' not in page and 'data-status="running"' in page
-    assert 'Settings order: ' in page and 'Trying in plan order' in page and 'Switch to random order' in page and 'name="random_order"' not in page
-    assert client.post('/admin/scan/order', data={'token': token, 'mode': 'random'}, follow_redirects=False).status_code == 303 and sweep.state()['order'] == 'random'
-    assert 'Switch to plan order' in client.get('/admin/scan').text and 'random order: the same trials, shuffled' in client.get('/admin/scan').text
-    assert client.post('/admin/scan/order', data={'token': token, 'mode': 'x'}).status_code == 422
-    assert client.post('/admin/scan/order', data={'token': token, 'mode': 'plan'}, follow_redirects=False).status_code == 303
-    live = client.get('/admin/scan/live')
-    assert live.headers['X-Scan-Status'] == 'running' and 'Evaluating trial 1 of 14' in live.text and '<html' not in live.text and 'Start Model Tuning' not in live.text
-    assert 'Model Tuning is evaluating trial 1 of 14' in client.get('/admin/models').text
-    old = client.get('/admin/sweep', follow_redirects=False)
-    assert old.status_code == 308 and old.headers['location'] == '/admin/scan'
-    assert client.post('/admin/scan/start', data={'token': token, 'vary_bias': '1', 'epochs': '20'}).status_code == 422
-    assert client.post('/admin/scan/pause', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'paused'
-    assert client.post('/admin/scan/pause', data={'token': token}).status_code == 409
-    assert client.post('/admin/scan/resume', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'running'
-    winner = asdict(TrainingSettings(hidden=128, max_epochs=0))
-    sweep.write_json(sweep.folder() / sweep.BEST, {'index': 2, 'score': .9, 'settings': winner, 'inputs': [], 'changes': {'hidden': 128},
-                                                   'validation': {'home': {'lstm': 1.0, 'statistical': 2.0}}})
-    page = client.get('/admin/scan').text
-    assert '>Best so far' in page and 'beats the baseline' in page and 'Use these settings' in page
-    assert '>Best so far' in client.get('/admin/scan/live').text
-    from marketmirror.forecasting import scan_winners
-    scan_winners.write(sweep.folder(), [{'id': 'w1', 'trial': 3, 'snapshot': 's' * 64, 'status': 'candidate', 'version': 'd' * 32, 'epochs_completed': 1500,
-                                          'comparison': {'trial': {'validation_loss': 0.1}, 'live': {'id': 'e' * 32, 'validation_loss': 0.2}},
-                                          'official': {'lstm_qualified': 5}, 'note': 'Saved as a candidate.'},
-                                         {'id': 'w2', 'trial': 7, 'snapshot': 's' * 64, 'status': 'not_qualified', 'epochs_completed': 1200,
-                                          'comparison': {'trial': {'validation_loss': 0.15}, 'live': None}, 'official': {'lstm_qualified': 3}, 'note': '3 of 5 forecasts qualified'}])
-    page = client.get('/admin/scan').text
-    assert 'Winners kept for the official test' in page and '0.100000 vs 0.200000' in page and '5 of 5' in page and '3 of 5' in page
-    assert 'href="/admin/models/' + 'd' * 32 + '"' in page and 'Qualified: saved as a candidate for review' in page and 'copies the recipe only' in page
-    assert client.post('/admin/scan/use', data={'token': token}, follow_redirects=False).status_code == 303
-    assert load_saved(repo)[0].hidden == 128 and repo.models() == []
-    assert client.post('/admin/scan/stop', data={'token': token}, follow_redirects=False).status_code == 303 and sweep.state()['status'] == 'stopped'
-    assert 'Start Model Tuning' in client.get('/admin/scan').text and 'has a best-so-far result ready' in client.get('/admin/models').text
-    client.cookies.clear()
-    assert client.get('/admin/scan/live', follow_redirects=False).status_code in (303, 401)
-
-
 def test_models_can_be_named_and_renamed(repo, client):
     token = sign_in(client)
     model(repo, 'c' * 32, 'candidate')
-    assert 'Model cccccccc' in client.get('/admin/model-library').text
+    assert 'Model cccccccc' in client.get('/admin/testing').text
     saved = client.post('/admin/models/rename', data={'token': token, 'version': 'c' * 32, 'name': '  Spring   run '}, follow_redirects=False)
-    assert saved.status_code == 303 and saved.headers['location'].endswith('#name')
+    assert saved.status_code == 303
     assert repo.models()[0]['metadata_json']['display_name'] == 'Spring run'
-    library = client.get('/admin/model-library').text
+    library = client.get('/admin/testing').text
     assert 'Spring run' in library and 'cccccccc' in library
     detail = client.get('/admin/models/' + 'c' * 32).text
     assert 'value="Spring run"' in detail and 'name="name"' in detail
@@ -858,7 +786,7 @@ def test_models_can_be_named_and_renamed(repo, client):
     assert client.post('/admin/models/rename', data={'token': token, 'version': 'd' * 32, 'name': 'a'}).status_code == 422
     assert client.post('/admin/models/rename', data={'token': token, 'version': 'c' * 32, 'name': ''}, follow_redirects=False).status_code == 303
     assert 'display_name' not in repo.models()[0]['metadata_json']
-    assert 'Model cccccccc' in client.get('/admin/model-library').text
+    assert 'Model cccccccc' in client.get('/admin/testing').text
 
 
 def test_model_files_card_export_delete_and_cleanup(repo, client, processes):
@@ -883,12 +811,13 @@ def test_model_files_card_export_delete_and_cleanup(repo, client, processes):
 
 def test_hold_limits_form_on_held_revisions(repo, client):
     token = sign_in(client)
-    page = client.get('/admin/held').text
-    assert 'Hold limits' in page and 'name="share_percent"' in page and 'value="50"' in page
+    page = client.get('/admin/settings').text
+    assert 'Hold limits for revisions' in page and 'name="share_percent"' in page and 'value="50"' in page
+    assert 'href="/admin/settings#tab-schedule"' in client.get('/admin/held').text
     assert client.post('/admin/held/limits', data={'token': token, 'share_percent': '600', 'stock_points': '10'}).status_code == 422
     assert client.post('/admin/held/limits', data={'token': token, 'share_percent': '30', 'stock_points': '5'}, follow_redirects=False).status_code == 303
     assert maintenance.revision_limits(repo) == {'share': .3, 'stock_points': .05}
-    assert 'value="30"' in client.get('/admin/held').text
+    assert 'value="30"' in client.get('/admin/settings').text
 
 
 def test_stop_buttons_name_what_they_stop():
@@ -924,24 +853,11 @@ def test_backup_window_shows_the_tables_and_hides_sign_in_secrets(client, monkey
     assert client.get('/admin/backups/view?backup=../x.sql').status_code == 404
 
 
-def test_try_a_blend_is_offered_only_where_the_lstm_did_not_qualify(repo, client, processes):
+def test_no_blend_is_offered_or_accepted(repo, client):
     token = sign_in(client)
     model(repo, 'e' * 32, 'candidate', admin_tested=True)
-    model(repo, 'f' * 32, 'candidate')
-    page = client.get('/admin/testing').text
-    assert 'Try a blend' not in page
-    with repo.engine.begin() as c:
-        from marketmirror.database import model_store
-        meta = model_store.load(c, ident='e' * 32)[0]['metadata_json']
-        meta['methods']['rent'].update(error_limit=6.0, lstm_eligible=False)
-        model_store.set_meta(c, 'e' * 32, meta)
-    page = client.get('/admin/testing').text
-    assert 'Try a blend' in page and 'Try a blended forecast?' in page and 'never counts as an LSTM pass' in page
-    assert client.post('/admin/models/blend', data={'token': token, 'version': 'f' * 32}).status_code == 422
-    assert client.post('/admin/models/blend', data={'token': token, 'version': 'bad'}).status_code == 422
-    started = client.post('/admin/models/blend', data={'token': token, 'version': 'e' * 32}, follow_redirects=False)
-    assert started.status_code == 303 and started.headers['location'].endswith('#job')
-    assert any(['blend', 'e' * 32] == list(map(str, p.args[0]))[-2:] for p in processes)
+    assert 'blend' not in client.get('/admin/testing').text.lower()
+    assert client.post('/admin/models/blend', data={'token': token, 'version': 'e' * 32}).status_code in (404, 405)
 
 
 def test_working_keeps_you_signed_in_but_a_sign_in_still_ends(repo, client):
@@ -974,16 +890,20 @@ def test_working_keeps_you_signed_in_but_a_sign_in_still_ends(repo, client):
 def test_dashboard_lists_what_needs_attention_first(repo, client):
     sign_in(client)
     page = client.get('/admin').text
-    needs = page[page.index('Needs attention'):page.index('Model and data')]
-    assert 'Not published yet' in needs and page.index('Model and data') < page.index('Site and system') and '<table' not in page[page.index('Needs attention'):]
-    assert '>Dashboard</h1>' in page and 'href="/admin/models#train-model"' in page and 'Train a model' in page and 'href="/admin/testing"' in page
+    needs = page[page.index('Needs attention'):page.index('windowsHeading')]
+    assert 'Not published yet' in needs and '<table' not in page[page.index('Needs attention'):]
+    windows = page[page.index('windowsHeading'):]
+    cards = __import__('re').findall(r'class="tile-label">([^<]+)<', windows) or __import__('re').findall(r'<span class="label">([^<]+)</span>', windows)
+    assert '>Dashboard</h1>' in page
+    for label in ('Data updates', 'Held revisions', 'Models', 'Tests and logs', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
+        assert label in windows, label
     from marketmirror.admin.pages.messages import record
     record(repo, 'general', 'The chart is blank', None)
     from marketmirror.operations.notify import notify
     notify(repo, 'failed', 'FRED download failed. The earlier data was kept.')
     model(repo, 'a' * 32, 'approved', display_name='Spring run')
     page = client.get('/admin').text
-    needs = page[page.index('Needs attention'):page.index('Model and data')]
+    needs = page[page.index('Needs attention'):page.index('windowsHeading')]
     assert '1 new report' in needs and 'FRED download failed' in needs and 'Not published yet' in needs and 'href="/admin/messages"' in needs
     assert 'Spring run (aaaaaaaa)' in page and 'LSTM qualified for 1 of 5' in page
 

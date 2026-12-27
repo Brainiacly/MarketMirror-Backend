@@ -58,14 +58,16 @@ def test_browser_private_admin(browser_sites,engine):
         page.click('#sidebarToggle');assert page.evaluate("document.body.classList.contains('collapsed')") and not page.locator('#sidebar .label').first.is_visible()
         page.reload();assert page.evaluate("document.body.classList.contains('collapsed')");page.click('#sidebarToggle')
         page.click('#sidebar a:has-text("Alerts")');page.wait_for_url('**/admin/alerts')
-        page.goto(browser_sites[1]+'/admin/settings');page.fill('input[name=consecutive]','7');page.click('#gaps button[type=reset]')
-        assert page.locator('input[name=consecutive]').input_value()=='2'
-        page.click('#notices button:has-text("Schedule notice")')
+        page.click('.workflow-tabs a:has-text("Visitor reports")');page.wait_for_url('**/admin/messages')
+        page.goto(browser_sites[1]+'/admin/data')
+        assert page.locator('fieldset.pick-column legend').all_inner_texts()==['Market data','Economic indicators']
+        page.goto(browser_sites[1]+'/admin/models')
+        assert page.locator('#labJobPick').is_visible() and page.locator('button:has-text("Save and train")').is_visible()
         page.goto(browser_sites[1]+'/admin/alerts')
         axe(page)
         for width in (390,820):
             page.set_viewport_size({'width':width,'height':844});assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),width
-        page.set_viewport_size({'width':390,'height':844});assert not page.locator('#sidebar').is_visible();page.click('#menuButton');assert page.locator('#sidebar').is_visible()
+        page.set_viewport_size({'width':390,'height':844});assert page.locator('#sidebar').is_visible()  # phones keep the icon sidebar
 
 
 @pytest.mark.browser
@@ -75,7 +77,7 @@ def test_browser_confirmation_message(browser_sites):
         page.fill('input[name=code]',fresh_code());page.click('button:has-text("Verify")');page.wait_for_url('**/admin')
         from marketmirror.operations.notify import notify
         notify(browser_sites[2],'problem','Fixture alert')
-        page.goto(browser_sites[1]+'/admin/alerts');page.click('button:has-text("Clear all alerts")')
+        page.goto(browser_sites[1]+'/admin/alerts');page.click('summary:has-text("Clear every open alert")');page.click('button:has-text("Clear all alerts")')
         assert page.locator('#confirmDialog').is_visible() and 'will be removed' in page.locator('#confirmText').inner_text()
         page.click('#confirmCancel');assert 'Fixture alert' in page.content()
         page.click('button:has-text("Clear all alerts")');page.click('#confirmOk');page.get_by_text('No open alerts.').wait_for()

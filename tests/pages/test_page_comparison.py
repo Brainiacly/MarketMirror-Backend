@@ -237,6 +237,6 @@ def test_plain_story_says_our_model_only_for_lstm_forecasts():
     from marketmirror.finance.plain_story import forecast_words
     assert forecast_words('lstm') == 'from our LSTM forecast model'
     assert forecast_words('statistical').startswith('from a simple statistical baseline')
-    assert 'LSTM' in forecast_words('blend') and 'baseline' in forecast_words('blend')
+    assert forecast_words('blend') == ''
     assert forecast_words('Ten-year published CPI average assumption') == 'from an assumption that inflation keeps its ten-year published average'
     assert forecast_words('something new') == '' and forecast_words(None) == ''

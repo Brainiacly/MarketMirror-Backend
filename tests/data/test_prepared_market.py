@@ -119,3 +119,14 @@ def test_partial_projection_does_not_publish_failed_rent(tmp_path,monkeypatch):
     assert 'rent' in evidence['unavailable_outputs']
 
 
+
+
+def test_a_model_that_blended_a_series_uses_its_baseline_or_nothing():
+    from marketmirror.data.prepared_market import qualified_methods
+    rec = lambda **k: {'error_limit': 6.0, 'lstm_eligible': False, 'baseline_eligible': True, **k}
+    meta = {'methods': {'home': rec(method='lstm', lstm_eligible=True), 'home_lower': rec(method='statistical'), 'home_upper': rec(method='statistical'),
+                        'rent': rec(method='blend', blend_weight=.8), 'stock': rec(method='blend', baseline_eligible=False)},
+            'downturn_evaluation': {'series': {k: {'coverage_passed': True, 'lstm': 1.0, 'statistical': 2.0} for k in ('home', 'home_lower', 'home_upper')}}}
+    methods, allowed = qualified_methods(meta)
+    assert methods == {'home': 'lstm', 'home_lower': 'statistical', 'home_upper': 'statistical', 'rent': 'statistical', 'stock': 'none'}
+    assert all('blend' not in v for v in allowed.values())

@@ -15,7 +15,7 @@ RESET_GROUPS = (
     ('loans', 'Loan terms offered to visitors (back to every 5 years from 5 to 50)', ('loan_terms',), False),
     ('cleanup', 'Automatic model cleanup', ('model_cleanup',), False),
     ('schedule', 'Data maintenance and testing schedule', ('policy',), False),
-    ('site', 'Public site view, beta layout, and the order of page sections (custom pictures are kept)', ('site_view', 'site_layout'), False),
+    ('site', 'Public site view and the order of page sections (custom pictures are kept)', ('site_view', 'site_layout'), False),
     ('alerts', 'Email alerts', ('email_alerts',), False),
 )
 GROUPS = {name: (label, keys) for name, label, keys, _ in RESET_GROUPS}

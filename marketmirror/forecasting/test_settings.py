@@ -187,3 +187,22 @@ def meets_report(settings):
     """True when no setting is looser than Table 10."""
     return (settings.tolerance == 0 and settings.downturn_allowance == 0 and settings.beat_baseline
             and all(not settings.looser_than_report(g, h) for g in GROUPS for h in HORIZONS))
+
+
+def presets():
+    """Starting points for the test rules (Test page), Default first; each is a full set of rules."""
+    base = asdict(DEFAULTS)
+    stricter = dict(base, **{_limit_field(g, h): round(REPORT_LIMITS[g][h] * .8, 1) for g in GROUPS for h in HORIZONS})
+    return {'default': ('Default: the report\'s rules', 'The limits in the report. The model must beat the simple baseline.', base),
+            'stricter': ('Stricter', 'Every limit 20% smaller, so only very accurate models pass.', stricter),
+            'margin': ('Allow a 5% margin', 'The model may qualify when its error is within 5% of the baseline\'s instead of below it. Every test records this rule.', dict(base, margin=5.0))}
+
+
+def save_preset(repo, key):
+    from marketmirror.operations import automation
+    found = presets().get(key)
+    if found is None:
+        raise ValueError('Choose one of the presets.')
+    settings = validate({k: (('true' if v else 'false') if isinstance(v, bool) else str(v)) for k, v in found[2].items()})
+    automation.save(repo, KEY, asdict(settings))
+    return settings

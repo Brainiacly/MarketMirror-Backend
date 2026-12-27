@@ -8,11 +8,8 @@ from marketmirror.operations.notices import upcoming
 
 
 def method_label(record):
-    """Plain names for how a series is forecast; a blend says how much of it is the LSTM and never counts as an LSTM pass."""
+    """Plain names for how a series is forecast: the LSTM, the baseline, or no forecast."""
     method = record.get('method')
-    if method == 'blend' and record.get('blend_weight') is not None:
-        from marketmirror.forecasting.blend import label
-        return label(record['blend_weight'])
     return {'lstm': 'LSTM qualified', 'statistical': 'Baseline used', 'none': 'Not forecast'}.get(method, 'Not tested')
 
 def overview(repo):
@@ -24,9 +21,9 @@ def overview(repo):
     if approved:
         meta = approved.get('metadata_json') or {}
         model = {'id': approved['id'], 'trained_at': meta.get('trained_at'),
-                 'accuracy': [{'series': k, 'method': v.get('method'), 'error': {'lstm': v.get('lstm_error'), 'blend': v.get('blend_error')}.get(v.get('method'), v.get('baseline_error')),
+                 'accuracy': [{'series': k, 'method': v.get('method'), 'error': v.get('lstm_error') if v.get('method') == 'lstm' else v.get('baseline_error'),
                                'limit': v.get('error_limit'), 'base_limit': v.get('report_limit'), 'setting_limit': v.get('setting_limit'), 'allowance': v.get('error_allowance'),
-                               'months_ahead': v.get('horizon_months'), 'weight': v.get('blend_weight') if v.get('method') == 'blend' else None,
+                               'months_ahead': v.get('horizon_months'),
                                'label': method_label(v)} for k, v in (meta.get('methods') or {}).items() if isinstance(v, dict)]}
         model['details'] = model_details(approved)
     sources = [{'key': key, 'name': name, 'provider': provider, 'url': url,
@@ -92,7 +89,6 @@ def model_details(row):
         'testing': {'months': len(months), 'first': months[0] if months else None, 'last': months[-1] if months else None,
                     'rules': meta.get('test_settings') or asdict(DEFAULTS),
                     'series': [{'name': MODEL_NAMES.get(k, k), 'key': k, 'method': v.get('method'), 'label': method_label(v), 'lstm': v.get('lstm_error'), 'baseline': v.get('baseline_error'),
-                                'blend': v.get('blend_error') if v.get('method') == 'blend' else None,
                                 'limit': v.get('error_limit'), 'allowance': v.get('error_allowance'), 'months_ahead': v.get('horizon_months'),
                                 'unit': 'pts' if k == 'stock' else '%'} for k, v in methods.items()],
                     'downturn': {'first': down.get('first'), 'last': down.get('last'),

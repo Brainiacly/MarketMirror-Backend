@@ -81,7 +81,7 @@ def test_gap_policy_settings():
 def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, 'LOCK', tmp_path / 'lock')
     calls = []
-    monkeypatch.setattr(pipeline, 'refresh', lambda repo, progress, stop_requested=None, force=False: calls.append('refresh'))
+    monkeypatch.setattr(pipeline, 'refresh', lambda repo, progress, stop_requested=None, force=False, only=None: calls.append('refresh'))
     monkeypatch.setattr(prepared_market, 'prepare', lambda repo, progress, stop_requested=None: calls.append('prepare'))
     pipeline.update_data(Mock(), calls.append)
     assert calls[1:] == ['refresh', 'prepare', 'Data update finished']
@@ -133,8 +133,9 @@ def test_pipeline_cli(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(pipeline_cli, 'Repository', Mock(connect=Mock(return_value=repo)))
     monkeypatch.setattr(pipeline_cli, 'database_url', lambda: 'sqlite://')
     done = []
-    monkeypatch.setattr(pipeline, 'update_data', lambda r, p, s, force=False: done.append('update-force' if force else 'update'))
-    monkeypatch.setattr(pipeline, 'train', lambda r, e, p, s: done.append(('train', e)))
+    monkeypatch.setattr(pipeline, 'update_data', lambda r, p, s, force=False, only=None: done.append(('update-force' if force else 'update') + (':' + ','.join(only) if only else '')))
+    monkeypatch.setattr(pipeline, 'update_indicators', lambda r, p, s, force=False, only=None: done.append('indicators:' + ','.join(only or [])))
+    monkeypatch.setattr(pipeline, 'train', lambda r, e, p, s, settings_file=None: done.append(('train', e) + ((settings_file,) if settings_file else ())))
     monkeypatch.setattr(pipeline, 'test', lambda r, v, p, s=None: done.append(('test', v)))
     marker = tmp_path / 'stop.flag'
     marker.write_text('')
@@ -144,8 +145,14 @@ def test_pipeline_cli(monkeypatch, tmp_path, capsys):
     assert pipeline_cli.main(['update', 'force']) == 0
     assert pipeline_cli.main(['train', '7']) == 0 and pipeline_cli.main(['test', 'x']) == 0
     assert done == ['update', 'update-force', ('train', 7), ('test', 'x')]
+    # The Data page's two columns: only the ticked market sources and indicators are downloaded.
+    done.clear()
+    assert pipeline_cli.main(['update', 'market=home,rent', 'indicators=yield10']) == 0
+    assert pipeline_cli.main(['update', 'indicators=gas_west']) == 0
+    assert pipeline_cli.main(['train', 'settings=/tmp/once.json']) == 0
+    assert done == ['update:home,rent', 'indicators:yield10', 'indicators:gas_west', ('train', None, '/tmp/once.json')]
     from marketmirror.forecasting.five_series import Canceled
-    def canceled(*args):
+    def canceled(*args, **kwargs):
         raise Canceled('Training canceled.')
     monkeypatch.setattr(pipeline, 'train', canceled)
     assert pipeline_cli.main(['train']) == pipeline_cli.CANCELED == 3
@@ -170,10 +177,10 @@ def test_status_overview_lists_sources_and_model():
     home = next(s for s in data['sources'] if s['key'] == 'home')
     assert home['latest'] == '2020-01' and home['downloaded'] and len(data['sources']) == 9
     assert next(s for s in data['sources'] if s['key'] == 'rent')['latest'] is None
-    assert data['model']['accuracy'] == [{'series': 'home', 'method': 'lstm', 'error': 3.0, 'limit': 5.0, 'base_limit': None, 'setting_limit': None, 'allowance': None, 'months_ahead': None, 'weight': None, 'label': 'LSTM qualified'},
-                                         {'series': 'stock', 'method': 'statistical', 'error': 2.0, 'limit': 4.0, 'base_limit': None, 'setting_limit': None, 'allowance': None, 'months_ahead': None, 'weight': None, 'label': 'Baseline used'}]
+    assert data['model']['accuracy'] == [{'series': 'home', 'method': 'lstm', 'error': 3.0, 'limit': 5.0, 'base_limit': None, 'setting_limit': None, 'allowance': None, 'months_ahead': None, 'label': 'LSTM qualified'},
+                                         {'series': 'stock', 'method': 'statistical', 'error': 2.0, 'limit': 4.0, 'base_limit': None, 'setting_limit': None, 'allowance': None, 'months_ahead': None, 'label': 'Baseline used'}]
     from marketmirror.web.public_api import method_label
-    assert method_label({'method': 'blend', 'blend_weight': .8}) == 'Blend: 80% LSTM, 20% baseline' and method_label({}) == 'Not tested'
+    assert method_label({'method': 'statistical'}) == 'Baseline used' and method_label({}) == 'Not tested'
     with TestClient(create_app(r)) as client:
         assert client.get('/api/public/overview').json()['model']['id'] == 'm' * 32
         assert client.get('/api/public/monthly').status_code == 404 and client.get('/api/public/formulas').status_code == 404

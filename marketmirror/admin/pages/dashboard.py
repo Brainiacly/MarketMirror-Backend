@@ -39,7 +39,6 @@ def register(router, ctx):
         backups = backup_tools.available_backups()
         accounts = len(list(enrollment.overview(repo)))
         settings = automation.policy(repo)
-        model_text = (ui.escape(active['id'][:8]) if active else 'None approved') + (f' · {len(waiting)} to review' if waiting else '')
         from marketmirror.admin.pages.models import candidate_state
         from marketmirror.admin.pages.recovery import backup_check
         ready = [m for m in waiting if candidate_state(m['metadata_json'])[0] == 'Ready to approve']
@@ -89,42 +88,26 @@ def register(router, ctx):
 
         # 2. Model and data, in workflow order.
         model_value = ui.escape(full_name(active)) if active else 'None approved'
-        model_detail = (f'LSTM qualified for {used("lstm")} of 5' + (f', {used("blend")} blend' if used('blend') else '') + (f', {used("statistical")} baseline' if used('statistical') else '')) if active else 'Train, test and approve one'
-        workflow = [
-            tile('Data updates', ui.when(prepared.get('created_at'), True) if prepared.get('created_at') else 'Not yet', 'warn' if stale else 'neutral', '/admin/data', 'Latest published data'),
+        model_detail = (f'LSTM qualified for {used("lstm")} of 5' + (f', {used("statistical")} baseline' if used('statistical') else '')) if active else 'Train, test and approve one'
+        # One card per window, in the sidebar's order (the report's Figure 34).
+        windows = [
+            tile('Data updates', ui.when(prepared.get('created_at'), True) if prepared.get('created_at') else 'Not yet', 'warn' if stale else 'neutral', '/admin/data',
+                 f'Next update {ui.when(due.isoformat())}' if due else 'Monthly update is off'),
             tile('Held revisions', f'{held} waiting', 'warn' if held else 'ok', '/admin/held'),
-            tile('Running now', ui.escape(job.get('title') or 'Working') if job['running'] else 'Nothing', 'warn' if job['running'] else 'neutral', '/admin/models#train-model',
-                 ui.escape(job['label']) if job['running'] else 'Train a model'),
-            tile('Testing', f'{len(waiting)} to review' if waiting else 'No candidates', 'warn' if ready else 'neutral', '/admin/testing', 'Test and approve'),
-            tile('Model in use', model_value, 'ok' if active else 'warn', '/admin/model-library', model_detail),
-            tile('Next update', ui.when(due.isoformat()) if due else 'Off', 'neutral', '/admin/data#schedule', 'Monthly schedule, local time'),
-        ]
-        # 3. Site and system.
-        system = [
-            tile('Alerts', f'{alerts} open', 'bad' if alerts else 'ok', '/admin/alerts',
-                 (ui.escape(str(open_alerts[0]['category']).replace('_', ' ').capitalize()) + ': ' + ui.escape(str(open_alerts[0]['message']).split('. ')[0][:50])) if open_alerts else ''),
-            tile('Messages', f'{unread} new' if unread else 'No new reports', 'warn' if unread else 'neutral', '/admin/messages'),
-            tile('Tests and logs', test_text, test_kind, '/admin/tests', f'{ui.escape(last_test["kind"].capitalize())} run, {ui.when(last_test["started_at"], True)}' if last_test else 'No runs yet'),
+            tile('Models', model_value, 'ok' if active else 'warn', '/admin/model-library',
+                 (ui.escape(job.get('title') or 'Working') if job['running'] else f'{len(waiting)} to review on Test' if waiting else model_detail)),
+            tile('Tests and logs', test_text, test_kind, '/admin/tests', f'{ui.escape(last_test["kind"].capitalize())} run, {ui.when(last_test["started_at"], True)}' if last_test else ''),
+            tile('Alerts', f'{alerts} open', 'bad' if alerts else 'ok', '/admin/alerts', f'{unread} new visitor report{"s" if unread != 1 else ""}' if unread else ''),
+            tile('Settings', f'Monthly update on day {automation.policy(repo)["month_day"]}', 'neutral', '/admin/settings',
+                 f'Scheduled maintenance: {len(upcoming)} planned' if upcoming else ''),
+            tile('Accounts', f'{accounts} administrator' + ('s' if accounts != 1 else ''), 'neutral', '/admin/accounts'),
             tile('Backup and restore', ui.when(datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(), True) if backups else 'No backups yet', 'neutral', '/admin/backups',
                  backup_check(backups[0]) if backups else ''),
-            tile('Settings', 'Site, API, calculations and jobs', 'neutral', '/admin/settings'),
-            tile('Accounts', f'{accounts} administrator' + ('s' if accounts != 1 else ''), 'neutral', '/admin/accounts'),
         ]
-        if upcoming:
-            system.append(tile('Scheduled maintenance', f'{len(upcoming)} planned', 'neutral', '/admin/settings#notices'))
-        quick = ('<div class="quick-links">'
-                 '<a class="btn btn-secondary" href="/admin/data">⇅ Update data</a>'
-                 '<a class="btn btn-secondary" href="/admin/models#train-model">◈ Train a model</a>'
-                 '<a class="btn btn-secondary" href="/admin/testing">◎ Test and approve</a>'
-                 f'<a class="btn btn-secondary" href="{ui.escape(ui.public_site())}" data-keep-theme>⌂ Main site</a></div>')
-        body = ui.heading('Dashboard', 'Anything that needs you comes first. Select a tile to open its page.')
+        body = ui.heading('Dashboard', 'Select a window to open it. Anything that needs you is listed first.')
         if attention:
             body += f'<section class="dash-group attention-group" aria-labelledby="needsHeading"><h2 id="needsHeading">Needs attention <span class="count">{len(attention)}</span></h2><div class="cards">{"".join(attention)}</div></section>'
-        else:
-            body += '<p class="all-clear">✓ Nothing needs attention right now.</p>'
-        body += f'<section class="dash-group" aria-labelledby="workHeading"><h2 id="workHeading">Model and data</h2><div class="cards">{"".join(workflow)}</div></section>'
-        body += f'<section class="dash-group" aria-labelledby="systemHeading"><h2 id="systemHeading">Site and system</h2><div class="cards">{"".join(system)}</div></section>'
-        body += f'<section class="dash-group" aria-labelledby="shortcutHeading"><h2 id="shortcutHeading">Open an Admin page</h2>{quick}</section>'
+        body += f'<section class="dash-group" aria-labelledby="windowsHeading"><h2 id="windowsHeading" class="visually-hidden">Windows</h2><div class="cards">{"".join(windows)}</div></section>'
         return ctx.page('Dashboard', body, row, active='dashboard')
 
     # Addresses used before the sections matched Figure 22.
@@ -159,7 +142,17 @@ def register(router, ctx):
     async def job_update(request: Request):
         _, data = await ctx.protected(request)
         force = data.get('force') == '1'
-        ctx.start_job('Data update' + (' (download again)' if force else ''), ['update', 'force'] if force else ['update'], stoppable=True, repo=request.app.state.repo)
+        args = ['update']
+        if data.get('picked') == '1':
+            # The Data page's two columns: only the boxes that are ticked.
+            from marketmirror.data.maintenance import active_adapters
+            from marketmirror.data import indicators
+            market = [a.key for a in active_adapters() if data.get('m_' + a.key) == '1']
+            extra = [i.key for i in indicators.INDICATORS if not i.retired and data.get('i_' + i.key) == '1']
+            if not market and not extra:
+                raise HTTPException(422, 'Tick at least one box, then select Update.')
+            args += ([f'market={",".join(market)}'] if market else []) + ([f'indicators={",".join(extra)}'] if extra else [])
+        ctx.start_job('Data update' + (' (download again)' if force else ''), args + (['force'] if force else []), stoppable=True, repo=request.app.state.repo)
         return ctx.back(ctx.same_site(request, '/admin/data') + '#job')
 
     @router.post('/admin/job/indicators')

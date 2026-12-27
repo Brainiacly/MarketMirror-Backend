@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse,Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from urllib.parse import urlsplit
-from pydantic import BaseModel,Field,ConfigDict
+from pydantic import BaseModel,Field,ConfigDict, field_validator
 from marketmirror.core.config import ROOT,database_url,live_preview
 from marketmirror.database.repository import Repository
 from marketmirror.finance import comparison as service, loan_terms
@@ -29,6 +29,22 @@ class Scenario(BaseModel):
     insurance:float|None=Field(default=None,ge=0,le=100000); renter_insurance:float|None=Field(default=None,ge=0,le=100000)
     price_override:float|None=Field(default=None,gt=0,le=100_000_000); rent_override:float|None=Field(default=None,gt=0,le=100000); rate_override:float|None=Field(default=None,ge=0,le=30)
     monthly_budget:float|None=Field(default=None,gt=0,le=10_000_000); budget_growth:float|None=Field(default=None,ge=-20,le=50)
+
+    @field_validator('*', mode='before')
+    @classmethod
+    def no_true_false_for_numbers(cls, value, info):
+        # True or False is never a number of dollars, years or percent.
+        if isinstance(value, bool):
+            raise ValueError(f'{info.field_name} must be a number')
+        return value
+
+    @field_validator('term')
+    @classmethod
+    def five_year_steps(cls, value):
+        # Loan terms run from 5 to 50 years in five-year steps (the loan_terms table).
+        if value % 5:
+            raise ValueError('term must be 5, 10, 15 ... 50 years')
+        return value
 class Problem(BaseModel):
     model_config=ConfigDict(extra="forbid")
     category:Literal["general","calculation","data","accessibility"]="general"
@@ -133,7 +149,7 @@ def create_app(repo=None):
         # Classic view (set in Settings): the public site looks as described in the report.
         from marketmirror.operations import automation
         view = (automation.load(app.state.repo, 'site_view') or {}).get('view', 'modern')
-        # Beta layout (Settings > Site layout): header and sidebar order, dividers and fonts. Classic view overrides it.
+        # The Sidebar view puts the links in a left sidebar; the other three views never do.
         from marketmirror.web import site_layout
         # Scheduled maintenance rides along, so every public page can show the current notice without another request.
         from marketmirror.operations.notices import upcoming
@@ -142,7 +158,9 @@ def create_app(repo=None):
             items = page_items.public(app.state.repo)
         except Exception:
             items = {}
-        return {'view': view if view in ('modern', 'classic', 'week1') else 'modern', 'layout': site_layout.load(app.state.repo), 'maintenance': upcoming(app.state.repo),
+        layout = site_layout.load(app.state.repo)
+        view = site_layout.view_of(view, layout)
+        return {'view': view, 'layout': dict(layout, beta=view == 'sidebar'), 'maintenance': upcoming(app.state.repo),
                 'items': items}
 
     @app.get('/api/public/overview')

@@ -335,9 +335,28 @@ export function watchJob(doc, fetcher = fetch, schedule = setTimeout, interval =
   return true;
 }
 
+// A button press reloads the same page; put the page back where it was scrolled instead of at the top.
+export function initKeepPlace(doc, storage, win = globalThis) {
+  const key = 'mm-admin-place';
+  const here = () => (win.location?.pathname || '') + (win.location?.search || '');
+  const panes = () => [doc.getElementById?.('main'), doc.scrollingElement].filter(Boolean);
+  doc.addEventListener?.('submit', event => {
+    const form = event.target;
+    if (!form || (form.method || '').toLowerCase() !== 'post' || form.hasAttribute?.('download') || /\/logout$/.test(form.action || '')) return;
+    try { storage?.setItem(key, JSON.stringify({path: here(), tops: panes().map(p => p.scrollTop)})); } catch { /* storage unavailable */ }
+  }, true);
+  let saved = null;
+  try { saved = JSON.parse(storage?.getItem(key) || 'null'); storage?.removeItem(key); } catch { saved = null; }
+  if (!saved || saved.path !== here() || win.location?.hash) return false;
+  const put = () => panes().forEach((p, i) => { if (Number.isFinite(saved.tops?.[i])) p.scrollTop = saved.tops[i]; });
+  put();
+  (win.requestAnimationFrame || (f => f()))(put);
+  return true;
+}
+
 // Keep the Models sidebar destination on the last explicitly visited workflow page.
 export function initModelNavigation(doc, storage, path = globalThis.location?.pathname || '') {
-  const allowed = ['/admin/models', '/admin/models/view', '/admin/testing', '/admin/model-library', '/admin/scan'];
+  const allowed = ['/admin/models', '/admin/testing', '/admin/model-library'];
   const key = 'mm-admin-model-page';
   try {
     if (allowed.includes(path)) storage?.setItem(key, path);
@@ -359,6 +378,7 @@ if (typeof document !== 'undefined') {
   initAnchors(document);
   watchJobBar(document);
   initModelNavigation(document, globalThis.sessionStorage);
+  initKeepPlace(document, globalThis.sessionStorage);
   if (!document.querySelector?.('.workflow-tabs')) watchJob(document);
   watchJob(document, fetch, setTimeout, 5000, 'tests-run');
 }

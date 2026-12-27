@@ -65,7 +65,7 @@ POLICY = dict(must_beat_baseline=True, baseline_margin_pct=0.0, tolerance_pct=0.
 SYSTEM = dict(settings_id=1, refresh_day=20, weekly_test_day=6, weekly_test_time='00:00', gap_limit_months=2, email_enabled=False,
               time_zone='America/Los_Angeles', refresh_time='00:00', auto_download=True, train_after_new_data=True, gap_method='linear',
               revision_share=.5, revision_stock_points=.1, calculation_preset='report')
-JOBS = dict(settings_id=1, parallel_limit=2, memory_ceiling_pct=85, tuning_cpu_share=50, tuning_cpu_share_busy=25, auto_test=True,
+JOBS = dict(settings_id=1, parallel_limit=2, memory_ceiling_pct=85, auto_test=True,
             cleanup_enabled=False, cleanup_keep=10, cleanup_older_than_days=90, cleanup_every_days=7)
 SITE = dict(settings_id=1, public_view='modern', default_theme='day', beta_layout=False, title_align='center')
 HEADER = ('brand', 'title', 'theme')

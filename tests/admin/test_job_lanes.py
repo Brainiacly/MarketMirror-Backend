@@ -1,5 +1,5 @@
 # /tests/admin/test_job_lanes.py
-"""Training and testing side by side, data updates alone, the job limit and the 85% RAM ceiling; model tuning's CPU limits; dashboard dismissals; signing out from the public site."""
+"""Training and testing side by side, data updates alone, the job limit and the 85% RAM ceiling; dashboard dismissals; signing out from the public site."""
 import re
 import pytest
 from filelock import Timeout
@@ -120,36 +120,6 @@ def test_memory_pressure_stops_the_newest_job_safely_and_queues_it_again(repo, c
     assert len(made) == 3 and made[2].args[0][-2:] == ['test', 'b' * 32]
 
 
-def test_model_tuning_keeps_to_its_cpu_share_and_waits_while_ram_is_at_the_ceiling(tmp_path):
-    from marketmirror.forecasting import settings_sweep as sweep
-    with pytest.raises(ValueError):
-        sweep.set_limits(5, 50, tmp_path)
-    assert sweep.limits(tmp_path) == {'cpu_share': 100, 'cpu_share_busy': 25}
-    sweep.set_limits(50, 20, tmp_path)
-    clock, slept, high = [0.0], [], [True, False]
-
-    def sleep(seconds):
-        slept.append(seconds)
-        clock[0] += seconds
-    throttle = sweep.Throttle(tmp_path, clock=lambda: clock[0], sleep=sleep, busy=lambda: False, memory=lambda: high.pop(0) if high else False)
-    clock[0] += 2.0
-    assert throttle() is False
-    assert slept[0] == sweep.Throttle.CHECK_SECONDS and round(sum(slept[1:]), 6) == 2.0
-    busy = sweep.Throttle(tmp_path, clock=lambda: clock[0], sleep=sleep, busy=lambda: True, memory=lambda: False)
-    slept.clear()
-    clock[0] += 1.0
-    busy()
-    assert round(sum(slept), 6) == 4.0
-
-
-def test_scan_page_has_cpu_sliders_and_says_evaluating_not_best(repo, client):
-    token = sign_in(client)
-    page = client.get('/admin/scan').text
-    assert 'name="cpu_share"' in page and 'name="cpu_share_busy"' in page and 'type="range"' in page and 'Model Tuning' in page
-    assert client.post('/admin/scan/limits', data={'token': token, 'cpu_share': '60', 'cpu_share_busy': '200'}).status_code == 422
-    assert client.post('/admin/scan/limits', data={'token': token, 'cpu_share': '60', 'cpu_share_busy': '30'}, follow_redirects=False).status_code == 303
-
-
 def test_dashboard_messages_have_their_own_dismiss(repo, client):
     token = sign_in(client)
     with repo.engine.begin() as c:
@@ -189,8 +159,8 @@ def test_testing_page_charts_actual_against_predicted_with_the_settings_right_be
     assert not any(m.startswith('Chart {"step"') for m in parsed['test_messages'])
     sign_in(client)
     page = client.get('/admin/testing').text
-    assert page.index('id="holdoutChart"') < page.index('id="test-settings"') < page.index('id="accuracyChart"')
-    assert '<details class="review test-settings-inline" id="test-settings">' in page and 'pass and fail rules are unchanged' in page
+    assert page.index('Test rules') < page.index('id="holdoutChart"') < page.index('id="accuracyChart"')
+    assert 'pass and fail rules are unchanged' in page and 'data-job-select' in page
 
 
 def test_chart_lines_report_each_output_without_touching_the_scores():
@@ -214,3 +184,24 @@ def test_a_closed_app_never_starts_waiting_jobs(repo, made, roomy, monkeypatch):
         assert ctx.queue and not made
     roomy.update(used_mb=3000, percent=25.0)
     assert ctx.closed and not ctx.queue and ctx.tick() is False and not made
+
+
+def test_two_trainings_at_once_can_each_be_watched(repo, client, made, roomy, tmp_path):
+    token = sign_in(client)
+    ctx = client.app.state.admin
+    for _ in range(2):
+        assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).status_code == 303
+    trains = ctx.active(('train',))
+    assert len(trains) == 2, 'two trainings run side by side within the job limit'
+    for job, epoch in zip(trains, (7, 42)):
+        job['log'].parent.mkdir(parents=True, exist_ok=True)
+        job['log'].write_text(f'Epoch {epoch}/100: training loss 0.1; validation loss 0.2; alpha 0.001\n', encoding='utf-8')
+    first, second = (str(j['id']) for j in trains)
+    newest = client.get('/admin/training/data').json()['live']
+    assert newest['job'] == second and [t['id'] for t in newest['trainings']] == [first, second]
+    chosen = client.get('/admin/training/data?job=' + first).json()
+    assert chosen['live']['job'] == first and chosen['live']['running'] is True
+    other = client.get('/admin/training/data?job=' + second).json()
+    assert [e['epoch'] for e in chosen['epochs']] == [7] and [e['epoch'] for e in other['epochs']] == [42], 'each training shows its own graph'
+    assert client.get('/admin/training/data?job=nope').json()['live']['job'] == second
+    assert 'data-job-select' in client.get('/admin/models').text

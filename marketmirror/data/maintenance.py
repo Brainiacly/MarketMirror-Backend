@@ -26,9 +26,9 @@ def recently_downloaded(repo,key,hours=RECENT_HOURS):
     return datetime.now(timezone.utc).replace(tzinfo=None)-when<timedelta(hours=hours)
 
 
-def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=None,force=False):
-    """Downloads, checks and loads each market source. Sources downloaded in the last 24 hours are skipped unless force is set."""
-    selected=list(providers if providers is not None else active_adapters())
+def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=None,force=False,only=None):
+    """Downloads, checks and loads each market source (or the ones in only). Sources downloaded in the last 24 hours are skipped unless force is set."""
+    selected=[a for a in (providers if providers is not None else active_adapters()) if not only or a.key in only]
     for index,adapter in enumerate(selected,1):
         if stop_requested and stop_requested():raise DownloadCancelled('Download stopped safely; previously verified data retained')
         if progress is not None:progress(f'Source {index}/{len(selected)}')

@@ -51,7 +51,7 @@ def exclusive(root=None):
 @contextmanager
 def model_job(name, root=None):
     """One training or testing job. It starts only while no data update runs, then keeps its own lock so others can start beside it.
-    A second job on the same model (testing and blending one candidate, say) raises Timeout."""
+    A second job on the same model (testing one candidate twice, say) raises Timeout."""
     base = Path(root) if root else ROOT
     jobs = base / 'runtime' / 'jobs'
     jobs.mkdir(parents=True, exist_ok=True)
@@ -68,12 +68,12 @@ def model_job(name, root=None):
             pass
 
 
-def update_data(repo, progress=print, stop_requested=None, force=False):
-    """FR-DATA-01..06: download, check, back up and load; then publish prepared market data."""
+def update_data(repo, progress=print, stop_requested=None, force=False, only=None):
+    """FR-DATA-01..06: download, check, back up and load every market source (or the ones in only); then publish prepared market data."""
     from marketmirror.data.prepared_market import prepare
     with exclusive():
         progress('Data update started: ' + datetime.now(timezone.utc).isoformat())
-        refresh(repo, progress=progress, stop_requested=stop_requested, force=force)
+        refresh(repo, progress=progress, stop_requested=stop_requested, force=force, only=only)
         if stop_requested and stop_requested():
             progress('Data update stopped safely; verified data retained')
             return
@@ -81,12 +81,12 @@ def update_data(repo, progress=print, stop_requested=None, force=False):
         progress('Data update finished')
 
 
-def update_indicators(repo, progress=print, stop_requested=None, force=False):
-    """Download the economic indicators (Data updates > Economic indicators). Market data and forecasts are not changed."""
+def update_indicators(repo, progress=print, stop_requested=None, force=False, only=None):
+    """Download the economic indicators (or the ones in only). Market data and forecasts are not changed."""
     from marketmirror.data import indicators
     with exclusive():
         progress('Economic indicators download started: ' + datetime.now(timezone.utc).isoformat())
-        results = indicators.download(repo, progress=progress, stop_requested=stop_requested, force=force)
+        results = indicators.download(repo, progress=progress, stop_requested=stop_requested, force=force, only=only)
         ok = sum(1 for v in results.values() if v)
         progress(f'Economic indicators download finished: {ok} of {len(results)} downloaded')
         if results and not ok:
@@ -168,7 +168,7 @@ def held_message(repo):
             + ('it' if waiting == 1 else 'them') + ' in Held revisions before training, so the model learns from settled data.')
 
 
-def train(repo, epochs=None, progress=print, stop_requested=None):
+def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=None):
     """Train a new candidate on a copy of the verified data (FR-ADM-03, NFR-MOD-05) with the saved training settings.
     A due or missed scheduled download runs first, and training never starts while data revisions are held for review."""
     ensure_current(repo, progress, stop_requested)
@@ -178,6 +178,16 @@ def train(repo, epochs=None, progress=print, stop_requested=None):
     from marketmirror.forecasting.five_series import train_candidate
     from marketmirror.forecasting.training_settings import load_saved
     settings, saved_epochs = load_saved(repo)
+    if settings_file:
+        # Train with these settings, without saving: the Train page wrote them to a one-off file for this job only.
+        import json
+        from pathlib import Path
+        from marketmirror.forecasting.training_settings import TrainingSettings
+        path = Path(settings_file)
+        once = json.loads(path.read_text(encoding='utf-8'))
+        path.unlink(missing_ok=True)
+        settings, saved_epochs = TrainingSettings(**once['settings']), int(once['epochs'])
+        progress('Training with settings that were not saved')
     epochs = epochs or saved_epochs
     with model_job(f'train-{os.getpid()}'):
         progress('Training started: ' + datetime.now(timezone.utc).isoformat() + f' ({epochs} epochs)')
@@ -186,7 +196,7 @@ def train(repo, epochs=None, progress=print, stop_requested=None):
         have = indicators.choices(repo)
         missing = [k for k in optional if k not in have]
         if missing:
-            raise ValueError('Chosen inputs have no downloaded data: ' + ', '.join(indicators.names(missing)) + '. Download them on Data updates > Economic indicators, or untick them in Training > Advanced settings > Model inputs.')
+            raise ValueError('Chosen inputs have no downloaded data: ' + ', '.join(indicators.names(missing)) + '. Download them on Data updates, or untick them in Train > Advanced settings > Model inputs.')
         version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested)
         progress('Training finished: candidate ' + version)
         # Download, train, test: the new candidate is tested against Table 10 straight away, so it is ready to approve or reject when training ends.
@@ -197,7 +207,7 @@ def train(repo, epochs=None, progress=print, stop_requested=None):
         except Exception:
             auto_test = True
         if not auto_test:
-            progress('Automatic testing is off (Training settings). Test this model on the Testing page.')
+            progress('Automatic testing is off (Train settings). Test this model on the Test page.')
             return version
         if stop_requested and stop_requested():
             from marketmirror.forecasting.five_series import delete_model, Canceled
@@ -224,12 +234,3 @@ def test(repo, version, progress=print, stop_requested=None):
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible'))
         return meta
 
-
-def blend(repo, version, progress=print, stop_requested=None):
-    """Try the manual blended forecast for a tested candidate (Testing page); the candidate still needs approval."""
-    from marketmirror.forecasting.blend import try_blend
-    if not re.fullmatch(r'[0-9a-f]{32}', str(version)):
-        raise ValueError('Invalid model version')
-    with model_job(f'model-{version}'):
-        progress('Blend test started: ' + version)
-        return try_blend(repo, version, progress, stop_requested)

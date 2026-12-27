@@ -602,7 +602,7 @@ main .content [id] { scroll-margin-top: 84px; }
 .message-text { margin: 0; padding: 10px 14px; border-left: 4px solid var(--blue); background: var(--surface-grey); white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-item textarea { width: 100%; }
 
-/* Model inputs (Training > Advanced settings) and reset choices (Settings > Advanced) */
+/* Model inputs (Train > Advanced settings) and reset choices (Settings > Advanced) */
 .model-inputs{border:1px solid var(--line);border-radius:10px;padding:.75rem 1rem;margin-top:1rem;min-width:0}
 .model-inputs legend{font-weight:700;padding:0 .35rem}
 .input-list{list-style:none;margin:.5rem 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr));gap:.35rem 1rem}
@@ -689,7 +689,7 @@ details.row-action > summary.btn-danger { color: var(--red); }
 .stat-dismiss button { width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer; }
 .stat-dismiss button:hover, .stat-dismiss button:focus-visible { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); }
 
-/* Server RAM on the Training page: the bar, the 85% ceiling mark, and each running or waiting job. */
+/* Server RAM on the Train page: the bar, the 85% ceiling mark, and each running or waiting job. */
 .memory-meter { margin: 10px 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .memory-head { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
 .memory-slots { color: var(--muted); }
@@ -708,9 +708,6 @@ details.row-action > summary.btn-danger { color: var(--red); }
 .job-item.queued { border-style: dashed; }
 .job-item-title { margin: 0; }
 .job-item form { margin: 0; }
-
-/* Model tuning CPU sliders. */
-.scan-slider input[type=range] { width: 100%; }
 
 /* Testing: the live actual-vs-predicted chart, its output chips, and the test settings tucked right below it. */
 .holdout-panel { margin: 12px 0; }
@@ -735,3 +732,35 @@ details.row-action > summary.btn-danger { color: var(--red); }
   .workflow-tabs .wf-step { font-size: .85rem; min-width: 0; width: 100%; padding: 5px 8px; line-height: 1.2; white-space: normal; }
   .workflow-tabs > .head-tools { grid-column: 1/-1; padding: 0; margin: 0; flex-wrap: wrap; }
 }
+
+/* Data updates: pick sources in two columns, one for each kind of data. */
+.pick-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 10px; }
+.pick-column { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 10px; margin: 0; }
+.pick-column legend { font-weight: 800; padding: 0 6px; }
+.pick-column .check { display: flex; margin: 4px 0; }
+/* Footer Sign out looks like the Main site link beside it. */
+.admin-footer nav form { display: inline; margin: 0; }
+.admin-footer .btn-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; min-height: 0; }
+/* Train and Test: presets on one row, all three buttons on one row, extra charts folded away. */
+.preset-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 0 0 12px; }
+.preset-row label { display: grid; gap: 4px; font-weight: 700; }
+.preset-row .preset-why { flex-basis: 100%; }
+.preset-notes { margin: 6px 0 0; padding-left: 1.2rem; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.fields.four { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 14px; }
+.lab-more { margin-top: 12px; }
+.lab-more > summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+/* Train and Test: presets on one row, all three buttons on one row, extra charts folded away. */
+.preset-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 0 0 12px; }
+.preset-row label { display: grid; gap: 4px; font-weight: 700; }
+.preset-row .preset-why { flex-basis: 100%; }
+.preset-notes { margin: 6px 0 0; padding-left: 1.2rem; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.fields.four { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 14px; }
+.lab-more { margin-top: 12px; }
+.lab-more > summary { cursor: pointer; font-weight: 700; padding: 6px 0; }
+/* Data updates: each source on one short line, with the newest month beside it. */
+.pick-column .check.pick { display: flex; align-items: baseline; gap: 8px; margin: 2px 0; }
+.pick-column .check.pick span { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.pick-column .check.pick small { color: var(--muted); font-weight: 400; }
+.admin-footer nav { align-items: baseline; }

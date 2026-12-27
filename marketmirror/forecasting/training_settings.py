@@ -13,7 +13,6 @@ OPTIMIZER_PRESETS = {
     'regularized': ('Keep weights small', 'Adds a little weight decay, which pulls weights toward zero and can reduce overfitting.', dict(adam_beta1=.9, adam_beta2=.999, adam_epsilon=1e-8, weight_decay=.01)),
 }
 PRESET_KEYS = ('adam_beta1', 'adam_beta2', 'adam_epsilon', 'weight_decay')
-TARGET_METRIC = 'validation MAPE, middle home values (%)'
 MOST_HIDDEN = 1024
 MOST_LAYERS = 8
 HEAVY_WEIGHTS = 2_000_000
@@ -73,14 +72,6 @@ class TrainingSettings:
     adam_beta2: float = .999     # Adam: how much each step keeps of the previous step sizes
     adam_epsilon: float = 1e-8   # Adam: keeps steps finite when gradients are tiny
     weight_decay: float = 0.0    # Adam: pulls weights toward zero (0 = off)
-    # Train to target (optional): stop once one checkpoint meets both targets, after the fewest epochs. 0 turns a target off.
-    train_to_target: bool = False
-    target_loss: float = 0.0          # validation loss (shared scale)
-    target_error: float = 0.0         # TARGET_METRIC, in percent
-    min_improvement: float = 0.0      # a new best must beat the last by this share (0.001 = 0.1%)
-    stale_epochs: int = 200           # epochs without such an improvement count as a plateau
-    time_cap_minutes: int = 0         # hard time cap for the round (0 = none)
-    max_restarts: int = 0             # on a plateau: back to the best checkpoint with a lower alpha, this many times
 
     def __post_init__(self):
         for low,high in ((self.weight_min,self.weight_max),(self.bias_min,self.bias_max)):
@@ -100,23 +91,11 @@ class TrainingSettings:
         if not .1 <= self.recovery_factor <= .9:
             raise ValueError('Recovery factor must be between 0.1 and 0.9')
         if type(self.automatic) is not bool:
-            raise ValueError('Automatic training must be enabled or disabled')
+            raise ValueError('Smart alpha must be on or off')
         if type(self.bias) is not bool:
             raise ValueError('Bias must be enabled or disabled')
         if not math.isfinite(self.bias_init) or not -1 <= self.bias_init <= 1:
             raise ValueError('Initial bias must be between -1 and 1')
-        if type(self.train_to_target) is not bool:
-            raise ValueError('Train to target must be on or off')
-        for name, low, high in (('target_loss', 0., 100.), ('target_error', 0., 100.), ('min_improvement', 0., .5)):
-            value = getattr(self, name)
-            if not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
-                raise ValueError(f'{name} must be between {low:g} and {high:g}')
-        for name, low, high in (('stale_epochs', 10, 20000), ('time_cap_minutes', 0, 1440), ('max_restarts', 0, 10)):
-            value = getattr(self, name)
-            if type(value) is not int or not low <= value <= high:
-                raise ValueError(f'{name} must be an integer between {low} and {high}')
-        if self.train_to_target and not (self.target_loss or self.target_error):
-            raise ValueError('Train to target needs a validation loss target, an error target, or both')
 
     @classmethod
     def from_form(cls, data, epochs):
@@ -138,16 +117,11 @@ class TrainingSettings:
                    checkpoint_best=int(data.get('checkpoint_best',defaults.checkpoint_best)),
                    recovery_attempts=int(data.get('recovery_attempts',defaults.recovery_attempts)),
                    recovery_factor=float(data.get('recovery_factor',defaults.recovery_factor)),
-                   train_to_target=str(data.get('train_to_target','false')).lower() in ('1','true','on','yes'),
-                   target_loss=float(data.get('target_loss',defaults.target_loss) or 0),target_error=float(data.get('target_error',defaults.target_error) or 0),
-                   min_improvement=float(data.get('min_improvement',defaults.min_improvement) or 0),stale_epochs=int(data.get('stale_epochs',defaults.stale_epochs)),
-                   time_cap_minutes=int(data.get('time_cap_minutes',defaults.time_cap_minutes) or 0),max_restarts=int(data.get('max_restarts',defaults.max_restarts) or 0),
                    **{k:float(data.get(k,getattr(defaults,k))) for k in ("weight_min","weight_max","bias_min","bias_max","adam_beta1","adam_beta2","adam_epsilon","weight_decay")})
 
     def train_kwargs(self, epochs):
         result = asdict(self)
-        for key in ('checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head','weight_min','weight_max','bias_min','bias_max','adam_beta1','adam_beta2','adam_epsilon','weight_decay','optimizer',
-                    'train_to_target','target_loss','target_error','min_improvement','stale_epochs','time_cap_minutes','max_restarts'):result.pop(key)
+        for key in ('checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head','weight_min','weight_max','bias_min','bias_max','adam_beta1','adam_beta2','adam_epsilon','weight_decay','optimizer'):result.pop(key)
         result['min_epochs'] = min(self.min_epochs, epochs)
         if not self.automatic:result.pop('automatic')
         return result
@@ -175,13 +149,8 @@ ADVANCED = (('optimizer', 'Weight update method (optimizer)', 'choice', OPTIMIZE
 # Expert settings: the optimizer constants one by one (the preset sets them otherwise).
 EXPERT = (('adam_beta1', 'Beta 1 (momentum)', 0, .9999, 'any'), ('adam_beta2', 'Beta 2 (step-size memory)', 0, .99999, 'any'), ('adam_epsilon', 'Epsilon', 1e-12, 1e-3, 'any'),
           ('weight_decay', 'Weight decay (0 = off)', 0, .1, 'any'))
-# Train to target, shown in its own section.
-TARGET = (('target_loss', 'Validation loss target (0 = off)', 0, 100, 'any'), ('target_error', f'Error target: {TARGET_METRIC} (0 = off)', 0, 100, 'any'),
-          ('min_improvement', 'Smallest improvement that counts (share, 0.001 = 0.1%)', 0, .5, 'any'), ('stale_epochs', 'Epochs without that improvement before a plateau', 10, 20000, 1),
-          ('max_restarts', 'Restarts from the best checkpoint at a plateau (lower alpha each time)', 0, 10, 1), ('time_cap_minutes', 'Time cap for the round (minutes, 0 = none)', 0, 1440, 1))
 SAVED = ('max_epochs', 'optimizer', 'learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'output_head', 'automatic', 'recovery_factor', 'adam_beta1', 'adam_beta2',
-         'adam_epsilon', 'weight_decay', 'bias', 'weight_min', 'weight_max', 'bias_min', 'bias_max', 'train_to_target', 'target_loss', 'target_error', 'min_improvement',
-         'stale_epochs', 'time_cap_minutes', 'max_restarts')
+         'adam_epsilon', 'weight_decay', 'bias', 'weight_min', 'weight_max', 'bias_min', 'bias_max')
 
 
 def form_value(settings, name):
@@ -211,6 +180,14 @@ def load_saved(repo):
 def save_from_form(repo, data):
     """Validate and save the training settings; raises ValueError with a plain message."""
     from marketmirror.operations import automation
+    settings, epochs = settings_from_form(data)
+    values = {'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}}
+    automation.save(repo, KEY, values)
+    return values
+
+
+def settings_from_form(data):
+    """Check the training settings form and return (TrainingSettings, fewest epochs) without saving; raises ValueError with a plain message."""
     try:
         epochs = int(data.get('epochs', EPOCHS))
     except (TypeError, ValueError):
@@ -221,8 +198,6 @@ def save_from_form(repo, data):
     preset = data.get('optimizer_preset')
     if preset in OPTIMIZER_PRESETS:
         data.update({k: str(v) for k, v in OPTIMIZER_PRESETS[preset][2].items()})
-    if 'train_to_target' not in data and any(k in data for k in ('target_loss', 'target_error')):
-        data['train_to_target'] = 'false'
     try:
         settings = TrainingSettings.from_form({k: data[k] for k in SAVED if k in data}, epochs)
     except (TypeError, ValueError) as exc:
@@ -231,6 +206,23 @@ def save_from_form(repo, data):
     if size['too_big']:
         raise ValueError(f'These settings need about {size["memory_mb"]:,.0f} MB of memory, more than this server can give one training job '
                          f'({MOST_MEMORY_MB:,} MB). Use fewer units, layers or months of history.')
-    values = {'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}}
-    automation.save(repo, KEY, values)
-    return values
+    return settings, epochs
+
+
+def size_presets(training_months, inputs, outputs=5):
+    """Size presets from rules of thumb, Default first; inputs counts each series and its "has data" flag, outputs the five forecasts."""
+    clamp = lambda n: max(8, min(MOST_HIDDEN, int(round(n))))
+    by_data = clamp(training_months / (5 * (inputs + outputs)))   # Ns / (alpha (Ni + No)), alpha = 5 (middle of the usual 2 to 10)
+    two_thirds = clamp(2 / 3 * inputs + outputs)                   # two-thirds of the inputs plus the outputs (Heaton)
+    base = {'epochs': EPOCHS, 'max_epochs': DEFAULT_MOST, 'learning_rate': .0001, 'patience': 20}
+    return {
+        'default': ('Default (recommended)', 'The settings Market Mirror starts with: 32 units, 1 layer, 24 months of history.',
+                    dict(base, hidden=32, layers=1, lookback=24)),
+        'data': (f'Sized to the data ({by_data} units)', f'Units = months to learn from ÷ (5 × (inputs + outputs)) = {training_months} ÷ (5 × ({inputs} + {outputs})). '
+                 'Keeps the model small enough for the data it has, which helps it avoid memorizing. One year of history per step.',
+                 dict(base, hidden=by_data, layers=1, lookback=12)),
+        'two_thirds': (f'Two-thirds rule ({two_thirds} units)', f'Units = two-thirds of the inputs plus the outputs = ⅔ × {inputs} + {outputs}. A small, quick model.',
+                       dict(base, hidden=two_thirds, layers=1, lookback=12)),
+        'two_layers': (f'Two layers ({max(8, by_data // 2)} units each)', 'The same size as "Sized to the data", split over two layers, with two years of history per step.',
+                       dict(base, hidden=max(8, by_data // 2), layers=2, lookback=24)),
+    }

@@ -56,7 +56,7 @@ export function logRange(values) {
 function drawLoss(canvas, data, hover) {
   const { ctx, width, height } = setup(canvas);
   const epochs = data.epochs || [];
-  if (!epochs.length) return empty(ctx, width, height, "No training recorded yet. Train a model or choose one above.");
+  if (!epochs.length) return empty(ctx, width, height, "No training recorded yet. Press Train new model above.");
   const pad = { l: 58, r: 62, t: 16, b: 30 };
   const W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const maxEpoch = Math.max(data.maximum || 0, epochs[epochs.length - 1].epoch, 1);
@@ -347,55 +347,49 @@ export function renderMemory(doc, live) {
   return true;
 }
 
+/** The dropdown of jobs running now (trainings on Train, tests on Test); the graph follows the one picked. */
+export function renderJobPick(doc, live, kind) {
+  const pick = doc.querySelector?.("[data-job-select]"); if (!pick) return false;
+  const list = (live && (kind === "test" ? live.tests : live.trainings)) || [];
+  const word = kind === "test" ? "test" : "training";
+  const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const shown = (live && (kind === "test" ? live.test : live.job)) || "";
+  const html = list.length
+    ? list.map((j, i) => `<option value="${esc(j.id)}"${j.id === shown ? " selected" : ""}>${list.length > 1 ? `${i + 1}. ` : ""}${esc(j.title)}</option>`).join("")
+    : `<option value="">No ${word} running: showing the last one</option>`;
+  if (pick.innerHTML !== html) pick.innerHTML = html;
+  pick.disabled = list.length < 2;
+  return list.length;
+}
+
 export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   const root = doc.getElementById("lab") || doc.getElementById("testLab"); if (!root) return false;
   if (!root.dataset.url) root.dataset.url = "/admin/training/data";
-  const selects = [...doc.querySelectorAll("[data-model-select]")];
-  const select = selects[0];
-  let latest = null, hover = null, timer = null;
-  const picks = () => doc.querySelectorAll("[data-selected-model]");
-  const choose = (id) => { for (const input of picks()) input.value = id || ""; };
-  const key = `mm-admin-model:${root.id}`;
-  let requestNumber = 0;
-  let wasRunning = null;
-  const remembered = () => { try { return globalThis.sessionStorage?.getItem(key); } catch { return null; } };
-  const remember = id => { try { globalThis.sessionStorage?.setItem(key, id); } catch {} };
+  const kind = root.id === "testLab" ? "test" : "train";
+  const pick = doc.querySelector("[data-job-select]");
+  let latest = null, hover = null, timer = null, requestNumber = 0;
   const tick = async () => {
-    const id = select.value;
     const request = ++requestNumber;
+    const chosen = pick && pick.value;
     try {
-      const response = await fetcher(`${root.dataset.url}${id ? `?model=${encodeURIComponent(id)}` : ""}`, { credentials: "same-origin", cache: "no-store" });
+      const response = await fetcher(`${root.dataset.url}${chosen ? `?${kind === "test" ? "test" : "job"}=${encodeURIComponent(chosen)}` : ""}`, { credentials: "same-origin", cache: "no-store" });
       if (response.ok) {
         const received = await response.json();
         if (request !== requestNumber) return;
         latest = received;
-        if (wasRunning && !latest.live.running) {
-          const status = doc.getElementById("modelRefresh");
-          if (status) status.hidden = false;
-        }
-        wasRunning = latest.live.running;
-        if (!id && latest.latest_model) choose(latest.latest_model);
         render(doc, latest, hover);
         renderMemory(doc, latest.live);
+        renderJobPick(doc, latest.live, kind);
       }
     } catch { /* keep the last picture if the connection drops */ }
     if (request !== requestNumber) return;
     timer = schedule(tick, latest && latest.live && latest.live.running ? 2000 : 10000);
   };
-  // Both dashboards look at the same model: changing one list changes the other.
+  if (pick) pick.addEventListener("change", () => { if (timer) clearTimeout(timer); tick(); });
+  // Folded charts have no size while closed; draw them when they are opened.
+  for (const more of doc.querySelectorAll?.(".lab-more") || []) more.addEventListener("toggle", () => { if (latest) render(doc, latest, hover); });
   const chips = doc.getElementById("holdoutSeries");
   if (chips) chips.addEventListener("click", (event) => { const b = event.target.closest("button[data-key]"); if (!b) return; chips.dataset.chosen = b.dataset.key; if (latest) render(doc, latest, hover); });
-  for (const box of selects) box.addEventListener("change", () => { for (const other of selects) other.value = box.value; choose(box.value); remember(box.value); if (timer) clearTimeout(timer); tick(); });
-  const initial = root.dataset.selected || remembered();
-  if (initial && [...select.options].some(option => option.value === initial)) {
-    for (const box of selects) box.value = initial;
-    choose(initial); remember(initial);
-  }
-  const refresh = doc.createElement("p");
-  refresh.id = "modelRefresh"; refresh.className = "note"; refresh.hidden = true;
-  refresh.textContent = "Job finished. Your selected model and position are unchanged. ";
-  const link = doc.createElement("a"); link.href = ""; link.textContent = "Refresh saved model list";
-  refresh.append(link); root.append(refresh);
   const canvas = doc.getElementById("lossChart");
   if (canvas) canvas.addEventListener("mousemove", (e) => { hover = e.offsetX; if (latest) drawLoss(canvas, latest, hover); });
   if (canvas) canvas.addEventListener("mouseleave", () => { hover = null; if (latest) drawLoss(canvas, latest, null); });

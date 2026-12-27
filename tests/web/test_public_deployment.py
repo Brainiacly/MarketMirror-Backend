@@ -7,7 +7,7 @@ import pytest
 def test_export_excludes_admin_backend_and_secrets(exported):
     for path in exported.rglob('*'):
         if path.is_file():
-            assert path.suffix in {'.html','.mjs','.js','.css','.png','.svg',''} and ('admin' not in path.name or path.name=='admin-link.mjs') and not path.name.startswith('.env'),path
+            assert path.suffix in {'.html','.mjs','.js','.css','.png','.svg','.webp',''} and ('admin' not in path.name or path.name=='admin-link.mjs') and not path.name.startswith('.env'),path
     assert not (exported/'admin.mjs').exists() and not (exported/'templates').exists() and not (exported/'tests').exists()
     assert 'API_ORIGIN = "https://api.example.test"' in (exported/'js'/'core'/'Config.mjs').read_text(encoding="utf-8")
     assert all('href="/admin' not in p.read_text(encoding="utf-8") for p in exported.glob('*.html'))

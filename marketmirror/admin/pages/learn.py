@@ -130,9 +130,9 @@ def guide(ctx):
         'Each series is then checked at 24, 36, 60 and 120 months ahead, and its forecast is supported as far as every horizon up to it passes. '
         'Stock returns are scored on the return of that single month, so their limit does not grow.</p>'
         f'<ul>{limits}</ul>'
-        '<p>There is no extra tolerance by default. A limit you loosen on the Testing page labels results as meeting your setting, but a forecast is only used when it also meets the standard limit.</p>'
+        '<p>There is no extra tolerance by default. A limit you loosen on the Test page labels results as meeting your setting, but a forecast is only used when it also meets the standard limit.</p>'
         '<p><strong>Training settings and test settings are separate.</strong> Training settings (Training, step 2) shape how the model learns. '
-        'Test settings (Testing page) are the pass rules above: the limits at each horizon, the optional baseline margin, the tolerance and the downturn allowance. '
+        'Test settings (Test page) are the pass rules above: the limits at each horizon, the optional baseline margin, the tolerance and the downturn allowance. '
         'The values listed here are the defaults; Restore defaults puts them back.</p>')
         + _terms([
             ['MAPE (mean absolute percentage error)', 'The average forecast miss, in percent of the real value.', 'Home values and rent'],
@@ -148,7 +148,7 @@ def guide(ctx):
     body += ui.card('System tests and model tests', (
         '<p><strong>System tests</strong> (Tests and logs) check that the program works: pages, calculations, data checks and security. They also run every time the server starts, '
         'and the site does not start if a required one fails.</p>'
-        '<p><strong>Model tests</strong> (Testing page) check forecast accuracy against the test rules. They run automatically after training.</p>'), 'tests')
+        '<p><strong>Model tests</strong> (Test page) check forecast accuracy against the test rules. They run automatically after training.</p>'), 'tests')
     body += ui.card('Sign-in and accounts', (
         '<p>Every sign-in needs your password and a 6-digit code from your authenticator app (two-factor sign-in). '
         'A new administrator signs in with a temporary password, then chooses their own, scans the QR code and saves ten recovery codes. '

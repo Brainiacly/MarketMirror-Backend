@@ -158,7 +158,7 @@ def available(repo):
     return out
 
 
-# ---------- the inputs chosen for training (Training > Advanced settings > Model inputs) ----------
+# ---------- the inputs chosen for training (Train > Advanced settings > Model inputs) ----------
 INPUTS_KEY = 'training_inputs'
 MARKET_EXTRAS = {'rate30': '30-year mortgage rate', 'cpi': 'Consumer Price Index'}
 NAMES_ALSO = {'rate15': '15-year mortgage rate'}
@@ -187,7 +187,7 @@ def save_chosen(repo, keys):
     wrong = [k for k in keys if k not in allowed]
     if wrong:
         raise ValueError('These inputs have no downloaded data yet: ' + ', '.join(BY_KEY[k].name if k in BY_KEY else k for k in wrong)
-                         + '. Download them on Data updates > Economic indicators first.')
+                         + '. Tick them under Update data on Data updates first.')
     ordered = [k for k in list(MARKET_EXTRAS) + list(ACTIVE_KEYS) if k in keys]
     automation.save(repo, INPUTS_KEY, {'extra': ordered})
     return tuple(ordered)

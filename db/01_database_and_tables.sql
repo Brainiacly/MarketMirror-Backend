@@ -110,8 +110,6 @@ CREATE TABLE job_settings (
 	settings_id INTEGER NOT NULL, 
 	parallel_limit INTEGER NOT NULL, 
 	memory_ceiling_pct INTEGER NOT NULL, 
-	tuning_cpu_share INTEGER NOT NULL, 
-	tuning_cpu_share_busy INTEGER NOT NULL, 
 	auto_test BOOL NOT NULL, 
 	cleanup_enabled BOOL NOT NULL, 
 	cleanup_keep INTEGER NOT NULL, 
@@ -121,8 +119,7 @@ CREATE TABLE job_settings (
 	PRIMARY KEY (settings_id), 
 	CONSTRAINT ck_job_settings_one_row CHECK (settings_id = 1), 
 	CONSTRAINT ck_parallel_limit CHECK (parallel_limit BETWEEN 1 AND 6), 
-	CONSTRAINT ck_memory_ceiling CHECK (memory_ceiling_pct BETWEEN 50 AND 95), 
-	CONSTRAINT ck_cpu_share CHECK (tuning_cpu_share BETWEEN 5 AND 100 AND tuning_cpu_share_busy BETWEEN 5 AND 100)
+	CONSTRAINT ck_memory_ceiling CHECK (memory_ceiling_pct BETWEEN 50 AND 95)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE loan_terms (
@@ -266,13 +263,6 @@ CREATE TABLE training_settings (
 	adam_beta2 DOUBLE NOT NULL, 
 	adam_epsilon DOUBLE NOT NULL, 
 	weight_decay DOUBLE NOT NULL, 
-	train_to_target BOOL NOT NULL, 
-	target_loss DOUBLE NOT NULL, 
-	target_error DOUBLE NOT NULL, 
-	min_improvement DOUBLE NOT NULL, 
-	stale_epochs INTEGER NOT NULL, 
-	time_cap_minutes INTEGER NOT NULL, 
-	max_restarts INTEGER NOT NULL, 
 	PRIMARY KEY (settings_id), 
 	CONSTRAINT ck_training_settings_one_row CHECK (settings_id = 1)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -780,8 +770,6 @@ CREATE TABLE job_settings (
 	settings_id INTEGER NOT NULL, 
 	parallel_limit INTEGER NOT NULL, 
 	memory_ceiling_pct INTEGER NOT NULL, 
-	tuning_cpu_share INTEGER NOT NULL, 
-	tuning_cpu_share_busy INTEGER NOT NULL, 
 	auto_test BOOL NOT NULL, 
 	cleanup_enabled BOOL NOT NULL, 
 	cleanup_keep INTEGER NOT NULL, 
@@ -791,8 +779,7 @@ CREATE TABLE job_settings (
 	PRIMARY KEY (settings_id), 
 	CONSTRAINT ck_job_settings_one_row CHECK (settings_id = 1), 
 	CONSTRAINT ck_parallel_limit CHECK (parallel_limit BETWEEN 1 AND 6), 
-	CONSTRAINT ck_memory_ceiling CHECK (memory_ceiling_pct BETWEEN 50 AND 95), 
-	CONSTRAINT ck_cpu_share CHECK (tuning_cpu_share BETWEEN 5 AND 100 AND tuning_cpu_share_busy BETWEEN 5 AND 100)
+	CONSTRAINT ck_memory_ceiling CHECK (memory_ceiling_pct BETWEEN 50 AND 95)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE loan_terms (
@@ -936,13 +923,6 @@ CREATE TABLE training_settings (
 	adam_beta2 DOUBLE NOT NULL, 
 	adam_epsilon DOUBLE NOT NULL, 
 	weight_decay DOUBLE NOT NULL, 
-	train_to_target BOOL NOT NULL, 
-	target_loss DOUBLE NOT NULL, 
-	target_error DOUBLE NOT NULL, 
-	min_improvement DOUBLE NOT NULL, 
-	stale_epochs INTEGER NOT NULL, 
-	time_cap_minutes INTEGER NOT NULL, 
-	max_restarts INTEGER NOT NULL, 
 	PRIMARY KEY (settings_id), 
 	CONSTRAINT ck_training_settings_one_row CHECK (settings_id = 1)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;

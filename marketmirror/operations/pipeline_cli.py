@@ -1,5 +1,5 @@
 # /marketmirror/operations/pipeline_cli.py
-"""Administrator-started background job: update | indicators | train [epochs] | test <version> | blend <version>."""
+"""Administrator-started background job: update | indicators | train [epochs] | test <version>."""
 import os
 import sys
 from pathlib import Path
@@ -21,16 +21,21 @@ def main(argv=None):
         repo.initialize()
         action = argv[0]
         force = 'force' in argv[1:]
+        # The Data page sends the sources picked in its two columns: market=home,rent indicators=yield10.
+        picked = dict(a.split('=', 1) for a in argv[1:] if '=' in a)
+        market = [k for k in picked.get('market', '').split(',') if k] or None
+        chosen = [k for k in picked.get('indicators', '').split(',') if k] or None
         if action == 'update':
-            pipeline.update_data(repo, progress, stop, force=force)
+            if market or 'indicators' not in picked:
+                pipeline.update_data(repo, progress, stop, force=force, only=market)
+            if chosen:
+                pipeline.update_indicators(repo, progress, stop, force=force, only=chosen)
         elif action == 'indicators':
-            pipeline.update_indicators(repo, progress, stop, force=force)
+            pipeline.update_indicators(repo, progress, stop, force=force, only=chosen)
         elif action == 'train':
-            pipeline.train(repo, int(argv[1]) if len(argv) > 1 and argv[1] != '-' else None, progress, stop)
+            pipeline.train(repo, int(argv[1]) if len(argv) > 1 and argv[1].isdigit() else None, progress, stop, settings_file=picked.get('settings'))
         elif action == 'test':
             pipeline.test(repo, argv[1], progress, stop)
-        elif action == 'blend':
-            pipeline.blend(repo, argv[1], progress, stop)
         else:
             raise ValueError('Unknown job')
     except Canceled as exc:

@@ -19,7 +19,6 @@ MARKS = {'Historical': 'H', 'Estimated': 'E', 'Forecast': 'F'}
 KEY = ('How to read the letters: H = published (historical), as in the downloaded file. E = estimated, filled in where no value was published. '
        'F = forecast, not real data yet. Yearly values are calculated from these monthly figures.')
 METHOD_NAMES = {'lstm': 'LSTM forecast model', 'statistical': 'statistical baseline (follows the recent trend; the method that passed testing)',
-                'blend': 'blend of the LSTM forecast model and the statistical baseline',
                 'ten-year published cpi average assumption': 'assumption: inflation keeps its ten-year published average',
                 'last published rate assumption': 'assumption: the last published rate is held steady'}
 SERIES = (('home', 'Home values'), ('rent', 'Rent'), ('stock', 'Stock returns'), ('cpi', 'Consumer Price Index'), ('rate', 'Mortgage rate'))
@@ -31,8 +30,6 @@ def marked(provenance, fmt):
     if value is None:
         return '—'
     letter = MARKS.get(provenance.get('classification'), '')
-    if provenance.get('classification') == 'Forecast' and provenance.get('method') == 'blend':
-        letter = 'F (blend)'
     return f'{fmt(value)} {letter}'.strip()
 
 def money(value):

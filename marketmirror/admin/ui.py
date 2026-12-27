@@ -6,20 +6,19 @@ from string import Template
 from fastapi.responses import HTMLResponse
 from marketmirror.core.display_dates import display_dates
 
-# Sidebar sections. Data updates and Held revisions are destinations of their own (Held revisions only while revisions wait); training, testing and
-# saved models are unnumbered tabs inside Models.
+# The sidebar is the Dashboard and the eight windows of the report's Figure 30, in the same order (Figure 34).
+# A window with more than one page shows them as tabs across its top. Every page keeps its own address.
 SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'), ('held', '/admin/held', 'Held revisions', '⚑'),
-            ('workflow', '/admin/models', 'Models', '◈'),
-            ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'), ('messages', '/admin/messages', 'Messages', '✉'),
-            ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'),
-            ('backups', '/admin/backups', 'Backup and restore', '⟲'), ('learn', '/admin/learn', 'Learn', '?'))
+            ('workflow', '/admin/models', 'Models', '◈'), ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'),
+            ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'), ('backups', '/admin/backups', 'Backup and restore', '⟲'))
 # The tabs inside Models, in order: (key, address, label, None: unnumbered).
-WORKFLOW = (('models', '/admin/models', 'Train a model', None), ('view', '/admin/models/view', 'View training', None),
-            ('testing', '/admin/testing', 'Testing', None), ('library', '/admin/model-library', 'Saved models', None))
+WORKFLOW = (('models', '/admin/models', 'Train', None), ('testing', '/admin/testing', 'Test', None), ('library', '/admin/model-library', 'Saved models', None))
 STEPS = {key: n for key, _, _, n in WORKFLOW}
-# Pages reached from a small + in the corner of a tab: key -> (tab it belongs to, address, name).
-CORNERS = {'scan': ('models', '/admin/scan', 'Model Tuning')}
-IN_WORKFLOW = {key for key, *_ in WORKFLOW} | set(CORNERS)
+# Each section's tabs: section -> ((page key, address, label), ...). A section with one page has no tab strip.
+GROUPS = {'workflow': tuple((key, href, label) for key, href, label, _ in WORKFLOW),
+          'alerts': (('alerts', '/admin/alerts', 'Alerts'), ('messages', '/admin/messages', 'Visitor reports'))}
+SECTION_OF = {key: section for section, pages in GROUPS.items() for key, *_ in pages}
+IN_WORKFLOW = {key for key, *_ in WORKFLOW}
 
 
 def public_site():
@@ -34,11 +33,11 @@ HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-
 def page(root, title, body, row=None, status=200, active=None):
     template = Template((root / 'admin_ui' / 'templates' / 'shell.html').read_text(encoding='utf-8'))
     if row:
-        current = 'workflow' if active in IN_WORKFLOW else active
+        current = SECTION_OF.get(active, active)
         held = int(row.get('held') or 0) if hasattr(row, 'get') else 0
         links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == current else ""}><span class="icon" aria-hidden="true">{icon}</span>'
                         f'<span class="label">{label}</span>' + (f'<span class="nav-count" aria-label="{held} waiting">{held}</span>' if key == 'held' and held else '') + '</a>'
-                        for key, href, label, icon in SECTIONS if key != 'held' or held or active == 'held')
+                        for key, href, label, icon in SECTIONS)
         sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
                    f'<nav id="sidebarNav" aria-label="Administration">{links}</nav></aside>')
@@ -65,22 +64,16 @@ def page(root, title, body, row=None, status=200, active=None):
         toptitle = f'<h1 class="top-title">{found.group(1)}</h1>'
         body = body[:found.start()] + body[found.end():]
         body = body.replace('<div class="page-head"></div>', '')
-    if row and active in IN_WORKFLOW:
-        # The model workflow as tabs across the top of each of its pages; numbered tabs are the steps in order.
-        tab = CORNERS[active][0] if active in CORNERS else active
-        corner = {owner: (key, href, name) for key, (owner, href, name) in CORNERS.items()}
-
-        def plus(key):
-            if key not in corner:
-                return ''
-            page, href, name = corner[key]
-            return (f'<a href="{href}" class="wf-plus" title="{escape(name)}" aria-label="{escape(name)}"'
-                    f'{" aria-current=\"page\"" if page == active else ""}><span aria-hidden="true">+</span></a>')
-        strip = ''.join(f'<span class="wf-tab"><a href="{href}" class="wf-step"{" aria-current=\"page\"" if key == tab else ""}>'
-                        + (f'<span class="wf-num" aria-label="Step {n}">{n}</span>' if n else '') + f'{escape(label)}</a>{plus(key)}</span>' for key, href, label, n in WORKFLOW)
-        body = f'<nav class="workflow-tabs" aria-label="Models">{strip}</nav>' + body
+    if row and active in SECTION_OF:
+        # The pages of this window as tabs across the top.
+        section = SECTION_OF[active]
+        name = next(label for key, _, label, _ in SECTIONS if key == section)
+        strip = ''.join(f'<span class="wf-tab"><a href="{href}" class="wf-step"{" aria-current=\"page\"" if key == active else ""}>{escape(label)}</a></span>'
+                        for key, href, label in GROUPS[section])
+        body = f'<nav class="workflow-tabs" aria-label="{escape(name)}">{strip}</nav>' + body
     site = escape(public_site())
-    links = ('<a href="/admin/learn">Learn</a><a href="/admin/tests">Tests and logs</a><a href="/admin/alerts">Alerts</a>' if row else '') + f'<a href="{site}" data-keep-theme>Main site</a>'
+    # Signed in: Sign out and Main site side by side (Main site tells the public site you are signed in). Signed out: Main site only.
+    links = ('<a href="/admin/learn">Learn</a>' + form('logout', row['csrf'], 'Sign out', style='link') + f'<a href="{site}?admin=1" data-keep-theme>Main site</a>') if row else f'<a href="{site}" data-keep-theme>Main site</a>'
     footer = (f'<footer class="admin-footer"><span>Market Mirror Admin · an educational buy-versus-rent simulator</span>'
               f'<nav aria-label="Admin footer">{links}</nav></footer>')
     html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle, footer=footer)

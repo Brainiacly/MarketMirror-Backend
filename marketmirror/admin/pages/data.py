@@ -90,17 +90,22 @@ def indicators_tab(repo, t, events, sources, locked):
                      f'<a href="/admin/data/indicators/{i.key}.csv" download>CSV</a>' if info else '—'])
     newest = mine[0]['created_at'] if mine else None
     last_check = f'<p class="last-check"><strong>Last check:</strong> {ui.when(newest) if newest else "not run yet"}</p>'
-    body = ui.card('Download economic indicators', ui.actions(ui.form('job/indicators', t, 'Download indicators', FORCE_BOX, disabled_reason=locked), last_check),
-                   note='Downloads the indicators below, from FRED (Federal Reserve Bank of St. Louis) and from Robert Shiller\'s stock market data, and checks them. Market data and published forecasts do not change; '
-                        'comparisons that start before 1971 use the long-term Treasury rate, once downloaded, to estimate the mortgage rate of the time. '
-                        'One failed download does not stop the others.')
-    body += ui.card('Indicators', ui.table(['Indicator', 'Why it may help', 'Source', 'Latest download', 'Data', 'Latest check', 'Used for training', 'Download'], rows, 'Economic indicators'),
+    body = last_check + ui.card('Indicators', ui.table(['Indicator', 'Why it may help', 'Source', 'Latest download', 'Data', 'Latest check', 'Used for training', 'Download'], rows, 'Economic indicators'),
                     note='These are optional inputs for training the forecasting model. Once an indicator is downloaded you can choose it in '
                          '<a href="/admin/models#train">Training</a> under Advanced settings &gt; Model inputs; indicators that have not been downloaded cannot be chosen. '
                          '<strong>Changing the inputs means training a completely new model</strong>: a saved model always keeps the inputs it was trained with.')
     body += ui.message('Indicators are context for the forecasts only. They are never part of a comparison\'s own calculations, and they do not replace the inflation (CPI) or mortgage rate data the calculator uses. '
                        'San Diego unemployment is a metro-area figure; the Treasury yield is national and gas prices cover the West Coast.', 'info')
     return body
+
+
+def limits_form(repo, t):
+    """FR-ADM-07: the hold limits for revisions (Settings, Schedules and limits)."""
+    from marketmirror.data.maintenance import revision_limits
+    limits = revision_limits(repo)
+    return ui.form('held/limits', t, 'Save hold limits',
+                   '<div class="fields two">' + ui.field('Hold a change larger than (% of the old value)', ui.number('share_percent', 1, 500, f"{limits['share'] * 100:g}", 'any'))
+                   + ui.field('For stock returns, hold a change larger than (percentage points)', ui.number('stock_points', .1, 100, f"{limits['stock_points'] * 100:g}", 'any')) + '</div>')
 
 
 def register(router, ctx):
@@ -149,7 +154,7 @@ def register(router, ctx):
                          ui.when(max(values)) if values else 'No data', result,
                          str(len(estimates.get(key, {}))), f'<a href="/admin/held">{ui.status_tag(f"{waiting} held", "warn")}</a>' if waiting else '0'])
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
-        body = ui.heading('Data updates', f'Published data version: {ui.when(prepared.get("created_at"))}. {ui.escape(gap_policy.load(repo).text())} <a href="/admin/learn#estimates">Learn more</a>')
+        body = ui.heading('Data updates', f'Pick the data to download, then select Update. Data in use is from {ui.when(prepared.get("created_at"))}.')
         # When the last check ran, right beside the button: the newest per-source result and how the sources came out.
         if events:
             newest = events[0]['created_at']
@@ -160,20 +165,32 @@ def register(router, ctx):
                           + (f' <span class="hint">({ui.escape(", ".join(parts))})</span>' if parts else '') + '</p>')
         else:
             last_check = '<p class="last-check"><strong>Last check:</strong> not run yet</p>'
-        from marketmirror.data import fred_usage
-        market = ui.card('Start a data update', ui.actions(ui.form('job/update', t, 'Update data', FORCE_BOX, disabled_reason=locked), last_check),
-                        note='Update data downloads the nine market series listed below; the economic indicators have their own button on their tab. '
-                             'It checks every source, backs up the database and republishes the data. '
-                             'A source downloaded in the last 24 hours is not requested again unless you tick the box, which protects the FRED key from overuse. '
-                             'Large changes to past values are held for review in <a href="/admin/held">Held revisions</a>. ' + ui.escape(fred_usage.summary()))
-        market += ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Last attempted', 'Last successful download', 'Latest month of data', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
+        from marketmirror.data import fred_usage, indicators
+        from marketmirror.data.maintenance import active_adapters
+        def column(title, boxes):
+            return f'<fieldset class="pick-column"><legend>{title}</legend>{boxes}</fieldset>'
+        have = indicators.available(repo)
+        def line(name, key, label, latest):
+            return (f'<label class="check pick"><input type="checkbox" name="{name}" value="1" checked> <span>{ui.escape(label)}'
+                    f'<small>{ui.escape(latest)}</small></span></label>')
+        left = ''.join(line('m_' + a.key, a.key, SERIES.get(a.key, a.key),
+                            f'Data to {ui.when(max(verified[a.key]))}' if verified.get(a.key) else 'No data yet') for a in active_adapters())
+        right = ''.join(line('i_' + i.key, i.key, i.name, f'Data to {ui.when(have[i.key]["last"])}' if have.get(i.key) else 'Not downloaded yet')
+                        for i in indicators.INDICATORS if not i.retired)
+        picker = (f'<div class="pick-columns">{column("Market data", left)}{column("Economic indicators", right)}</div>'
+                  + ui.hidden(picked='1') + FORCE_BOX)
+        body += ui.card('Update data', ui.form('job/update', t, 'Update', picker, disabled_reason=locked) + last_check, 'update',
+                        note='Tick what to download, then select Update. Each source is checked before it is used, and big changes to past numbers wait in '
+                             '<a href="/admin/held">Held revisions</a>. ' + ui.escape(fred_usage.summary()))
+        market = ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Last attempted', 'Last successful download', 'Latest month of data', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
                         note='Last attempted is the newest try and its outcome; last successful download is when the file in use was fetched; latest month is the newest observation it holds. Select a series for its details.')
-        market += ui.card('Historical and estimated months', coverage_chart(verified, estimates),
-                        note='Each bar is one series: green months are published values from the downloaded files, amber months are filled in (estimated). The method is set under Schedule and missing data below.')
-        body += ui.tabs('dataTabs', [('tab-market', 'Market data', market), ('tab-indicators', 'Economic indicators', indicators_tab(repo, t, everything, sources, locked))], 'Data')
+        market += ('<details class="review"><summary>Real and estimated months for each series</summary>' + coverage_chart(verified, estimates)
+                   + '<p class="note">Green months are real published numbers; amber months are filled in (estimated).</p></details>')
+        body += ui.card('Details for each source', '<details class="review"><summary>Where each source comes from, when it was last checked, and estimated months</summary>'
+                        + ui.tabs('dataTabs', [('tab-market', 'Market data', market), ('tab-indicators', 'Economic indicators', indicators_tab(repo, t, everything, sources, locked))], 'Data')
+                        + '</details>', 'have')
         from marketmirror.admin.pages.settings import schedule_form, gaps_form
-        body += ui.card('Schedule and missing data', schedule_form(repo, t) + gaps_form(repo, t), 'schedule',
-                        note='Every change here is saved and recorded in the event history.')
+        body += '<p class="note">When updates run and how missing months are filled are set in <a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.</p>'
         body += ctx.job_panel(row)
         return ctx.page('Data updates', body, row, active='data')
 
@@ -202,24 +219,18 @@ def register(router, ctx):
                                'the approved model keeps serving visitors meanwhile. Accept puts the new value in use (the old value is kept in the record); '
                                'Reject keeps the verified value and the same new value is not held again.', 'warn')
         else:
-            body += ui.message('Nothing to review. You can train a model on <a href="/admin/models#train-model">Training</a>.', 'ok')
+            body += ui.message('Nothing to review. You can train a model on <a href="/admin/models#train-model">Train</a>.', 'ok')
         body += ui.card('Revisions waiting for review',
                         ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for review.', 'ok'), 'held',
                         note='After accepting a revision, run Update data in Data updates to publish it.')
-        from marketmirror.data.maintenance import revision_limits
-        limits = revision_limits(request.app.state.repo)
-        body += ui.card('Hold limits', ui.form('held/limits', row['csrf'], 'Save hold limits',
-                        '<div class="fields two">' + ui.field('Hold a change larger than (% of the old value)', ui.number('share_percent', 1, 500, f"{limits['share'] * 100:g}", 'any'))
-                        + ui.field('For stock returns, hold a change larger than (percentage points)', ui.number('stock_points', .1, 100, f"{limits['stock_points'] * 100:g}", 'any')) + '</div>'),
-                        'limits', note='A revised past value larger than these limits waits here; smaller corrections load normally. The defaults are 50% and 10 points. '
-                                       'A change applies from the next data update.')
+        body += '<p class="note">How big a change must be to wait here is set in <a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.</p>'
         from marketmirror.data.prepared_market import published
         prepared = published(request.app.state.repo)
         body += ui.card('Missing months are not revisions', coverage_chart(prepared.get('verified', {}), prepared.get('estimates', {})),
                         note='This page only holds changes to values that were already published. Months a source never reported are filled in instead '
-                             '(amber above); see them on <a href="/admin/data">Data updates</a> and choose how they are filled under '
-                             '<a href="/admin/data#schedule">Schedule and missing data</a>.')
+                             '(amber above); see them on <a href="/admin/data">Data updates</a> and choose how they are filled in '
+                             '<a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.')
         return ctx.page('Held revisions', body, row, active='held')
 
     @router.post('/admin/held/limits')
@@ -231,7 +242,7 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', f"Revision hold limits set to {limits['share'] * 100:g}% and {limits['stock_points'] * 100:g} points for stock returns")
-        return ctx.back('/admin/held#limits')
+        return ctx.back('/admin/settings#tab-schedule')
 
     @router.get('/admin/data/{key}')
     def source_page(key: str, request: Request):

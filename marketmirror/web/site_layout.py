@@ -97,3 +97,13 @@ def save(repo, layout):
     clean = validate(layout)
     automation.save(repo, KEY, clean)
     return clean
+
+
+# The four public site views, in the order they are offered (Settings > Public site). Sidebar is Newer with the links in a left sidebar.
+VIEWS = (('week1', 'Week 1 proposal'), ('classic', 'Classic'), ('modern', 'Newer'), ('sidebar', 'Sidebar'))
+
+
+def view_of(saved_view, layout):
+    """The view to show: a saved Newer view with the old beta sidebar turned on is the Sidebar view."""
+    view = saved_view if saved_view in dict(VIEWS) else 'modern'
+    return 'sidebar' if view == 'modern' and (layout or {}).get('beta') else view

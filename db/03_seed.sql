@@ -61,8 +61,8 @@ INSERT IGNORE INTO `horizons` (`horizon_months`) VALUES
   (60),
   (120);
 
-INSERT IGNORE INTO `job_settings` (`settings_id`, `parallel_limit`, `memory_ceiling_pct`, `tuning_cpu_share`, `tuning_cpu_share_busy`, `auto_test`, `cleanup_enabled`, `cleanup_keep`, `cleanup_older_than_days`, `cleanup_every_days`, `cleanup_last_run`) VALUES
-  (1, 2, 85, 50, 25, 1, 0, 10, 90, 7, NULL);
+INSERT IGNORE INTO `job_settings` (`settings_id`, `parallel_limit`, `memory_ceiling_pct`, `auto_test`, `cleanup_enabled`, `cleanup_keep`, `cleanup_older_than_days`, `cleanup_every_days`, `cleanup_last_run`) VALUES
+  (1, 2, 85, 1, 0, 10, 90, 7, NULL);
 
 INSERT IGNORE INTO `loan_terms` (`term_years`) VALUES
   (5),
@@ -120,8 +120,8 @@ INSERT IGNORE INTO `site_settings` (`settings_id`, `public_view`, `default_theme
 INSERT IGNORE INTO `system_settings` (`settings_id`, `refresh_day`, `weekly_test_day`, `weekly_test_time`, `gap_limit_months`, `email_enabled`, `time_zone`, `refresh_time`, `auto_download`, `train_after_new_data`, `gap_method`, `revision_share`, `revision_stock_points`, `calculation_preset`, `active_market`, `last_checked_at`, `last_trained_at`, `weekly_slot`, `weekly_completed_at`, `weekly_exit_code`, `weekly_observations`) VALUES
   (1, 20, 6, '00:00', 2, 0, 'America/Los_Angeles', '00:00', 1, 1, 'linear', 0.5, 0.1, 'report', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
-INSERT IGNORE INTO `training_settings` (`settings_id`, `epochs`, `learning_rate`, `hidden`, `layers`, `lookback`, `bias`, `bias_init`, `patience`, `max_epochs`, `min_epochs`, `checkpoint_recent`, `checkpoint_best`, `recovery_attempts`, `recovery_factor`, `automatic`, `output_head`, `weight_min`, `weight_max`, `bias_min`, `bias_max`, `optimizer`, `adam_beta1`, `adam_beta2`, `adam_epsilon`, `weight_decay`, `train_to_target`, `target_loss`, `target_error`, `min_improvement`, `stale_epochs`, `time_cap_minutes`, `max_restarts`) VALUES
-  (1, 1000, 0.0001, 32, 1, 24, 1, 0.0, 20, 0, 100, 5, 5, 3, 0.5, 1, 'linear', -1.0, 1.0, -1.0, 1.0, 'adam', 0.9, 0.999, 1e-08, 0.0, 0, 0.0, 0.0, 0.0, 200, 0, 0);
+INSERT IGNORE INTO `training_settings` (`settings_id`, `epochs`, `learning_rate`, `hidden`, `layers`, `lookback`, `bias`, `bias_init`, `patience`, `max_epochs`, `min_epochs`, `checkpoint_recent`, `checkpoint_best`, `recovery_attempts`, `recovery_factor`, `automatic`, `output_head`, `weight_min`, `weight_max`, `bias_min`, `bias_max`, `optimizer`, `adam_beta1`, `adam_beta2`, `adam_epsilon`, `weight_decay`) VALUES
+  (1, 1000, 0.0001, 32, 1, 24, 1, 0.0, 20, 0, 100, 5, 5, 3, 0.5, 1, 'linear', -1.0, 1.0, -1.0, 1.0, 'adam', 0.9, 0.999, 1e-08, 0.0);
 
 INSERT IGNORE INTO `market_series` (`series_id`, `measure`, `region_id`, `source_id`, `code`, `price_level`) VALUES
   (1, 'home', 1, 'home', 'home', 'middle'),

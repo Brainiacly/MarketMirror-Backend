@@ -20,26 +20,6 @@ def settings_form(action, token, label, controls, **kw):
     return ui.form(action, token, label, controls, **kw).replace('</button>', '</button><button class="btn btn-secondary" type="reset">Cancel</button>', 1)
 
 
-def layout_card(repo, t, view):
-    """Settings > Site layout (beta): turn the beta layout on, arrange the header and the sidebar by dragging (or with the arrow buttons), add dividers, and set the fonts."""
-    import json
-    from marketmirror.web import site_layout as sl
-    layout = sl.load(repo)
-    catalog = {'site': ui.public_site(), 'names': sl.NAMES, 'fixed': list(sl.FIXED), 'links': list(sl.LINKS), 'families': sl.FAMILY_NAMES,
-               'weights': list(sl.WEIGHTS), 'groups': {k: list(v) for k, v in sl.FONT_GROUPS.items()}, 'defaults': sl.default()}
-    controls = (ui.check('beta', 'Use the beta layout: page title only in the header, links in a left sidebar, and a live preview beside the Compare form', layout['beta'])
-                + f'<input type="hidden" name="layout" id="layoutValue" value="{ui.escape(json.dumps(layout))}">'
-                + f'<div id="layoutEditor" class="layout-editor" data-catalog="{ui.escape(json.dumps(catalog))}">'
-                  '<p class="hint">Loading the arrangement…</p></div>')
-    note = ('Try a sidebar layout before visitors see it. The preview shows the public site with your unsaved changes. '
-            + ({'classic': 'Classic view is on, so visitors see Classic until it is turned off. ',
-                'week1': 'The Week 1 proposal view is on, so visitors see it until it is turned off. '}.get(view, '')))
-    return (ui.card('Site layout (beta)', settings_form('settings/layout', t, 'Save layout', controls), 'layout', note=note,
-                    status=('Beta on', 'warn') if layout['beta'] else ('Standard', 'ok'))
-            + '<script type="module" src="/static/layout_editor.mjs?v=4"></script>')
-
-
-# The calculation values grouped by what they affect, and when each is charged in the simulation.
 GROUPS = (('mortgage', 'Mortgages'), ('va_loan', 'VA loans'), ('closing', 'Closing costs'), ('ownership', 'Owning a home'), ('renting', 'Renting'),
           ('selling', 'Selling costs'), ('checks', 'Checks before a comparison runs'))
 WHEN = {'closing': 'Paid once, at purchase.', 'selling': 'Taken out once, at the end, from the home\'s value.', 'ownership': 'A yearly amount charged a twelfth each month.',
@@ -179,21 +159,19 @@ def register(router, ctx):
         p = automation.policy(repo)
         head = ui.heading('Settings', 'Changes are checked before they are saved. Cancel restores the saved values.')
         # Settings are grouped into tabs; each card goes into one group.
-        groups = {'site': '', 'layout': '', 'data': '', 'calc': '', 'alerts': '', 'help': '', 'advanced': ''}
+        groups = {'schedule': '', 'site': '', 'data': '', 'calc': '', 'alerts': '', 'help': '', 'advanced': ''}
         from marketmirror.operations import automation as _auto
         view = (_auto.load(repo, 'site_view') or {}).get('view', 'modern')
-        choices = (('modern', 'As it is now: Day/Night/Eye comfort switch, button rows, sliders, chart types'),
-                   ('week1', 'Week 1 proposal: the layout proposed in Week 1'),
-                   ('classic', 'Classic: the original look'))
-        groups['site'] += ui.card('Public site view', settings_form('settings/view', t, 'Save view', ui.field('How the public site looks', '<select name="view">' + ''.join(
-                        f'<option value="{k}"{" selected" if view == k else ""}>{ui.escape(v)}</option>' for k, v in choices) + '</select>')), 'view',
-                        note='Classic shows the public site in its original look: day mode only, drop-down lists instead of button rows and sliders, '
-                             'line charts only, the original home title, and the page you are on highlighted in the links. '
-                             'Week 1 proposal is Classic arranged as proposed in Week 1: Help, Status and Report a problem in the header, Admin sign in alone in the footer, '
-                             'and the four details in one row. Every calculation and feature is the same in all three views. '
-                             'Visitors see the change the next time a page loads. Use the preview under Site layout to see a view before saving it.',
-                        status={'classic': ('Classic', 'warn'), 'week1': ('Week 1 proposal', 'warn')}.get(view, ('As it is now', 'ok')))
-        groups['layout'] += layout_card(repo, t, view) + items_card(repo, t)
+        from marketmirror.web import site_layout as _sl
+        view = _sl.view_of(view, _sl.load(repo))
+        about = {'week1': 'the layout shown in the Week 1 proposal', 'classic': 'the original look, day mode only',
+                 'modern': 'day, night and eye-comfort modes, button rows and sliders', 'sidebar': 'Newer, with the page links in a left sidebar'}
+        picks = ''.join(f'<label class="view-pick"><input type="radio" name="view" value="{k}"{" checked" if view == k else ""}> <strong>{ui.escape(name)}</strong>'
+                        f'<small>{ui.escape(about[k])}</small></label>' for k, name in _sl.VIEWS)
+        groups['site'] += ui.card('How the public site looks', settings_form('settings/view', t, 'Save', f'<div class="view-picks" role="radiogroup" aria-label="Site view">{picks}</div>'),
+                                  'view', note='Every calculation and feature is the same in all four views. Visitors see the change the next time a page loads.')
+        # Pictures and optional sections come right after, so every choice about the public site is in one place.
+        groups['site'] += '<details class="review"><summary>Pictures and optional page sections</summary>' + items_card(repo, t) + '</details>'
         from marketmirror.core import secrets as _secrets
         providers = (('FRED (Federal Reserve Bank of St. Louis)', _secrets.is_set(_secrets.FRED_KEY), 'Mortgage rates, inflation, the FHFA index and the economic indicators',
                       'Sign in to the server and run <code>python api/fred_key.py</code> from the backend folder. It asks for the key without showing it, tests it with FRED and saves it.'),
@@ -206,7 +184,7 @@ def register(router, ctx):
                                   + ('All set: every data provider is ready' if not missing else 'Needs setup: ' + ui.escape(', '.join(missing))) + '</summary>'
                                   + ui.table(['Provider', 'Status', 'What it supplies', 'Edit or replace'], rows, 'Data providers')
                                   + '<p class="hint">Keys are kept only in the server\'s settings file, never in the database or on any page. No key or part of a key is ever shown here.</p></details>',
-                                  'fred', note='The data update schedule and the missing-data rules are on <a href="/admin/data#schedule">Data updates</a>.',
+                                  'fred', note='The data update schedule and the missing-data rules are on the Schedules and limits tab.',
                                   status=('All set', 'ok') if not missing else ('Needs setup', 'warn'))
         groups['calc'] += calculations_card(repo, t)
         e = email_settings(repo)
@@ -251,7 +229,7 @@ def register(router, ctx):
                                                                     for name, n, keep in plan['tables']], 'What the purge changes')
         purge = ('<div class="danger-zone"><h3>Purge the application database</h3>'
                  f'<p>Every table is emptied except administrator sign-in (accounts, authenticators, recovery codes and sessions): {plan["emptied"]:,} rows in all, '
-                 f'plus {plan["model_folders"]:,} model folders, the Model Tuning results and job output. Settings go back to their defaults. Backup files are kept.</p>'
+                 f'plus {plan["model_folders"]:,} model folders and job output. Settings go back to their defaults. Backup files are kept.</p>'
                  '<p><strong>What visitors see afterward:</strong> the public site has no market data and no forecasts, so comparisons cannot run until you update data on '
                  'Data updates, then train, test and approve a model.</p>'
                  f'<details class="review"><summary>See every table and what happens to it</summary>{scope}</details>'
@@ -271,9 +249,13 @@ def register(router, ctx):
                                  '<div class="fields two">' + ui.field('Most training and testing jobs at once', ui.number('max_parallel', 1, MAX_PARALLEL, slots),
                                                                      f'1 to {MAX_PARALLEL}. Extra jobs wait in the queue and start by themselves, even when RAM is free.') + '</div>', 'secondary'),
                                  'jobs', note=f'Each job runs in its own process. The {resources.CEILING:.0f}% server RAM ceiling applies even when a slot is open: a job that would pass it waits. '
-                                              'Data updates always run alone, never beside training or testing. Model Tuning has its own CPU limit on its page.')
-        body = head + ui.tabs('settingsTabs', [('tab-site', 'Public site', groups['site']), ('tab-layout', 'Site layout (beta)', groups['layout']),
-                                               ('tab-data', 'API settings', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
+                                              'Data updates always run alone, never beside training or testing.')
+        from marketmirror.admin.pages.data import limits_form
+        groups['schedule'] = (ui.card('Monthly update and weekly tests', schedule_form(repo, t), 'schedule')
+                              + ui.card('Missing months', gaps_form(repo, t), 'gaps')
+                              + ui.card('Hold limits for revisions', limits_form(repo, t), 'limits',
+                                        note='A revised past value larger than these limits waits in Held revisions; smaller corrections load normally. The defaults are 50% and 10 points.'))
+        body = head + ui.tabs('settingsTabs', [('tab-schedule', 'Schedules and limits', groups['schedule']), ('tab-site', 'Public site', groups['site']), ('tab-data', 'API settings', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
                                                ('tab-jobs', 'Jobs', groups['jobs']), ('tab-alerts', 'Notifications', groups['alerts']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
         return ctx.page('Settings', body, row, active='settings')
 
@@ -376,16 +358,18 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', 'Data update and test schedule changed')
-        return ctx.back('/admin/data#schedule')
+        return ctx.back('/admin/settings#tab-schedule')
 
     @router.post('/admin/settings/view')
     async def save_view(request: Request):
         _, data = await ctx.protected(request)
         view = data.get('view', '')
-        if view not in ('modern', 'classic', 'week1'):
-            raise HTTPException(422, 'Choose As it is now, Week 1 proposal or Classic.')
+        from marketmirror.web import site_layout
+        if view not in dict(site_layout.VIEWS):
+            raise HTTPException(422, 'Choose Week 1 proposal, Classic, Newer or Sidebar.')
         from marketmirror.operations import automation as _auto
-        _auto.save(request.app.state.repo, 'site_view', {'view': view})
+        _auto.save(request.app.state.repo, 'site_view', {'view': 'modern' if view == 'sidebar' else view})
+        site_layout.save(request.app.state.repo, dict(site_layout.load(request.app.state.repo), beta=view == 'sidebar'))
         request.app.state.repo.event('settings', f'Public site view set to {view}')
         return ctx.back('/admin/settings#view')
 
@@ -448,22 +432,6 @@ def register(router, ctx):
             raise HTTPException(422, 'That picture is already gone.')
         request.app.state.repo.event('settings', f'Custom picture {data["id"]} deleted; its places use the original picture again')
         return ctx.back('/admin/settings#items')
-
-    @router.post('/admin/settings/layout')
-    async def save_layout(request: Request):
-        _, data = await ctx.protected(request)
-        import json
-        from marketmirror.web import site_layout
-        try:
-            layout = json.loads(data.get('layout') or '{}')
-            if not isinstance(layout, dict):
-                raise ValueError('The layout could not be read. Reload the page and try again.')
-            layout['beta'] = data.get('beta') == '1'
-            site_layout.save(request.app.state.repo, layout)
-        except (ValueError, json.JSONDecodeError) as exc:
-            raise HTTPException(422, str(exc) if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) else 'The layout could not be read.')
-        request.app.state.repo.event('settings', 'Beta layout ' + ('turned on' if layout['beta'] else 'turned off') + ' and arrangement saved')
-        return ctx.back('/admin/settings#layout')
 
     @router.post('/admin/settings/gaps')
     async def save_gaps(request: Request):
@@ -578,9 +546,6 @@ def register(router, ctx):
         from filelock import Timeout
         if ctx.busy():
             raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.')
-        from marketmirror.forecasting import settings_sweep
-        if settings_sweep.state().get('status') in ('running', 'paused'):
-            raise HTTPException(409, 'Stop Model Tuning first, then purge.')
         try:
             with pipeline.exclusive(ctx.root):
                 made = backup()

@@ -34,3 +34,38 @@ test('the Test page lists running tests, not trainings', () => {
   assert.doesNotMatch(box.innerHTML, /Training/);
   assert.match(renderJobPick(doc(pick()), { tests: [] }, 'test') === 0 ? 'ok' : '', /ok/);
 });
+
+const { trainGuesses, testFinished, initPickers } = await import('../../admin_ui/assets/training.mjs');
+
+test('training guesses: each output gets the checking months, real values and guesses', () => {
+  const g = trainGuesses({ epoch: 40, months: ['2020-01', '2020-02'], series: { home: { actual: [1, null], predicted: [0.5, 0.7] } } });
+  assert.deepEqual(g.home, { months: ['2020-01', '2020-02'], actual: [1, null], predicted: [0.5, 0.7] });
+  assert.deepEqual(trainGuesses(null), {});
+});
+
+test('a finished test refreshes the Test page; a new or still-running test does not', () => {
+  assert.equal(testFinished({ tests: [{ id: '1' }] }, { tests: [] }), true);
+  assert.equal(testFinished({ tests: [{ id: '1' }] }, { tests: [{ id: '1' }] }), false);
+  assert.equal(testFinished({ tests: [] }, { tests: [{ id: '1' }] }), false);
+  assert.equal(testFinished(null, { tests: [] }), false);
+});
+
+test('chart picker: one chart shows at a time and the choice is remembered', () => {
+  const panels = ['loss', 'guess'].map((view) => ({ dataset: { view }, hidden: view !== 'loss' }));
+  const buttons = ['loss', 'guess'].map((view) => ({ dataset: { view }, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }));
+  let click = null;
+  const pick = { id: 'trainView', nextElementSibling: { querySelectorAll: () => panels }, querySelectorAll: () => buttons,
+    querySelector: (sel) => buttons.find((b) => sel.includes(`"${b.dataset.view}"`)), addEventListener: (_, f) => { click = f; } };
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const shown = [];
+  initPickers({ querySelectorAll: () => [pick] }, (k) => shown.push(k), storage);
+  click({ target: { closest: () => buttons[1] } });
+  assert.deepEqual(panels.map((p) => p.hidden), [true, false]);
+  assert.equal(buttons[1].attrs['aria-pressed'], 'true');
+  assert.equal(store.get('mm-chart:trainView'), 'guess');
+  panels[0].hidden = false; panels[1].hidden = true;
+  initPickers({ querySelectorAll: () => [pick] }, () => {}, storage);
+  assert.deepEqual(panels.map((p) => p.hidden), [true, false], 'the remembered chart shows when the page opens again');
+  assert.deepEqual(shown, ['guess']);
+});

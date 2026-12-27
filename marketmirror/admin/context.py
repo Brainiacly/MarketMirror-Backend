@@ -132,8 +132,9 @@ class Context:
         # How many revisions wait for a decision: the sidebar shows Held revisions only then.
         try:
             from sqlalchemy import select, func
-            from marketmirror.database.design import observation_revisions as rev
-            row = dict(row, held=request.app.state.repo.rows(select(func.count().label('n')).select_from(rev).where(rev.c.outcome == 'pending'))[0]['n'])
+            from marketmirror.database.design import observation_revisions as rev, held_backfills as hb
+            repo = request.app.state.repo
+            row = dict(row, held=sum(repo.rows(select(func.count().label('n')).select_from(t).where(t.c.outcome == 'pending'))[0]['n'] for t in (rev, hb)))
         except Exception:
             row = dict(row, held=0)
         return row
@@ -217,10 +218,24 @@ class Context:
         """True when a running or queued job already works on this model."""
         return any(j.get('model') == version for j in self.active(('test',)) + self.queue)
 
+    def testing_in_training(self):
+        """Trainings that finished and are now testing their new model (the automatic test): [(job, model version)]."""
+        import re as _re
+        out = []
+        for j in self.active(('train',)):
+            tail = self.read_log(j, 20000)
+            started = tail.rfind('Model testing started: ')
+            if started >= 0 and 'Model testing finished' not in tail[started:]:
+                found = _re.match(r'Model testing started: ([0-9a-f]{32})', tail[started:])
+                if found:
+                    out.append((j, found.group(1)))
+        return out
+
     def using(self, version):
-        """True when a running or queued job works on this model."""
+        """True when a running or queued job works on this model, including the automatic test at the end of a training."""
         jobs = self.active(('train', 'test')) + self.queue
-        return any(j.get('model') == version or version[:8] in str(j.get('label', '')) for j in jobs)
+        return (any(j.get('model') == version or version[:8] in str(j.get('label', '')) for j in jobs)
+                or any(v == version for _, v in self.testing_in_training()))
 
     def model_lock_reason(self):
         """Why the Train and Test buttons are off: only a data update stops them. Full slots or high memory queue the job instead."""

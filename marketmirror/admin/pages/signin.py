@@ -203,7 +203,8 @@ def register(router, ctx):
     async def logout(request: Request):
         _, data = await ctx.protected(request)
         auth.logout(request.app.state.repo, request.cookies.get(COOKIE))
-        response = RedirectResponse(ui.public_site() + '?admin=0' if data.get('next') == 'site' else '/admin/login', 303)
+        # Every Sign out tells the main site you have signed out, so its footer goes back to Admin sign in.
+        response = RedirectResponse(ui.public_site() + '?admin=0', 303)
         response.delete_cookie(COOKIE)
         return response
 

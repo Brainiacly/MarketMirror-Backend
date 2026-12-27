@@ -99,12 +99,12 @@ def card(title, body, ident='', note='', status=None):
             f'{f"<p>{note}</p>" if note else ""}</div>{body}</section>')
 
 
-def form(action, token, label, extra='', style='primary', confirm=None, disabled_reason=None):
-    """A POST form with the CSRF token."""
-    attrs = ''
+def form(action, token, label, extra='', style='primary', confirm=None, disabled_reason=None, land=None):
+    """A POST form with the CSRF token. land: the id of the part of the page to show after it is sent."""
+    attrs = f' data-land="{escape(land)}"' if land else ''
     if confirm:
         title, message, action_label, danger = confirm
-        attrs = (f' data-confirm-title="{escape(title)}" data-confirm="{escape(message)}" data-confirm-action="{escape(action_label)}"'
+        attrs += (f' data-confirm-title="{escape(title)}" data-confirm="{escape(message)}" data-confirm-action="{escape(action_label)}"'
                  f'{" data-danger" if danger else ""}')
     disabled = f' disabled aria-describedby="why-{escape(action.replace("/", "-"))}"' if disabled_reason else ''
     why = f'<p class="why" id="why-{escape(action.replace("/", "-"))}">{escape(disabled_reason)}</p>' if disabled_reason else ''

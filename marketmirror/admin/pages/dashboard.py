@@ -19,19 +19,18 @@ def register(router, ctx):
         from sqlalchemy import select, func
         from marketmirror.database.design import alerts as notifications, observation_revisions as held_revisions, problem_reports as visitor_reports
         from marketmirror.data.prepared_market import published
-        from marketmirror.operations import notices
         models = repo.models()
         active = next((m for m in models if m['state'] == 'approved'), None)
         waiting = [m for m in models if m['state'] == 'candidate' and m['metadata_json'].get('protocol') == 'five-v1']
         count = lambda stmt: list(repo.rows(stmt)[0].values())[0]
         alerts = count(select(func.count()).select_from(notifications).where(notifications.c.cleared_at.is_(None)))
-        held = count(select(func.count()).select_from(held_revisions).where(held_revisions.c.outcome == 'pending'))
+        from marketmirror.data.maintenance import pending_revisions
+        held = len(pending_revisions(repo))
         unread = count(select(func.count()).select_from(visitor_reports).where(visitor_reports.c.status == 'new'))
         from marketmirror.operations import test_record
         last_test = next(iter(test_record.runs(repo, 1)), None)
         state = automation.load(repo, 'state')
         prepared = published(repo)
-        upcoming = notices.upcoming(repo)
         test_text, test_kind = ('No runs yet', 'neutral') if not last_test else ('Running', 'neutral') if last_test['passed'] is None else \
             ('Passed', 'ok') if last_test['passed'] else ('Failed', 'bad')
         from marketmirror.operations import backup_tools
@@ -40,11 +39,7 @@ def register(router, ctx):
         accounts = len(list(enrollment.overview(repo)))
         settings = automation.policy(repo)
         from marketmirror.admin.pages.models import candidate_state
-        from marketmirror.admin.pages.recovery import backup_check
         ready = [m for m in waiting if candidate_state(m['metadata_json'])[0] == 'Ready to approve']
-        open_alerts = repo.rows(select(notifications).where(notifications.c.cleared_at.is_(None)).order_by(notifications.c.alert_id.desc()).limit(3))
-        methods = (active['metadata_json'].get('methods') or {}) if active else {}
-        used = lambda name: sum(1 for v in methods.values() if isinstance(v, dict) and v.get('method') == name)
         try:
             due = automation.due_at(settings, state or {}, automation.utcnow())
         except (TypeError, ValueError):
@@ -55,58 +50,29 @@ def register(router, ctx):
             stale = False
         job = ctx.job_status()
 
-        def tile(label, value, kind, href, detail='', dismiss=None):
-            card = (f'<a class="stat {kind}" href="{href}"><span class="stat-label">{ui.escape(label)}</span><strong>{value}</strong>'
+        def tile(label, value, kind, href, detail='', badge=0, bad=False):
+            # A small number in the corner says this window has something to look at; the details are on its page.
+            mark = (f'<span class="tile-badge{" bad" if bad else ""}" aria-label="{badge} to look at">{badge}</span>' if badge else '')
+            return (f'<a class="stat {kind}" href="{href}"><span class="stat-label">{ui.escape(label)} {mark}</span><strong>{value}</strong>'
                     + (f'<span class="stat-detail">{detail}</span>' if detail else '') + '</a>')
-            if not dismiss:
-                return card
-            # A dismissible message keeps its own small × beside the link, so it can be cleared here without opening it.
-            close = (f'<form method="post" action="/admin/dashboard/dismiss" class="stat-dismiss"><input type="hidden" name="token" value="{ui.escape(row["csrf"])}">'
-                     f'{ui.hidden(**dismiss)}<button type="submit" aria-label="Dismiss: {ui.escape(label)}" title="Dismiss">×</button></form>')
-            return f'<div class="stat-wrap">{card}{close}</div>'
 
-        # 1. Needs attention: only what asks for a decision or a fix, each tile opening the page that handles it.
-        attention = []
-        if held:
-            attention.append(tile('Held revisions', f'{held} to review', 'warn', '/admin/held', 'Training waits until they are decided'))
-        for m in ready:
-            attention.append(tile('Ready to approve', ui.escape(full_name(m)), 'warn', '/admin/testing#candidates', 'Passed its tests'))
-        for a in open_alerts:
-            attention.append(tile(str(a['category']).replace('_', ' ').capitalize() + ' alert', ui.escape(str(a['message']).split('. ')[0][:60]), 'bad', '/admin/alerts',
-                                  ui.when(a['created_at']), dismiss={'kind': 'alert', 'id': a['alert_id']}))
-        if alerts > len(open_alerts):
-            attention.append(tile('More alerts', f'{alerts - len(open_alerts)} open', 'bad', '/admin/alerts'))
-        newest_report = count(select(func.max(visitor_reports.c.report_id)).where(visitor_reports.c.status == 'new')) or 0
-        hidden_through = int((automation.load(repo, 'dashboard_dismissed') or {}).get('reports_through') or 0)
-        if unread and newest_report > hidden_through:
-            attention.append(tile('Messages', f'{unread} new report{"s" if unread != 1 else ""}', 'warn', '/admin/messages', 'From Report a problem',
-                                  dismiss={'kind': 'messages', 'id': newest_report}))
-        if last_test and last_test['passed'] is False:
-            attention.append(tile('System tests', 'Last run failed', 'bad', '/admin/tests', f'{ui.escape(last_test["kind"].capitalize())} run, {ui.when(last_test["started_at"])}'))
-        if stale or not prepared.get('created_at'):
-            attention.append(tile('Data', 'More than 45 days old' if stale else 'Not published yet', 'warn', '/admin/data', 'Update data'))
-
-        # 2. Model and data, in workflow order.
-        model_value = ui.escape(full_name(active)) if active else 'None approved'
-        model_detail = (f'LSTM qualified for {used("lstm")} of 5' + (f', {used("statistical")} baseline' if used('statistical') else '')) if active else 'Train, test and approve one'
+        failed = bool(last_test and last_test['passed'] is False)
+        model_value = ui.escape(full_name(active)) if active else 'None in use'
         # One card per window, in the sidebar's order (the report's Figure 34).
         windows = [
             tile('Data updates', ui.when(prepared.get('created_at'), True) if prepared.get('created_at') else 'Not yet', 'warn' if stale else 'neutral', '/admin/data',
-                 f'Next update {ui.when(due.isoformat())}' if due else 'Monthly update is off'),
-            tile('Held revisions', f'{held} waiting', 'warn' if held else 'ok', '/admin/held'),
+                 'Needs an update' if stale or not prepared.get('created_at') else (f'Next {ui.when(due.isoformat())}' if due else ''), badge=int(stale or not prepared.get('created_at'))),
+            tile('Held revisions', f'{held} waiting' if held else 'None waiting', 'warn' if held else 'ok', '/admin/held', badge=held),
             tile('Models', model_value, 'ok' if active else 'warn', '/admin/model-library',
-                 (ui.escape(job.get('title') or 'Working') if job['running'] else f'{len(waiting)} to review on Test' if waiting else model_detail)),
-            tile('Tests and logs', test_text, test_kind, '/admin/tests', f'{ui.escape(last_test["kind"].capitalize())} run, {ui.when(last_test["started_at"], True)}' if last_test else ''),
-            tile('Alerts', f'{alerts} open', 'bad' if alerts else 'ok', '/admin/alerts', f'{unread} new visitor report{"s" if unread != 1 else ""}' if unread else ''),
-            tile('Settings', f'Monthly update on day {automation.policy(repo)["month_day"]}', 'neutral', '/admin/settings',
-                 f'Scheduled maintenance: {len(upcoming)} planned' if upcoming else ''),
+                 ui.escape(job.get('title') or 'Working') if job['running'] else (f'{len(ready)} ready to use' if ready else f'{len(waiting)} to review on Test' if waiting else ''), badge=len(waiting)),
+            tile('Tests and logs', test_text, test_kind, '/admin/tests', badge=int(failed), bad=True),
+            tile('Alerts', f'{alerts} open' if alerts else 'None open', 'bad' if alerts else 'ok', '/admin/alerts',
+                 f'{unread} new from visitors' if unread else '', badge=alerts + unread, bad=bool(alerts)),
+            tile('Settings', f'Update on day {automation.policy(repo)["month_day"]}', 'neutral', '/admin/settings'),
             tile('Accounts', f'{accounts} administrator' + ('s' if accounts != 1 else ''), 'neutral', '/admin/accounts'),
-            tile('Backup and restore', ui.when(datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(), True) if backups else 'No backups yet', 'neutral', '/admin/backups',
-                 backup_check(backups[0]) if backups else ''),
+            tile('Backup and restore', ui.when(datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(), True) if backups else 'No backups yet', 'neutral', '/admin/backups'),
         ]
-        body = ui.heading('Dashboard', 'Select a window to open it. Anything that needs you is listed first.')
-        if attention:
-            body += f'<section class="dash-group attention-group" aria-labelledby="needsHeading"><h2 id="needsHeading">Needs attention <span class="count">{len(attention)}</span></h2><div class="cards">{"".join(attention)}</div></section>'
+        body = ui.heading('Dashboard', 'A number on a window means it has something for you. Select the window to see it.')
         body += f'<section class="dash-group" aria-labelledby="windowsHeading"><h2 id="windowsHeading" class="visually-hidden">Windows</h2><div class="cards">{"".join(windows)}</div></section>'
         return ctx.page('Dashboard', body, row, active='dashboard')
 

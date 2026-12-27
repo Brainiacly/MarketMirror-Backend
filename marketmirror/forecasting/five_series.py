@@ -122,7 +122,7 @@ def make_optimizer(net,settings):
     if name=='sgd':return torch.optim.SGD(p,lr=lr,momentum=settings.adam_beta1,nesterov=settings.adam_beta1>0,weight_decay=wd)
     return torch.optim.Adam(p,lr=lr,betas=b,eps=eps,weight_decay=wd)
 
-def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lambda _:None,stop_requested=None,initial=None,checkpoint_folder=None,diagnostics=None,torch_threads=1,initial_optimizer=None):
+def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lambda _:None,stop_requested=None,initial=None,checkpoint_folder=None,diagnostics=None,torch_threads=1,initial_optimizer=None,months=None):
     torch.set_num_threads(max(1,int(torch_threads)));seed=resolve_seed(seed) if initial is None else seed;x,y,mask,mean,sd,ix=fitting_data(a,settings.lookback,train_end,validation_end)
     dtype=initial['lstm.weight_ih_l0'].dtype if initial is not None else torch.float64
     x=x.to(dtype=dtype);y=y.to(dtype=dtype)
@@ -144,6 +144,14 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
     last_check=float('inf');since_check=0
     # Fewest and most epochs: every round runs at least `epochs`.
     maximum=max(epochs,settings.max_epochs or epochs);improved_at=0;ranges=[];block=[]
+    # Every few epochs the log gets the checking months' real values and the model's guesses (monthly change, %), so the Train page can chart them.
+    chart_every=max(10,maximum//60);valid_rows=ix[valid.numpy()] if hasattr(valid,'numpy') else ix[valid]
+    def chart_line(epoch,output):
+        out={'epoch':epoch,'months':[months[i] if months is not None and i<len(months) else f'month {int(i)}' for i in valid_rows],'series':{}}
+        guess=output.detach().numpy()*sd[:5]+mean[:5];real=y[valid].numpy()*sd[:5]+mean[:5];seen=mask[valid].numpy()
+        for j,k in enumerate(TARGETS):
+            out['series'][k]={'actual':[round(float(v)*100,4) if s else None for v,s in zip(real[:,j],seen[:,j])],'predicted':[round(float(v)*100,4) for v in guess[:,j]]}
+        return 'TrainChart '+json.dumps(out,allow_nan=False)
     if initial_optimizer is not None:
         net.eval()
         with torch.no_grad():best_score=float(balanced_loss(net(x[valid]),y[valid],mask[valid]))
@@ -192,6 +200,9 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
         if epoch>=epochs and maximum>epochs and epoch-improved_at>=STALL_RANGES*window:
             reason=f'Stopped after {epoch:,} epochs: past the minimum of {epochs:,} and no better range in the last {STALL_RANGES*window:,} epochs';break
         progress(f'Epoch {epoch}/{maximum}: training loss {float(loss.detach()):.6f}; validation loss {score:.6f}; alpha {float(opt.param_groups[0]["lr"]):g}')
+        if epoch==1 or epoch%chart_every==0:
+            try:progress(chart_line(epoch,output))
+            except (ValueError,TypeError):pass
     if best is None:raise ValueError('Training stopped before any candidate could be saved')
     net.load_state_dict(best);net.eval()
     if diagnostics is not None:
@@ -443,7 +454,7 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
     seed=new_seed();progress(f'Training seed: {seed}')
     diag={}
     try:
-        net,mean,sd,best=fit_model(a[:va],settings,epochs,tr,va,seed=seed,progress=progress,stop_requested=stop_requested,checkpoint_folder=folder/'checkpoints',diagnostics=diag)
+        net,mean,sd,best=fit_model(a[:va],settings,epochs,tr,va,seed=seed,progress=progress,stop_requested=stop_requested,checkpoint_folder=folder/'checkpoints',diagnostics=diag,months=months)
     except Exception as exc:
         write_report(folder,'TrainingSummary.txt',{'error':f'{type(exc).__name__}: {exc}','settings':str(settings),'data':split_report(a,months,features,settings.lookback,tr,va)});raise
     if stop_requested and stop_requested():

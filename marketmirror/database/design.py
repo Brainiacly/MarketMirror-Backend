@@ -47,6 +47,13 @@ observation_revisions = Table('observation_revisions', metadata,
     Column('decided_at', DateTime), Column('decided_by', Integer, ForeignKey('admins.admin_id', ondelete='SET NULL')),
     ForeignKeyConstraint(['series_id', 'month'], ['observations.series_id', 'observations.month'], ondelete='CASCADE', name='fk_revision_observation'),
     CheckConstraint("outcome IN ('pending','accepted','rejected')", name='ck_revision_outcome'))
+# Added: months a later download fills in where the series had a gap. They wait here, like large revisions, until an admin accepts or rejects them.
+held_backfills = Table('held_backfills', metadata,
+    Column('backfill_id', Integer, primary_key=True), Column('series_id', Integer, ForeignKey('market_series.series_id', ondelete='CASCADE'), nullable=False),
+    Column('month', String(MONTH), nullable=False), Column('value', Double, nullable=False), Column('update_id', Integer, ForeignKey('data_updates.update_id', ondelete='SET NULL')),
+    Column('detected_at', DateTime, nullable=False), Column('outcome', String(10), nullable=False), Column('decided_at', DateTime),
+    Column('decided_by', Integer, ForeignKey('admins.admin_id', ondelete='SET NULL')),
+    CheckConstraint("outcome IN ('pending','accepted','rejected')", name='ck_backfill_outcome'))
 estimation_methods = Table('estimation_methods', metadata,
     Column('method_id', Integer, primary_key=True), Column('name', String(80), nullable=False, unique=True), Column('description', Text, nullable=False),
     Column('requires_validation', Boolean, nullable=False), Column('validated_on', String(MONTH)))
@@ -193,6 +200,15 @@ calculation_values = Table('calculation_values', metadata,
     Column('min_value', Double, nullable=False), Column('max_value', Double, nullable=False),
     CheckConstraint("category IN ('mortgage','va_loan','closing','selling','ownership','renting','investing','checks')", name='ck_calc_category'),
     CheckConstraint('min_value <= value AND value <= max_value AND min_value <= default_value AND default_value <= max_value', name='ck_calc_range'))
+# Added: national values by year for the calculation settings that have a public source (property tax, renters insurance).
+national_values = Table('national_values', metadata,
+    Column('name', String(CODE), ForeignKey('calculation_values.name', ondelete='CASCADE'), primary_key=True), Column('year', Integer, primary_key=True, autoincrement=False),
+    Column('value', Double, nullable=False), Column('fetched_at', DateTime, nullable=False),
+    CheckConstraint('year BETWEEN 1990 AND 2100', name='ck_national_year'))
+# Added: which calculation settings follow a national value: the newest year ('latest') or one year. A setting with no row is typed by hand.
+calculation_sources = Table('calculation_sources', metadata,
+    Column('name', String(CODE), ForeignKey('calculation_values.name', ondelete='CASCADE'), primary_key=True), Column('source', String(8), nullable=False),
+    CheckConstraint("source = 'latest' OR source BETWEEN '1990' AND '2100'", name='ck_calc_source'))
 # Added: custom pictures uploaded by an admin. The default pictures stay as files on the server and are used when no custom one is placed.
 site_images = Table('site_images', metadata,
     Column('image_id', Integer, primary_key=True), Column('name', String(100), nullable=False), Column('mime_type', String(40), nullable=False),
@@ -280,7 +296,7 @@ REPORT_TABLES = ('measures', 'horizons', 'regions', 'check_types', 'data_sources
                  'test_results', 'backups', 'restores', 'survey_responses')
 ADDED_TABLES = ('start_prices', 'minimum_cash', 'job_settings', 'site_settings', 'calculation_values', 'site_images', 'layout_items',
                 'dashboard_dismissals', 'report_categories', 'report_statuses', 'problem_reports', 'site_fonts', 'training_settings',
-                'training_inputs', 'loan_terms')
+                'training_inputs', 'loan_terms', 'national_values', 'calculation_sources', 'held_backfills')
 
 for _table in metadata.tables.values():
     _table.dialect_kwargs.update(mysql_engine='InnoDB', mysql_charset='utf8mb4', mysql_collate='utf8mb4_0900_ai_ci')

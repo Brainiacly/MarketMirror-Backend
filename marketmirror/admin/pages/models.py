@@ -40,6 +40,19 @@ def accuracy(meta, label=''):
     return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
 
 
+def two_scores(meta):
+    """The two plain scores for a tested model: forecasts within the allowed error, and forecasts that beat the simple baseline (each out of 5)."""
+    methods = [m for k, m in (meta.get('methods') or {}).items() if k in SERIES and isinstance(m, dict)]
+    if not methods or not meta.get('admin_tested'):
+        return ''
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    within = sum(1 for m in methods if num(m.get('lstm_error')) and num(m.get('error_limit')) and m['lstm_error'] <= max(m['error_limit'], m.get('error_allowance') or 0))
+    beat = sum(1 for m in methods if num(m.get('lstm_error')) and num(m.get('baseline_error')) and m['lstm_error'] < m['baseline_error'])
+    n = len(methods)
+    chip = lambda label, k: f'<span class="score-chip {"ok" if k == n else "warn" if k else "bad"}">{label}: <strong>{k}/{n}</strong></span>'
+    return f'<div class="score-chips">{chip("Within the allowed error", within)}{chip("Beat the simple baseline", beat)}</div>'
+
+
 def inputs_fieldset(repo):
     """Model inputs: the five market series always; extra inputs only once their data has been downloaded."""
     from marketmirror.data import indicators
@@ -124,8 +137,8 @@ def settings_form(repo, t, parts=False):
     after = ui.field('When training finishes', '<select name="auto_test">'
                      f'<option value="true"{" selected" if auto_test else ""}>Test the new model right away</option>'
                      f'<option value="false"{"" if auto_test else " selected"}>Wait; I will test it on Test</option></select>')
-    go = ('<div class="settings-actions"><button class="btn btn-primary" name="then" value="save_train">Save and train</button>'
-          '<button class="btn btn-secondary" name="then" value="train_once">Train with these settings (not saved)</button>'
+    go = ('<div class="settings-actions"><button class="btn btn-primary" name="then" value="save_train" data-land="train-model">Save and train</button>'
+          '<button class="btn btn-secondary" name="then" value="train_once" data-land="train-model">Train with these settings (not saved)</button>'
           '<button class="btn btn-secondary" name="then" value="save">Save settings</button></div>')
     form = (preset + f'<form method="post" action="/admin/models/settings">{ui.hidden(token=t)}{controls}'
             f'<div class="fields three">{after}</div>{go}</form>')
@@ -322,9 +335,28 @@ def register(router, ctx):
         request.app.state.repo.event('settings', 'Automatic testing after training ' + ('on' if auto else 'off'))
         return ctx.back(ctx.same_site(request, '/admin/models') + '#train-model')
 
+    def test_problem(m):
+        """Why the last test of this model stopped early, if it did after its last saved result (TestingSummary.txt keeps the error)."""
+        import json as _json
+        from marketmirror.forecasting.five_series import model_path
+        from marketmirror.core.config import ROOT
+        try:
+            text = (model_path(ROOT, m['artifact']).parent / 'TestingSummary.txt').read_text(encoding='utf8')
+            report = _json.loads(text.split('\n', 1)[1])
+        except (OSError, ValueError, IndexError, KeyError, TypeError):
+            return None
+        if not report.get('error'):
+            return None
+        tested = m['metadata_json'].get('tested_at') or ''
+        return report['error'] if str(report.get('tested_at', '')) > tested else None
+
     def result_words(m):
         """A model's test result in plain words, and the color of its tag."""
         meta = m['metadata_json']
+        if ctx.using(m['id']):
+            return 'Testing now…', 'warn'
+        if test_problem(m):
+            return 'Last test stopped with a problem', 'bad'
         if meta.get('protocol') != 'five-v1':
             return 'Old format: train a new model', 'bad'
         if not meta.get('admin_tested'):
@@ -371,36 +403,62 @@ def register(router, ctx):
                 scores = (f'<details class="why-detail"><summary>See the scores</summary><p>{ui.escape(score_line(meta))}</p>{accuracy(meta)}</details>'
                           if meta.get('admin_tested') and meta.get('protocol') == 'five-v1' else '')
                 buttons = ui.actions(
-                    ui.form('models/test', t, 'Test again' if meta.get('admin_tested') else 'Test', ident, 'secondary', disabled_reason=job_reason),
+                    ui.form('models/test', t, 'Test again' if meta.get('admin_tested') else 'Test', ident, 'secondary', disabled_reason=job_reason, land='test-model'),
                     ui.form('models/transition', t, 'Approve', ident + ui.hidden(action='approve'), 'primary',
                             confirm=('Approve this model?', f'{full_name(m)} will make the forecasts visitors see. The current model is kept so you can switch back.', 'Approve', False),
                             disabled_reason=None if ready else 'A model can be approved after it passes its test.'),
                     ui.form('models/transition', t, 'Reject', ident + ui.hidden(action='reject'), 'danger',
                             confirm=('Reject this model?', f'{full_name(m)} will not be used.', 'Reject', True)))
+                when = f'<br><small>Tested {ui.when(meta["tested_at"])}</small>' if meta.get('tested_at') and not ctx.using(m['id']) else ''
+                problem = test_problem(m)
+                why = (f'<br><small>{ui.escape(problem)}. The scores below are from the test before.</small>' if problem
+                       else f'<br><small>{ui.escape(meta.get("reason", ""))}</small>' if meta.get('admin_tested') and not meta.get('eligible') and meta.get('reason') else '')
                 rows.append([f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>', ui.when(meta.get('trained_at')),
-                             ui.status_tag(words, kind) + scores, buttons])
+                             ui.status_tag(words, kind) + two_scores(meta) + when + why + scores, buttons])
             body = ui.heading('Test', 'Every new model is checked on months it never saw. Approve one that passes to use it for the forecasts. '
                               '<a href="/admin/learn#accuracy">How testing works</a>')
             body += ui.card('1. Test rules', f'<p class="note">A forecast uses the model only when it is more accurate than the simple baseline and within the allowed error. '
                             f'Otherwise the baseline is used if it is accurate enough, or there is no forecast.</p>{test_form}', 'rules')
             body += ui.card('2. New models', ui.table(['Model', 'Trained', 'Result', 'Actions'], rows, 'New models') if rows
                             else '<p>No new models. Train one on <a href="/admin/models">Train</a>.</p>', 'candidates',
-                            note='Models you approve or reject move to Saved models.')
+                            note='Testing the same model again gives the same scores: its weights and data are frozen, and the test checks they still match. Train a new model to get new scores. Models that pass also show on Saved models.')
             body += ui.card('3. Watch a test', testing_dashboard(ctx, request, row), 'test-model')
             return ctx.page('Test', body, row, active='testing')
         approved = [m for m in models if m['state'] == 'approved']
-        others = [m for m in models if m['state'] in ('retired', 'rejected')]
+        # Models that can be put in use: new models that passed their test, and models that were in use before.
+        usable = [m for m in models if (m['state'] == 'candidate' and m['metadata_json'].get('eligible')) or m['state'] == 'retired']
+        others = [m for m in models if m['state'] == 'rejected' or (m['state'] == 'candidate' and m['metadata_json'].get('admin_tested') and not m['metadata_json'].get('eligible'))]
         in_use = ''
         for m in approved:
             meta = m['metadata_json']
-            in_use += (f'<p><strong><a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(full_name(m))}</a></strong> {ui.status_tag("In use", "ok")}<br>'
-                       f'Trained {ui.when(meta.get("trained_at"))}. {ui.escape(score_line(meta))}</p>')
-        rows = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>', ui.status_tag(*STATES.get(m['state'], (m['state'], 'neutral'))),
-                 ui.when(m['metadata_json'].get('trained_at')), ui.actions(*manage_buttons(m, t, locked))] for m in others]
-        body = ui.heading('Saved models', 'The model in use, and earlier and rejected models. New models waiting for a test are on Test.')
-        body += ui.card('Model in use', in_use or '<p>No model is in use yet. Train one, test it and approve it.</p>', 'approved')
-        body += ui.card('Earlier and rejected models', ui.table(['Model', 'Status', 'Trained', 'Actions'], rows, 'Earlier and rejected models') if rows
-                        else '<p>None yet.</p>', 'history', note='Restore puts an earlier model back in use. Delete removes a model for good.')
+            in_use += (f'<p><strong><a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(full_name(m))}</a></strong> {ui.status_tag("In use", "ok")}'
+                       f'{(" " + ui.status_tag("Testing now…", "warn")) if ctx.using(m["id"]) else ""}<br>'
+                       f'Trained {ui.when(meta.get("trained_at"))}.</p>' + two_scores(meta))
+
+        def use_button(m):
+            ident = ui.hidden(version=m['id'])
+            action = 'approve' if m['state'] == 'candidate' else 'rollback'
+            return ui.form('models/transition', t, 'Use this model', ident + ui.hidden(action=action), 'primary',
+                           confirm=('Use this model?', f'{full_name(m)} becomes the model in use for every forecast on the public site.', 'Use this model', False),
+                           disabled_reason=locked or ('This model is being tested.' if ctx.using(m['id']) else None))
+
+        def kind(m):
+            if ctx.using(m['id']):
+                return ui.status_tag('Testing now…', 'warn')
+            return ui.status_tag('Passed its test', 'ok') if m['state'] == 'candidate' else ui.status_tag('Used before', 'neutral')
+        rows = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>', kind(m) + two_scores(m['metadata_json']), ui.when(m['metadata_json'].get('trained_at')),
+                 ui.actions(use_button(m), *[b for b in manage_buttons(m, t, locked) if 'Restore model' not in b])] for m in usable]
+        failed = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>',
+                   ui.status_tag('Rejected', 'bad') if m['state'] == 'rejected' else ui.status_tag('Did not pass', 'bad'),
+                   ui.when(m['metadata_json'].get('trained_at')), ui.actions(*manage_buttons(m, t, locked))] for m in others]
+        body = ui.heading('Saved models', 'The model in use, and every tested model you can switch to.')
+        body += ui.card('In use now', in_use or '<p>No model is in use yet. Train one, test it, then select Use this model.</p>', 'approved')
+        body += ui.card('Models you can use', ui.table(['Model', 'Result', 'Trained', 'Actions'], rows, 'Models you can use') if rows
+                        else '<p>None yet. Models show here once they pass their test.</p>', 'history',
+                        note='Use this model puts it in use for every forecast. You can switch back at any time.')
+        if failed:
+            body += ('<details class="review"><summary>Models that did not pass or were rejected (' + str(len(failed)) + ')</summary>'
+                     + ui.table(['Model', 'Result', 'Trained', 'Actions'], failed, 'Models that did not pass') + '</details>')
         body += '<details class="review files-box"><summary>Model files: export, import and clean up</summary>' + files_card(repo, t, locked) + '</details>'
         return ctx.page('Saved models', body, row, active='library')
 

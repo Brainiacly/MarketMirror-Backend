@@ -17,94 +17,95 @@ DAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sun
 
 def settings_form(action, token, label, controls, **kw):
     """SAVE SETTINGS beside CANCEL (reset the form to the saved values)."""
-    return ui.form(action, token, label, controls, **kw).replace('</button>', '</button><button class="btn btn-secondary" type="reset">Cancel</button>', 1)
+    html = ui.form(action, token, label, controls, **kw)
+    # Save and Cancel sit side by side under the fields, with room between them.
+    at = html.rindex('<button class="btn btn-')
+    end = html.index('</button>', at) + len('</button>')
+    return html[:at] + '<div class="settings-actions">' + html[at:end] + '<button class="btn btn-secondary" type="reset">Cancel</button></div>' + html[end:]
 
 
-GROUPS = (('mortgage', 'Mortgages'), ('va_loan', 'VA loans'), ('closing', 'Closing costs'), ('ownership', 'Owning a home'), ('renting', 'Renting'),
-          ('selling', 'Selling costs'), ('checks', 'Checks before a comparison runs'))
-WHEN = {'closing': 'Paid once, at purchase.', 'selling': 'Taken out once, at the end, from the home\'s value.', 'ownership': 'A yearly amount charged a twelfth each month.',
-        'renting': 'A yearly amount charged a twelfth each month.', 'mortgage': 'Applies to the loan: financed or monthly, as its label says.',
-        'va_loan': 'An up-front fee added to the VA loan, by down payment.', 'checks': 'Used only to warn visitors before a comparison runs.'}
-
-
-def items_card(repo, t):
-    """Each page's optional sections and graphs: show or hide, order, and the picture for each picture slot."""
-    from marketmirror.web import page_items
-    pictures = page_items.images(repo)
-    out = ''
-    for page, title in page_items.PAGES.items():
-        items = page_items.load(repo, page)
-        rows = []
-        for i, x in enumerate(items):
-            show = ('<span class="hint">Always shown</span>' if x['required'] else
-                    f'<label class="check"><input type="checkbox" name="show_{x["item"]}" value="1"{" checked" if x["shown"] else ""}> Show</label>')
-            order = f'<input type="number" name="order_{x["item"]}" min="1" max="{len(items)}" value="{i + 1}" aria-label="Place of {ui.escape(x["name"])}" class="narrow">'
-            pick = ''
-            if x['picture']:
-                pick = (f'<select name="image_{x["item"]}" aria-label="Picture for {ui.escape(x["name"])}"><option value="">Original picture</option>'
-                        + ''.join(f'<option value="{p["image_id"]}"{" selected" if x["image_id"] == p["image_id"] else ""}>{ui.escape(p["name"])} ({p["width"]}×{p["height"]})</option>' for p in pictures)
-                        + '</select>')
-            rows.append([ui.escape(x['name']), show, order, pick])
-        form = settings_form('settings/items', t, f'Save {title} layout', ui.hidden(page=page) + ui.table(['Part of the page', 'Shown', 'Place', 'Picture'], rows, f'{title} sections'))
-        out += f'<h3>{ui.escape(title)}</h3>' + form + ui.form('settings/items/reset', t, f'Restore the {title} order', ui.hidden(page=page), 'secondary')
-    listing = (ui.table(['Picture', 'Size', 'Uploaded', 'Action'], [[ui.escape(p['name']), f'{p["width"]}×{p["height"]} · {p["bytes"] / 1024:,.0f} KB', ui.when(p['uploaded_at']),
-                        ui.form('settings/images/delete', t, 'Delete', ui.hidden(id=int(p['image_id'])), 'danger',
-                                confirm=('Delete this picture?', 'Every place that used it goes back to its original picture.', 'Delete picture', True))] for p in pictures], 'Custom pictures')
-               if pictures else '<p>No custom pictures yet. The original pictures are used.</p>')
-    upload = (f'<form method="post" action="/admin/settings/images" enctype="multipart/form-data" class="inline-upload"><input type="hidden" name="token" value="{ui.escape(t)}">'
-              '<label>Name <input name="name" maxlength="100" required></label><label>Picture (PNG, JPEG or WebP, up to 5 MB) <input type="file" name="file" accept="image/png,image/jpeg,image/webp" required></label>'
-              '<button class="btn btn-secondary">Upload picture</button></form>')
-    return ui.card('Sections, graphs and pictures', out + '<h3>Custom pictures</h3>' + listing + upload, 'items',
-                   note='Turn optional parts of each page on or off, choose their order (1 is first), and pick a picture for each picture slot. Both paths, their yearly values '
-                        'and the graphs of their growth always stay on Results. The original pictures stay on the site and are used whenever no custom picture is chosen. '
-                        'Visitors see changes the next time a page loads.')
+# Plain names and one-line meanings for Settings > Calculations.
+PLAIN = {
+    'closing': ('Closing costs when buying', 'Fees paid once when the home is bought, as a share of the price.'),
+    'selling': ('Costs when selling', 'Agent and other fees taken out when the home is sold.'),
+    'tax': ('Property tax each year', 'A share of the home price paid every year.'),
+    'maintenance': ('Repairs and upkeep each year', 'A share of the home price spent on repairs every year.'),
+    'insurance': ('Home insurance each year', 'What owners pay for insurance in a year.'),
+    'renter_insurance': ('Renters insurance each year', 'What renters pay for insurance in a year.'),
+    'low_cash_margin': ('Warn when cash is short by more than', 'Visitors see a warning when their cash is this far below the down payment.'),
+    'conventional_pmi': ('Mortgage insurance (PMI) each year', 'Charged on a regular loan with a small down payment.'),
+    'conventional_pmi_threshold': ('No PMI with this much down', 'PMI stops once the down payment reaches this share.'),
+    'conventional_min_down': ('Smallest down payment, regular loan', ''),
+    'fha_upfront': ('FHA fee added at the start', 'Added to an FHA loan when the home is bought.'),
+    'fha_min_down': ('Smallest down payment, FHA loan', ''),
+    'fha_high_balance': ('FHA large-loan amount', 'FHA loans above this pay the large-loan insurance rate.'),
+    'va_fee_low': ('VA fee, under 5% down', ''), 'va_fee_mid': ('VA fee, 5% to under 10% down', ''), 'va_fee_high': ('VA fee, 10% or more down', ''),
+}
+EVERYDAY = (('Buying and selling', ('closing', 'selling')), ('Owning a home', ('tax', 'maintenance', 'insurance')),
+            ('Renting', ('renter_insurance',)), ('Warnings', ('low_cash_margin',)))
+LOAN_RULES = (('Regular and FHA loans', ('conventional_pmi', 'conventional_pmi_threshold', 'conventional_min_down', 'fha_upfront', 'fha_min_down', 'fha_high_balance')),
+              ('VA loans', ('va_fee_low', 'va_fee_mid', 'va_fee_high')))
 
 
 def calculations_card(repo, t):
-    """Settings > Calculations: every cost and loan rule the comparison uses, a preset list and Restore defaults."""
-    from marketmirror.finance import calc_settings
+    """Settings > Calculations: the costs every comparison starts with, presets, national numbers by year, and loan terms."""
+    from marketmirror.finance import calc_settings, national_values, loan_terms
     values = calc_settings.load(repo)
     current = calc_settings.matching_preset(values)
-    def shown(name, unit):
-        v = values[name]
-        return f'{v * 100:g}' if unit == 'fraction' else f'{v:g}'
-    def unit_text(unit):
-        return '%' if unit == 'fraction' else '$ a year' if unit == 'USD/year' else '$'
+    table = national_values.load(repo)
+    chosen = national_values.sources(repo)
 
-    def report_value(name, unit):
-        v = calc_settings.REPORT[name]
-        return f'{v * 100:g}%' if unit == 'fraction' else f'${v:,.0f}'
-    from marketmirror.database.seed import CALCULATION_CATEGORIES
+    def as_text(name, v):
+        unit = calc_settings.FIELDS[name][1]
+        return f'{v * 100:.2f}'.rstrip('0').rstrip('.') + '%' if unit == 'fraction' else f'${v:,.0f}'
+
     def one(name):
-        label, unit, _, __, ___, help_ = calc_settings.FIELDS[name]
-        return ui.field(f'{label} ({unit_text(unit)})',
-                        f'<input name="{name}" inputmode="decimal" value="{shown(name, unit)}{"%" if unit == "fraction" else ""}" required>'
-                        f'<span class="hint">{ui.escape(help_)} {ui.escape(WHEN.get(CALCULATION_CATEGORIES.get(name), ""))} Default: {report_value(name, unit)}.</span>')
-    fields = ''
-    for group, title in GROUPS:
-        names = [n for n in calc_settings.FIELDS if CALCULATION_CATEGORIES.get(n) == group]
-        if names:
-            fields += f'<fieldset class="calc-group"><legend>{ui.escape(title)}</legend><div class="fields three">' + ''.join(one(n) for n in names) + '</div></fieldset>'
+        unit = calc_settings.FIELDS[name][1]
+        label, hint = PLAIN[name]
+        shown = f'{values[name] * 100:g}%' if unit == 'fraction' else f'{values[name]:g}'
+        box = f'<input name="{name}" inputmode="decimal" value="{shown}" required aria-describedby="hint-{name}">'
+        extra = ''
+        if name in national_values.SOURCES:
+            years = table.get(name) or {}
+            pick = chosen.get(name, 'typed')
+            opts = [('typed', 'The number typed above')] + ([('latest', f'National, newest year ({max(years)}: {as_text(name, years[max(years)])}), updates by itself')] if years else [])
+            opts += [(y, f'National, {y}: {as_text(name, v)}') for y, v in sorted(years.items(), reverse=True)]
+            extra = (f'<label class="calc-source">Use <select name="src_{name}" aria-label="Where {ui.escape(label.lower())} comes from">'
+                     + ''.join(f'<option value="{k}"{" selected" if k == pick else ""}>{ui.escape(v)}</option>' for k, v in opts) + '</select></label>')
+            if not years:
+                extra += '<span class="hint">National numbers appear here after Get national numbers below.</span>'
+        return ui.field(label, box + f'<span class="hint" id="hint-{name}">{ui.escape(hint)} Default {as_text(name, calc_settings.REPORT[name])}.</span>' + extra)
+
+    def group(title, names):
+        return f'<fieldset class="calc-group"><legend>{ui.escape(title)}</legend><div class="fields three">' + ''.join(one(n) for n in names) + '</div></fieldset>'
+
+    everyday = ''.join(group(title, names) for title, names in EVERYDAY)
+    rules = ''.join(group(title, names) for title, names in LOAN_RULES)
+    form = settings_form('settings/calculations', t, 'Save', everyday
+                         + f'<details class="review"><summary>Loan rules set by the government (change only when a rule changes)</summary>{rules}</details>')
     presets = ''.join(f'<option value="{k}"{" selected" if k == current else ""}>{ui.escape(v[0])}</option>' for k, v in calc_settings.PRESETS.items())
-    preset_form = ui.form('settings/calculations', t, 'Use this preset', '<div class="fields two">' + ui.field('Preset', f'<select name="preset">{presets}</select>') + '</div>', 'secondary',
-                          confirm=('Use this preset?', 'Every calculation value is replaced with the preset. Visitors see the new starting values on their next comparison.', 'Use preset', False))
-    reset = ui.form('settings/calculations', t, 'Restore defaults', ui.hidden(preset='report'), 'secondary',
-                    confirm=('Reset the calculation settings?', 'Every value goes back to its default.', 'Restore defaults', False))
-    custom = settings_form('settings/calculations', t, 'Save calculation settings', fields)
-    status = ui.status_tag(calc_settings.PRESETS[current][0], 'ok' if current == 'report' else 'neutral') if current else ui.status_tag('Custom values', 'warn')
-    from marketmirror.finance import loan_terms
+    status = ui.status_tag(calc_settings.PRESETS[current][0], 'ok' if current == 'report' else 'neutral') if current else ui.status_tag('Your own numbers', 'warn')
+    top = ('<div class="calc-top"><p>Now using: ' + status + '</p>'
+           + ui.form('settings/calculations', t, 'Use this preset', ui.field('Preset', f'<select name="preset">{presets}</select>'), 'secondary',
+                     confirm=('Use this preset?', 'Every number below is replaced with the preset.', 'Use preset', False))
+           + ui.form('settings/calculations', t, 'Restore defaults', ui.hidden(preset='report'), 'secondary',
+                     confirm=('Restore the defaults?', 'Every number goes back to its default.', 'Restore defaults', False)) + '</div>')
+    from marketmirror.core import secrets
+    got = ui.when(table['fetched_at']) if table.get('fetched_at') else 'never'
+    census = '' if secrets.is_set(national_values.CENSUS_KEY) else ' Property tax needs a free Census key first (see API settings).'
+    national = ('<h3>National numbers by year</h3>'
+                f'<p>Property tax and renters insurance can follow national numbers for any year. Last downloaded: {got}. '
+                f'Numbers set to "newest year" update by themselves after each monthly data update.{census}</p>'
+                + ui.form('settings/calculations/national', t, 'Get national numbers', style='secondary')
+                + '<details class="review"><summary>Where the national numbers come from</summary><ul>'
+                + ''.join(f'<li><strong>{ui.escape(PLAIN[n][0])}:</strong> {ui.escape(text)}</li>' for n, text in national_values.SOURCES.items())
+                + f'<li>Everything else: {ui.escape(national_values.NO_SOURCE)}</li></ul></details>')
     offered = ', '.join(str(x) for x in loan_terms.offered(repo))
     terms = settings_form('settings/loan-terms', t, 'Save loan terms',
-                          '<div class="fields two">' + ui.field('Loan terms visitors can choose (years)',
-                                                                f'<input name="terms" value="{ui.escape(offered)}" inputmode="numeric" required>'
-                                                                f'<span class="hint">{loan_terms.LOWEST} to {loan_terms.HIGHEST} years in {loan_terms.STEP}-year steps, separated by commas. '
-                                                                'The default offers all ten. Freddie Mac publishes the 15- and 30-year rates; every other term uses a rate calculated from those two, '
-                                                                'labeled Calculated on Compare, Results and Data used.</span>') + '</div>')
-    return ui.card('Calculations', f'<p>Current: {status}</p>' + ui.actions(preset_form, reset)
-                   + f'<details class="review" open><summary>Adjust each value</summary>{custom}</details>'
-                   + f'<h3>Loan terms</h3><p>Offered now: {ui.status_tag(offered + " years", "ok" if loan_terms.offered(repo) == list(loan_terms.DEFAULT) else "warn")}</p>{terms}', 'calculations',
-                   note='The costs and loan rules every comparison uses. Visitors can still change the costs for their own comparison; these are the starting values. '
-                        'Choose a preset, adjust any value, or restore the defaults. Percent values can be typed with or without %.')
+                          '<div class="fields two">' + ui.field('Loan lengths visitors can pick (years)', f'<input name="terms" value="{ui.escape(offered)}" inputmode="numeric" required>'
+                                                                f'<span class="hint">{loan_terms.LOWEST} to {loan_terms.HIGHEST} years, every {loan_terms.STEP} years, separated by commas.</span>') + '</div>')
+    return ui.card('Calculations', top + form + national + f'<h3>Loan lengths</h3>{terms}', 'calculations',
+                   note='The starting costs every comparison uses. Visitors can still change them for their own comparison.')
 
 
 ZONES = ('America/Los_Angeles', 'America/Denver', 'America/Phoenix', 'America/Chicago', 'America/New_York', 'America/Anchorage', 'Pacific/Honolulu', 'UTC')
@@ -164,22 +165,35 @@ def register(router, ctx):
         view = (_auto.load(repo, 'site_view') or {}).get('view', 'modern')
         from marketmirror.web import site_layout as _sl
         view = _sl.view_of(view, _sl.load(repo))
-        about = {'week1': 'the layout shown in the Week 1 proposal', 'classic': 'the original look, day mode only',
-                 'modern': 'day, night and eye-comfort modes, button rows and sliders', 'sidebar': 'Newer, with the page links in a left sidebar'}
-        picks = ''.join(f'<label class="view-pick"><input type="radio" name="view" value="{k}"{" checked" if view == k else ""}> <strong>{ui.escape(name)}</strong>'
-                        f'<small>{ui.escape(about[k])}</small></label>' for k, name in _sl.VIEWS)
-        groups['site'] += ui.card('How the public site looks', settings_form('settings/view', t, 'Save', f'<div class="view-picks" role="radiogroup" aria-label="Site view">{picks}</div>'),
-                                  'view', note='Every calculation and feature is the same in all four views. Visitors see the change the next time a page loads.')
-        # Pictures and optional sections come right after, so every choice about the public site is in one place.
-        groups['site'] += '<details class="review"><summary>Pictures and optional page sections</summary>' + items_card(repo, t) + '</details>'
+        looks = (('week1', 'Week 1 proposal'), ('classic', 'Classic'), ('modern', 'Newer'))
+        look = 'modern' if view == 'sidebar' else view
+        options = ''.join(f'<option value="{k}"{" selected" if look == k else ""}>{name}</option>' for k, name in looks)
+        nav = ''.join(f'<label class="seg-pick"><input type="radio" name="nav" value="{k}"{" checked" if (view == "sidebar") == (k == "sidebar") else ""}> {name}</label>'
+                      for k, name in (('top', 'Across the top'), ('sidebar', 'In a sidebar')))
+        look_select = '<select name="view" id="siteLook">' + options + '</select>'
+        pick = (f'<div class="fields two">{ui.field("Look", look_select)}'
+                f'<fieldset class="seg-field" id="siteNav"><legend>Page links</legend><div class="seg-row">{nav}</div>'
+                '<span class="hint" id="siteNavHint">The sidebar works with the Newer look.</span></fieldset></div>')
+        preview = (f'<div class="site-preview" id="sitePreview" data-site="{ui.escape(ui.public_site())}">'
+                   '<div class="pv-controls" role="group" aria-label="Preview options"><label>Page <select data-pv="page">'
+                   + ''.join(f'<option value="{v}">{l}</option>' for v, l in (('index.html', 'Home'), ('compare.html', 'Compare'), ('results.html', 'Results'), ('learn.html', 'Help')))
+                   + '</select></label><span class="seg" role="group" aria-label="Screen size"><button type="button" data-pv-size="desktop" aria-pressed="true">Computer</button>'
+                   '<button type="button" data-pv-size="phone" aria-pressed="false">Phone</button></span><a class="pv-open" data-pv-open target="_blank" rel="noopener">Open in a new tab</a></div>'
+                   '<div class="pv-frame-wrap"><iframe class="pv-frame" title="Preview of the public site" loading="lazy"></iframe></div>'
+                   '<p class="hint">Preview only: nothing changes for visitors until you select Save.</p></div>')
+        groups['site'] += ui.card('How the public site looks', settings_form('settings/view', t, 'Save', pick) + preview, 'view',
+                                  note='Pick a look and where the page links go. The preview shows it before you save. Every calculation is the same in every look.')
+        groups['site'] += '<script type="module" src="/static/site_preview.mjs?v=1"></script>'
         from marketmirror.core import secrets as _secrets
         providers = (('FRED (Federal Reserve Bank of St. Louis)', _secrets.is_set(_secrets.FRED_KEY), 'Mortgage rates, inflation, the FHFA index and the economic indicators',
                       'Sign in to the server and run <code>python api/fred_key.py</code> from the backend folder. It asks for the key without showing it, tests it with FRED and saves it.'),
                      ('Zillow', True, 'Home values and rents', 'Public files; no key is needed.'),
-                     ('Robert Shiller, Yale University', True, 'Stock returns and the long-run indicators', 'Public file; no key is needed.'))
-        missing = [name for name, ready, _, _ in providers if not ready]
-        rows = [[ui.escape(name), ui.status_tag('All set', 'ok') if ready else ui.status_tag('Needs setup', 'warn'), ui.escape(what),
-                 f'<details><summary>{"Replace key" if ready and "FRED" in name else "Set up" if not ready else "Details"}</summary><p>{how}</p></details>'] for name, ready, what, how in providers]
+                     ('Robert Shiller, Yale University', True, 'Stock returns and the long-run indicators', 'Public file; no key is needed.'),
+                     ('U.S. Census Bureau (optional)', _secrets.is_set('MM_CENSUS_API_KEY'), 'National property tax by year, for Settings > Calculations',
+                      'Get a free key at api.census.gov/data/key_signup.html. Then sign in to the server and run <code>python -m api.census_key</code> from the backend folder.'))
+        missing = [name for name, ready, _, _ in providers if not ready and 'optional' not in name]
+        rows = [[ui.escape(name), ui.status_tag('All set', 'ok') if ready else (ui.status_tag('Not set up (optional)', 'neutral') if 'optional' in name else ui.status_tag('Needs setup', 'warn')), ui.escape(what),
+                 f'<details><summary>{"Replace key" if ready and ("FRED" in name or "Census" in name) else "Set up" if not ready else "Details"}</summary><p>{how}</p></details>'] for name, ready, what, how in providers]
         groups['data'] += ui.card('API settings', f'<details class="review"{" open" if missing else ""}><summary>'
                                   + ('All set: every data provider is ready' if not missing else 'Needs setup: ' + ui.escape(', '.join(missing))) + '</summary>'
                                   + ui.table(['Provider', 'Status', 'What it supplies', 'Edit or replace'], rows, 'Data providers')
@@ -203,7 +217,7 @@ def register(router, ctx):
                   + ui.field(f'Ends ({ui.escape(tzname)})', '<input type="datetime-local" name="ends_at" required>') + '</div>'
                   + ui.field('Message shown to users', '<input name="message" maxlength="500" required value="Market Mirror will be briefly unavailable for scheduled maintenance.">',
                              f'Enter the times in {ui.escape(tz.key.replace("_", " "))} time; the list shows the UTC time too. Visitors see the notice in their own time zone.'))
-        groups['site'] += ui.card('Maintenance notices', listing + ui.form('settings/notice', t, 'Add maintenance notice', create), 'notices',
+        groups['maintenance'] = ui.card('Maintenance notices', listing + ui.form('settings/notice', t, 'Add maintenance notice', create), 'notices',
                         note='Users see a notice on the site from when it is scheduled until the window ends. Schedule it at least three days ahead.')
         from marketmirror.admin import advanced
         locked = 'Another data or model job is running. Wait for it to finish.' if ctx.busy() else None
@@ -255,7 +269,7 @@ def register(router, ctx):
                               + ui.card('Missing months', gaps_form(repo, t), 'gaps')
                               + ui.card('Hold limits for revisions', limits_form(repo, t), 'limits',
                                         note='A revised past value larger than these limits waits in Held revisions; smaller corrections load normally. The defaults are 50% and 10 points.'))
-        body = head + ui.tabs('settingsTabs', [('tab-schedule', 'Schedules and limits', groups['schedule']), ('tab-site', 'Public site', groups['site']), ('tab-data', 'API settings', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
+        body = head + ui.tabs('settingsTabs', [('tab-schedule', 'Schedules and limits', groups['schedule']), ('tab-site', 'Site look', groups['site']), ('tab-maintenance', 'Maintenance', groups['maintenance']), ('tab-data', 'API settings', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
                                                ('tab-jobs', 'Jobs', groups['jobs']), ('tab-alerts', 'Notifications', groups['alerts']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
         return ctx.page('Settings', body, row, active='settings')
 
@@ -314,12 +328,27 @@ def register(router, ctx):
     async def save_calculations(request: Request):
         from marketmirror.finance import calc_settings
         _, data = await ctx.protected(request)
+        from marketmirror.finance import national_values
+        repo = request.app.state.repo
         try:
             values = calc_settings.preset(data['preset']) if data.get('preset') else data
-            calc_settings.save(request.app.state.repo, values)
+            calc_settings.save(repo, values)
+            if not data.get('preset'):
+                national_values.save_sources(repo, data)
+            else:
+                national_values.save_sources(repo, {})
+            national_values.apply(repo)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', 'Calculation settings changed' + (f" to the {data['preset']} preset" if data.get('preset') else ''))
+        return ctx.back('/admin/settings#calculations')
+
+    @router.post('/admin/settings/calculations/national')
+    async def get_national(request: Request):
+        from marketmirror.finance import national_values
+        await ctx.protected(request)
+        table = national_values.refresh(request.app.state.repo)
+        request.app.state.repo.event('settings', 'National numbers downloaded: ' + table.get('note', ''))
         return ctx.back('/admin/settings#calculations')
 
     @router.post('/admin/settings/loan-terms')
@@ -365,8 +394,11 @@ def register(router, ctx):
         _, data = await ctx.protected(request)
         view = data.get('view', '')
         from marketmirror.web import site_layout
+        # The sidebar is a choice of where the page links go, and it works with the Newer look.
+        if view == 'modern' and data.get('nav') == 'sidebar':
+            view = 'sidebar'
         if view not in dict(site_layout.VIEWS):
-            raise HTTPException(422, 'Choose Week 1 proposal, Classic, Newer or Sidebar.')
+            raise HTTPException(422, 'Choose Week 1 proposal, Classic or Newer.')
         from marketmirror.operations import automation as _auto
         _auto.save(request.app.state.repo, 'site_view', {'view': 'modern' if view == 'sidebar' else view})
         site_layout.save(request.app.state.repo, dict(site_layout.load(request.app.state.repo), beta=view == 'sidebar'))

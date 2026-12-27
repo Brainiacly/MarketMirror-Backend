@@ -16,7 +16,7 @@ def png(width=32, height=24, color=(20, 90, 160)):
 def test_sections_order_visibility_and_pictures(repo, client):
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    assert 'Sections, graphs and pictures' in page and 'name="show_plain"' in page and 'name="show_graphs"' not in page and 'Always shown' in page
+    assert 'Sections, graphs and pictures' not in page and 'name="show_plain"' not in page, 'Site look shows only the look and the page-link switch'
     up = client.post('/admin/settings/images', data={'token': token, 'name': 'Sunset'}, files={'file': ('a.png', io.BytesIO(png()), 'image/png')}, follow_redirects=False)
     assert up.status_code == 303
     [picture] = page_items.images(repo)

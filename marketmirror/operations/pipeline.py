@@ -78,6 +78,14 @@ def update_data(repo, progress=print, stop_requested=None, force=False, only=Non
             progress('Data update stopped safely; verified data retained')
             return
         prepare(repo, progress=progress, stop_requested=stop_requested)
+        # Calculation settings set to follow the newest national number are brought up to date (a failed download keeps the old numbers).
+        try:
+            from marketmirror.core import secrets
+            from marketmirror.finance import national_values
+            if secrets.is_set(national_values.CENSUS_KEY) or secrets.fred_key():
+                national_values.refresh(repo, progress=progress)
+        except Exception as exc:
+            progress(f'National numbers not updated: {type(exc).__name__}')
         progress('Data update finished')
 
 

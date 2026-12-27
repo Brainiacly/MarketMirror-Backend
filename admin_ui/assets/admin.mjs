@@ -343,11 +343,20 @@ export function initKeepPlace(doc, storage, win = globalThis) {
   doc.addEventListener?.('submit', event => {
     const form = event.target;
     if (!form || (form.method || '').toLowerCase() !== 'post' || form.hasAttribute?.('download') || /\/logout$/.test(form.action || '')) return;
-    try { storage?.setItem(key, JSON.stringify({path: here(), tops: panes().map(p => p.scrollTop)})); } catch { /* storage unavailable */ }
+    // A button may name the part of the page to show next (Train shows the training charts, Test the testing charts).
+    const land = event.submitter?.dataset?.land || form.dataset?.land || '';
+    try { storage?.setItem(key, JSON.stringify({path: here(), tops: panes().map(p => p.scrollTop), land})); } catch { /* storage unavailable */ }
   }, true);
   let saved = null;
   try { saved = JSON.parse(storage?.getItem(key) || 'null'); storage?.removeItem(key); } catch { saved = null; }
-  if (!saved || saved.path !== here() || win.location?.hash) return false;
+  if (!saved) return false;
+  const target = saved.land && doc.getElementById?.(saved.land);
+  if (target) {
+    const go = () => target.scrollIntoView?.({block: 'start'});
+    go(); (win.requestAnimationFrame || (f => f()))(go);
+    return true;
+  }
+  if (saved.path !== here() || win.location?.hash) return false;
   const put = () => panes().forEach((p, i) => { if (Number.isFinite(saved.tops?.[i])) p.scrollTop = saved.tops[i]; });
   put();
   (win.requestAnimationFrame || (f => f()))(put);

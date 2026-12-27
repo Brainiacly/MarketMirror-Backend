@@ -99,7 +99,7 @@ def test_two_step_sign_in(repo, client):
     token = sign_in(client)
     assert client.get('/admin/login', follow_redirects=False).headers['location'] == '/admin'
     assert client.post('/admin/logout', data={'token': 'wrong'}).status_code == 403
-    assert client.post('/admin/logout', data={'token': token}, follow_redirects=False).headers['location'] == '/admin/login'
+    assert client.post('/admin/logout', data={'token': token}, follow_redirects=False).headers['location'].endswith('?admin=0'), 'signing out tells the main site'
     assert client.post('/admin/job/update', data={'token': token}).status_code == 401
     big = client.post('/admin/login', content=b'x' * 9000, headers={'content-type': 'application/x-www-form-urlencoded'})
     assert big.status_code == 400
@@ -205,7 +205,7 @@ def test_dashboard_and_jobs(repo, client, processes):
     model(repo, 'a' * 32, 'approved')
     model(repo, 'b' * 32, 'candidate')
     page = client.get('/admin').text
-    for text in ('Data updates', 'aaaaaaaa', '1 to review', '0 open', 'Held revisions', '0 waiting', 'Tests and logs', 'Accounts', 'Backup and restore', 'Main site', 'id="jobBar"'):
+    for text in ('Data updates', 'aaaaaaaa', '1 to review', 'None open', 'Held revisions', 'None waiting', 'Tests and logs', 'Accounts', 'Backup and restore', 'Main site', 'id="jobBar"'):
         assert text in page, text
     assert client.post('/admin/job/stop', data={'token': token}).status_code == 409
     assert client.post('/admin/job/update', data={'token': token}, headers={'referer': 'http://testserver/admin/data'}, follow_redirects=False).headers['location'] == '/admin/data', 'back to the page the button was on'
@@ -237,7 +237,7 @@ def test_data_management_and_held_revisions(repo, client, monkeypatch):
     for text in ('Data updates', 'Home values (middle)', 'Downloaded, checked and loaded', 'Failed', '1 held', 'Update data'):
         assert text in page, text
     held = client.get('/admin/held').text
-    for text in ('Held revisions', 'Home values (middle)', '2020-01', '+200.0%', '>Accept<', '>Reject<', 'Accept this revision?'):
+    for text in ('Held revisions', 'Home values (middle)', '2020-01', '+200.0%', '>Accept<', '>Reject<', 'Accept this value?'):
         assert text in held, text
     detail = client.get('/admin/data/home').text
     assert 'https://example.com/home.csv' in detail and 'Verified months' in detail and '>Accept<' in detail and '1 row loaded' in detail
@@ -262,7 +262,7 @@ def test_model_management(repo, client, processes):
     page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
     for text in ('In use', 'Passed: ready to approve', 'Not tested yet', 'Did not pass', 'See the scores', '>Approve<', '>Reject<', '>Test<', '>Test again<',
                  'A model can be approved after it passes its test.', '1. Settings', 'Save settings', 'Save and train', 'Train with these settings (not saved)',
-                 'Start from a preset', 'Default (recommended)', 'Train new model', 'Earlier and rejected models', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
+                 'Start from a preset', 'Default (recommended)', 'Train new model', 'Models you can use', 'Use this model', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
         assert text in page, text
     testing = client.get('/admin/testing').text
     for version in ('b', 'c', 'd'):
@@ -304,7 +304,7 @@ def test_model_management(repo, client, processes):
     assert epochs == 1000 and settings.learning_rate == .0001
     # Each model has a details page; models not in use can be deleted and earlier versions restored. Models are never continued from another model.
     page = client.get('/admin/model-library').text
-    assert f'href="/admin/models/{"e" * 32}"' in page and 'Restore model' in page and 'Delete model' in page and 'Continue training' not in page
+    assert f'href="/admin/models/{"e" * 32}"' in page and 'Use this model' in page and 'Delete model' in page and 'Continue training' not in page
     detail = client.get('/admin/models/' + 'b' * 32)
     assert detail.status_code == 200 and 'Accuracy against the test rules' in detail.text and 'Table 10' not in detail.text and 'Total epochs' in detail.text
     assert client.get('/admin/models/' + 'z' * 32).status_code == 404
@@ -399,7 +399,7 @@ def test_settings_and_notices(repo, client):
     assert client.post('/admin/settings/notice', data=form, follow_redirects=False).status_code == 303
     assert client.post('/admin/settings/notice', data=form | {'starts_at': 'x'}).status_code == 422
     listed = client.get('/admin/settings').text
-    assert 'Planned.' in listed and 'UTC' in listed and 'Scheduled maintenance' in client.get('/admin').text
+    assert 'Planned.' in listed and 'UTC' in listed and 'id="tab-maintenance"' in listed
     from zoneinfo import ZoneInfo
     entered = start.replace(second=0, microsecond=0, tzinfo=ZoneInfo('America/New_York'))
     assert notices.upcoming(repo)[0]['starts_at'] == entered.astimezone(ZoneInfo('UTC')).strftime('%Y-%m-%dT%H:%MZ')
@@ -512,7 +512,7 @@ def test_calculation_settings_and_gap_methods(repo, client):
     from marketmirror.data import estimates, gap_policy
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', 'Adjust each value', 'name="terms" value="5, 10, 15, 20, 25, 30, 35, 40, 45, 50"', '5-year steps'):
+    for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', 'Loan rules set by the government', 'Get national numbers', 'name="terms" value="5, 10, 15, 20, 25, 30, 35, 40, 45, 50"', 'every 5 years'):
         assert text in page, text
     # FR-ADM-07: the refresh date, weekly tests, gap limit and hold limits are on Settings (the report's Settings screen), on one tab.
     sched = page[page.index('id="tab-schedule"'):page.index('id="tab-site"')]
@@ -524,7 +524,7 @@ def test_calculation_settings_and_gap_methods(repo, client):
     custom = {k: str(v) for k, v in calc_settings.REPORT.items()} | {'token': token, 'conventional_pmi': '1%', 'insurance': '2,000'}
     assert client.post('/admin/settings/calculations', data=custom, follow_redirects=False).status_code == 303
     calc_settings.load(repo)
-    assert loans.strategy('conventional').build(100000, 5000, 30).annual_mi == .01 and 'Custom values' in client.get('/admin/settings').text
+    assert loans.strategy('conventional').build(100000, 5000, 30).annual_mi == .01 and 'Your own numbers' in client.get('/admin/settings').text
     assert client.post('/admin/settings/calculations', data=custom | {'tax': '9%'}).status_code == 422
     assert client.post('/admin/settings/calculations', data={'token': token, 'preset': 'report'}, follow_redirects=False).status_code == 303
     assert calc_settings.load(repo) == calc_settings.REPORT
@@ -629,17 +629,19 @@ def test_classic_view_setting(client):
     token = sign_in(client)
     assert client.get('/api/public/view').json()['view'] == 'modern'
     page = client.get('/admin/settings').text
-    picks = page[page.index('class="view-picks"'):]
-    assert picks.index('Week 1 proposal') < picks.index('Classic') < picks.index('Newer') < picks.index('Sidebar')
+    picks = page[page.index('id="siteLook"'):]
+    assert picks.index('Week 1 proposal') < picks.index('Classic') < picks.index('Newer') and 'In a sidebar' in picks and 'id="sitePreview"' in page
     assert 'layoutEditor' not in page and 'layout_editor.mjs' not in page and 'Site layout (beta)' not in page
     for view in ('classic', 'week1', 'modern'):
         assert client.post('/admin/settings/view', data={'token': token, 'view': view}, follow_redirects=False).status_code == 303
         served = client.get('/api/public/view').json()
         assert served['view'] == view and served['layout']['beta'] is False
-    assert client.post('/admin/settings/view', data={'token': token, 'view': 'sidebar'}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/settings/view', data={'token': token, 'view': 'modern', 'nav': 'sidebar'}, follow_redirects=False).status_code == 303
     served = client.get('/api/public/view').json()
     assert served['view'] == 'sidebar' and served['layout']['beta'] is True, 'Sidebar is Newer with the links in a left sidebar'
     assert 'value="sidebar" checked' in client.get('/admin/settings').text
+    assert client.post('/admin/settings/view', data={'token': token, 'view': 'classic', 'nav': 'sidebar'}, follow_redirects=False).status_code == 303
+    assert client.get('/api/public/view').json()['view'] == 'classic', 'The sidebar only goes with the Newer look'
     assert client.post('/admin/settings/view', data={'token': token, 'view': 'odd'}).status_code == 422
     assert client.post('/admin/settings/layout', data={'token': token, 'layout': '{}'}).status_code in (404, 405)
     assert client.get('/static/layout_editor.mjs').status_code == 404
@@ -683,7 +685,7 @@ def test_models_page_lists_every_model(repo, client):
     model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
     model(repo, 'b' * 32, 'retired', admin_tested=True, eligible=True)
     page = client.get('/admin/model-library').text
-    assert 'Model in use' in page and 'Earlier and rejected models' in page and 'Restore' in page and '<h1 class="top-title">Saved models</h1>' in page
+    assert 'In use now' in page and 'Models you can use' in page and 'Use this model' in page and '<h1 class="top-title">Saved models</h1>' in page
     assert 'Earlier and rejected models' not in client.get('/admin/models').text and 'Model in use' not in client.get('/admin/testing').text
 
 
@@ -708,11 +710,11 @@ def test_job_bar_follows_training_into_testing():
 def test_settings_are_grouped_in_tabs_and_steps_show_the_workflow(client):
     sign_in(client)
     page = client.get('/admin/settings').text
-    for label in ('Public site', 'API settings', 'Calculations', 'Jobs', 'Notifications'):
+    for label in ('Site look', 'Maintenance', 'API settings', 'Calculations', 'Jobs', 'Notifications'):
         assert f'>{label}</button>' in page
     assert '>Server guides</button>' not in page and 'Server guides' in client.get('/admin/learn').text
     assert '>Advanced</button>' in page and 'Clear all models' in page and 'Reset chosen settings' in page
-    assert page.count('role="tabpanel"') == 7 and '>Schedules and limits</button>' in page and 'name="max_parallel"' in page and 'id="fred"' in page and '>Site layout (beta)</button>' not in page
+    assert page.count('role="tabpanel"') == 8 and '>Schedules and limits</button>' in page and 'name="max_parallel"' in page and 'id="fred"' in page and '>Site layout (beta)</button>' not in page
     site = page[page.index('id="tab-site"'):page.index('id="tab-data"')]
     assert 'How the public site looks' in page and page.index('How the public site looks') < page.index('id="items"') if 'id="items"' in page else True
     data = client.get('/admin/data').text
@@ -738,7 +740,7 @@ def test_visitor_reports_arrive_in_the_messages_inbox(client):
     assert client.post('/api/problem', json={'category': 'calculation', 'message': 'The total seems off by $5'}).status_code == 201
     page = client.get('/admin/messages').text
     assert 'The total seems off by $5' in page and 'The rent for March looks wrong' in page and 'New (2)' in page
-    assert 'href="/admin/messages"' in client.get('/admin').text
+    assert 'new from visitors' in client.get('/admin').text
     reports = repo.rows(select(problem_reports).order_by(problem_reports.c.report_id))
     assert len(reports) == 2 and {r['category'] for r in reports} == {'data', 'calculation'}
     linked = {a['report_id'] for a in repo.rows(select(alerts))}
@@ -890,8 +892,7 @@ def test_working_keeps_you_signed_in_but_a_sign_in_still_ends(repo, client):
 def test_dashboard_lists_what_needs_attention_first(repo, client):
     sign_in(client)
     page = client.get('/admin').text
-    needs = page[page.index('Needs attention'):page.index('windowsHeading')]
-    assert 'Not published yet' in needs and '<table' not in page[page.index('Needs attention'):]
+    assert 'Needs attention' not in page and '<table' not in page and 'Needs an update' in page and 'class="tile-badge' in page
     windows = page[page.index('windowsHeading'):]
     cards = __import__('re').findall(r'class="tile-label">([^<]+)<', windows) or __import__('re').findall(r'<span class="label">([^<]+)</span>', windows)
     assert '>Dashboard</h1>' in page
@@ -903,9 +904,9 @@ def test_dashboard_lists_what_needs_attention_first(repo, client):
     notify(repo, 'failed', 'FRED download failed. The earlier data was kept.')
     model(repo, 'a' * 32, 'approved', display_name='Spring run')
     page = client.get('/admin').text
-    needs = page[page.index('Needs attention'):page.index('windowsHeading')]
-    assert '1 new report' in needs and 'FRED download failed' in needs and 'Not published yet' in needs and 'href="/admin/messages"' in needs
-    assert 'Spring run (aaaaaaaa)' in page and 'LSTM qualified for 1 of 5' in page
+    # Messages are not listed on the Dashboard; the Alerts window shows a count and the messages are on its page.
+    assert 'FRED download failed' not in page and '1 new from visitors' in page and 'aria-label="2 to look at"' in page
+    assert 'Spring run (aaaaaaaa)' in page
 
 def test_every_public_page_gets_the_scheduled_maintenance_with_its_view(client):
     from datetime import datetime, timedelta
@@ -915,3 +916,135 @@ def test_every_public_page_gets_the_scheduled_maintenance_with_its_view(client):
     notices.schedule(client.app.state.repo, start, start + timedelta(hours=2), 'Server update', 'admin')
     served = client.get('/api/public/view').json()['maintenance']
     assert len(served) == 1 and served[0]['message'] == 'Server update' and served[0]['active'] is False
+
+
+def test_months_filled_in_later_wait_in_held_revisions(repo, client, monkeypatch):
+    """A later download that reports a month the series was missing does not load it: it waits on Held revisions until Accept."""
+    from marketmirror.data.providers import FredAdapter
+    from unittest.mock import patch
+    token = sign_in(client)
+    monkeypatch.setattr(maintenance, 'backup', Mock())
+    a = FredAdapter('rate30', 'https://example.com/rate30')
+    first = b'DATE,RATE\n2020-01-01,3\n2020-03-01,3.2\n'
+    with patch.object(FredAdapter, 'download', return_value=first):
+        maintenance.refresh(repo, [a], Mock())
+    later = b'DATE,RATE\n2020-01-01,3\n2020-02-01,3.1\n2020-03-01,3.2\n2020-04-01,3.3\n'
+    with patch.object(FredAdapter, 'download', return_value=later):
+        maintenance.refresh(repo, [a], Mock())
+    months = {r['month'] for r in repo.rows(select(schema.observations))}
+    assert months == {'2020-01', '2020-03', '2020-04'}, 'a new latest month loads; the filled-in gap does not'
+    [held] = maintenance.pending_revisions(repo)
+    assert held['month'] == '2020-02' and held['old_value'] is None and held['new_value'] == 3.1 and held['id'] < 0
+    page = client.get('/admin/held').text
+    assert 'Missing (estimated)' in page and 'Filled in' in page and 'months that were missing but a later update filled in' in page
+    assert 'aria-label="1 waiting"' in page
+    assert client.post('/admin/revision-decision', data={'token': token, 'id': str(held['id']), 'decision': 'accept'}, follow_redirects=False).status_code == 303
+    assert '2020-02' in {r['month'] for r in repo.rows(select(schema.observations))} and maintenance.pending_revisions(repo) == []
+    assert client.post('/admin/revision-decision', data={'token': token, 'id': str(held['id']), 'decision': 'reject'}).status_code == 422
+
+
+def test_rejected_filled_in_month_is_not_held_again(repo, client, monkeypatch):
+    from marketmirror.data.providers import FredAdapter
+    from unittest.mock import patch
+    token = sign_in(client)
+    monkeypatch.setattr(maintenance, 'backup', Mock())
+    a = FredAdapter('rate30', 'https://example.com/rate30')
+    with patch.object(FredAdapter, 'download', return_value=b'DATE,RATE\n2020-01-01,3\n2020-03-01,3.2\n'):
+        maintenance.refresh(repo, [a], Mock())
+    with patch.object(FredAdapter, 'download', return_value=b'DATE,RATE\n2020-01-01,3\n2020-02-01,3.1\n2020-03-01,3.2\n'):
+        maintenance.refresh(repo, [a], Mock())
+    [held] = maintenance.pending_revisions(repo)
+    assert client.post('/admin/revision-decision', data={'token': token, 'id': str(held['id']), 'decision': 'reject'}, follow_redirects=False).status_code == 303
+    with patch.object(FredAdapter, 'download', return_value=b'DATE,RATE\n2020-01-01,3\n2020-02-01,3.1\n2020-03-01,3.2\n '):
+        maintenance.refresh(repo, [a], Mock())
+    assert maintenance.pending_revisions(repo) == [] and '2020-02' not in {r['month'] for r in repo.rows(select(schema.observations))}
+
+
+def test_national_numbers_by_year_feed_the_calculations(repo, client, monkeypatch):
+    """Property tax and renters insurance can follow a national number: the newest year (kept up to date) or a chosen year."""
+    from marketmirror.finance import calc_settings, national_values
+    token = sign_in(client)
+
+    class Reply:
+        def __init__(self, data, code=200):
+            self.data, self.status_code = data, code
+        def json(self):
+            return self.data
+        def raise_for_status(self):
+            pass
+
+    def get(url, params=None, **_):
+        if 'census' in url:
+            year = int(url.split('/data/')[1][:4])
+            return Reply([['B25103_001E', 'B25077_001E', 'us'], [str(2000 + year - 2000 + 1000), '250000', '1']]) if year in (2019, 2023) else Reply(None, 404)
+        months = [{'date': f'{y}-{m:02d}-01', 'value': str(100 if y == 2024 else 110)} for y in (2024, 2025) for m in range(1, 13)]
+        return Reply({'observations': months + [{'date': '2026-01-01', 'value': '120'}]})
+    monkeypatch.setenv(national_values.CENSUS_KEY, 'k' * 40)
+    monkeypatch.setenv('MM_FRED_API_KEY', 'f' * 32)
+    table = national_values.refresh(repo, get=get)
+    assert table['tax'] == {'2019': round(3019 / 250000, 5), '2023': round(3023 / 250000, 5)}
+    assert table['renter_insurance'] == {'2024': round(240 * 100 / 110, 2), '2025': 240.0}, 'only full years; the default year is the anchor'
+    page = client.get('/admin/settings').text
+    assert 'name="src_tax"' in page and 'National, 2019: 1.21%' in page and 'National, newest year (2023' in page
+    form = {k: str(v) for k, v in calc_settings.REPORT.items()} | {'token': token, 'src_tax': 'latest', 'src_renter_insurance': '2024'}
+    assert client.post('/admin/settings/calculations', data=form, follow_redirects=False).status_code == 303
+    values = calc_settings.load(repo)
+    assert values['tax'] == table['tax']['2023'] and values['renter_insurance'] == table['renter_insurance']['2024']
+    assert client.post('/admin/settings/calculations', data=form | {'src_tax': '1999'}).status_code == 422
+    # A preset goes back to typed numbers everywhere.
+    assert client.post('/admin/settings/calculations', data={'token': token, 'preset': 'report'}, follow_redirects=False).status_code == 303
+    assert national_values.sources(repo) == {'tax': 'typed', 'renter_insurance': 'typed'} and calc_settings.load(repo) == calc_settings.REPORT
+
+
+def test_test_buttons_show_testing_now_and_land_on_the_test_charts(repo, client, processes):
+    sign_in(client)
+    model(repo, 'b' * 32, 'candidate', admin_tested=True, eligible=True)
+    page = client.get('/admin/testing').text
+    assert 'data-land="test-model"' in page and 'id="testView"' in page and 'Accuracy vs limits' in page
+    from unittest.mock import patch
+    from marketmirror.admin.context import Context
+    with patch.object(Context, 'using', lambda self, v: v == 'b' * 32):
+        assert 'Testing now…' in client.get('/admin/testing').text and 'Testing now…' in client.get('/admin/model-library').text
+    train = client.get('/admin/models').text
+    assert train.count('data-land="train-model"') >= 3 and 'id="trainView"' in train and 'Guesses vs real' in train and 'Miss by output' in train
+
+
+
+def test_training_log_gives_guesses_and_average_miss_by_output():
+    import json
+    from marketmirror.admin.pages.training import parse_job_log
+    point = {'epoch': 10, 'months': ['2020-01', '2020-02'], 'series': {'home': {'actual': [1.0, None], 'predicted': [0.5, 2.0]}, 'rent': {'actual': [0.2, 0.4], 'predicted': [0.2, 0.2]}}}
+    log = ('=== Model training (new candidate) started x ===\nEpoch 1/20: training loss 1.0; validation loss 2.0; alpha 0.0001\n'
+           f'TrainChart {json.dumps(point)}\nEpoch 10/20: training loss 0.5; validation loss 1.0; alpha 0.0001\nTrainChart not json\n')
+    parsed = parse_job_log(log)
+    assert parsed['train_chart']['epoch'] == 10 and parsed['train_errors'] == [{'epoch': 10, 'errors': {'home': 0.5, 'rent': 0.1}}]
+    assert len(parsed['epochs']) == 2 and not any('TrainChart' in m for m in parsed['messages']), 'chart lines stay out of the messages'
+
+
+def test_a_test_that_stopped_early_says_so(repo, client, isolated_runtime, monkeypatch):
+    """When Test again stops with an error, the table says so instead of showing the old scores as if they were new."""
+    import json
+    from marketmirror.forecasting import five_series
+    sign_in(client)
+    folder = isolated_runtime / 'runtime' / 'models' / ('c' * 32)
+    folder.mkdir(parents=True)
+    repo.candidate(dict(id='c' * 32, state='candidate', artifact=f'runtime/models/{"c" * 32}/model.pt',
+                        metadata_json={'protocol': 'five-v1', 'trained_at': '2026-12-01T00:00:00', 'admin_tested': True, 'eligible': True, 'tested_at': '2026-12-02T00:00:00+00:00'}))
+    monkeypatch.setattr('marketmirror.core.config.ROOT', isolated_runtime)
+    (folder / 'TestingSummary.txt').write_text('TestingSummary\n' + json.dumps({'error': 'ValueError: Frozen candidate files do not match recorded checksums', 'tested_at': '2026-12-03T00:00:00+00:00'}))
+    page = client.get('/admin/testing').text
+    assert 'Last test stopped with a problem' in page and 'Frozen candidate files do not match' in page and 'id="testProblem"' in page
+
+
+def test_tested_models_show_two_scores(repo, client):
+    """Each tested model shows how many forecasts were within the allowed error and how many beat the simple baseline."""
+    from marketmirror.admin.pages.models import two_scores
+    meta = {'admin_tested': True, 'methods': {
+        'home': {'lstm_error': 3.0, 'baseline_error': 4.0, 'error_limit': 5.0}, 'rent': {'lstm_error': 6.0, 'baseline_error': 5.0, 'error_limit': 5.0},
+        'stock': {'lstm_error': 2.0, 'baseline_error': 1.0, 'error_limit': 3.0}, 'home_lower': {'lstm_error': None}, 'home_upper': {'lstm_error': 4.0, 'baseline_error': 9.0, 'error_limit': 3.0}}}
+    html = two_scores(meta)
+    assert 'Within the allowed error: <strong>2/5</strong>' in html and 'Beat the simple baseline: <strong>2/5</strong>' in html
+    assert two_scores({'methods': meta['methods']}) == '', 'untested models show no scores'
+    sign_in(client)
+    model(repo, 'b' * 32, 'candidate', admin_tested=True, eligible=True)
+    assert 'Beat the simple baseline: <strong>1/' in client.get('/admin/testing').text

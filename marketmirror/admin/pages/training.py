@@ -31,9 +31,22 @@ def parse_job_log(text):
     alpha = None
     if 'test' in title.lower() and 'train' not in title.lower():
         phase = 'testing'
-    chart = {}
+    chart, train_chart, progress_points = {}, None, []
     for line in section.splitlines():
         line = line.strip()
+        if line.startswith('TrainChart '):
+            # Training's checking months: real values against the model's guesses, and how far off it is on average for each output.
+            try:
+                point = json.loads(line[11:])
+                train_chart = point
+                errors = {}
+                for key, s in point['series'].items():
+                    pairs = [(a, p) for a, p in zip(s['actual'], s['predicted']) if a is not None and p is not None]
+                    errors[key] = round(sum(abs(a - p) for a, p in pairs) / len(pairs), 4) if pairs else None
+                progress_points.append({'epoch': point['epoch'], 'errors': errors})
+            except (ValueError, KeyError, TypeError, ZeroDivisionError):
+                pass
+            continue
         if line.startswith('Chart {'):
             # Testing's live chart: actual held-out values against the model's predictions, one output at a time.
             try:
@@ -66,7 +79,8 @@ def parse_job_log(text):
     for e in epochs:
         if e['alpha'] is None:
             e['alpha'] = first_alpha
-    return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:], 'test_messages': test_messages[-40:], 'test_chart': chart}
+    return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:], 'test_messages': test_messages[-40:], 'test_chart': chart,
+            'train_chart': train_chart, 'train_errors': progress_points[-200:]}
 
 
 def ranges_from(epochs, window):
@@ -114,6 +128,13 @@ def _ring(name, label):
             f'<circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>{label}</span></figcaption></figure>')
 
 
+def _picker(ident, label, views):
+    """One row of buttons that picks which chart shows; it wraps onto more rows on a phone."""
+    return (f'<div class="chips chart-pick" id="{ident}" role="group" aria-label="{label}">'
+            + ''.join(f'<button type="button" class="chip" data-view="{key}" aria-pressed="{"true" if i == 0 else "false"}">{name}</button>' for i, (key, name) in enumerate(views))
+            + '</div>')
+
+
 def _stop(t, kind):
     from marketmirror.admin.context import stop_button
     return stop_button(t, 'Model training' if kind == 'training' else 'Model tests', 'kind:train' if kind == 'training' else 'kind:test')
@@ -139,7 +160,7 @@ def training_dashboard(ctx, request, row):
     waiting = held_message(request.app.state.repo)
     locked = waiting or ctx.model_lock_reason()
     t = row['csrf']
-    controls = ui.form('job/train', t, 'Train new model', disabled_reason=locked) + _stop(t, 'training')
+    controls = ui.form('job/train', t, 'Train new model', disabled_reason=locked, land='train-model') + _stop(t, 'training')
     ram = ctx.resources_now()
     notice = ui.message(waiting + ' <a href="/admin/held">Go to Held revisions</a>', 'warn') if waiting else ''
     return notice + f'''
@@ -154,16 +175,19 @@ def training_dashboard(ctx, request, row):
   </div>
   <details class="review"><summary>Server memory</summary>{memory_meter(ram)}</details>
   <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("training", "Training loss")}{_ring("validation", "Validation loss")}{_ring("best", "Best range average")}</div>
-  <div class="lab-grid">
-<article class="lab-panel wide"><h3>Loss and alpha by epoch</h3><p class="lab-note">Training loss (cyan) and validation loss (magenta), log scale. Amber line: alpha. Green band: the best range, whose middle epoch is saved. Dashed line: fewest epochs.</p><canvas id="lossChart" height="320"></canvas></article>
-  </div><details class="lab-more"><summary>More about this training: ranges, model layout and what happened when</summary><div class="lab-grid">
-<article class="lab-panel"><h3>Ranges</h3><p class="lab-note">Average validation loss of each range of consecutive epochs. Greener is better.</p><canvas id="rangeChart" height="240"></canvas></article>
-<article class="lab-panel"><h3>Model layout</h3><p class="lab-note">How the data flows through the network.</p><div id="architecture" class="arch"></div></article>
-<article class="lab-panel wide"><h3>Where things happened</h3><p class="lab-note">Alpha changes, stops and saves, by epoch.</p><ol class="lab-events" id="trainEvents" tabindex="0" aria-label="Where things happened"><li>Nothing yet.</li></ol></article>
-<details class="lab-panel wide"><summary>Training messages</summary><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></details>
-  </div></details>
+  {_picker("trainView", "Training chart", (("loss", "Loss"), ("guess", "Guesses vs real"), ("errors", "Miss by output"), ("ranges", "Ranges"), ("layout", "Model layout"), ("events", "What happened"), ("messages", "Messages")))}
+  <div class="chart-views" id="trainViews">
+<article class="lab-panel wide" data-view="loss"><h3>Loss and alpha by epoch</h3><p class="lab-note">Training loss (cyan) and checking loss (magenta), log scale; lower is better. Amber line: alpha. Green band: the best range, whose middle epoch is saved.</p><canvas id="lossChart" height="320"></canvas></article>
+<article class="lab-panel wide" data-view="guess" hidden><h3>Guesses vs real, on the checking months</h3><p class="lab-note" id="trainGuessNote">Solid: what really happened each month (change in %). Dashed: the model's guess at this point in training. Shaded: the gap.</p>
+<div class="chips" id="trainSeries" role="group" aria-label="Output shown"></div><canvas id="trainGuessChart" height="300" role="img" aria-label="Real monthly changes against the model's guesses"></canvas></article>
+<article class="lab-panel wide" data-view="errors" hidden><h3>Average miss for each output, by epoch</h3><p class="lab-note">How far the guesses are from the real values on the checking months, in percentage points; each line should fall as the model learns.</p><canvas id="trainErrorChart" height="300" role="img" aria-label="Average miss for each output by epoch"></canvas></article>
+<article class="lab-panel wide" data-view="ranges" hidden><h3>Ranges</h3><p class="lab-note">Average checking loss of each run of consecutive epochs. Greener is better.</p><canvas id="rangeChart" height="260"></canvas></article>
+<article class="lab-panel wide" data-view="layout" hidden><h3>Model layout</h3><p class="lab-note">How the data flows through the network.</p><div id="architecture" class="arch"></div></article>
+<article class="lab-panel wide" data-view="events" hidden><h3>What happened</h3><p class="lab-note">Alpha changes, stops and saves, by epoch.</p><ol class="lab-events" id="trainEvents" tabindex="0" aria-label="What happened"><li>Nothing yet.</li></ol></article>
+<article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
+  </div>
 </section>
-<script type="module" src="/static/training.mjs?v=10"></script>'''
+<script type="module" src="/static/training.mjs?v=11"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -181,19 +205,19 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <label>Show <select id="testJobPick" data-job-select disabled><option value="">No test running: showing the last one</option></select></label>
   </div>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted (LSTM or baseline)")}{_ring("lstm", "LSTM qualified (baseline fallbacks do not count)")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
-  <article class="lab-panel wide holdout-panel"><h3>Actual vs predicted, as the test runs</h3><p class="lab-note" id="holdoutNote">Solid: actual held-out values. Dashed: the model's one-month predictions. Shaded: the gap between them.</p>
+  <p class="message bad" id="testProblem" role="alert" hidden></p>
+  {_picker("testView", "Testing chart", (("holdout", "Guesses vs real"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("stages", "Stages"), ("messages", "Messages")))}
+  <div class="chart-views" id="testViews">
+<article class="lab-panel wide holdout-panel" data-view="holdout"><h3>Guesses vs real, on months the model never saw</h3><p class="lab-note" id="holdoutNote">Solid: what really happened. Dashed: the model's one-month guesses. Shaded: the gap between them.</p>
 <div class="chips" id="holdoutSeries" role="group" aria-label="Output shown"></div><canvas id="holdoutChart" height="300" role="img" aria-label="Actual held-out values against the model's predictions"></canvas>
 <p class="lab-note">Display only: the chart shows the same frozen weights the test scores. The pass and fail rules are unchanged.</p></article>
-  {settings_html}
-  <details class="lab-more"><summary>More about this test: accuracy, the housing downturn and each stage</summary>
-  <div class="lab-grid">
-<article class="lab-panel"><h3>Accuracy against the limits</h3><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="260"></canvas></article>
-<article class="lab-panel"><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="260"></canvas></article>
-<article class="lab-panel wide"><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
-<details class="lab-panel wide"><summary>Testing messages</summary><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></details>
-  </div></details>
+<article class="lab-panel wide" data-view="accuracy" hidden><h3>Accuracy against the limits</h3><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="280"></canvas></article>
+<article class="lab-panel wide" data-view="downturn" hidden><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="280"></canvas></article>
+<article class="lab-panel wide" data-view="stages" hidden><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
+<article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
+  </div>
 </section>
-<script type="module" src="/static/training.mjs?v=10"></script>'''
+<script type="module" src="/static/training.mjs?v=11"></script>'''
 
 
 def register(router, ctx):
@@ -209,6 +233,8 @@ def register(router, ctx):
         version = request.query_params.get('model', '')
         # Training and testing can run at once. With several trainings, ?job= picks which one the graph follows; the newest otherwise.
         trains, tests = ctx.active(('train',)), ctx.active(('test',))
+        # A training that has moved on to testing its new model shows on the Test page too.
+        tests = tests + [j for j, _ in ctx.testing_in_training() if j not in tests]
         wanted = request.query_params.get('job', '')
         shown = next((j for j in trains if str(j.get('id')) == wanted), trains[-1] if trains else None)
         test_wanted = request.query_params.get('test', '')
@@ -221,7 +247,8 @@ def register(router, ctx):
                 'queue': status['queue'], 'job': str(shown['id']) if shown else None,
                 'trainings': [{'id': str(j['id']), 'title': ctx.describe(j)['title'], 'seconds': int(time.monotonic() - j['started'])} for j in trains],
                 'test': str(testing['id']) if testing else None,
-                'tests': [{'id': str(j['id']), 'title': ctx.describe(j)['title'], 'seconds': int(time.monotonic() - j['started'])} for j in tests]}
+                'tests': [{'id': str(j['id']), 'title': ctx.describe(j)['title'] + (' (testing its new model)' if j.get('kind') == 'train' else ''),
+                           'seconds': int(time.monotonic() - j['started'])} for j in tests]}
         if version:
             if not re.fullmatch(r'[0-9a-f]{32}', version):
                 raise HTTPException(422, 'Choose a saved model')

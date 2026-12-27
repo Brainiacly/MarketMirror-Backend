@@ -69,7 +69,24 @@ def refresh(repo,providers=None,backup_fn=backup,progress=None,stop_requested=No
                     known=held_keys(repo,adapter.key);kept={(r['region'],r['month']):r['value'] for r in suspicious}
                     rows=[dict(row,value=kept[(row['region'],row['month'])]) if (row['region'],row['month']) in kept else row for row in rows]
                     held=[dict(source=adapter.key,region=r['region'],month=r['month'],old_value=r['value'],new_value=current[(r['region'],r['month'])]) for r in suspicious if (r['region'],r['month'],current[(r['region'],r['month'])]) not in known]
+            # A month filled in where the series had a gap waits in Held revisions instead of loading, unless the same value was rejected before.
+            filled=[]
+            if previous and hasattr(repo,'engine'):
+                span={}
+                for r in previous:
+                    lo,hi=span.get(r['region'],(r['month'],r['month']));span[r['region']]=(min(lo,r['month']),max(hi,r['month']))
+                had={(r['region'],r['month']) for r in previous}
+                gap=[row for row in rows if (row['region'],row['month']) not in had and row['region'] in span and span[row['region']][0]<row['month']<span[row['region']][1]]
+                if gap:
+                    rejected=backfill_keys(repo,adapter.key)
+                    skip={(g['region'],g['month']) for g in gap}
+                    rows=[row for row in rows if (row['region'],row['month']) not in skip]
+                    filled=[dict(source=adapter.key,region=g['region'],month=g['month'],value=g['value']) for g in gap if (g['region'],g['month'],g['value']) not in rejected]
             backup_fn(); repo.replace(record,rows); repo.event('loaded',f'{adapter.key}: downloaded, checked and loaded ({len(rows):,} observations)')
+            if filled:
+                hold_backfills(repo,filled)
+                repo.event('review',f'{adapter.key}: {len(filled)} months filled in where the data had a gap are held for administrator review')
+                if progress is not None:progress(f'REVIEW {adapter.key}: {len(filled)} filled-in months held for administrator review')
             if held:
                 hold(repo,held)
                 repo.event('review',f'{adapter.key}: {len(held)} revisions exceed the revision limit and are held for administrator review; verified values retained')
@@ -167,19 +184,70 @@ def hold(repo, records):
             c.execute(insert(rev), rows)
 
 
-def pending_revisions(repo):
-    q = _held_query().subquery()
+def _backfill_query():
+    """Held filled-in months in the same shape as revisions; their ids are negative so one Accept/Reject form serves both."""
+    from sqlalchemy import select, case, literal
+    from marketmirror.database.design import held_backfills as hb, market_series as ms
+    from marketmirror.database.read import CITY, LOCAL
+    return (select((-hb.c.backfill_id).label('id'), ms.c.code.label('source'), case((ms.c.code.in_(LOCAL), literal(CITY)), else_=literal('US')).label('region'),
+                   hb.c.month, hb.c.value.label('new_value'), hb.c.detected_at, hb.c.outcome.label('status'), hb.c.update_id, hb.c.series_id)
+            .join(ms, ms.c.series_id == hb.c.series_id))
+
+
+def backfill_keys(repo, source):
+    """Filled-in months already waiting or rejected are not held again for the same value."""
     from sqlalchemy import select
-    return repo.rows(select(q).where(q.c.status == 'pending').order_by(q.c.source, q.c.month))
+    q = _backfill_query().subquery()
+    return {(r['region'], r['month'], r['new_value']) for r in repo.rows(select(q).where(q.c.source == source, q.c.status.in_(('pending', 'rejected'))))}
+
+
+def hold_backfills(repo, records):
+    from sqlalchemy import select, insert, func
+    from marketmirror.database.design import held_backfills as hb, market_series as ms, data_updates as du
+    from marketmirror.database.repository import now
+    with repo.engine.begin() as c:
+        rows = []
+        for r in records:
+            sid = c.execute(select(ms.c.series_id).where(ms.c.code == r['source'])).scalar_one()
+            update_id = c.execute(select(func.max(du.c.update_id)).where(du.c.source_id == r['source'], du.c.result == 'loaded')).scalar_one_or_none()
+            rows.append(dict(series_id=sid, month=r['month'], value=float(r['value']), update_id=update_id, detected_at=now(), outcome='pending'))
+        if rows:
+            c.execute(insert(hb), rows)
+
+
+def pending_revisions(repo):
+    """Everything waiting in Held revisions: large changes to past values (old_value set) and filled-in months (old_value None)."""
+    from sqlalchemy import select
+    q = _held_query().subquery()
+    changes = repo.rows(select(q).where(q.c.status == 'pending').order_by(q.c.source, q.c.month))
+    f = _backfill_query().subquery()
+    filled = [dict(r, old_value=None, kind='filled') for r in repo.rows(select(f).where(f.c.status == 'pending').order_by(f.c.source, f.c.month))]
+    return [dict(r, kind='revision') for r in changes] + filled
 
 
 def decide(repo, ident, accept, username, backup_fn=None):
     """FR-ADM-06: accepting updates the observation and keeps its previous value in the revision; rejecting keeps the verified observation."""
-    from sqlalchemy import select, update
-    from marketmirror.database.design import observation_revisions as rev, observations, admins
+    from sqlalchemy import select, update, insert
+    from marketmirror.database.design import observation_revisions as rev, observations, admins, held_backfills as hb
     from marketmirror.database.repository import now
     if accept:
         (backup_fn or backup)()
+    if ident < 0:
+        # A filled-in month: Accept adds it to the data; Reject leaves the gap (filled in by estimate) and the same value is not held again.
+        with repo.engine.begin() as c:
+            found = c.execute(select(hb).where(hb.c.backfill_id == -ident, hb.c.outcome == 'pending').with_for_update()).mappings().first()
+            if found is None:
+                raise ValueError('That held month was already decided or does not exist.')
+            by = c.execute(select(admins.c.admin_id).where(admins.c.username == username)).scalar_one_or_none()
+            if accept and c.execute(select(observations.c.month).where(observations.c.series_id == found['series_id'], observations.c.month == found['month'])).first() is None:
+                from sqlalchemy import func
+                from marketmirror.database.design import data_updates as du, market_series as ms
+                code = c.execute(select(ms.c.code).where(ms.c.series_id == found['series_id'])).scalar_one()
+                update_id = found['update_id'] or c.execute(select(func.max(du.c.update_id)).where(du.c.source_id == code)).scalar_one()
+                c.execute(insert(observations).values(series_id=found['series_id'], month=found['month'], value=found['value'], update_id=update_id))
+            c.execute(update(hb).where(hb.c.backfill_id == -ident).values(outcome='accepted' if accept else 'rejected', decided_at=now(), decided_by=by))
+        repo.event('admin', f"Filled-in month {found['month']} {'accepted' if accept else 'rejected'}" + ('; prepare data again to publish it' if accept else ''))
+        return dict(found)
     with repo.engine.begin() as c:
         q = _held_query().subquery()
         row = c.execute(select(q).where(q.c.id == ident, q.c.status == 'pending')).mappings().first()

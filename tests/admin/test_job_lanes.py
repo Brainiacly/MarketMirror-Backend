@@ -120,12 +120,12 @@ def test_memory_pressure_stops_the_newest_job_safely_and_queues_it_again(repo, c
     assert len(made) == 3 and made[2].args[0][-2:] == ['test', 'b' * 32]
 
 
-def test_dashboard_messages_have_their_own_dismiss(repo, client):
+def test_dashboard_shows_counts_and_dismiss_still_clears(repo, client):
     token = sign_in(client)
     with repo.engine.begin() as c:
         alert = c.execute(insert(schema.alerts).values(category='failed', message='Download failed. Details.', email_status='off', created_at=schema_now())).inserted_primary_key[0]
     page = client.get('/admin').text
-    assert 'action="/admin/dashboard/dismiss"' in page and 'aria-label="Dismiss: Failed alert"' in page
+    assert 'Download failed' not in page and 'aria-label="1 to look at"' in page, 'the Dashboard shows a count, not the message'
     assert client.post('/admin/dashboard/dismiss', data={'token': token, 'kind': 'nope', 'id': '1'}).status_code == 422
     assert client.post('/admin/dashboard/dismiss', data={'token': token, 'kind': 'alert', 'id': str(alert)}, follow_redirects=False).status_code == 303
     assert repo.rows(select(schema.alerts.c.cleared_at))[0]['cleared_at'] is not None
@@ -205,3 +205,23 @@ def test_two_trainings_at_once_can_each_be_watched(repo, client, made, roomy, tm
     assert [e['epoch'] for e in chosen['epochs']] == [7] and [e['epoch'] for e in other['epochs']] == [42], 'each training shows its own graph'
     assert client.get('/admin/training/data?job=nope').json()['live']['job'] == second
     assert 'data-job-select' in client.get('/admin/models').text
+
+
+def test_the_automatic_test_after_training_shows_on_the_test_page(repo, client, made, roomy, tmp_path):
+    """When a training finishes and tests its new model, the Test page lists it and the model shows Testing now."""
+    from tests.admin.test_admin_pages import model
+    token = sign_in(client)
+    ctx = client.app.state.admin
+    assert client.post('/admin/job/train', data={'token': token}, follow_redirects=False).status_code == 303
+    [job] = ctx.active(('train',))
+    version = 'd' * 32
+    model(repo, version, 'candidate')
+    job['log'].parent.mkdir(parents=True, exist_ok=True)
+    job['log'].write_text(f'Epoch 9/9: training loss 0.1; validation loss 0.2; alpha 0.001\nTraining finished: candidate {version}\n'
+                          f'Model testing started: {version}\nTesting 2/5: generating and reproducing frozen forecasts\n', encoding='utf-8')
+    live = client.get('/admin/training/data?test=' + str(job['id'])).json()
+    assert [t['id'] for t in live['live']['tests']] == [str(job['id'])] and 'testing its new model' in live['live']['tests'][0]['title']
+    assert live['stage'] == {'number': 2, 'text': 'generating and reproducing frozen forecasts'}
+    assert ctx.using(version) and 'Testing now…' in client.get('/admin/testing').text
+    job['log'].write_text(job['log'].read_text() + 'Model testing finished: not eligible.\n', encoding='utf-8')
+    assert client.get('/admin/training/data').json()['live']['tests'] == [] and not ctx.using(version)

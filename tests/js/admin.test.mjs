@@ -167,3 +167,24 @@ test('Copy output copies the output text', async () => {
   await listeners.click({target: {closest: () => button}});
   assert.equal(button.textContent, 'Select the text to copy');
 });
+
+test('a button that names a place lands there after the page reloads; others keep the scroll spot', async () => {
+  const { initKeepPlace } = await import('../../admin_ui/assets/admin.mjs');
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  const main = { scrollTop: 300 };
+  let submit = null;
+  let landed = null;
+  const target = { scrollIntoView: () => { landed = 'test-model'; } };
+  const page = { addEventListener: (k, f) => { if (k === 'submit') submit = f; }, getElementById: (id) => (id === 'main' ? main : id === 'test-model' ? target : null), scrollingElement: null };
+  const win = { location: { pathname: '/admin/model-library', search: '', hash: '' }, requestAnimationFrame: (f) => f() };
+  initKeepPlace(page, storage, win);
+  submit({ target: { method: 'post', action: '/admin/models/test', hasAttribute: () => false, dataset: { land: 'test-model' } }, submitter: { dataset: {} } });
+  win.location.pathname = '/admin/testing';
+  assert.equal(initKeepPlace(page, storage, win), true);
+  assert.equal(landed, 'test-model');
+  submit({ target: { method: 'post', action: '/admin/settings/view', hasAttribute: () => false, dataset: {} }, submitter: { dataset: {} } });
+  main.scrollTop = 0;
+  initKeepPlace(page, storage, win);
+  assert.equal(main.scrollTop, 300);
+});

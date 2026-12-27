@@ -295,6 +295,14 @@ CREATE TABLE baseline_versions (
 	FOREIGN KEY(measure) REFERENCES measures (measure)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE calculation_sources (
+	name VARCHAR(40) NOT NULL, 
+	source VARCHAR(8) NOT NULL, 
+	PRIMARY KEY (name), 
+	CONSTRAINT ck_calc_source CHECK (source = 'latest' OR source BETWEEN '1990' AND '2100'), 
+	FOREIGN KEY(name) REFERENCES calculation_values (name) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE dashboard_dismissals (
 	admin_id INTEGER NOT NULL, 
 	item VARCHAR(80) NOT NULL, 
@@ -366,6 +374,16 @@ CREATE TABLE market_series (
 	FOREIGN KEY(region_id) REFERENCES regions (region_id), 
 	FOREIGN KEY(source_id) REFERENCES data_sources (source_id), 
 	UNIQUE (code)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE national_values (
+	name VARCHAR(40) NOT NULL, 
+	year INTEGER NOT NULL, 
+	value DOUBLE NOT NULL, 
+	fetched_at DATETIME NOT NULL, 
+	PRIMARY KEY (name, year), 
+	CONSTRAINT ck_national_year CHECK (year BETWEEN 1990 AND 2100), 
+	FOREIGN KEY(name) REFERENCES calculation_values (name) ON DELETE CASCADE
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE policy_horizons (
@@ -487,6 +505,23 @@ CREATE TABLE forecast_runs (
 	FOREIGN KEY(series_id) REFERENCES market_series (series_id), 
 	FOREIGN KEY(version_id) REFERENCES model_versions (version_id), 
 	FOREIGN KEY(made_with) REFERENCES lstm_versions (version_id) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE held_backfills (
+	backfill_id INTEGER NOT NULL AUTO_INCREMENT, 
+	series_id INTEGER NOT NULL, 
+	month VARCHAR(7) NOT NULL, 
+	value DOUBLE NOT NULL, 
+	update_id INTEGER, 
+	detected_at DATETIME NOT NULL, 
+	outcome VARCHAR(10) NOT NULL, 
+	decided_at DATETIME, 
+	decided_by INTEGER, 
+	PRIMARY KEY (backfill_id), 
+	CONSTRAINT ck_backfill_outcome CHECK (outcome IN ('pending','accepted','rejected')), 
+	FOREIGN KEY(series_id) REFERENCES market_series (series_id) ON DELETE CASCADE, 
+	FOREIGN KEY(update_id) REFERENCES data_updates (update_id) ON DELETE SET NULL, 
+	FOREIGN KEY(decided_by) REFERENCES admins (admin_id) ON DELETE SET NULL
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE layout_items (
@@ -955,6 +990,14 @@ CREATE TABLE baseline_versions (
 	FOREIGN KEY(measure) REFERENCES measures (measure)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE calculation_sources (
+	name VARCHAR(40) NOT NULL, 
+	source VARCHAR(8) NOT NULL, 
+	PRIMARY KEY (name), 
+	CONSTRAINT ck_calc_source CHECK (source = 'latest' OR source BETWEEN '1990' AND '2100'), 
+	FOREIGN KEY(name) REFERENCES calculation_values (name) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE dashboard_dismissals (
 	admin_id INTEGER NOT NULL, 
 	item VARCHAR(80) NOT NULL, 
@@ -1026,6 +1069,16 @@ CREATE TABLE market_series (
 	FOREIGN KEY(region_id) REFERENCES regions (region_id), 
 	FOREIGN KEY(source_id) REFERENCES data_sources (source_id), 
 	UNIQUE (code)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE national_values (
+	name VARCHAR(40) NOT NULL, 
+	year INTEGER NOT NULL, 
+	value DOUBLE NOT NULL, 
+	fetched_at DATETIME NOT NULL, 
+	PRIMARY KEY (name, year), 
+	CONSTRAINT ck_national_year CHECK (year BETWEEN 1990 AND 2100), 
+	FOREIGN KEY(name) REFERENCES calculation_values (name) ON DELETE CASCADE
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE policy_horizons (
@@ -1147,6 +1200,23 @@ CREATE TABLE forecast_runs (
 	FOREIGN KEY(series_id) REFERENCES market_series (series_id), 
 	FOREIGN KEY(version_id) REFERENCES model_versions (version_id), 
 	FOREIGN KEY(made_with) REFERENCES lstm_versions (version_id) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE held_backfills (
+	backfill_id INTEGER NOT NULL AUTO_INCREMENT, 
+	series_id INTEGER NOT NULL, 
+	month VARCHAR(7) NOT NULL, 
+	value DOUBLE NOT NULL, 
+	update_id INTEGER, 
+	detected_at DATETIME NOT NULL, 
+	outcome VARCHAR(10) NOT NULL, 
+	decided_at DATETIME, 
+	decided_by INTEGER, 
+	PRIMARY KEY (backfill_id), 
+	CONSTRAINT ck_backfill_outcome CHECK (outcome IN ('pending','accepted','rejected')), 
+	FOREIGN KEY(series_id) REFERENCES market_series (series_id) ON DELETE CASCADE, 
+	FOREIGN KEY(update_id) REFERENCES data_updates (update_id) ON DELETE SET NULL, 
+	FOREIGN KEY(decided_by) REFERENCES admins (admin_id) ON DELETE SET NULL
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE layout_items (

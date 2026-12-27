@@ -764,3 +764,75 @@ details.row-action > summary.btn-danger { color: var(--red); }
 .pick-column .check.pick span { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
 .pick-column .check.pick small { color: var(--muted); font-weight: 400; }
 .admin-footer nav { align-items: baseline; }
+
+/* The footer sits at the bottom of the window on short pages and tabs, and after the content on long ones. */
+main { display: flex; flex-direction: column; }
+main > .content { flex: 1 0 auto; width: 100%; box-sizing: border-box; align-content: start; }
+main > .footer-frame { flex: 0 0 auto; }
+
+/* Chart pickers on Train and Test: one button per chart, with room between them; they wrap onto more rows on a phone. */
+.chart-pick { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 12px; }
+.chart-pick .chip { min-height: 44px; padding: 8px 16px; }
+.chart-views > [hidden] { display: none !important; }
+@media (max-width: 600px) {
+  .chart-pick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .chart-pick .chip { width: 100%; }
+}
+
+/* Settings > Site look: the look, the page-link switch and the preview. */
+.seg-field { border: 0; margin: 0; padding: 0; min-width: 0; }
+.seg-field legend { font-weight: 600; margin-bottom: 6px; }
+.seg-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.seg-pick { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; border: 1px solid var(--line, #cbd5e1); border-radius: 999px; cursor: pointer; }
+.seg-pick:has(input:checked) { border-color: var(--accent, #2563eb); background: color-mix(in srgb, var(--accent, #2563eb) 12%, transparent); }
+.seg-pick:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+.site-preview { margin-top: 16px; display: grid; gap: 10px; }
+.site-preview .pv-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.site-preview .seg { display: inline-flex; gap: 6px; }
+.site-preview .seg button { min-height: 40px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line, #cbd5e1); background: transparent; color: inherit; cursor: pointer; }
+.site-preview .seg button[aria-pressed="true"] { border-color: var(--accent, #2563eb); font-weight: 600; }
+.pv-frame-wrap { position: relative; overflow: hidden; border: 1px solid var(--line, #cbd5e1); border-radius: 12px; background: #fff; max-width: 100%; }
+.pv-frame { border: 0; transform-origin: 0 0; display: block; margin: 0 auto; }
+
+/* Settings > Calculations: room between buttons and fields, plain labels. */
+.calc-top { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; justify-content: space-between; margin-bottom: 8px; }
+.calc-top form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 0; }
+.calc-top .field { margin: 0; }
+.calc-group { border: 1px solid var(--line, #cbd5e1); border-radius: 12px; padding: 12px 16px 16px; margin: 0 0 14px; }
+.calc-group legend { font-weight: 700; padding: 0 6px; }
+.calc-group .fields { gap: 16px 20px; }
+.calc-source { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.calc-source .btn { min-height: 36px; padding: 4px 12px; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; }
+
+/* Dashboard tiles: a small count badge says a tile has something to look at; the details are one click away. */
+.tile-badge { display: inline-flex; min-width: 24px; height: 24px; padding: 0 7px; align-items: center; justify-content: center; border-radius: 999px; font-size: .8rem; font-weight: 700; background: var(--warn-bg, #fef3c7); color: var(--warn-text, #92400e); }
+.tile-badge.bad { background: var(--bad-bg, #fee2e2); color: var(--bad-text, #991b1b); }
+.seg-pick { white-space: nowrap; }
+.seg-pick input { width: 20px; height: 20px; margin: 0; }
+.settings-actions .btn { min-width: 120px; width: auto; }
+
+/* On a phone the page tabs share one row as equal buttons, and the page tools sit on their own row below. */
+@media (max-width: 600px) {
+  .workflow-tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 0; padding-top: 8px; }
+  .workflow-tabs > .wf-tab, .workflow-tabs > .wf-step { flex: 1 1 0; min-width: 0; }
+  .workflow-tabs .wf-tab .wf-step, .workflow-tabs > .wf-step { width: 100%; justify-content: center; text-align: center; }
+  .workflow-tabs .wf-step { padding: 0 6px; border: 1px solid var(--line); border-radius: 10px; margin: 0; min-height: 44px; }
+  .workflow-tabs .wf-step[aria-current=step], .workflow-tabs .wf-step[aria-current=page] { border: 2px solid var(--blue); }
+  .workflow-tabs > .head-tools { flex: 1 0 100%; display: flex; justify-content: flex-end; margin: 4px 0 0; padding: 0; }
+}
+@media (max-width: 600px) {
+  .cov-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cov-row .cov-num { grid-column: 1 / -1; }
+}
+.stat { position: relative; min-width: 0; }
+.stat strong { overflow-wrap: anywhere; }
+.stat .tile-badge { position: absolute; top: 10px; right: 10px; }
+.stat .stat-label { padding-right: 30px; }
+
+/* The two scores for a tested model: within the allowed error, and beat the simple baseline. */
+.score-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.score-chip { display: inline-flex; gap: 4px; align-items: baseline; padding: 3px 10px; border-radius: 999px; font-size: .85rem; border: 1px solid var(--line, #cbd5e1); }
+.score-chip.ok { background: var(--ok-bg, #dcfce7); color: var(--ok-text, #166534); border-color: transparent; }
+.score-chip.warn { background: var(--warn-bg, #fef3c7); color: var(--warn-text, #92400e); border-color: transparent; }
+.score-chip.bad { background: var(--bad-bg, #fee2e2); color: var(--bad-text, #991b1b); border-color: transparent; }

@@ -42,7 +42,16 @@ function setup(canvas) {
 }
 
 function empty(ctx, width, height, text) {
-  ctx.fillStyle = COLORS.muted; ctx.textAlign = "center"; ctx.fillText(text, width / 2, height / 2);
+  // The message wraps onto more lines so it fits a phone screen.
+  ctx.fillStyle = COLORS.muted; ctx.textAlign = "center";
+  const lines = [], room = Math.max(120, width - 32);
+  let line = "";
+  for (const word of String(text).split(" ")) {
+    const next = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText && ctx.measureText(next).width > room) { lines.push(line); line = word; } else line = next;
+  }
+  lines.push(line);
+  lines.forEach((l, i) => ctx.fillText(l, width / 2, height / 2 + (i - (lines.length - 1) / 2) * 18));
 }
 
 export function logRange(values) {
@@ -185,8 +194,8 @@ export function drawHoldout(canvas, chart, key) {
 }
 
 /** The output chips above the chart: one per output already scored, so the chart can switch between them. */
-export function holdoutChips(doc, chart) {
-  const box = doc.getElementById("holdoutSeries"); if (!box) return null;
+export function holdoutChips(doc, chart, id = "holdoutSeries") {
+  const box = doc.getElementById(id); if (!box) return null;
   const keys = Object.keys(chart || {});
   let chosen = box.dataset.chosen && keys.includes(box.dataset.chosen) ? box.dataset.chosen : keys[0] || "";
   const have = [...box.querySelectorAll("button")].map((b) => b.dataset.key).join(",");
@@ -196,6 +205,59 @@ export function holdoutChips(doc, chart) {
   for (const b of box.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.key === chosen));
   box.dataset.chosen = chosen;
   return chosen;
+}
+
+/** Training's checking months as the guesses chart wants them: {output: {months, actual, predicted}}. */
+export function trainGuesses(trainChart) {
+  if (!trainChart || !trainChart.series) return {};
+  return Object.fromEntries(Object.entries(trainChart.series).map(([k, s]) => [k, { months: trainChart.months, actual: s.actual, predicted: s.predicted }]));
+}
+
+const LINE_COLORS = ["#22d3ee", "#f472b6", "#fbbf24", "#a78bfa", "#34d399"];
+
+/** One line per output: the average miss on the checking months at each charted epoch. Falling lines mean the model is learning. */
+export function drawErrors(canvas, points) {
+  const { ctx, width, height } = setup(canvas);
+  const list = (points || []).filter((p) => p && p.errors);
+  if (list.length < 2) return empty(ctx, width, height, "The average miss for each output appears here a few epochs into training.");
+  const keys = Object.keys(list[0].errors);
+  const pad = { l: 52, r: 16, t: 14, b: 54 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const values = list.flatMap((p) => keys.map((k) => p.errors[k])).filter(Number.isFinite);
+  const hi = Math.max(...values, 0.0001), lo = 0;
+  const first = list[0].epoch, last = list.at(-1).epoch;
+  const X = (e) => pad.l + (last === first ? 0 : ((e - first) / (last - first)) * W), Y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * H;
+  ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1; ctx.fillStyle = COLORS.muted; ctx.textAlign = "right";
+  for (let k = 0; k <= 4; k += 1) { const v = (hi * k) / 4, y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 2), pad.l - 6, y + 4); }
+  ctx.textAlign = "center"; ctx.fillText(`epoch ${first.toLocaleString("en-US")}`, pad.l + 30, height - 36); ctx.fillText(`epoch ${last.toLocaleString("en-US")}`, width - pad.r - 40, height - 36);
+  keys.forEach((k, i) => {
+    ctx.strokeStyle = LINE_COLORS[i % LINE_COLORS.length]; ctx.lineWidth = 2; ctx.beginPath();
+    let started = false;
+    for (const p of list) { const v = p.errors[k]; if (!Number.isFinite(v)) continue; started ? ctx.lineTo(X(p.epoch), Y(v)) : ctx.moveTo(X(p.epoch), Y(v)); started = true; }
+    ctx.stroke();
+    const x = pad.l + (i % 3) * Math.max(120, W / 3), y = height - 16 + Math.floor(i / 3) * 0;
+    ctx.fillStyle = LINE_COLORS[i % LINE_COLORS.length]; ctx.fillRect(x, height - 20 - Math.floor(i / 3) * 0, 12, 4);
+    ctx.fillStyle = COLORS.muted; ctx.textAlign = "left"; ctx.fillText(SERIES_NAMES[k] || k, x + 16, y - 10 + (i >= 3 ? 14 : 0));
+  });
+  return true;
+}
+
+/** The chart pickers: one button per chart; only the picked chart shows, and the choice is kept while you move between pages. */
+export function initPickers(doc, onChange = () => {}, storage = globalThis.sessionStorage) {
+  for (const pick of doc.querySelectorAll?.(".chart-pick") || []) {
+    const views = pick.nextElementSibling;
+    if (!views) continue;
+    const show = (key) => {
+      for (const b of pick.querySelectorAll("button[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === key));
+      for (const panel of views.querySelectorAll(":scope > [data-view]")) panel.hidden = panel.dataset.view !== key;
+      try { storage?.setItem(`mm-chart:${pick.id}`, key); } catch { /* storage unavailable */ }
+      onChange(key);
+    };
+    pick.addEventListener("click", (event) => { const b = event.target.closest("button[data-view]"); if (b) show(b.dataset.view); });
+    let saved = null;
+    try { saved = storage?.getItem(`mm-chart:${pick.id}`); } catch { saved = null; }
+    if (saved && pick.querySelector(`button[data-view="${saved}"]`)) show(saved);
+  }
+  return true;
 }
 
 export function architecture(a) {
@@ -315,6 +377,24 @@ export function render(doc, data, hover = null) {
     const gap = s ? s.actual.map((v, i) => Math.abs(v - s.predicted[i])) : [];
     setText(doc, "holdoutNote", s ? `${SERIES_NAMES[chosen] || chosen}: ${s.months.length} held-out months, ${s.months[0]} to ${s.months.at(-1)}. Largest gap ${fmt(Math.max(...gap), 2)} in ${s.months[gap.indexOf(Math.max(...gap))]}.` : "Solid: actual held-out values. Dashed: the model's one-month predictions. Shaded: the gap between them.");
   }
+  // A test that stopped with an error says so at the top, instead of leaving the last saved scores on show as if they were new.
+  const problemBox = doc.getElementById("testProblem");
+  if (problemBox) {
+    const lines = data.test_messages || [];
+    const start = lines.map((l) => l.startsWith("Model testing started")).lastIndexOf(true);
+    const failed = lines.slice(Math.max(0, start)).find((l) => l.startsWith("Job failed"));
+    problemBox.hidden = !failed;
+    if (failed) problemBox.textContent = `The last test stopped early: ${failed.replace(/^Job failed:\s*/, "")}. The scores shown are from the test before. Select Messages for the details.`;
+  }
+  const guess = doc.getElementById("trainGuessChart");
+  if (guess && !guess.closest("[hidden]")) {
+    const g = trainGuesses(data.train_chart);
+    const chosen = holdoutChips(doc, g, "trainSeries");
+    drawHoldout(guess, g, chosen);
+    if (data.train_chart) setText(doc, "trainGuessNote", `${SERIES_NAMES[chosen] || chosen}: the model's guesses at epoch ${data.train_chart.epoch.toLocaleString("en-US")} for ${data.train_chart.months.length} checking months, against what really happened (change in %).`);
+  }
+  const errs = doc.getElementById("trainErrorChart");
+  if (errs && !errs.closest("[hidden]")) drawErrors(errs, data.train_errors);
   if (doc.getElementById("downturnChart")) drawBars(doc.getElementById("downturnChart"), (data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "No downturn results yet.");
   const note = doc.getElementById("downturnNote");
   if (note && data.downturn_period && data.downturn_period[0]) note.textContent = `${data.downturn_period[0]} to ${data.downturn_period[1]}: a real housing decline the model never saw. The LSTM must not miss by much more than the baseline.`;
@@ -362,6 +442,19 @@ export function renderJobPick(doc, live, kind) {
   return list.length;
 }
 
+/** True when a test that was running has just finished, so the Test page's results table is out of date. */
+export function testFinished(before, now) {
+  const count = (live) => (live && Array.isArray(live.tests) ? live.tests.length : 0);
+  return Boolean(before) && count(before) > 0 && count(now) < count(before);
+}
+
+/** Reload the page in place (same scroll spot) so the results table shows the new result. */
+function refreshInPlace(doc, win = globalThis) {
+  const panes = [doc.getElementById("main"), doc.scrollingElement].filter(Boolean);
+  try { win.sessionStorage?.setItem("mm-admin-place", JSON.stringify({ path: win.location.pathname + win.location.search, tops: panes.map((p) => p.scrollTop) })); } catch { /* storage unavailable */ }
+  win.location.reload();
+}
+
 export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   const root = doc.getElementById("lab") || doc.getElementById("testLab"); if (!root) return false;
   if (!root.dataset.url) root.dataset.url = "/admin/training/data";
@@ -376,6 +469,7 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
       if (response.ok) {
         const received = await response.json();
         if (request !== requestNumber) return;
+        if (kind === "test" && testFinished(latest && latest.live, received.live)) return refreshInPlace(doc);
         latest = received;
         render(doc, latest, hover);
         renderMemory(doc, latest.live);
@@ -386,10 +480,12 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
     timer = schedule(tick, latest && latest.live && latest.live.running ? 2000 : 10000);
   };
   if (pick) pick.addEventListener("change", () => { if (timer) clearTimeout(timer); tick(); });
-  // Folded charts have no size while closed; draw them when they are opened.
-  for (const more of doc.querySelectorAll?.(".lab-more") || []) more.addEventListener("toggle", () => { if (latest) render(doc, latest, hover); });
-  const chips = doc.getElementById("holdoutSeries");
-  if (chips) chips.addEventListener("click", (event) => { const b = event.target.closest("button[data-key]"); if (!b) return; chips.dataset.chosen = b.dataset.key; if (latest) render(doc, latest, hover); });
+  for (const id of ["holdoutSeries", "trainSeries"]) {
+    const chips = doc.getElementById(id);
+    if (chips) chips.addEventListener("click", (event) => { const b = event.target.closest("button[data-key]"); if (!b) return; chips.dataset.chosen = b.dataset.key; if (latest) render(doc, latest, hover); });
+  }
+  // A picked chart is drawn as soon as it shows; hidden charts have no size to draw in.
+  initPickers(doc, () => { if (latest) render(doc, latest, hover); });
   const canvas = doc.getElementById("lossChart");
   if (canvas) canvas.addEventListener("mousemove", (e) => { hover = e.offsetX; if (latest) drawLoss(canvas, latest, hover); });
   if (canvas) canvas.addEventListener("mouseleave", () => { hover = null; if (latest) drawLoss(canvas, latest, null); });

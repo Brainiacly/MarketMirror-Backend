@@ -113,15 +113,22 @@ def register(router, ctx):
         out = []
         for h in held:
             ident = ui.hidden(id=int(h['id']))
-            what = f"{SERIES.get(h['source'], h['source'])}, {h['month']}: {h['old_value']:,.4g} → {h['new_value']:,.4g}"
+            filled = h['old_value'] is None
+            name = SERIES.get(h['source'], h['source'])
+            if filled:
+                what = f"{name}, {h['month']}: a missing month now reported as {h['new_value']:,.4g}"
+                yes = (f'{what}. It replaces the estimate for that month.', 'Accept')
+                no = (f'{what}. The month stays missing and keeps its estimate; this value is not held again.', 'Reject')
+            else:
+                what = f"{name}, {h['month']}: {h['old_value']:,.4g} → {h['new_value']:,.4g}"
+                yes = (f'{what}. The new value replaces the verified value. The previous value is kept in the record.', 'Accept')
+                no = (f'{what}. The verified value is kept and the new value is discarded.', 'Reject')
             decide = ui.actions(
-                ui.form('revision-decision', t, 'Accept', ident + ui.hidden(decision='accept'), 'primary',
-                        confirm=('Accept this revision?', f'{what}. The new value replaces the verified value. The previous value is kept in the record.', 'Accept', False)),
-                ui.form('revision-decision', t, 'Reject', ident + ui.hidden(decision='reject'), 'danger',
-                        confirm=('Reject this revision?', f'{what}. The verified value is kept and the new value is discarded.', 'Reject', True)))
+                ui.form('revision-decision', t, 'Accept', ident + ui.hidden(decision='accept'), 'primary', confirm=('Accept this value?', yes[0], 'Accept', False)),
+                ui.form('revision-decision', t, 'Reject', ident + ui.hidden(decision='reject'), 'danger', confirm=('Reject this value?', no[0], 'Reject', True)))
             change = (h['new_value'] - h['old_value']) / h['old_value'] * 100 if h['old_value'] else None
-            out.append([ui.escape(SERIES.get(h['source'], h['source'])), ui.escape(h['month']), f'{h["old_value"]:,.4g}', f'{h["new_value"]:,.4g}',
-                        f'{change:+.1f}%' if change is not None else '—', decide])
+            out.append([ui.escape(name), ui.escape(h['month']), 'Missing (estimated)' if filled else f'{h["old_value"]:,.4g}', f'{h["new_value"]:,.4g}',
+                        'Filled in' if filled else f'{change:+.1f}%' if change is not None else '—', decide])
         return out
 
     @router.get('/admin/data')
@@ -213,24 +220,22 @@ def register(router, ctx):
         row = ctx.require(request)
         from marketmirror.data.maintenance import pending_revisions
         held = pending_revisions(request.app.state.repo)
-        body = ui.heading('Held revisions', 'Large changes to past values wait here until you accept or reject them. The verified value stays in use until you decide. <a href="/admin/learn#revisions">Learn more</a>')
+        body = ui.heading('Held revisions', 'Two kinds of new data wait here for you: big changes to past values, and months that were missing but a later update filled in. '
+                          'Nothing here is used until you select Accept. <a href="/admin/learn#revisions">Learn more</a>')
         if held:
-            body += ui.message(f'{len(held)} revision{"s" if len(held) != 1 else ""} to review. Training, by hand or on schedule, waits until every one is accepted or rejected; '
-                               'the approved model keeps serving visitors meanwhile. Accept puts the new value in use (the old value is kept in the record); '
-                               'Reject keeps the verified value and the same new value is not held again.', 'warn')
+            body += ui.message(f'{len(held)} to review. Training waits until each one is accepted or rejected; the model in use keeps serving visitors meanwhile.', 'warn')
         else:
             body += ui.message('Nothing to review. You can train a model on <a href="/admin/models#train-model">Train</a>.', 'ok')
-        body += ui.card('Revisions waiting for review',
+        body += ui.card('Waiting for review',
                         ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for review.', 'ok'), 'held',
                         note='After accepting a revision, run Update data in Data updates to publish it.')
         body += '<p class="note">How big a change must be to wait here is set in <a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.</p>'
         from marketmirror.data.prepared_market import published
         prepared = published(request.app.state.repo)
-        body += ui.card('Missing months are not revisions', coverage_chart(prepared.get('verified', {}), prepared.get('estimates', {})),
-                        note='This page only holds changes to values that were already published. Months a source never reported are filled in instead '
-                             '(amber above); see them on <a href="/admin/data">Data updates</a> and choose how they are filled in '
-                             '<a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.')
+        body += ui.card('Missing months', coverage_chart(prepared.get('verified', {}), prepared.get('estimates', {})),
+                        note='Amber months are missing and filled in by estimate. If a later update reports one of them, it shows in the list above as Filled in. '
+                             'How estimates are made is set in <a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.')
         return ctx.page('Held revisions', body, row, active='held')
 
     @router.post('/admin/held/limits')

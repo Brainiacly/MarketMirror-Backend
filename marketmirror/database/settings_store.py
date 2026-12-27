@@ -188,6 +188,37 @@ def _save_calculations(c, v):
         c.execute(update(d.calculation_values).where(d.calculation_values.c.name == name).values(value=float(value)))
 
 
+def _national(c):
+    out = {}
+    for r in c.execute(select(d.national_values.c.name, d.national_values.c.year, d.national_values.c.value, d.national_values.c.fetched_at)):
+        out.setdefault(r.name, {})[str(r.year)] = r.value
+        out['fetched_at'] = max(out.get('fetched_at') or '', r.fetched_at.isoformat(timespec='seconds'))
+    return out
+
+
+def _save_national(c, v):
+    from datetime import datetime
+    when = datetime.fromisoformat(v['fetched_at']).replace(tzinfo=None) if v.get('fetched_at') else datetime.utcnow()
+    known = {r.name for r in c.execute(select(d.calculation_values.c.name))}
+    for name, years in v.items():
+        if name not in known or not isinstance(years, dict):
+            continue
+        c.execute(delete(d.national_values).where(d.national_values.c.name == name))
+        for year, value in years.items():
+            c.execute(insert(d.national_values).values(name=name, year=int(year), value=float(value), fetched_at=when))
+
+
+def _sources(c):
+    return {r.name: r.source for r in c.execute(select(d.calculation_sources.c.name, d.calculation_sources.c.source))}
+
+
+def _save_sources(c, v):
+    c.execute(delete(d.calculation_sources))
+    for name, source in v.items():
+        if source != 'typed':
+            c.execute(insert(d.calculation_sources).values(name=name, source=str(source)))
+
+
 TRAINING_COLUMNS = [col.name for col in d.training_settings.columns if col.name != 'settings_id']
 
 
@@ -296,6 +327,7 @@ KEYS = {
     'policy': (_policy, _save_policy), 'state': (_state, _save_state), 'weekly_tests': (_weekly, _save_weekly),
     'email_alerts': (_email, _save_email), 'job_limits': (_jobs, _save_jobs), 'training_flow': (_flow, _save_flow),
     'model_cleanup': (_cleanup, _save_cleanup), 'revision_limits': (_revisions, _save_revisions), 'historical_gap_limits': (_gaps, _save_gaps),
+    'national_values': (_national, _save_national), 'calculation_sources': (_sources, _save_sources),
     'site_view': (_view, _save_view), 'site_layout': (_layout, _save_layout), 'calculation_settings': (_calculations, _save_calculations),
     'training_settings': (_training, _save_training), 'test_settings': (_test, _save_test), 'training_inputs': (_inputs, _save_inputs),
     'loan_terms': (_terms, _save_terms), 'prepared_market_active': (_market, _save_market), 'dashboard_dismissed': (_dismissed, _save_dismissed),

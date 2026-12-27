@@ -71,3 +71,15 @@ def test_frozen_training_data_must_be_verified_and_in_time_order(tmp_path):
     verified['home'][('San Diego, CA', '2020-02')] = 1.
     _, out = run(audit.check_model, model, verified, tmp_path)
     assert any('differ from today' in t for _, t in out)
+
+
+def test_real_history_is_not_flagged():
+    calm = [(f'1931-{m:02}', .005) for m in range(1, 13)] + [(f'1932-{m:02}', .005) for m in range(1, 8)]
+    _, out = run(audit.check_values, 'stock', rows('stock', calm + [('1932-08', .513085)], 'US'))
+    assert [l for l, _ in out] == ['OK'], 'August 1932 really rose about 51%'
+    _, out = run(audit.check_values, 'fhfa', rows('fhfa', [('2020-01', 300.), ('2020-04', 305.), ('2020-07', 310.)]))
+    assert [l for l, _ in out] == ['OK'], 'FHFA San Diego is quarterly'
+    _, out = run(audit.check_values, 'cpi', rows('cpi', [('2025-09', 324.), ('2025-11', 325.)], 'US'))
+    assert [l for l, _ in out] == ['OK'], 'no October 2025 figures were published'
+    _, out = run(audit.check_values, 'cpi', rows('cpi', [('2024-09', 314.), ('2024-11', 315.)], 'US'))
+    assert any('gaps' in t for _, t in out), 'other missing months are still reported'

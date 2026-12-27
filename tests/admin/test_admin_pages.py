@@ -712,11 +712,11 @@ def test_job_bar_follows_training_into_testing():
 def test_settings_are_grouped_in_tabs_and_steps_show_the_workflow(client):
     sign_in(client)
     page = client.get('/admin/settings').text
-    for label in ('Site look', 'Maintenance', 'API settings', 'Calculations', 'Jobs', 'Notifications'):
+    for label in ('Site look', 'Pictures and charts', 'Maintenance', 'API settings', 'Calculations', 'Jobs', 'Notifications'):
         assert f'>{label}</button>' in page
     assert '>Server guides</button>' not in page and 'Server guides' in client.get('/admin/learn').text
     assert '>Advanced</button>' in page and 'Clear all models' in page and 'Reset chosen settings' in page
-    assert page.count('role="tabpanel"') == 8 and '>Schedules and limits</button>' in page and 'name="max_parallel"' in page and 'id="fred"' in page and '>Site layout (beta)</button>' not in page
+    assert page.count('role="tabpanel"') == 9 and '>Schedules and limits</button>' in page and 'name="max_parallel"' in page and 'id="fred"' in page and '>Site layout (beta)</button>' not in page
     site = page[page.index('id="tab-site"'):page.index('id="tab-data"')]
     assert 'How the public site looks' in page and page.index('How the public site looks') < page.index('id="items"') if 'id="items"' in page else True
     data = client.get('/admin/data').text

@@ -11,6 +11,38 @@ RETIRED = (('job_settings', 'ck_cpu_share', ('tuning_cpu_share', 'tuning_cpu_sha
            ('training_settings', None, ('train_to_target', 'target_loss', 'target_error', 'min_improvement', 'stale_epochs', 'time_cap_minutes', 'max_restarts')))
 
 
+# Columns added after the rebuild, with how to add them to a database that predates them: (table, column, MySQL definition, SQLite definition).
+ADDED_COLUMNS = (('site_images', 'alt_text', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"),
+                 ('site_images', 'archived', 'BOOLEAN NOT NULL DEFAULT 0', 'BOOLEAN NOT NULL DEFAULT 0'))
+# Check rules that were widened: (table, name, new rule). Startup replaces the old rule on MySQL.
+WIDENED_CHECKS = (('site_images', 'ck_image_type', "mime_type IN ('image/png','image/jpeg','image/webp','image/gif')"),)
+
+
+def added(c):
+    """The added columns this database does not have yet: [(table, column, definition)]."""
+    tables = set(inspect(c).get_table_names())
+    out = []
+    for table, column, mysql, sqlite in ADDED_COLUMNS:
+        if table in tables and column not in {col['name'] for col in inspect(c).get_columns(table)}:
+            out.append((table, column, mysql if c.dialect.name == 'mysql' else sqlite))
+    return out
+
+
+def widened(c):
+    """The widened check rules this MySQL database still has in their old form."""
+    if c.dialect.name != 'mysql':
+        return []
+    tables = set(inspect(c).get_table_names())
+    out = []
+    for table, name, rule in WIDENED_CHECKS:
+        if table not in tables:
+            continue
+        found = {k['name']: str(k.get('sqltext', '')) for k in inspect(c).get_check_constraints(table)}
+        if name not in found or 'image/gif' not in found[name]:
+            out.append((table, name, rule, name in found))
+    return out
+
+
 def retired(c):
     """The retired columns still in this database, by table."""
     tables = set(inspect(c).get_table_names())
@@ -39,11 +71,15 @@ def plan(engine):
     lines = []
     with engine.connect() as c:
         lines += [f'Remove {", ".join(cols)} from {table} (a removed feature)' for table, _, cols in retired(c)]
+        pending = added(c)
+        lines += [f'Add {column} to {table}' for table, column, _ in pending]
+        lines += [f'Widen the {name} rule on {table}' for table, name, _, _ in widened(c)]
+    adding = {(table, column) for table, column, _ in pending}
     missing = [t.name for t in design.metadata.sorted_tables if t.name not in tables]
     if missing:
         lines.append(f'Create {len(missing)} table{"s" if len(missing) != 1 else ""}: {", ".join(missing)}' if len(missing) < len(design.metadata.tables) else 'Create every table and add the fixed rows')
     for name, cols in found.items():
-        want = {col.name for col in design.metadata.tables[name].columns}
+        want = {col.name for col in design.metadata.tables[name].columns} - {column for table, column in adding if table == name}
         if want - cols:
             lines.append(f'{name} is missing {", ".join(sorted(want - cols))}: restore a backup made by this version or rebuild the database')
     return lines
@@ -63,5 +99,11 @@ def upgrade(repo, backup=None):
                     c.exec_driver_sql(f'ALTER TABLE `{table}` DROP CHECK `{check}`')
             for name in columns:
                 c.exec_driver_sql(f'ALTER TABLE `{table}` DROP COLUMN `{name}`' if c.dialect.name == 'mysql' else f'ALTER TABLE "{table}" DROP COLUMN "{name}"')
+        for table, column, definition in added(c):
+            c.exec_driver_sql(f'ALTER TABLE `{table}` ADD COLUMN `{column}` {definition}' if c.dialect.name == 'mysql' else f'ALTER TABLE "{table}" ADD COLUMN "{column}" {definition}')
+        for table, name, rule, exists in widened(c):
+            if exists:
+                c.exec_driver_sql(f'ALTER TABLE `{table}` DROP CHECK `{name}`')
+            c.exec_driver_sql(f'ALTER TABLE `{table}` ADD CONSTRAINT `{name}` CHECK ({rule})')
     repo.initialize()
     return lines

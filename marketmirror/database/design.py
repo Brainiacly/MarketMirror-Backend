@@ -5,7 +5,7 @@ Reference tables hold the fixed lists. D1 holds market data, D2 models and forec
 D4 anonymous survey answers. Every fact is stored once, in the table whose key it depends on; nothing is kept as a JSON blob and no
 column is a sum or copy of other columns. Additions beyond Table 27 are marked "Added" and must be added to the report."""
 from sqlalchemy import (MetaData, Table, Column, String, Double, DateTime, Integer, BigInteger, Boolean, Text, LargeBinary,
-                        ForeignKey, ForeignKeyConstraint, CheckConstraint, UniqueConstraint)
+                        ForeignKey, ForeignKeyConstraint, CheckConstraint, UniqueConstraint, text)
 
 metadata = MetaData()
 MONTH = 7
@@ -219,7 +219,12 @@ site_images = Table('site_images', metadata,
     Column('width', Integer, nullable=False), Column('height', Integer, nullable=False), Column('data', LargeBinary(16 * 1024 * 1024), nullable=False),
     Column('sha256', String(64), nullable=False, unique=True), Column('uploaded_at', DateTime, nullable=False),
     Column('uploaded_by', Integer, ForeignKey('admins.admin_id', ondelete='SET NULL')),
-    CheckConstraint("mime_type IN ('image/png','image/jpeg','image/webp')", name='ck_image_type'), CheckConstraint('width > 0 AND height > 0', name='ck_image_size'))
+    Column('alt_text', String(250), nullable=False, server_default=''), Column('archived', Boolean, nullable=False, server_default=text('0')),
+    CheckConstraint("mime_type IN ('image/png','image/jpeg','image/webp','image/gif')", name='ck_image_type'), CheckConstraint('width > 0 AND height > 0', name='ck_image_size'))
+# Added: chart colors an administrator chose for the light themes (FR-ADM-12). No row means the theme's own color.
+chart_colors = Table('chart_colors', metadata,
+    Column('role', String(10), primary_key=True), Column('color', String(7), nullable=False),
+    CheckConstraint("role IN ('buy','rent')", name='ck_chart_role'), CheckConstraint("color LIKE '#______'", name='ck_chart_color'))
 # Added: each page's sections, graphs and picture slots, shown or hidden, in the admin's order. A picture slot may name a custom image.
 layout_items = Table('layout_items', metadata,
     Column('page', String(20), primary_key=True), Column('item', String(CODE), primary_key=True), Column('shown', Boolean, nullable=False),
@@ -300,7 +305,7 @@ REPORT_TABLES = ('measures', 'horizons', 'regions', 'check_types', 'data_sources
                  'test_results', 'backups', 'restores', 'survey_responses')
 ADDED_TABLES = ('start_prices', 'minimum_cash', 'job_settings', 'site_settings', 'calculation_values', 'site_images', 'layout_items',
                 'dashboard_dismissals', 'report_categories', 'report_statuses', 'problem_reports', 'site_fonts', 'training_settings',
-                'training_inputs', 'loan_terms', 'national_values', 'calculation_sources', 'held_backfills', 'forecast_settings')
+                'training_inputs', 'loan_terms', 'national_values', 'calculation_sources', 'held_backfills', 'forecast_settings', 'chart_colors')
 
 for _table in metadata.tables.values():
     _table.dialect_kwargs.update(mysql_engine='InnoDB', mysql_charset='utf8mb4', mysql_collate='utf8mb4_0900_ai_ci')

@@ -67,3 +67,6 @@ Note account.txt
 # Local test output
 .pytest-temp-*/
 deploy.env
+
+# Database backups belong in runtime/backups, never beside the schema scripts in db/.
+/db/backups/

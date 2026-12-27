@@ -66,6 +66,14 @@ CREATE TABLE calculation_values (
 	CONSTRAINT ck_calc_range CHECK (min_value <= value AND value <= max_value AND min_value <= default_value AND default_value <= max_value)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE chart_colors (
+	`role` VARCHAR(10) NOT NULL, 
+	color VARCHAR(7) NOT NULL, 
+	PRIMARY KEY (`role`), 
+	CONSTRAINT ck_chart_role CHECK (role IN ('buy','rent')), 
+	CONSTRAINT ck_chart_color CHECK (color LIKE '#______')
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE check_types (
 	check_code VARCHAR(40) NOT NULL, 
 	description VARCHAR(255) NOT NULL, 
@@ -447,8 +455,10 @@ CREATE TABLE site_images (
 	sha256 VARCHAR(64) NOT NULL, 
 	uploaded_at DATETIME NOT NULL, 
 	uploaded_by INTEGER, 
+	alt_text VARCHAR(250) NOT NULL DEFAULT '', 
+	archived BOOL NOT NULL DEFAULT 0, 
 	PRIMARY KEY (image_id), 
-	CONSTRAINT ck_image_type CHECK (mime_type IN ('image/png','image/jpeg','image/webp')), 
+	CONSTRAINT ck_image_type CHECK (mime_type IN ('image/png','image/jpeg','image/webp','image/gif')), 
 	CONSTRAINT ck_image_size CHECK (width > 0 AND height > 0), 
 	UNIQUE (sha256), 
 	FOREIGN KEY(uploaded_by) REFERENCES admins (admin_id) ON DELETE SET NULL
@@ -769,6 +779,14 @@ CREATE TABLE calculation_values (
 	CONSTRAINT ck_calc_range CHECK (min_value <= value AND value <= max_value AND min_value <= default_value AND default_value <= max_value)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE chart_colors (
+	`role` VARCHAR(10) NOT NULL, 
+	color VARCHAR(7) NOT NULL, 
+	PRIMARY KEY (`role`), 
+	CONSTRAINT ck_chart_role CHECK (role IN ('buy','rent')), 
+	CONSTRAINT ck_chart_color CHECK (color LIKE '#______')
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE check_types (
 	check_code VARCHAR(40) NOT NULL, 
 	description VARCHAR(255) NOT NULL, 
@@ -1150,8 +1168,10 @@ CREATE TABLE site_images (
 	sha256 VARCHAR(64) NOT NULL, 
 	uploaded_at DATETIME NOT NULL, 
 	uploaded_by INTEGER, 
+	alt_text VARCHAR(250) NOT NULL DEFAULT '', 
+	archived BOOL NOT NULL DEFAULT 0, 
 	PRIMARY KEY (image_id), 
-	CONSTRAINT ck_image_type CHECK (mime_type IN ('image/png','image/jpeg','image/webp')), 
+	CONSTRAINT ck_image_type CHECK (mime_type IN ('image/png','image/jpeg','image/webp','image/gif')), 
 	CONSTRAINT ck_image_size CHECK (width > 0 AND height > 0), 
 	UNIQUE (sha256), 
 	FOREIGN KEY(uploaded_by) REFERENCES admins (admin_id) ON DELETE SET NULL

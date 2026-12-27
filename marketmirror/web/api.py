@@ -160,8 +160,13 @@ def create_app(repo=None):
             items = {}
         layout = site_layout.load(app.state.repo)
         view = site_layout.view_of(view, layout)
+        from marketmirror.web import chart_colors
+        try:
+            colors = chart_colors.public(app.state.repo)
+        except Exception:
+            colors = {}
         return {'view': view, 'layout': dict(layout, beta=view == 'sidebar'), 'maintenance': upcoming(app.state.repo),
-                'items': items}
+                'items': items, 'chart_colors': colors}
 
     @app.get('/api/public/overview')
     def overview():

@@ -24,6 +24,63 @@ def settings_form(action, token, label, controls, **kw):
     return html[:at] + '<div class="settings-actions">' + html[at:end] + '<button class="btn btn-secondary" type="reset">Cancel</button></div>' + html[end:]
 
 
+def pictures_card(repo, t):
+    """FR-ADM-11: the picture on Home, Compare and the Admin sign-in page; upload with alt text; archive, restore or delete unused pictures."""
+    from marketmirror.web import page_items
+    live = page_items.images(repo, archived=False)
+    slots = ''
+    for page in ('home', 'compare', 'signin'):
+        chosen = next((x['image_id'] for x in page_items.load(repo, page) if x['picture']), None)
+        first = 'Built-in picture' if page in page_items.BUILT_IN else 'No picture'
+        options = f'<option value="">{first}</option>' + ''.join(
+            f'<option value="{p["image_id"]}"{" selected" if p["image_id"] == chosen else ""}>{ui.escape(p["name"])}</option>' for p in live)
+        slots += ui.field(page_items.PAGES[page], f'<select name="page_{page}">{options}</select>')
+    choose = settings_form('settings/pictures', t, 'Save pictures', f'<div class="fields three">{slots}</div>')
+    upload = (f'<form method="post" action="/admin/settings/images" enctype="multipart/form-data" class="upload-form"><input type="hidden" name="token" value="{ui.escape(t)}">'
+              '<div class="fields three">'
+              + ui.field('Name', '<input name="name" maxlength="100" required>')
+              + ui.field('Alt text (required)', '<input name="alt" maxlength="250" minlength="3" required>', 'Describe the picture for people who cannot see it.')
+              + ui.field('Picture', '<input type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif" required>', 'PNG, JPEG, WebP or GIF, up to 5 MB.')
+              + '</div><div class="settings-actions"><button class="btn btn-secondary">Upload picture</button></div></form>')
+    rows = [[ui.escape(name) + '<br><small>Built in: always available and cannot be deleted.</small>', '—', ui.escape(page_items.PAGES[page]), ui.status_tag('Built in', 'neutral')]
+            for page, (name, _) in page_items.BUILT_IN.items()]
+    for p in page_items.images(repo):
+        ident = ui.hidden(id=int(p['image_id']))
+        if p['used']:
+            actions = '<span class="hint">In use: choose another picture first to archive or delete it.</span>'
+        elif p['archived']:
+            actions = ui.actions(ui.form('settings/images/archive', t, 'Restore', ident + ui.hidden(on='0'), 'secondary'),
+                                 ui.form('settings/images/delete', t, 'Delete', ident, 'danger', confirm=('Delete this picture?', 'It is removed for good.', 'Delete picture', True)))
+        else:
+            actions = ui.actions(ui.form('settings/images/archive', t, 'Archive', ident + ui.hidden(on='1'), 'secondary'),
+                                 ui.form('settings/images/delete', t, 'Delete', ident, 'danger', confirm=('Delete this picture?', 'It is removed for good.', 'Delete picture', True)))
+        rows.append([f'{ui.escape(p["name"])}<br><small>Alt text: {ui.escape(p["alt_text"]) or "<em>missing: upload it again with alt text</em>"}</small>',
+                     f'{p["width"]}×{p["height"]} · {p["bytes"] / 1024:,.0f} KB', ui.escape(', '.join(p['used'])) or 'Not used',
+                     (ui.status_tag('Archived', 'neutral') + ' ' if p['archived'] else '') + actions])
+    listing = ui.table(['Picture', 'Size', 'Used on', 'Actions'], rows, 'Saved pictures')
+    return ui.card('Site pictures', choose + '<h3>Add a picture</h3>' + upload + '<h3>Saved pictures</h3>' + listing, 'pictures',
+                   note='Pick the picture for each page. Archived pictures leave the lists until you restore them. Visitors see changes the next time a page loads.')
+
+
+def charts_card(repo, t):
+    """FR-ADM-12: optional charts and sections on or off, and the two path colors, checked for contrast and color blindness."""
+    from marketmirror.web import page_items, chart_colors
+    parts = ''
+    for page in ('results', 'home'):
+        boxes = ''.join(f'<li><label class="check"><input type="checkbox" checked disabled> <span>{ui.escape(x["name"])} (always shown)</span></label></li>'
+                        if x['required'] else f'<li>{ui.check("show_" + x["item"], x["name"], x["shown"])}</li>' for x in page_items.load(repo, page))
+        parts += f'<fieldset class="calc-group"><legend>{page_items.PAGES[page]}</legend><ul class="input-list">{boxes}</ul></fieldset>'
+    shown = settings_form('settings/charts', t, 'Save charts', parts)
+    colors = chart_colors.current(repo)
+    fields = ''.join(ui.field(name, f'<input type="color" name="{role}" value="{colors[role]}">', f'Default {default}.') for role, (name, default) in chart_colors.ROLES.items())
+    color_form = settings_form('settings/chart-colors', t, 'Save colors', f'<div class="fields two">{fields}</div>')
+    reset = ui.form('settings/chart-colors', t, 'Restore default colors', ui.hidden(reset='1'), 'secondary')
+    return ui.card('Charts', shown + '<h3>Path colors</h3>' + color_form + reset, 'charts',
+                   note='Turn optional charts and sections on or off; the charts of both paths always stay on Results. '
+                        'Colors are checked before saving: each must stand out from the white background, and the two must look different to people with color blindness. '
+                        'They are used in day mode; night and eye comfort modes keep their own colors.')
+
+
 # Plain names and one-line meanings for Settings > Calculations.
 PLAIN = {
     'closing': ('Closing costs when buying', 'Fees paid once when the home is bought, as a share of the price.'),
@@ -194,6 +251,7 @@ def register(router, ctx):
         groups['site'] += ui.card('How the public site looks', settings_form('settings/view', t, 'Save', pick) + preview, 'view',
                                   note='Pick a look and where the page links go. The preview shows it before you save. Every calculation is the same in every look.')
         groups['site'] += '<script type="module" src="/static/site_preview.mjs?v=1"></script>'
+        groups['pictures'] = pictures_card(repo, t) + charts_card(repo, t)
         from marketmirror.core import secrets as _secrets
         providers = (('FRED (Federal Reserve Bank of St. Louis)', _secrets.is_set(_secrets.FRED_KEY), 'Mortgage rates, inflation, the FHFA index and the economic indicators',
                       'Sign in to the server and run <code>python api/fred_key.py</code> from the backend folder. It asks for the key without showing it, tests it with FRED and saves it.'),
@@ -283,7 +341,7 @@ def register(router, ctx):
                               + ui.card('Missing months', gaps_form(repo, t), 'gaps')
                               + ui.card('Hold limits for revisions', limits_form(repo, t), 'limits',
                                         note='A revised past value larger than these limits waits in Held revisions; smaller corrections load normally. The defaults are 50% and 10 points.'))
-        body = head + ui.tabs('settingsTabs', [('tab-schedule', 'Schedules and limits', groups['schedule']), ('tab-site', 'Site look', groups['site']), ('tab-maintenance', 'Maintenance', groups['maintenance']), ('tab-data', 'API settings', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
+        body = head + ui.tabs('settingsTabs', [('tab-schedule', 'Schedules and limits', groups['schedule']), ('tab-site', 'Site look', groups['site']), ('tab-pictures', 'Pictures and charts', groups['pictures']), ('tab-maintenance', 'Maintenance', groups['maintenance']), ('tab-data', 'API settings', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
                                                ('tab-jobs', 'Jobs', groups['jobs']), ('tab-alerts', 'Notifications', groups['alerts']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
         return ctx.page('Settings', body, row, active='settings')
 
@@ -471,27 +529,82 @@ def register(router, ctx):
         import secrets as _secrets
         from marketmirror.web import page_items
         row = ctx.require(request)
-        form = await request.form(max_files=1, max_fields=4, max_part_size=page_items.MAX_BYTES + 1024)
+        form = await request.form(max_files=1, max_fields=5, max_part_size=page_items.MAX_BYTES + 1024)
         if not _secrets.compare_digest(str(form.get('token', '')), row['csrf']):
             raise HTTPException(403, 'This form has expired. Reload the page and try again.')
         upload = form.get('file')
         if upload is None or not hasattr(upload, 'read'):
             raise HTTPException(422, 'Choose a picture to upload.')
         try:
-            ident = page_items.upload(request.app.state.repo, form.get('name'), await upload.read(), row['username'])
+            ident = page_items.upload(request.app.state.repo, form.get('name'), await upload.read(), row['username'], form.get('alt'))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', f'Custom picture {ident} uploaded')
-        return ctx.back('/admin/settings#items')
+        return ctx.back('/admin/settings#pictures')
 
     @router.post('/admin/settings/images/delete')
     async def delete_image(request: Request):
         _, data = await ctx.protected(request)
         from marketmirror.web import page_items
-        if not str(data.get('id', '')).isdigit() or not page_items.remove(request.app.state.repo, int(data['id'])):
+        try:
+            gone = str(data.get('id', '')).isdigit() and page_items.remove(request.app.state.repo, int(data['id']))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not gone:
             raise HTTPException(422, 'That picture is already gone.')
-        request.app.state.repo.event('settings', f'Custom picture {data["id"]} deleted; its places use the original picture again')
-        return ctx.back('/admin/settings#items')
+        request.app.state.repo.event('settings', f'Custom picture {data["id"]} deleted')
+        return ctx.back('/admin/settings#pictures')
+
+    @router.post('/admin/settings/images/archive')
+    async def archive_image(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.web import page_items
+        try:
+            done = str(data.get('id', '')).isdigit() and page_items.archive(request.app.state.repo, int(data['id']), data.get('on') == '1')
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not done:
+            raise HTTPException(422, 'That picture is no longer stored.')
+        request.app.state.repo.event('settings', f'Custom picture {data["id"]} ' + ('archived' if data.get('on') == '1' else 'restored'))
+        return ctx.back('/admin/settings#pictures')
+
+    @router.post('/admin/settings/pictures')
+    async def save_pictures(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.web import page_items
+        try:
+            for page in ('home', 'compare', 'signin'):
+                raw = str(data.get(f'page_{page}', '')).strip()
+                page_items.set_picture(request.app.state.repo, page, int(raw) if raw else None)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc) if 'invalid literal' not in str(exc) else 'Choose a listed picture.') from exc
+        request.app.state.repo.event('settings', 'Site pictures saved')
+        return ctx.back('/admin/settings#pictures')
+
+    @router.post('/admin/settings/charts')
+    async def save_charts(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.web import page_items
+        for page in ('results', 'home'):
+            page_items.set_shown(request.app.state.repo, page, {x['item'] for x in page_items.load(request.app.state.repo, page) if data.get('show_' + x['item']) == '1'})
+        request.app.state.repo.event('settings', 'Optional charts and sections saved')
+        return ctx.back('/admin/settings#charts')
+
+    @router.post('/admin/settings/chart-colors')
+    async def save_chart_colors(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.web import chart_colors
+        repo = request.app.state.repo
+        if data.get('reset') == '1':
+            chart_colors.reset(repo)
+            repo.event('settings', 'Chart colors back to the defaults')
+            return ctx.back('/admin/settings#charts')
+        try:
+            colors = chart_colors.save(repo, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        repo.event('settings', f"Chart colors set: buying {colors['buy']}, renting {colors['rent']}")
+        return ctx.back('/admin/settings#charts')
 
     @router.post('/admin/settings/gaps')
     async def save_gaps(request: Request):

@@ -836,3 +836,5 @@ main > .footer-frame { flex: 0 0 auto; }
 .score-chip.ok { background: var(--ok-bg, #dcfce7); color: var(--ok-text, #166534); border-color: transparent; }
 .score-chip.warn { background: var(--warn-bg, #fef3c7); color: var(--warn-text, #92400e); border-color: transparent; }
 .score-chip.bad { background: var(--bad-bg, #fee2e2); color: var(--bad-text, #991b1b); border-color: transparent; }
+.signin-art .signin-photo { display: block; width: 100%; max-width: 360px; height: auto; border-radius: 16px; object-fit: cover; }
+.upload-form { margin: 8px 0 16px; }

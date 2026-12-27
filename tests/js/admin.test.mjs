@@ -201,3 +201,17 @@ test('landing on a place inside a closed tab opens that tab first', async () => 
   assert.equal(initKeepPlace(page, storage, { location: { pathname: '/admin/testing', search: '', hash: '' }, requestAnimationFrame: (f) => f() }), true);
   assert.deepEqual(order.slice(0, 2), ['tab', 'scroll']);
 });
+
+test('the sign-in page shows the picture chosen in Settings, with its alt text, and keeps the drawing otherwise', async () => {
+  const { initSigninPicture } = await import('../../admin_ui/assets/admin.mjs');
+  const made = [];
+  const art = { removed: null, replaceChildren: (el) => made.push(el), removeAttribute(k) { this.removed = k; } };
+  const page = { getElementById: (id) => (id === 'signinArt' ? art : null), createElement: () => ({}) };
+  const reply = (view) => async () => ({ json: async () => view });
+  assert.equal(await initSigninPicture(page, reply({ items: { signin: [{ item: 'image', image: '/api/public/view?image=7', alt: 'Our office' }] } })), true);
+  assert.equal(made[0].src, '/api/public/view?image=7');
+  assert.equal(made[0].alt, 'Our office');
+  assert.equal(art.removed, 'aria-hidden');
+  assert.equal(await initSigninPicture(page, reply({ items: { signin: [{ item: 'image', image: null }] } })), false);
+  assert.equal(await initSigninPicture(page, reply({ items: { signin: [{ item: 'image', image: 'https://evil.example/x.png' }] } })), false);
+});

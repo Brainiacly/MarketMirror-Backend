@@ -28,7 +28,7 @@ def qr_svg(link):
 def register(router, ctx):
     pending = {}  # token -> (username, expires, attempts, setup key or None, recovery codes or None); the password is never kept
 
-    ART = ('<figure class="signin-art" aria-hidden="true"><svg viewBox="0 0 260 260" width="260" height="260" focusable="false">'
+    ART = ('<figure class="signin-art" id="signinArt" aria-hidden="true"><svg viewBox="0 0 260 260" width="260" height="260" focusable="false">'
            '<circle cx="130" cy="130" r="122" fill="var(--surface-blue, #eaf3fd)"/>'
            '<path d="M60 128 130 72l70 56v74a8 8 0 0 1-8 8H68a8 8 0 0 1-8-8z" fill="var(--surface, #fff)" stroke="var(--navy, #123e6e)" stroke-width="6" stroke-linejoin="round"/>'
            '<path d="M44 136 130 64l86 72" fill="none" stroke="var(--navy, #123e6e)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>'

@@ -366,6 +366,21 @@ export function initKeepPlace(doc, storage, win = globalThis) {
   return true;
 }
 
+// Settings > Pictures and charts can replace the drawing on the sign-in page with a picture (FR-ADM-11); the drawing stays when none is chosen.
+export async function initSigninPicture(doc, fetcher = globalThis.fetch) {
+  const art = doc.getElementById?.('signinArt');
+  if (!art || !fetcher) return false;
+  try {
+    const view = await (await fetcher('/api/public/view', { cache: 'no-store' })).json();
+    const slot = (view.items?.signin || []).find(x => x.item === 'image');
+    if (!slot || !slot.image || !/^\/api\/public\/view\?image=\d+$/.test(slot.image)) return false;
+    const img = doc.createElement('img');
+    img.src = slot.image; img.alt = slot.alt || ''; img.className = 'signin-photo';
+    art.replaceChildren(img); art.removeAttribute('aria-hidden');
+    return true;
+  } catch { return false; }
+}
+
 // Keep the Models sidebar destination on the last explicitly visited workflow page.
 export function initModelNavigation(doc, storage, path = globalThis.location?.pathname || '') {
   const allowed = ['/admin/models', '/admin/testing', '/admin/model-library'];
@@ -391,6 +406,7 @@ if (typeof document !== 'undefined') {
   watchJobBar(document);
   initModelNavigation(document, globalThis.sessionStorage);
   initKeepPlace(document, globalThis.sessionStorage);
+  initSigninPicture(document);
   if (!document.querySelector?.('.workflow-tabs')) watchJob(document);
   watchJob(document, fetch, setTimeout, 5000, 'tests-run');
 }

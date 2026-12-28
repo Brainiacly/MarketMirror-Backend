@@ -8,7 +8,12 @@ import pytest
 def test_export_excludes_admin_backend_and_secrets(exported):
     for path in exported.rglob('*'):
         if path.is_file():
-            assert path.suffix in {'.html','.mjs','.js','.css','.png','.svg','.webp',''} and ('admin' not in path.name or path.name=='admin-link.mjs') and not path.name.startswith('.env'),path
+            assert path.suffix in {'.html','.mjs','.js','.css','.png','.svg','.webp',''} and ('admin' not in path.name or path.name in ('admin-link.mjs','admin.html')) and not path.name.startswith('.env'),path
+    # admin.html is only the empty frame that shows the admin pages from the server (report section 3.3.4.1); no admin page is published.
+    shell = exported/'admin.html'
+    if shell.exists():
+        text = shell.read_text(encoding='utf-8')
+        assert 'data-admin-shell' in text and '<form' not in text and 'password' not in text.lower()
     assert not (exported/'admin.mjs').exists() and not (exported/'templates').exists() and not (exported/'tests').exists()
     assert 'API_ORIGIN = "https://api.example.test"' in (exported/'js'/'core'/'Config.mjs').read_text(encoding="utf-8")
     assert all('href="/admin' not in p.read_text(encoding="utf-8") for p in exported.glob('*.html'))

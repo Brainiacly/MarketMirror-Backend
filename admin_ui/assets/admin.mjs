@@ -1,6 +1,10 @@
 // /admin_ui/assets/admin.mjs — administrator page behavior: the collapsible sidebar, confirmation messages,
 // Copy output, and live progress for the running job.
 
+// The admin page this script is on. On GitHub Pages the admin screens are shown inside the Pages admin page, which names the screen in
+// mmAdminPage (pathname, search, hash, origin, reload); at the server's own address it is the browser's location.
+export const here = (win = globalThis) => win.mmAdminPage || win.location;
+
 // COLLAPSE SIDEBAR / EXPAND SIDEBAR on desktops; MENU opens it on phones and tablets.
 export function initSidebar(doc, storage) {
   const toggle = doc.getElementById('sidebarToggle'), menu = doc.getElementById('menuButton'), side = doc.getElementById('sidebar');
@@ -249,7 +253,7 @@ export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interva
 
 // Arrange the page: drag a section by its handle (or focus the handle and press the up and down arrow keys) to move it.
 // Side-by-side boxes sit in one row element, so they move together. The order is saved for this page in this browser.
-export function initArrange(doc, storage, path = globalThis.location?.pathname || '') {
+export function initArrange(doc, storage, path = here()?.pathname || '') {
   const content = doc.querySelector?.('main .content');
   if (!content || !doc.getElementById('sidebar')) return false;
   // On a page with tabs, sections are arranged within each tab, and each tab remembers its own order.
@@ -266,7 +270,7 @@ export function initArrange(doc, storage, path = globalThis.location?.pathname |
   reset.innerHTML = '<span class="head-icon" aria-hidden="true">⟲</span><span class="head-label">Reset</span>';
   reset.title = 'Put the sections of this page back in their original order'; reset.setAttribute('aria-label', 'Reset page layout');
   reset.hidden = true;
-  reset.addEventListener('click', () => { try { for (const [, key] of areas) storage?.removeItem(key); } catch { /* ignore */ } globalThis.location?.reload(); });
+  reset.addEventListener('click', () => { try { for (const [, key] of areas) storage?.removeItem(key); } catch { /* ignore */ } here()?.reload(); });
   edit.addEventListener('click', () => {
     const on = edit.getAttribute('aria-pressed') !== 'true';
     edit.setAttribute('aria-pressed', String(on));
@@ -338,7 +342,7 @@ function arrangeIn(doc, area, storeKey, storage) {
 
 // TABS (ui.tabs): one panel shown at a time. A link to a section inside a panel (#fred, #layout…) opens that panel;
 // otherwise the last tab used on this page is opened. Arrow keys move between tabs. Without scripts every panel shows.
-export function initTabs(doc, storage, path = globalThis.location?.pathname || '') {
+export function initTabs(doc, storage, path = here()?.pathname || '') {
   for (const box of doc.querySelectorAll?.('[data-tabs]') || []) {
     const tabs = [...box.querySelectorAll('[role=tab]')];
     const panels = tabs.map(t => doc.getElementById(t.getAttribute('aria-controls')));
@@ -362,12 +366,12 @@ export function initTabs(doc, storage, path = globalThis.location?.pathname || '
       if (i >= 0) { show(i); if (target !== panels[i]) target.scrollIntoView?.({ block: 'start' }); return true; }
       return false;
     };
-    if (!openFor(globalThis.location?.hash)) {
+    if (!openFor(here()?.hash)) {
       let saved = null; try { saved = storage?.getItem(key); } catch { /* ignore */ }
       const i = tabs.findIndex(t => t.id === saved);
       show(i >= 0 ? i : 0);
     }
-    globalThis.addEventListener?.('hashchange', () => openFor(globalThis.location.hash));
+    globalThis.addEventListener?.('hashchange', () => openFor(here().hash));
   }
 }
 
@@ -390,7 +394,7 @@ function headTools(doc, storage, path) {
 
 // Links to a section (#name) land on the same spot every time: after sections are rearranged, below the
 // sticky job bar, and also when the link points at the page already open (Watch on the same page).
-export function initAnchors(doc, loc = globalThis.location) {
+export function initAnchors(doc, loc = here()) {
   const go = (id, smooth) => {
     const target = id && doc.getElementById(decodeURIComponent(id));
     if (!target) return false;
@@ -404,12 +408,12 @@ export function initAnchors(doc, loc = globalThis.location) {
     if (!link || !loc) return;
     const url = new URL(link.href, loc.href);
     if (url.origin !== loc.origin || url.pathname !== loc.pathname || !url.hash) return;
-    if (go(url.hash.slice(1), true)) { event.preventDefault(); history.replaceState(null, '', url.hash); }
+    if (go(url.hash.slice(1), true)) { event.preventDefault(); try { history.replaceState(null, '', url.hash); } catch { /* the Pages admin page keeps its own address */ } }
   });
   return true;
 }
 
-export function initIntro(doc, storage, path = globalThis.location?.pathname || '') {
+export function initIntro(doc, storage, path = here()?.pathname || '') {
   const head = doc.querySelector?.('main .content .page-head');
   const intro = head?.querySelector(':scope > p');
   if (!intro) return false;
@@ -443,7 +447,7 @@ export function initIntro(doc, storage, path = globalThis.location?.pathname || 
 // Keep a running job's output up to date: the data or model job (#job) and the system tests (#tests-run).
 // When it finishes, the page reloads so every status on it (candidates, previous runs) shows the result.
 export function watchJob(doc, fetcher = fetch, schedule = setTimeout, interval = 5000, panelId = 'job',
-                         reload = () => globalThis.location?.reload()) {
+                         reload = () => here()?.reload()) {
   const panel = doc.getElementById(panelId);
   if (!panel || panel.dataset.running !== 'true') return false;
   const label = doc.getElementById(panel.dataset.label || 'job-label');
@@ -466,14 +470,14 @@ export function watchJob(doc, fetcher = fetch, schedule = setTimeout, interval =
 // A button press reloads the same page; put the page back where it was scrolled instead of at the top.
 export function initKeepPlace(doc, storage, win = globalThis) {
   const key = 'mm-admin-place';
-  const here = () => (win.location?.pathname || '') + (win.location?.search || '');
+  const page = () => (here(win)?.pathname || '') + (here(win)?.search || '');
   const panes = () => [doc.getElementById?.('main'), doc.scrollingElement].filter(Boolean);
   doc.addEventListener?.('submit', event => {
     const form = event.target;
     if (form.method.toLowerCase() !== 'post' || form.hasAttribute('download') || /\/logout$/.test(form.action)) return;
     // A button may name the part of the page to show next (Train shows the training charts, Test the testing charts).
     const land = event.submitter?.dataset?.land || form.dataset?.land || '';
-    try { storage?.setItem(key, JSON.stringify({path: here(), tops: panes().map(p => p.scrollTop), land})); } catch { /* storage unavailable */ }
+    try { storage?.setItem(key, JSON.stringify({path: page(), tops: panes().map(p => p.scrollTop), land})); } catch { /* storage unavailable */ }
   }, true);
   let saved = null;
   try { saved = JSON.parse(storage?.getItem(key) || 'null'); storage?.removeItem(key); } catch { saved = null; }
@@ -487,7 +491,7 @@ export function initKeepPlace(doc, storage, win = globalThis) {
     go(); (win.requestAnimationFrame || (f => f()))(go);
     return true;
   }
-  if (saved.path !== here() || win.location?.hash) return false;
+  if (saved.path !== page() || here(win)?.hash) return false;
   const put = () => panes().forEach((p, i) => { if (Number.isFinite(saved.tops?.[i])) p.scrollTop = saved.tops[i]; });
   put();
   (win.requestAnimationFrame || (f => f()))(put);
@@ -510,7 +514,7 @@ export async function initSigninPicture(doc, fetcher = globalThis.fetch) {
 }
 
 // Keep the Models sidebar destination on the last explicitly visited workflow page.
-export function initModelNavigation(doc, storage, path = globalThis.location?.pathname || '') {
+export function initModelNavigation(doc, storage, path = here()?.pathname || '') {
   const allowed = ['/admin/models', '/admin/testing', '/admin/model-library'];
   const key = 'mm-admin-model-page';
   try {

@@ -117,6 +117,10 @@ def create_app(repo=None, admin=True):
     # cross-site header. Without it the browser hides the reply and the site cannot tell a busy or failing request from a server that is down.
     if origins:
         app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=['GET','POST'],allow_headers=['Content-Type'],max_age=600)
+    if admin:
+        # Outermost: the admin page on GitHub Pages reaches the admin through this (report section 3.3.4.1; web/admin_shell.py).
+        from marketmirror.web.admin_shell import AdminShell
+        app.add_middleware(AdminShell)
     from starlette.exceptions import HTTPException as StarletteHTTPException
     from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
     from fastapi.exception_handlers import http_exception_handler
@@ -128,7 +132,7 @@ def create_app(repo=None, admin=True):
         if exc.status_code==401 and request.method=='GET':return RedirectResponse('/admin/login',303)
         back=request.headers.get('referer') or '/admin'
         if not back.startswith(str(request.base_url)):back='/admin'
-        body=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not completed | Market Mirror Admin</title><link rel="stylesheet" href="/static/css/admin.css?v=58"></head><body><main><section class="panel error"><h1>Not completed</h1><p>{escape(str(exc.detail))}</p><p><a href="{escape(back)}">Go back</a></p></section></main></body></html>'
+        body=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not completed | Market Mirror Admin</title><link rel="stylesheet" href="/static/css/admin.css?v=59"></head><body><main><section class="panel error"><h1>Not completed</h1><p>{escape(str(exc.detail))}</p><p><a href="{escape(back)}">Go back</a></p></section></main></body></html>'
         return HTMLResponse(body,status_code=exc.status_code,headers={'Cache-Control':'no-store'})
     mimetypes.add_type('text/javascript', '.mjs', strict=True)
     mimetypes.add_type('text/javascript', '.js', strict=True)

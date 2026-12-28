@@ -479,8 +479,9 @@ export function testFinished(before, now) {
 /** Reload the page in place (same scroll spot) so the results table shows the new result. */
 function refreshInPlace(doc, win = globalThis) {
   const panes = [doc.getElementById("main"), doc.scrollingElement].filter(Boolean);
-  try { win.sessionStorage?.setItem("mm-admin-place", JSON.stringify({ path: win.location.pathname + win.location.search, tops: panes.map((p) => p.scrollTop) })); } catch { /* storage unavailable */ }
-  win.location.reload();
+  const page = win.mmAdminPage || win.location;  // on GitHub Pages: the admin screen shown inside the Pages admin page
+  try { win.sessionStorage?.setItem("mm-admin-place", JSON.stringify({ path: page.pathname + page.search, tops: panes.map((p) => p.scrollTop) })); } catch { /* storage unavailable */ }
+  page.reload();
 }
 
 export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
@@ -490,7 +491,7 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   const pick = doc.querySelector("[data-job-select]");
   let latest = null, hover = null, timer = null, requestNumber = 0;
   // Watch on the job bar opens this page for one run (?job= or ?test=): show that run until another is picked.
-  const wanted = new URLSearchParams(globalThis.location?.search ?? "").get(kind === "test" ? "test" : "job") || "";
+  const wanted = new URLSearchParams((globalThis.mmAdminPage || globalThis.location)?.search ?? "").get(kind === "test" ? "test" : "job") || "";
   const tick = async () => {
     const request = ++requestNumber;
     const chosen = (pick && pick.value) || wanted;

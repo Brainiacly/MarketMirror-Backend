@@ -51,13 +51,9 @@ Keep the existing production settings; edit or add the single `MM_PUBLIC_FRONTEN
 
 Keep Uvicorn on loopback. Back up the existing `/etc/nginx/sites-available/marketmirror` file privately, then install `docs/nginx-marketmirror-api.conf` at that path (review certificate paths and ACME webroot against the live configuration first). Run `sudo nginx -t` before reload. If validation fails, restore the previous proxy file and investigate; do not leave an invalid configuration. Reload the validated proxy and start `marketmirror.service`. Inspect service logs and the mandatory test gate. Do not expose administrator routes via the public proxy. The API remains publicly reachable; CORS is not authentication.
 
-Verify public HTTPS `/` and `/admin` and `/static/admin-settings.mjs` return 404, and `/api/health` returns 200. Test CORS preflight from the exact Pages origin. Check public comparisons and reports from https://brainiacly.github.io/MarketMirror/ and the private admin through the SSH tunnel:
+Verify `/api/health` returns 200 and test CORS preflight from the exact Pages origin. Check public comparisons and reports from https://brainiacly.github.io/MarketMirror/.
 
-```powershell
-ssh -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:18080:127.0.0.1:8080 -L 127.0.0.1:18000:127.0.0.1:8000 ubuntu@142.44.240.172
-```
-
-Private admin: http://127.0.0.1:18000/admin. Code-server: http://127.0.0.1:18080/. Keep SSH open. Do not add public ports for the admin or MySQL. Retain existing certificate renewal and check it independently.
+Administrators open https://brainiacly.github.io/MarketMirror/admin.html (report section 3.3.4.1). That page fetches each admin screen from this server with the header `X-MM-Shell`, keeps the sign-in for its browser tab only, and sends it as the header `X-MM-Cookie`; `marketmirror/web/admin_shell.py` answers only `MM_PUBLIC_FRONTEND_ORIGIN`. After the Pages admin works, set `MM_ADMIN_SHELL_ONLY=true` in `.env` and restart: `/admin` at the server's own address then returns 404. Code-server stays private through the SSH tunnel (`-L 127.0.0.1:18080:127.0.0.1:8080`). Do not add public ports for MySQL. Retain existing certificate renewal and check it independently.
 
 Record both verified commit IDs. If rollback is necessary, restore reviewed source from the known-good commit or private source backup and the compatible proxy configuration. Do not roll back or overwrite the live database or model files as part of a routine source rollback. Check schema compatibility and stop the app first.
 

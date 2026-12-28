@@ -45,7 +45,7 @@ def page(title, body, site, status=200):
             f'<h1>{escape(title)}</h1><p class="hint">This is the basic version of the comparison. It works without scripts and gives the same answer as the interactive site, '
             f'without the interactive charts or saved runs. <a href="{site}compare.html">Try the interactive comparison</a>.</p>{body}</main>'
             f'<footer class="site-footer"><span class="footer-note">Market Mirror is an educational simulator, not financial advice.</span>'
-            f'<nav class="footer-links" aria-label="Site information"><a href="{site}index.html#about">About</a><a href="{site}credits.html">Credits and licenses</a><a href="{site}problem.html">Report a problem</a><a href="/admin/login" target="_blank" rel="noopener">Admin sign in (opens a new tab)</a></nav></footer>'
+            f'<nav class="footer-links" aria-label="Site information"><a href="{site}index.html#about">About</a><a href="{site}credits.html">Credits and licenses</a><a href="{site}problem.html">Report a problem</a><a href="{site}admin.html" target="_blank" rel="noopener">Admin sign in (opens a new tab)</a></nav></footer>'
             '</body></html>')
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 

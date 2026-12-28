@@ -339,6 +339,9 @@ test('links to a section scroll to it on this page and flash it', () => {
     assert.equal(fire(window, document.getElementById('away'), 'click').defaultPrevented, false);
     assert.equal(fire(window, document.getElementById('gone'), 'click').defaultPrevented, false);
     assert.equal(fire(window, document.getElementById('top'), 'click').defaultPrevented, false);
+    // Shown inside the Pages admin page, the address cannot change; the section is still shown.
+    globalThis.history = { replaceState: () => { throw new Error('SecurityError'); } };
+    assert.equal(fire(window, document.getElementById('here'), 'click').defaultPrevented, true);
     const none = page('<a href="/x#y">y</a>');
     admin.initAnchors(none.document, null);
     fire(none.window, none.document.querySelector('a'), 'click');
@@ -512,4 +515,11 @@ test('value groups are named in plain words', () => {
   assert.equal(admin.partName('lstm.bias_ih_l0'), 'Inputs into the memory, layer 1');
   assert.equal(admin.partName('projection.0.weight'), 'Dense layer');
   assert.equal(admin.partName('something.else'), 'something.else');
+});
+
+test('inside the Pages admin page, the scripts read the admin screen it names, not the Pages address', () => {
+  const shown = { pathname: '/admin/models', search: '?job=2', hash: '' };
+  assert.equal(admin.here({ mmAdminPage: shown, location: { pathname: '/MarketMirror/admin.html' } }), shown);
+  const own = { pathname: '/admin/data' };
+  assert.equal(admin.here({ location: own }), own);
 });

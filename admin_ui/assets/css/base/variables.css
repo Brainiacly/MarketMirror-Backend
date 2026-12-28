@@ -154,3 +154,7 @@ body { background: var(--page-bg); color: var(--text); }
 :root[data-theme="dark"] input, :root[data-theme="dark"] select, :root[data-theme="dark"] textarea,
 :root[data-theme="comfort"] input, :root[data-theme="comfort"] select, :root[data-theme="comfort"] textarea { background: var(--surface); color: var(--text); }
 :root[data-theme="dark"] img.logo-light { display: none; }
+/* Footer: the same colours as the public site's footer in each theme. */
+:root { --footer-bg: #f3f7fb; --footer-text: var(--muted); --footer-line: #cfe3d3; --footer-link: var(--blue); --footer-current: var(--navy); }
+:root[data-theme="dark"] { --footer-bg: #101b20; --footer-text: #f4f6f6; --footer-line: #55ba65; --footer-link: #e4f9e8; --footer-current: #fff; }
+:root[data-theme="comfort"] { --footer-bg: #e8dcc2; --footer-text: #5c4f3c; --footer-line: #cbb88f; --footer-link: #2d5f73; --footer-current: #3d3326; }

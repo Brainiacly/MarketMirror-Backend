@@ -648,12 +648,6 @@ details.output[open] > .output-buttons { margin: 8px 0; }
 .message-note { display: grid; gap: 8px; }
 .message-note textarea { width: 100%; min-height: 5rem; }
 
-/* The same footer on every Admin page. */
-.footer-frame { max-width: 1200px; width: 100%; min-width: 0; margin: 0 auto; padding: 0 16px 4px; }
-.admin-footer { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: space-between; min-width: 0; margin: 0; padding: 8px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; align-items: baseline; }
-.admin-footer > span { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
-.admin-footer nav { display: flex; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; gap: 6px 14px; }
-.admin-footer nav a { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-bottom: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-blue); }
 .bulk-bar[hidden] { display: none; }
 .bulk-bar .btn[aria-disabled=true], .bulk-restore > summary[aria-disabled=true] { opacity: .55; cursor: not-allowed; }
@@ -730,8 +724,6 @@ details.output[open] > .output-buttons { margin: 8px 0; }
 .pick-column legend { font-weight: 800; padding: 0 6px; }
 .pick-column .check { display: flex; margin: 4px 0; }
 /* Footer Sign out looks like the Main site link beside it. */
-.admin-footer nav form { display: inline; margin: 0; }
-.admin-footer .btn-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; min-height: 0; }
 /* Train and Test: presets on one row, all three buttons on one row, extra charts folded away. */
 .preset-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 0 0 12px; }
 .preset-row label { display: grid; gap: 4px; font-weight: 700; }
@@ -758,13 +750,7 @@ details.output[open] > .output-buttons { margin: 8px 0; }
 .pick-column .check.pick { display: flex; align-items: baseline; gap: 8px; margin: 2px 0; }
 .pick-column .check.pick span { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
 .pick-column .check.pick small { color: var(--muted); font-weight: 400; }
-.admin-footer nav { align-items: baseline; }
 
-/* The footer stays at the bottom of the window on every page and tab, long or short; only the content scrolls behind it. */
-main { display: flex; flex-direction: column; }
-main > .content { flex: 1 0 auto; width: 100%; box-sizing: border-box; align-content: start; }
-main > .footer-frame { flex: 0 0 auto; position: sticky; bottom: 0; z-index: 5; max-width: none; background: var(--page-bg);
-  padding-inline: max(16px, calc((100% - 1200px) / 2 + 16px)); box-shadow: 0 -6px 12px -10px rgba(0, 0, 0, .35); }
 
 /* Chart pickers on Train and Test: one button per chart, with room between them; they wrap onto more rows on a phone. */
 .chart-pick { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 12px; }
@@ -907,8 +893,6 @@ td .actions > .btn, td .actions > form { width: auto; }
 .head-btn .head-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .head-btn .head-icon { font-size: 1.05rem; line-height: 1; }
 /* Footer: the public site's mark and note on the left, one-word links on the right. */
-.admin-footer .footer-note { display: inline-flex; align-items: center; gap: 8px; }
-.admin-footer .footer-mark { border-radius: 5px; flex: none; }
 /* Train new model: Train and test or Train, a Clone picker and Random, in one row that wraps on small screens. */
 .start-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 4px; flex-basis: 100%; }
 .start-row .start-train { display: contents; }
@@ -947,4 +931,20 @@ td .actions > .btn, td .actions > form { width: auto; }
   .start-row > .clone-pick, .start-row .settings-actions > .btn, .start-row > .dialog-open { flex: 1 1 40%; min-width: 0; }
   .start-row .btn, .start-row select { width: 100%; min-width: 0; white-space: nowrap; padding-inline: 8px; }
   .pick-row > select { flex: 1; min-width: 0; }
+}
+
+/* The footer: the same bar as the public site's (css/layout/footer.css there), across the whole window below the sidebar and the content,
+   on every Admin page. It sits outside the scrolling area, so it is always at the bottom and always the same height. */
+.site-footer { display: flex; align-items: center; gap: 6px 18px; flex-wrap: wrap; flex: none; padding: 6px 16px calc(6px + env(safe-area-inset-bottom, 0px));
+  font-size: .8rem; line-height: 1.55; color: var(--footer-text); background: var(--footer-bg); border-top: 1px solid var(--footer-line); }
+.site-footer .footer-note { display: flex; align-items: center; gap: 8px; flex: 1 1 24rem; min-width: 0; overflow-wrap: anywhere; }
+.site-footer .footer-mark { width: 28px; height: 28px; border-radius: 6px; vertical-align: middle; flex: none; }
+.footer-links { display: flex; flex: 1 1 24rem; min-width: 0; flex-wrap: wrap; justify-content: flex-end; gap: 4px 18px; }
+.footer-links a { display: inline-flex; align-items: center; min-height: 32px; color: var(--footer-link); min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+/* Phones: the public site's slim bar, one row of short links. */
+@media (max-width: 640px) {
+  .site-footer { padding: 2px 10px calc(2px + env(safe-area-inset-bottom, 0px)); box-shadow: 0 -4px 12px rgba(0, 0, 0, .08); }
+  .site-footer .footer-note, .footer-links .footer-credits { display: none; }
+  .footer-links { flex: 1 1 100%; flex-wrap: nowrap; justify-content: space-around; gap: 0 8px; }
+  .footer-links a { justify-content: center; text-align: center; white-space: nowrap; min-height: 40px; }
 }

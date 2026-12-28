@@ -232,6 +232,22 @@ test('live updates: follow the job picked, redraw on hover, chips, tabs, theme a
   } finally {
     restoreT();
   }
+  // Inside the Pages admin page, the screen it names is read and reloaded, not the Pages address.
+  const shownReloads = [];
+  const answersP = [{ ok: true, json: async () => ({ ...FULL, live: { running: true, tests: [{ id: '9', title: 'Model tests' }], test: '9' } }) },
+    { ok: true, json: async () => ({ ...FULL, live: { running: false, tests: [] } }) }];
+  let nextP = null;
+  const restoreP = globalSet({ location: { pathname: '/MarketMirror/admin.html', search: '?p=x', reload: () => shownReloads.push('pages') },
+    mmAdminPage: { pathname: '/admin/testing', search: '?test=9', reload: () => shownReloads.push('screen') }, sessionStorage: store });
+  try {
+    training.start(lab(LAB('testLab') + '<div id="main"></div>').document, async (url) => { queries.push(url); return answersP.shift(); }, (fn) => { nextP = fn; });
+    await tick(); await tick();
+    assert.equal(queries.at(-1), '/admin/training/data?test=9');
+    await nextP(); await tick();
+    assert.deepEqual(shownReloads, ['screen']);
+  } finally {
+    restoreP();
+  }
   // A reply that arrives after a newer request is ignored.
   const racing = lab();
   let release = null;

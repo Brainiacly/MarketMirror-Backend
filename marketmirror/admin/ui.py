@@ -84,12 +84,12 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
                         for key, href, label in GROUPS[section])
         body = f'<nav class="workflow-tabs" aria-label="{escape(name)}">{strip}</nav>' + body
     site = escape(public_site())
-    # The footer matches the public site's: the mark, the same one-line note and one-word links. Site and Logout are only in the top bar.
-    links = (f'<a href="{site}index.html#about" data-keep-theme>About</a><a href="{site}credits.html" data-keep-theme>Credits</a>'
+    # The same footer as the public site: one bar across the bottom of the window on every page, with the mark, the note and short links.
+    links = (f'<a href="{site}index.html#about" data-keep-theme>About</a><a class="footer-credits" href="{site}credits.html" data-keep-theme>Credits and licenses</a>'
              + ('<a href="/admin/learn">Learn</a>' if row else ''))
-    footer = ('<footer class="admin-footer"><span class="footer-note"><img class="footer-mark" src="/static/brand.png" alt="" width="24" height="24">'
+    footer = ('<footer class="site-footer admin-footer"><span class="footer-note"><img class="footer-mark" src="/static/brand.png" alt="" width="28" height="28">'
               'Market Mirror is an educational simulator, not financial advice.</span>'
-              f'<nav aria-label="Site information">{links}</nav></footer>')
+              f'<nav class="footer-links" aria-label="Site information">{links}</nav></footer>')
     html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle, footer=footer)
     if logo:
         # A logo chosen in Settings > Pictures and charts replaces the built-in one in the top bar.

@@ -9,9 +9,10 @@ body {
   margin: 0;
 }
 
+/* Top bar, job bar, then the sidebar and content filling the rest, then the footer: only the content scrolls. */
 body {
-  display: grid;
-  grid-template-rows: auto 1fr;
+  display: flex;
+  flex-direction: column;
   height: 100dvh;
   overflow: hidden;
   font: 16px/1.55 var(--font);

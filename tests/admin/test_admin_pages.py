@@ -196,9 +196,10 @@ def test_frame_sidebar_and_errors(repo, client):
     assert 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data updates</span>' in data
     tabs = client.get('/admin/messages').text
     assert 'aria-label="Alerts"' in tabs and '>Alerts</a>' in tabs and '>Visitor reports</a>' in tabs
-    footer = page[page.index('class="admin-footer"'):]
+    footer = page[page.index('class="site-footer admin-footer"'):]
+    assert page.index('</main>') < page.index('<footer') < page.index('id="confirmDialog"'), 'one footer bar across the window, outside the scrolling content'
     assert '>Logout</button>' in page and '>Logout</button>' not in footer and 'Site</span></a>' in page and 'Site</span></a>' not in footer, 'Site and Logout only in the top bar'
-    assert 'Market Mirror is an educational simulator, not financial advice.' in footer and '>About</a>' in footer and '>Credits</a>' in footer and '>Learn</a>' in footer
+    assert 'Market Mirror is an educational simulator, not financial advice.' in footer and '>About</a>' in footer and '>Credits and licenses</a>' in footer and '>Learn</a>' in footer
     assert 'Market Mirror Admin' not in footer, 'Admin is named once, at the top'
     assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span><span class="who-name">Admin</span>' in page and '<h1 class="top-title">' in page
     assert page.count('aria-current="page"') == 1

@@ -478,9 +478,12 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   const kind = root.id === "testLab" ? "test" : "train";
   const pick = doc.querySelector("[data-job-select]");
   let latest = null, hover = null, timer = null, requestNumber = 0;
+  // Watch on the job bar opens this page for one run (?job= or ?test=): show that run until another is picked.
+  let wanted = "";
+  try { wanted = new URLSearchParams(globalThis.location?.search || "").get(kind === "test" ? "test" : "job") || ""; } catch { /* no address */ }
   const tick = async () => {
     const request = ++requestNumber;
-    const chosen = pick && pick.value;
+    const chosen = (pick && pick.value) || wanted;
     try {
       const response = await fetcher(`${root.dataset.url}${chosen ? `?${kind === "test" ? "test" : "job"}=${encodeURIComponent(chosen)}` : ""}`, { credentials: "same-origin", cache: "no-store" });
       if (response.ok) {

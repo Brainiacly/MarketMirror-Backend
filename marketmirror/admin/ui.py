@@ -8,14 +8,15 @@ from marketmirror.core.display_dates import display_dates
 
 # The sidebar is the Dashboard and the eight windows of the report's Figure 30, in the same order (Figure 34).
 # A window with more than one page shows them as tabs across its top. Every page keeps its own address.
-SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'), ('held', '/admin/held', 'Held revisions', '⚑'),
-            ('workflow', '/admin/models', 'Models', '◈'), ('tests', '/admin/tests', 'Tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'),
+SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'),
+            ('workflow', '/admin/models', 'Models', '◈'), ('tests', '/admin/tests', 'System tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'),
             ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'), ('backups', '/admin/backups', 'Backup and restore', '⟲'))
 # The tabs inside Models, in order: (key, address, label, None: unnumbered).
 WORKFLOW = (('models', '/admin/models', 'Train', None), ('testing', '/admin/testing', 'Test', None), ('library', '/admin/model-library', 'Saved models', None))
 STEPS = {key: n for key, _, _, n in WORKFLOW}
 # Each section's tabs: section -> ((page key, address, label), ...). A section with one page has no tab strip.
-GROUPS = {'workflow': tuple((key, href, label) for key, href, label, _ in WORKFLOW),
+GROUPS = {'data': (('data', '/admin/data', 'Update data'), ('held', '/admin/held', 'Held revisions'), ('sources', '/admin/sources', 'Sources and rules')),
+          'workflow': tuple((key, href, label) for key, href, label, _ in WORKFLOW),
           'alerts': (('alerts', '/admin/alerts', 'Alerts'), ('messages', '/admin/messages', 'Visitor reports'))}
 SECTION_OF = {key: section for section, pages in GROUPS.items() for key, *_ in pages}
 IN_WORKFLOW = {key for key, *_ in WORKFLOW}
@@ -45,7 +46,7 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
         current = SECTION_OF.get(active, active)
         held = int(row.get('held') or 0) if hasattr(row, 'get') else 0
         links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == current else ""}><span class="icon" aria-hidden="true">{icon}</span>'
-                        f'<span class="label">{label}</span>' + (f'<span class="nav-count" aria-label="{held} waiting">{held}</span>' if key == 'held' and held else '') + '</a>'
+                        f'<span class="label">{label}</span>' + (f'<span class="nav-count" aria-label="{held} held revisions waiting">{held}</span>' if key == 'data' and held else '') + '</a>'
                         for key, href, label, icon in SECTIONS)
         sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
@@ -64,6 +65,8 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
     # Every signed-in page shows a progress bar under the top bar while a data, training or test job runs.
     jobbar = ('<div class="job-bar" id="jobBar" data-url="/admin/job" hidden><div class="job-bar-text"><span class="job-dot" aria-hidden="true"></span>'
               '<strong id="jobBarTitle">Working</strong><span id="jobBarDetail" role="status" aria-live="polite"></span>'
+              '<span class="job-bar-step" id="jobBarStep" hidden><button type="button" id="jobBarPrev" aria-label="Previous job">‹</button>'
+              '<span id="jobBarCount"></span><button type="button" id="jobBarNext" aria-label="Next job">›</button></span>'
               '<a href="/admin/models#train-model" id="jobBarLink">Watch</a></div><div class="job-bar-track"><div class="job-bar-fill" id="jobBarFill"></div></div></div>') if row else ''
     # The page title sits in the middle of the top bar (like the public site) to give the page more room.
     import re as _re
@@ -82,8 +85,11 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
         body = f'<nav class="workflow-tabs" aria-label="{escape(name)}">{strip}</nav>' + body
     site = escape(public_site())
     # Signed in: Sign out and Main site side by side (Main site tells the public site you are signed in). Signed out: Main site only.
-    links = ('<a href="/admin/learn">Learn</a>' + form('logout', row['csrf'], 'Sign out', style='link') + f'<a href="{site}?admin=1" data-keep-theme>Main site</a>') if row else f'<a href="{site}" data-keep-theme>Main site</a>'
-    footer = (f'<footer class="admin-footer"><span>Market Mirror Admin · an educational buy-versus-rent simulator</span>'
+    about = f'<a href="{site}credits.html" data-keep-theme>About</a>'
+    links = (about + '<a href="/admin/learn">Learn</a>' + f'<a href="{site}?admin=1" data-keep-theme>Main site</a>' + form('logout', row['csrf'], 'Sign out', style='link')) if row \
+        else about + f'<a href="{site}" data-keep-theme>Main site</a>'
+    # A slim footer (team review): one short line with About, Learn, Main site and Sign out.
+    footer = (f'<footer class="admin-footer"><span>Market Mirror Admin · CSC 687 capstone</span>'
               f'<nav aria-label="Admin footer">{links}</nav></footer>')
     html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle, footer=footer)
     if logo:

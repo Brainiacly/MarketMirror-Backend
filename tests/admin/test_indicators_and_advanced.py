@@ -174,7 +174,7 @@ def test_settings_advanced_reset_and_clear_models(repo, client, monkeypatch):
     assert 'Saved models now: 1 approved, 1 candidate' in client.get('/admin/settings').text
     assert client.post('/admin/settings/advanced/clear-models', data={'token': t, 'password': PASSWORD, 'code': fresh_code()}).status_code == 422
     done = client.post('/admin/settings/advanced/clear-models', data={'token': t, 'confirm': '1', 'password': PASSWORD, 'code': fresh_code()}, follow_redirects=False)
-    assert done.status_code == 303 and done.headers['location'].endswith('#tab-advanced')
+    assert done.status_code == 303 and done.headers['location'].endswith('#tab-maintenance')
     assert repo.models() == [] and published == [1] and backups == [1, 1]
 
 

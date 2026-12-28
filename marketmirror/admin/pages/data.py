@@ -33,7 +33,7 @@ def result_cell(last):
 
 UPDATE_WORDS = {'loaded': 'New data downloaded, checked and loaded', 'unchanged': 'Checked; no new data', 'failed': 'Failed; the earlier data was kept',
                 'held': 'Changes held for review'}
-NEXT_STEP = {'failed': 'try Update data again later; if it keeps failing, check API settings', 'held': 'review it in Held revisions'}
+NEXT_STEP = {'failed': 'try Update data again later; if it keeps failing, check Sources and rules', 'held': 'review it in Held revisions'}
 
 
 def latest_attempts(repo):
@@ -211,7 +211,7 @@ def register(router, ctx):
                         + ui.tabs('dataTabs', [('tab-market', 'Market data', market), ('tab-indicators', 'Economic indicators', indicators_tab(repo, t, everything, sources, locked))], 'Data')
                         + '</details>', 'have')
         from marketmirror.admin.pages.settings import schedule_form, gaps_form
-        body += '<p class="note">When updates run and how missing months are filled are set in <a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.</p>'
+        body += '<p class="note">When updates run is set in <a href="/admin/settings#tab-schedule">Settings, Schedules and jobs</a>; how missing months are filled is in <a href="/admin/sources">Sources and rules</a>.</p>'
         body += ctx.job_panel(row)
         return ctx.page('Data updates', body, row, active='data')
 
@@ -249,12 +249,12 @@ def register(router, ctx):
                         ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for review.', 'ok'), 'held',
                         note='After accepting a revision, run Update data in Data updates to publish it. ' + held_help)
-        body += '<p class="note">How big a change must be to wait here is set in <a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.</p>'
+        body += '<p class="note">How big a change must be to wait here is set in <a href="/admin/sources">Sources and rules</a>.</p>'
         from marketmirror.data.prepared_market import published
         prepared = published(request.app.state.repo)
         body += ui.card('Missing months', coverage_chart(prepared.get('verified', {}), prepared.get('estimates', {})),
                         note='Amber months are missing and filled in by estimate. If a later update reports one of them, it shows in the list above as Filled in. '
-                             'How estimates are made is set in <a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.')
+                             'How estimates are made is set in <a href="/admin/sources">Sources and rules</a>.')
         return ctx.page('Held revisions', body, row, active='held')
 
     @router.post('/admin/held/limits')
@@ -266,7 +266,7 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', f"Revision hold limits set to {limits['share'] * 100:g}% and {limits['stock_points'] * 100:g} points for stock returns")
-        return ctx.back('/admin/settings#tab-schedule')
+        return ctx.back('/admin/sources#limits')
 
     @router.get('/admin/data/{key}')
     def source_page(key: str, request: Request):

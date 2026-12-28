@@ -649,8 +649,8 @@ details.output[open] > .output-buttons { margin: 8px 0; }
 .message-note textarea { width: 100%; min-height: 5rem; }
 
 /* The same footer on every Admin page. */
-.footer-frame { max-width: 1200px; width: 100%; min-width: 0; margin: 0 auto; padding: 0 16px 16px; }
-.admin-footer { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: space-between; min-width: 0; margin: 0; padding: 14px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; }
+.footer-frame { max-width: 1200px; width: 100%; min-width: 0; margin: 0 auto; padding: 0 16px 4px; }
+.admin-footer { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: space-between; min-width: 0; margin: 0; padding: 8px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; align-items: baseline; }
 .admin-footer > span { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
 .admin-footer nav { display: flex; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; gap: 6px 14px; }
 .admin-footer nav a { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
@@ -883,3 +883,19 @@ td .actions > .btn, td .actions > form { width: auto; }
 .cards.dash-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 900px) { .cards.dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .cards.dash-tiles { grid-template-columns: minmax(0, 1fr); } }
+/* Settings > Maintenance: the Danger zone heading sets the irreversible actions apart. */
+.danger-head { margin: 28px 0 12px; padding: 14px 18px; border: 2px solid var(--red); border-radius: 12px; background: color-mix(in srgb, var(--red) 7%, var(--surface)); }
+.danger-head h2 { margin: 0 0 4px; color: var(--red); font-size: 1.25rem; }
+.danger-head p { margin: 0; }
+/* Saved models: one line per model with its qualifying count; All scores opens below the name; Use and Delete line up in every row. */
+.row-more { margin-top: 4px; font-size: .9rem; }
+.row-more > summary { cursor: pointer; color: var(--blue); width: max-content; }
+.row-more[open] .score-chips { margin-top: 6px; }
+.model-actions { display: grid; grid-template-columns: repeat(2, minmax(9.5rem, 1fr)); gap: 8px; align-items: center; }
+.model-actions > form, .model-actions .btn { width: 100%; }
+@media (max-width: 600px) { .model-actions { grid-template-columns: minmax(0, 1fr); } .model-actions-gap { display: none; } }
+/* System tests: the last server-start check and the latest full suite side by side. */
+.run-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 12px; }
+.run-box { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-grey); }
+.run-box h3 { margin: 0 0 6px; font-size: 1rem; }
+.run-box p { margin: 0 0 6px; }

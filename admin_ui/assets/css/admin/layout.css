@@ -249,3 +249,8 @@ main:focus {
 
 /* A logo chosen in Settings > Pictures and charts keeps the built-in logo's height and its own shape. */
 .top .brand img.custom-logo { width: auto; max-width: 160px; height: 40px; object-fit: contain; }
+/* Several jobs: ‹ and › step through them on the bar. */
+.job-bar-step { display: inline-flex; align-items: center; gap: 4px; }
+.job-bar-step button { width: 28px; height: 28px; min-height: 0; padding: 0; border: 1px solid var(--job-line); border-radius: 50%; background: transparent; color: var(--job-text); font-size: 1.1rem; line-height: 1; cursor: pointer; }
+.job-bar-step button:hover, .job-bar-step button:focus-visible { background: var(--job-line); }
+.job-bar-step [hidden] { display: none; }

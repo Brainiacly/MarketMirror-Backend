@@ -151,7 +151,7 @@ def calculations_card(repo, t):
                      confirm=('Restore the defaults?', 'Every number goes back to its default.', 'Restore defaults', False)) + '</div>')
     from marketmirror.core import secrets
     got = ui.when(table['fetched_at']) if table.get('fetched_at') else 'never'
-    census = '' if secrets.is_set(national_values.CENSUS_KEY) else ' Property tax needs a free Census key first (see API settings).'
+    census = '' if secrets.is_set(national_values.CENSUS_KEY) else ' Property tax needs a free Census key first (see Data updates, Sources and rules).'
     national = ('<h3>National numbers by year</h3>'
                 f'<p>Property tax and renters insurance can follow national numbers for any year. Last downloaded: {got}. '
                 f'Numbers set to "newest year" update by themselves after each monthly data update.{census}</p>'
@@ -196,6 +196,26 @@ def schedule_form(repo, t):
     return nxt + settings_form('settings/schedule', t, 'Save schedule', controls)
 
 
+def providers_card():
+    """Data updates > Sources and rules: every data provider, whether its key is set up, and how to set it up."""
+    from marketmirror.core import secrets as _secrets
+    providers = (('FRED (Federal Reserve Bank of St. Louis)', _secrets.is_set(_secrets.FRED_KEY), 'Mortgage rates, inflation, the FHFA index and the economic indicators',
+                  'Sign in to the server and run <code>python api/fred_key.py</code> from the backend folder. It asks for the key without showing it, tests it with FRED and saves it.'),
+                 ('Zillow', True, 'Home values and rents', 'Public files; no key is needed.'),
+                 ('Robert Shiller, Yale University', True, 'Stock returns and the long-run indicators', 'Public file; no key is needed.'),
+                 ('U.S. Census Bureau (optional)', _secrets.is_set('MM_CENSUS_API_KEY'), 'National property tax by year, for Settings > Calculations',
+                  'Get a free key at api.census.gov/data/key_signup.html. Then sign in to the server and run <code>python -m api.census_key</code> from the backend folder.'))
+    missing = [name for name, ready, _, _ in providers if not ready and 'optional' not in name]
+    rows = [[ui.escape(name), ui.status_tag('All set', 'ok') if ready else (ui.status_tag('Not set up (optional)', 'neutral') if 'optional' in name else ui.status_tag('Needs setup', 'warn')), ui.escape(what),
+             ui.dialog("Replace key" if ready and ("FRED" in name or "Census" in name) else "Set up" if not ready else "Details", name, f'<p>{how}</p>', 'primary' if not ready and 'optional' not in name else 'secondary')] for name, ready, what, how in providers]
+    return ui.card('Data sources and keys', f'<details class="review"{" open" if missing else ""}><summary>'
+                              + ('All set: every data provider is ready' if not missing else 'Needs setup: ' + ui.escape(', '.join(missing))) + '</summary>'
+                              + ui.table(['Provider', 'Status', 'What it supplies', 'Edit or replace'], rows, 'Data providers')
+                              + '<p class="hint">Keys are kept only in the server\'s settings file, never in the database or on any page. No key or part of a key is ever shown here.</p></details>',
+                              'fred', note='Where each kind of data comes from. The rules for missing months and held revisions are below.',
+                              status=('All set', 'ok') if not missing else ('Needs setup', 'warn'))
+
+
 def forecast_form(repo, t):
     """How many years past the last verified data the forecasts run. Saving prepares the forecasts again."""
     from marketmirror.data.prepared_market import forecast_years, FORECAST_YEARS, LOWEST_YEARS, HIGHEST_YEARS
@@ -209,7 +229,7 @@ def forecast_form(repo, t):
 def gaps_form(repo, t):
     """Missing data points: chosen with the training settings because it decides which months are estimated."""
     gp = gap_policy.load(repo)
-    return ('<h3>Missing data points</h3><p class="hint">Filled months are labeled Estimated and are never used to train or test the model. '
+    return ('<p class="hint">Filled months are labeled Estimated and are never used to train or test the model. '
             'Longer gaps stay missing. Steady growth usually fits prices and rents better than a straight line. Run Update data to apply a change.</p>'
             + ui.form('settings/gaps', t, 'Save missing data settings', '<div class="fields two">'
                       + ui.field('Longest gap filled (months, 0–12)', ui.number('consecutive', 0, gap_policy.MAXIMUM, gp.consecutive))
@@ -255,21 +275,6 @@ def register(router, ctx):
         groups['site'] += '<script type="module" src="/static/site_preview.mjs?v=1"></script>'
         groups['pictures'] = pictures_card(repo, t) + charts_card(repo, t)
         from marketmirror.core import secrets as _secrets
-        providers = (('FRED (Federal Reserve Bank of St. Louis)', _secrets.is_set(_secrets.FRED_KEY), 'Mortgage rates, inflation, the FHFA index and the economic indicators',
-                      'Sign in to the server and run <code>python api/fred_key.py</code> from the backend folder. It asks for the key without showing it, tests it with FRED and saves it.'),
-                     ('Zillow', True, 'Home values and rents', 'Public files; no key is needed.'),
-                     ('Robert Shiller, Yale University', True, 'Stock returns and the long-run indicators', 'Public file; no key is needed.'),
-                     ('U.S. Census Bureau (optional)', _secrets.is_set('MM_CENSUS_API_KEY'), 'National property tax by year, for Settings > Calculations',
-                      'Get a free key at api.census.gov/data/key_signup.html. Then sign in to the server and run <code>python -m api.census_key</code> from the backend folder.'))
-        missing = [name for name, ready, _, _ in providers if not ready and 'optional' not in name]
-        rows = [[ui.escape(name), ui.status_tag('All set', 'ok') if ready else (ui.status_tag('Not set up (optional)', 'neutral') if 'optional' in name else ui.status_tag('Needs setup', 'warn')), ui.escape(what),
-                 ui.dialog("Replace key" if ready and ("FRED" in name or "Census" in name) else "Set up" if not ready else "Details", name, f'<p>{how}</p>', 'primary' if not ready and 'optional' not in name else 'secondary')] for name, ready, what, how in providers]
-        groups['data'] += ui.card('API settings', f'<details class="review"{" open" if missing else ""}><summary>'
-                                  + ('All set: every data provider is ready' if not missing else 'Needs setup: ' + ui.escape(', '.join(missing))) + '</summary>'
-                                  + ui.table(['Provider', 'Status', 'What it supplies', 'Edit or replace'], rows, 'Data providers')
-                                  + '<p class="hint">Keys are kept only in the server\'s settings file, never in the database or on any page. No key or part of a key is ever shown here.</p></details>',
-                                  'fred', note='The data update schedule and the missing-data rules are on the Schedules and limits tab.',
-                                  status=('All set', 'ok') if not missing else ('Needs setup', 'warn'))
         groups['calc'] += calculations_card(repo, t)
         e = email_settings(repo)
         from marketmirror.operations import notify as _notify
@@ -335,7 +340,7 @@ def register(router, ctx):
                            confirm=('Purge the application database?', 'A backup is made and checked first. Then every table except administrator sign-in is emptied, model files are deleted '
                                     'and settings go back to their defaults. The public site has no data or forecasts until you update data and approve a model.', 'Purge database', True),
                            disabled_reason=locked) + '</div>')
-        groups['advanced'] += ui.card('Danger zone', purge, 'purge',
+        groups['advanced'] += ui.card('Purge the database', purge, 'purge',
                                       note='Kept apart from everyday actions on purpose. To undo a purge, restore the backup made just before it on Backup and restore.')
         from marketmirror.admin.context import MAX_PARALLEL
         from marketmirror.operations import resources
@@ -352,12 +357,31 @@ def register(router, ctx):
                               + ui.card('How far forecasts go', forecast_form(repo, t), 'forecast-limit',
                                         note='Saving prepares the forecasts again in the background, so visitors see the new length in a few minutes.',
                                         status=(f'{forecast_years(repo)} years', 'ok'))
-                              + ui.card('Missing months', gaps_form(repo, t), 'gaps')
-                              + ui.card('Hold limits for revisions', limits_form(repo, t), 'limits',
-                                        note='A revised past value larger than these limits waits in Held revisions; smaller corrections load normally. The defaults are 50% and 10 points.'))
-        body = head + ui.tabs('settingsTabs', [('tab-schedule', 'Schedules and limits', groups['schedule']), ('tab-site', 'Site look', groups['site']), ('tab-pictures', 'Pictures and charts', groups['pictures']), ('tab-maintenance', 'Maintenance', groups['maintenance']), ('tab-data', 'API settings', groups['data']), ('tab-calc', 'Calculations', groups['calc']),
-                                               ('tab-jobs', 'Jobs', groups['jobs']), ('tab-alerts', 'Notifications', groups['alerts']), ('tab-advanced', 'Advanced', groups['advanced'])], 'Settings')
+                              + groups['jobs'])
+        # Five tabs (team review): everyday choices first, the irreversible actions last under Maintenance's Danger zone.
+        danger = ('<div class="danger-head" id="tab-advanced-start"><h2>Danger zone</h2><p>These change or remove a lot at once. Each makes a backup first and asks for your '
+                  'password and authenticator code.</p></div>' + groups['advanced'])
+        body = head + ui.tabs('settingsTabs', [('tab-schedule', 'Schedules and jobs', groups['schedule']), ('tab-site', 'Site look', groups['site'] + groups['pictures']),
+                                               ('tab-calc', 'Calculations', groups['calc']), ('tab-alerts', 'Notifications', groups['alerts']),
+                                               ('tab-maintenance', 'Maintenance', groups['maintenance'] + danger)], 'Settings')
         return ctx.page('Settings', body, row, active='settings')
+
+    @router.get('/admin/sources')
+    def sources_page(request: Request):
+        row = ctx.session(request)
+        if not row:
+            return RedirectResponse('/admin/login', 303)
+        repo, t = request.app.state.repo, row['csrf']
+        from marketmirror.admin.pages.data import limits_form
+        body = (ui.heading('Sources and rules', 'Where the data comes from, how missing months are filled and how large a revision must be to wait for review.')
+                + providers_card()
+                + ui.card('Missing data points', gaps_form(repo, t), 'gaps')
+                + ui.card('Hold limits for revisions', limits_form(repo, t), 'limits',
+                          note='A revised past value larger than these limits waits in Held revisions; smaller corrections load normally. The defaults are 50% and 10 points.'
+                          + ui.info('About hold limits', '<p>Sources sometimes correct numbers they published before. A small correction is normal and loads by itself.</p>'
+                                    '<p>A big one could be a mistake, so it waits for you in Held revisions. Example: with the 50% limit, a home value that changes from '
+                                    '$400,000 to $650,000 (62% more) waits; one that changes to $410,000 loads.</p>')))
+        return ctx.page('Sources and rules', body, row, active='sources')
 
     @router.get('/admin/accounts')
     def accounts_page(request: Request):
@@ -474,7 +498,7 @@ def register(router, ctx):
         ctx.repo = repo
         repo.event('settings', f'{row["username"]} set the training and testing job limit to {value}')
         ctx.watch()
-        return ctx.back('/admin/settings#tab-jobs')
+        return ctx.back('/admin/settings#tab-schedule')
 
     @router.post('/admin/settings/schedule')
     async def save_schedule(request: Request):
@@ -625,7 +649,7 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('settings', 'Interpolation gap limit changed; run a data update to apply it')
-        return ctx.back(ctx.same_site(request, '/admin/data') + '#schedule')
+        return ctx.back(ctx.same_site(request, '/admin/sources') + '#gaps')
 
     @router.post('/admin/settings/email')
     async def save_email(request: Request):
@@ -704,7 +728,7 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         repo.event('settings', f'{row["username"]} reset to defaults: ' + '; '.join(labels))
-        return ctx.back('/admin/settings#tab-advanced')
+        return ctx.back('/admin/settings#tab-maintenance')
 
     @router.post('/admin/settings/advanced/clear-models')
     async def advanced_clear_models(request: Request):
@@ -724,7 +748,7 @@ def register(router, ctx):
         except Timeout:
             raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.') from None
         repo.event('settings', f'{row["username"]} cleared all models ({removed} deleted); market data republished without model forecasts')
-        return ctx.back('/admin/settings#tab-advanced')
+        return ctx.back('/admin/settings#tab-maintenance')
 
     @router.post('/admin/settings/advanced/purge-database')
     async def advanced_purge_database(request: Request):
@@ -747,7 +771,7 @@ def register(router, ctx):
         except Timeout:
             raise HTTPException(409, 'Another data or model job is running. Wait for it to finish, then try again.') from None
         repo.event('settings', f'{row["username"]} purged the application database (backup {Path(made).name}); {result["admins"]} administrator account(s) kept')
-        return ctx.back('/admin/settings#tab-advanced')
+        return ctx.back('/admin/settings#tab-maintenance')
 
     @router.post('/admin/settings/accounts/add')
     async def add_account(request: Request):

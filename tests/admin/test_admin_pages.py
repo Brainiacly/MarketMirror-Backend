@@ -188,8 +188,12 @@ def test_frame_sidebar_and_errors(repo, client):
     sign_in(client)
     page = client.get('/admin').text
     labels = [l for l in __import__('re').findall(r'<span class="label">([^<]+)</span>', page) if l != 'Collapse sidebar']
-    assert labels == ['Dashboard', 'Data updates', 'Held revisions', 'Models', 'Tests and logs', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'], \
-        'the Dashboard and the eight windows of the report, in its order'
+    assert labels == ['Dashboard', 'Data updates', 'Models', 'System tests and logs', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'], \
+        'the Dashboard and the windows of the report, in its order; Held revisions is a tab of Data updates (team review)'
+    data = client.get('/admin/held').text
+    strip = data[data.index('class="workflow-tabs"'):]
+    assert strip.index('>Update data</a>') < strip.index('>Held revisions</a>') < strip.index('>Sources and rules</a>')
+    assert 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data updates</span>' in data
     tabs = client.get('/admin/messages').text
     assert 'aria-label="Alerts"' in tabs and '>Alerts</a>' in tabs and '>Visitor reports</a>' in tabs
     assert '>Sign out</button>' in page[page.index('admin-footer'):] and '?admin=1" data-keep-theme>Main site</a>' in page
@@ -384,9 +388,10 @@ def test_alerts_and_logs(repo, client):
 def test_settings_and_notices(repo, client):
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    for text in ('Notifications', 'Maintenance notices', 'Add maintenance notice', 'API settings', 'type="reset">Cancel'):
+    for text in ('Notifications', 'Maintenance notices', 'Add maintenance notice', 'type="reset">Cancel'):
         assert text in page, text
-    for text in ('Schedules and limits', 'Missing data points', 'Save schedule'):
+    assert 'Data sources and keys' in client.get('/admin/sources').text and 'Data sources and keys' not in page
+    for text in ('Schedules and jobs', 'Save schedule', 'name="max_parallel"'):
         assert text in page, text
     saved = client.post('/admin/settings/schedule', data={'token': token, 'download': '1', 'train': '1', 'month_day': '5', 'refresh_hour': '3', 'test_weekday': '2', 'test_hour': '4', 'time_zone': 'America/New_York'}, follow_redirects=False)
     assert saved.status_code == 303 and saved.headers['location'].endswith('/admin/settings#tab-schedule')
@@ -515,11 +520,12 @@ def test_calculation_settings_and_gap_methods(repo, client):
     page = client.get('/admin/settings').text
     for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', 'Loan rules set by the government', 'Get national numbers', 'name="terms" value="5, 10, 15, 20, 25, 30, 35, 40, 45, 50"', 'every 5 years'):
         assert text in page, text
-    # FR-ADM-07: the refresh date, weekly tests, gap limit and hold limits are on Settings (the report's Settings screen), on one tab.
+    # FR-ADM-07: the refresh date and weekly tests are on Settings; the gap limit and hold limits are with the data, on Data updates > Sources and rules.
     sched = page[page.index('id="tab-schedule"'):page.index('id="tab-site"')]
-    assert 'How gaps are filled' in sched and 'Steady growth' in sched and 'Missing data points' in sched and 'Hold limits for revisions' in sched
     assert 'Next scheduled download:' in sched and 'name="time_zone"' in sched and 'Update time (P' in sched and 'Weekly test day' in sched
-    assert 'href="/admin/settings#tab-schedule"' in client.get('/admin/models').text and 'href="/admin/settings#tab-schedule"' in client.get('/admin/data').text
+    rules = client.get('/admin/sources').text
+    assert 'How gaps are filled' in rules and 'Steady growth' in rules and 'Missing data points' in rules and 'Hold limits for revisions' in rules
+    assert 'href="/admin/sources"' in client.get('/admin/models').text and 'href="/admin/settings#tab-schedule"' in client.get('/admin/data').text
     assert client.post('/admin/settings/calculations', data={'token': token, 'preset': 'higher'}, follow_redirects=False).status_code == 303
     assert defaults(repo)[0]['closing'] == .04 and 'Higher costs' in client.get('/admin/settings').text
     custom = {k: str(v) for k, v in calc_settings.REPORT.items()} | {'token': token, 'conventional_pmi': '1%', 'insurance': '2,000'}
@@ -654,20 +660,20 @@ def test_models_has_unnumbered_tabs_and_data_and_held_are_their_own_pages(client
     sign_in(client)
     page = client.get('/admin/models').text
     assert page.count('<span class="label">Models</span>') == 1 and 'aria-current="page"><span class="icon" aria-hidden="true">◈</span><span class="label">Models</span>' in page
-    assert '<span class="label">Data updates</span>' in page and '<span class="label">Held revisions</span>' in page
+    assert '<span class="label">Data updates</span>' in page and '<span class="label">Held revisions</span>' not in page and '>Held revisions</a>' in client.get('/admin/data').text
     tabs = page[page.index('class="workflow-tabs"'):page.index('</nav>', page.index('class="workflow-tabs"'))]
     at = 0
     for label in ('Train', 'Test', 'Saved models'):
         at = tabs.index(f'>{label}</a>', at)
     assert 'View training' not in tabs and 'wf-num' not in tabs and 'Model Tuning' not in page and client.get('/admin/scan').status_code == 404
     assert client.get('/admin/models/view', follow_redirects=False).headers['location'] == '/admin/models#train-model'
-    assert 'class="workflow-tabs"' not in client.get('/admin/data').text and 'class="workflow-tabs"' not in client.get('/admin').text
+    assert 'class="workflow-tabs"' in client.get('/admin/data').text and 'class="workflow-tabs"' not in client.get('/admin').text
     from marketmirror.database.design import observation_revisions, data_updates, observations
     repo.replace(dict(key='home', url='u', retrieved_at=now(), sha256='a' * 64), [dict(source='home', region='San Diego, CA', month='2020-01', value=1.)])
     from marketmirror.data.maintenance import hold
     hold(repo, [dict(source='home', month='2020-01', old_value=1., new_value=9.)])
     page = client.get('/admin/models').text
-    assert '<span class="label">Held revisions</span><span class="nav-count" aria-label="1 waiting">1</span>' in page
+    assert '<span class="label">Data updates</span><span class="nav-count" aria-label="1 held revisions waiting">1</span>' in page
 
 
 def test_fred_key_is_status_only_on_settings(client, monkeypatch, tmp_path):
@@ -675,11 +681,11 @@ def test_fred_key_is_status_only_on_settings(client, monkeypatch, tmp_path):
     monkeypatch.delenv('MM_FRED_API_KEY', raising=False)
     monkeypatch.setattr(secrets, 'ROOT', tmp_path)
     token = sign_in(client)
-    page = client.get('/admin/settings').text
+    page = client.get('/admin/sources').text
     assert 'Needs setup' in page and 'api/fred_key.py' in page and 'name="key"' not in page
     assert client.post('/admin/settings/fred-key', data={'token': token, 'key': 'a' * 32}).status_code in (404, 405)
     secrets.write(secrets.FRED_KEY, 'e' * 32, root=tmp_path)
-    page = client.get('/admin/settings').text
+    page = client.get('/admin/sources').text
     assert 'All set' in page and 'e' * 32 not in page and 'eeee' not in page
 
 
@@ -713,12 +719,14 @@ def test_job_bar_follows_training_into_testing():
 def test_settings_are_grouped_in_tabs_and_steps_show_the_workflow(client):
     sign_in(client)
     page = client.get('/admin/settings').text
-    for label in ('Site look', 'Pictures and charts', 'Maintenance', 'API settings', 'Calculations', 'Jobs', 'Notifications'):
-        assert f'>{label}</button>' in page
+    labels = __import__('re').findall(r'role="tab" id="tab-[^"]+"[^>]*>([^<]+)</button>', page)
+    assert labels == ['Schedules and jobs', 'Site look', 'Calculations', 'Notifications', 'Maintenance'], 'five tabs (team review)'
     assert '>Server guides</button>' not in page and 'Server guides' in client.get('/admin/learn').text
-    assert '>Advanced</button>' in page and 'Clear all models' in page and 'Reset chosen settings' in page
-    assert page.count('role="tabpanel"') == 9 and '>Schedules and limits</button>' in page and 'name="max_parallel"' in page and 'id="fred"' in page and '>Site layout (beta)</button>' not in page
-    site = page[page.index('id="tab-site"'):page.index('id="tab-data"')]
+    maintenance = page[page.index('id="tab-maintenance"'):]
+    assert maintenance.index('Maintenance notices') < maintenance.index('<h2>Danger zone</h2>') < maintenance.index('Reset chosen settings') < maintenance.index('Clear all models')
+    assert page.count('role="tabpanel"') == 5 and 'name="max_parallel"' in page and 'id="fred"' not in page and '>Site layout (beta)</button>' not in page
+    site = page[page.index('id="tab-site"'):page.index('id="tab-calc"')]
+    assert 'name="page_logo"' in site, 'pictures, charts and the logo are with the site look'
     assert 'How the public site looks' in page and page.index('How the public site looks') < page.index('id="items"') if 'id="items"' in page else True
     data = client.get('/admin/data').text
     assert 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data updates</span>' in data and 'Last check:' in data
@@ -816,13 +824,13 @@ def test_model_files_card_export_delete_and_cleanup(repo, client, processes):
 
 def test_hold_limits_form_on_held_revisions(repo, client):
     token = sign_in(client)
-    page = client.get('/admin/settings').text
+    page = client.get('/admin/sources').text
     assert 'Hold limits for revisions' in page and 'name="share_percent"' in page and 'value="50"' in page
-    assert 'href="/admin/settings#tab-schedule"' in client.get('/admin/held').text
+    assert 'href="/admin/sources"' in client.get('/admin/held').text
     assert client.post('/admin/held/limits', data={'token': token, 'share_percent': '600', 'stock_points': '10'}).status_code == 422
     assert client.post('/admin/held/limits', data={'token': token, 'share_percent': '30', 'stock_points': '5'}, follow_redirects=False).status_code == 303
     assert maintenance.revision_limits(repo) == {'share': .3, 'stock_points': .05}
-    assert 'value="30"' in client.get('/admin/settings').text
+    assert 'value="30"' in client.get('/admin/sources').text
 
 
 def test_stop_buttons_name_what_they_stop():
@@ -941,7 +949,7 @@ def test_months_filled_in_later_wait_in_held_revisions(repo, client, monkeypatch
     assert held['month'] == '2020-02' and held['old_value'] is None and held['new_value'] == 3.1 and held['id'] < 0
     page = client.get('/admin/held').text
     assert 'Missing (estimated)' in page and 'Filled in' in page and 'months that were missing but a later update filled in' in page
-    assert 'aria-label="1 waiting"' in page
+    assert 'aria-label="1 held revisions waiting"' in page
     assert client.post('/admin/revision-decision', data={'token': token, 'id': str(held['id']), 'decision': 'accept'}, follow_redirects=False).status_code == 303
     assert '2020-02' in {r['month'] for r in repo.rows(select(schema.observations))} and maintenance.pending_revisions(repo) == []
     assert client.post('/admin/revision-decision', data={'token': token, 'id': str(held['id']), 'decision': 'reject'}).status_code == 422
@@ -1135,3 +1143,23 @@ def test_row_actions_open_a_full_width_panel_without_dots():
     target = html.split('popovertarget="')[1].split('"')[0]
     assert f'id="{target}" popover' in html and 'class="btn btn-danger dialog-open"' in html and '>Remove</button>' in html
     assert 'popovertargetaction="hide"' in html and 'cwoods can no longer sign in.' in html and '…' not in html
+
+
+def test_tests_page_shows_the_last_server_start_and_the_latest_full_suite_apart(repo, client):
+    from marketmirror.operations import test_record
+    sign_in(client)
+    assert 'None recorded yet.' in client.get('/admin/tests').text
+    from datetime import datetime
+    test_record.record(repo, 'startup', datetime(2026, 12, 28, 4, 43), True, '178 passed')
+    test_record.record(repo, 'manual', datetime(2026, 12, 28, 5, 0), False, 'FAILED tests/a.py::test_b - boom\n1 failed')
+    page = client.get('/admin/tests').text
+    boxes = page[page.index('class="run-boxes"'):page.index('id="tests-run"')]
+    assert boxes.index('Last server start') < boxes.index('Critical tests at server start') < boxes.index('Latest full suite') < boxes.index('tests/a.py::test_b')
+    assert 'About system tests' in page
+
+
+def test_saved_models_are_one_line_each_with_aligned_buttons(repo, client):
+    sign_in(client)
+    model(repo, 'c' * 32, 'retired')
+    page = client.get('/admin/model-library').text
+    assert 'class="row-more"><summary>All scores</summary>' in page and '<div class="model-actions">' in page and 'Forecasts that qualify' in page

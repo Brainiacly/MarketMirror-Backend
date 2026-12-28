@@ -395,7 +395,7 @@ def register(router, ctx):
             body = ui.heading('Train', 'Step 1: choose the settings. Step 2: press Train new model and watch it learn. The new model then appears on Test. '
                               '<a href="/admin/learn#training">How training works</a>')
             body += ui.card('1. Settings', form + files, 'train', note='The defaults work well. Training only uses verified data. '
-                            'How missing months are filled is set in <a href="/admin/settings#tab-schedule">Settings</a>.')
+                            'How missing months are filled is set in <a href="/admin/sources">Data updates, Sources and rules</a>.')
             body += ui.card('2. Train and watch', training_dashboard(ctx, request, row), 'train-model')
             return ctx.page('Train', body, row, active='models')
         if part == 'testing':
@@ -456,11 +456,22 @@ def register(router, ctx):
             if ctx.using(m['id']):
                 return ui.status_tag('Testing now…', 'warn')
             return ui.status_tag('Passed its test', 'ok') if m['state'] == 'candidate' else ui.status_tag('Used before', 'neutral')
-        rows = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>', kind(m) + two_scores(m['metadata_json']), ui.when(m['metadata_json'].get('trained_at')),
-                 ui.actions(use_button(m), *[b for b in manage_buttons(m, t, locked) if 'Restore model' not in b])] for m in usable]
-        failed = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>',
-                   (ui.status_tag('Rejected', 'bad') if m['state'] == 'rejected' else ui.status_tag('Did not pass', 'bad')) + two_scores(m['metadata_json']),
-                   ui.when(m['metadata_json'].get('trained_at')), ui.actions(*manage_buttons(m, t, locked))] for m in others]
+        def qualify(meta):
+            methods = [v for v in (meta.get('methods') or {}).values() if isinstance(v, dict)]
+            k = sum(1 for v in methods if v.get('method') == 'lstm')
+            return f'<span class="score-chip {"ok" if methods and k == len(methods) else "warn" if k else "bad"}">Forecasts that qualify: <strong>{k} of {len(methods) or 5}</strong></span>'
+
+        def name_cell(m):
+            # The name, with the full scores one click away so each row stays one line (team review: expandable rows).
+            return (f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>'
+                    f'<details class="row-more"><summary>All scores</summary>{two_scores(m["metadata_json"])}</details>')
+
+        def lined_up(*buttons):
+            return '<div class="model-actions">' + ''.join(buttons) + '</div>'
+        rows = [[name_cell(m), kind(m) + qualify(m['metadata_json']), ui.when(m['metadata_json'].get('trained_at')),
+                 lined_up(use_button(m), *[b for b in manage_buttons(m, t, locked) if 'Restore model' not in b])] for m in usable]
+        failed = [[name_cell(m), (ui.status_tag('Rejected', 'bad') if m['state'] == 'rejected' else ui.status_tag('Did not pass', 'bad')) + qualify(m['metadata_json']),
+                   ui.when(m['metadata_json'].get('trained_at')), lined_up('<span class="model-actions-gap" aria-hidden="true"></span>', *manage_buttons(m, t, locked))] for m in others]
         body = ui.heading('Saved models', 'The model in use, and every tested model you can switch to.')
         body += ui.card('In use now', in_use or '<p>No model is in use yet. Train one, test it, then select Use this model.</p>', 'approved')
         body += ui.card('Models you can use', ui.table(['Model', 'Result', 'Trained', 'Actions'], rows, 'Models you can use') if rows

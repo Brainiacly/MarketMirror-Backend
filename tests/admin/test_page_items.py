@@ -16,8 +16,8 @@ def png(width=32, height=24, color=(20, 90, 160)):
 def test_sections_order_visibility_and_pictures(repo, client):
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    site = page[page.index('id="tab-site"'):page.index('id="tab-pictures"')]
-    assert 'name="show_plain"' not in site and 'name="show_plain"' in page, 'Site look keeps only the look; pictures and charts have their own tab'
+    site = page[page.index('id="tab-site"'):page.index('id="tab-calc"')]
+    assert site.index('How the public site looks') < site.index('name="page_home"'), 'one Site look tab: the look and preview first, then pictures, logo and chart colors'
     no_alt = client.post('/admin/settings/images', data={'token': token, 'name': 'Sunset'}, files={'file': ('a.png', io.BytesIO(png()), 'image/png')})
     assert no_alt.status_code == 422 and 'alt text' in no_alt.text, 'FR-ADM-11: every picture needs alt text'
     up = client.post('/admin/settings/images', data={'token': token, 'name': 'Sunset', 'alt': 'A house at sunset'}, files={'file': ('a.png', io.BytesIO(png()), 'image/png')}, follow_redirects=False)
@@ -73,7 +73,7 @@ def test_pictures_for_home_compare_and_sign_in_with_archive_and_restore(repo, cl
     """FR-ADM-11: choose saved or uploaded pictures (GIF included) for Home, Compare and sign-in; archive, restore or delete unused ones."""
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    assert '>Pictures and charts</button>' in page and 'name="page_compare"' in page and 'name="page_signin"' in page and 'House drawing (built-in)' in page
+    assert '>Site look</button>' in page and 'name="page_compare"' in page and 'name="page_signin"' in page and 'House drawing (built-in)' in page
     assert 'image/gif' in page and 'cannot be deleted' in page
     assert client.post('/admin/settings/images', data={'token': token, 'name': 'Wave', 'alt': 'A waving flag'}, files={'file': ('w.gif', io.BytesIO(gif()), 'image/gif')},
                        follow_redirects=False).status_code == 303

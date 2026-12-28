@@ -89,12 +89,40 @@ export function initClear(doc) {
   });
 }
 
-// The progress bar under the top bar: on every page while a job runs, with how far it has got.
+// The progress bar under the top bar: on every page while a job runs, with how far it has got. With several jobs, ‹ and › step through them
+// (each shows its own progress and time), the count says which one this is and how many wait, and Watch opens that exact run.
+export function jobBarText(s, index = 0) {
+  const jobs = Array.isArray(s.jobs) && s.jobs.length ? s.jobs : [{ id: '', title: s.title, phase: s.phase, progress: s.progress, seconds: s.seconds }];
+  const at = Math.min(Math.max(0, index), jobs.length - 1), job = jobs[at];
+  const pct = typeof job.progress === 'number' ? Math.round(job.progress * 100) : null;
+  const secs = Math.max(0, Math.floor(job.seconds || 0)), mins = Math.floor(secs / 60);
+  const waiting = Array.isArray(s.queue) ? s.queue.length : 0;
+  const id = encodeURIComponent(job.id || '');
+  const href = job.phase === 'data' ? '/admin/data#job' : job.phase === 'testing' ? `/admin/testing${id ? `?test=${id}` : ''}#test-model` : `/admin/models${id ? `?job=${id}` : ''}#train-model`;
+  return { at, total: jobs.length, title: job.title || 'Working', pct, href,
+           detail: `${pct === null ? 'Starting…' : `${pct}%`} · ${mins ? `${mins} min ` : ''}${secs % 60} s` + (waiting ? ` · ${waiting} waiting` : ''),
+           count: jobs.length > 1 ? `${at + 1} of ${jobs.length}` : '' };
+}
+
 export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interval = 3000) {
   const bar = doc.getElementById('jobBar');
   if (!bar) return false;
   const title = doc.getElementById('jobBarTitle'), detail = doc.getElementById('jobBarDetail'), fill = doc.getElementById('jobBarFill'), link = doc.getElementById('jobBarLink');
-  let wasRunning = false;
+  const step = doc.getElementById('jobBarStep'), count = doc.getElementById('jobBarCount');
+  let wasRunning = false, index = 0, last = null;
+  const show = () => {
+    if (!last || !last.running) return;
+    const v = jobBarText(last, index);
+    index = v.at;
+    title.textContent = v.title; detail.textContent = v.detail;
+    fill.style.width = v.pct === null ? '100%' : `${Math.max(2, v.pct)}%`;
+    bar.classList.toggle('indeterminate', v.pct === null);
+    link.href = v.href;
+    if (step) { step.hidden = v.total < 2; if (count) count.textContent = v.count; }
+  };
+  for (const [id, move] of [['jobBarPrev', -1], ['jobBarNext', 1]]) {
+    doc.getElementById(id)?.addEventListener('click', () => { const n = (last?.jobs || []).length || 1; index = (index + move + n) % n; show(); });
+  }
   const tick = async () => {
     let wait = interval;
     try {
@@ -102,15 +130,10 @@ export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interva
       if (response.ok) {
         const s = await response.json();
         bar.hidden = !s.running;
-        if (s.running) {
-          const pct = typeof s.progress === 'number' ? Math.round(s.progress * 100) : null;
-          title.textContent = s.title || 'Working';
-          const mins = Math.floor((s.seconds || 0) / 60), secs = (s.seconds || 0) % 60;
-          detail.textContent = `${pct === null ? 'Starting…' : `${pct}%`} · ${mins ? `${mins} min ` : ''}${secs} s`;
-          fill.style.width = pct === null ? '100%' : `${Math.max(2, pct)}%`;
-          bar.classList.toggle('indeterminate', pct === null);
-          link.href = s.phase === 'data' ? '/admin/data#job' : s.phase === 'testing' ? '/admin/testing#test-model' : '/admin/models#train-model';
-        } else wait = interval * 4;
+        last = s;
+        if (s.running && Array.isArray(s.jobs) && s.jobs.length) show();
+        else if (s.running) show();
+        else wait = interval * 4;
         wasRunning = s.running;
       }
     } catch { /* keep the bar as it was */ }

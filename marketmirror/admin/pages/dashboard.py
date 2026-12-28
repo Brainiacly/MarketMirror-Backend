@@ -64,7 +64,7 @@ def register(router, ctx):
         disk = round(100 * (use['disk'] - use['free']) / use['disk']) if use.get('disk') and use.get('free') is not None else None
         last_backup = ui.when(datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(), True) if backups else 'none yet'
         from marketmirror.admin.pages.tests import KINDS as RUN_KINDS
-        test_when = (f'{RUN_KINDS.get(last_test["kind"], last_test["kind"])}, {ui.when(last_test["started_at"], True)}' if last_test else 'Run all tests on Tests and logs')
+        test_when = (f'{RUN_KINDS.get(last_test["kind"], last_test["kind"])}, {ui.when(last_test["started_at"], True)}' if last_test else 'Run all tests on System tests and logs')
         # Six windows, three across: what needs a decision first, then how the data, models, tests and server are doing.
         windows = [
             tile('Alerts', f'{alerts} open' if alerts else 'None open', 'bad' if alerts else 'ok', '/admin/alerts',

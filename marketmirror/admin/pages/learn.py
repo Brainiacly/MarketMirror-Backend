@@ -46,12 +46,11 @@ def guide(ctx):
         '<p>This admin site keeps that data current, trains and tests the forecasting model, and keeps the system safe and backed up.</p>'), 'purpose')
     body += ui.card('What each page is for', ui.table(['Page', 'Use it to'], [
         ['Dashboard', 'See at a glance whether data, the model, tests and backups are healthy.'],
-        ['Data updates', 'Download the newest data (Update data), see each source, and every value by month.'],
-        ['Held revisions', 'Accept or reject large changes a source made to past values.'],
-        ['Models', 'Download, train, test and approve forecasting models; open any model to see its details.'],
-        ['Tests and logs', 'Run the system tests that check the program itself works, and read the logs.'],
+        ['Data updates', 'Update data downloads the newest data. Held revisions lists big changes to past values for you to accept or reject. Sources and rules shows each data provider, its key, and the rules for missing months and revisions.'],
+        ['Models', 'Train, test and approve forecasting models; open any model to see its details.'],
+        ['System tests and logs', 'Run the system tests that check the program itself works, and read the logs.'],
         ['Alerts', 'See problems that need attention, then clear them.'],
-        ['Settings', 'Change what appears on the public site, API settings, calculations, jobs and email alerts. The data schedule and missing-data rules are on Data updates.'],
+        ['Settings', 'Schedules and jobs, how the public site looks (with its pictures and logo), calculations, notifications, and maintenance with the Danger zone.'],
         ['Accounts', 'Add administrators, reset sign-in, change your password, make new recovery codes.'],
         ['Backup and restore', 'Make a backup or put an earlier backup back.'],
         ['Learn', 'This guide.']], 'Pages'), 'pages')
@@ -146,7 +145,7 @@ def guide(ctx):
         '<li><strong>Restore</strong> puts an earlier approved model back in use.</li>'
         '<li><strong>Delete</strong> removes a model that is not in use, with its files. The approved model cannot be deleted.</li></ul>'), 'approve')
     body += ui.card('System tests and model tests', (
-        '<p><strong>System tests</strong> (Tests and logs) check that the program works: pages, calculations, data checks and security. They also run every time the server starts, '
+        '<p><strong>System tests</strong> (System tests and logs) check that the program works: pages, calculations, data checks and security. They also run every time the server starts, '
         'and the site does not start if a required one fails.</p>'
         '<p><strong>Model tests</strong> (Test page) check forecast accuracy against the test rules. They run automatically after training.</p>'), 'tests')
     body += ui.card('Sign-in and accounts', (

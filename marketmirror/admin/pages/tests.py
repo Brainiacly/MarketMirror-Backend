@@ -23,7 +23,7 @@ def register(router, ctx):
         categories = ui.table(['Category', 'When it runs'], [['Critical tests', 'Every time the server starts; the server does not start if one fails.'],
                                                             ['Full suite', 'Weekly, at the time set in Settings, or when you select Run all tests.'],
                                                             ['Coverage', 'Measured during full runs; see the summary below.']], 'Test categories')
-        body = ui.heading('Tests and logs', 'System tests check that the Market Mirror program itself works: pages, calculations, data checks and security. '
+        body = ui.heading('System tests and logs', 'System tests check that the Market Mirror program itself works: pages, calculations, data checks and security. '
                           'They do not measure forecast accuracy; model tests are on <a href="/admin/testing">Testing</a>. <a href="/admin/learn#tests">Learn more</a>')
         body += '<!--latest-results-->'
         status = tests_status(repo)
@@ -40,15 +40,19 @@ def register(router, ctx):
         picker_runs = ('<div class="segmented" role="group" aria-label="Show runs">' + ''.join(
             f'<a href="/admin/tests?runs_shown={k}&log={log}#previous"{" aria-current=\"true\"" if k == runs_shown else ""}>{v}</a>'
             for k, v in (('all', 'All'), ('passed', 'Passed'), ('failed', 'Failed'))) + '</div>')
-        latest = runs[0] if runs else None
-        if latest:
-            detail = test_record.one(repo, latest['id'])
+        def summary_of(title, r, empty):
+            # One box per kind of run, so the server-start check and the latest full suite are both visible (team review).
+            if not r:
+                return f'<div class="run-box"><h3>{title}</h3><p>{empty}</p></div>'
+            detail = test_record.one(repo, r['id'])
             names = detail['failures'] if detail else []
-            top = (f'<p class="last-check"><strong>Last recorded run:</strong> <a href="/admin/tests/{int(latest["id"])}">#{int(latest["id"])}</a> {ui.escape(KINDS.get(latest["kind"], latest["kind"]))}, {ui.when(latest["started_at"])} · {result(latest)}</p>'
-                   + (f'<p><strong>What failed:</strong></p><ul>' + ''.join(f'<li><code>{ui.escape(n)}</code></li>' for n in names[:20]) + '</ul>'
-                      if names else ''))
-        else:
-            top = '<p class="last-check"><strong>Last recorded run:</strong> none recorded yet.</p>'
+            return (f'<div class="run-box"><h3>{title}</h3><p><a href="/admin/tests/{int(r["id"])}">Run #{int(r["id"])}</a> · {ui.escape(KINDS.get(r["kind"], r["kind"]))}<br>'
+                    f'{ui.when(r["started_at"])} · {result(r)}</p>'
+                    + ('<p><strong>What failed:</strong></p><ul>' + ''.join(f'<li><code>{ui.escape(n)}</code></li>' for n in names[:20]) + '</ul>' if names else '') + '</div>')
+        start_run = next((r for r in runs if r['kind'] == 'startup'), None)
+        full_run = next((r for r in runs if r['kind'] != 'startup'), None)
+        top = ('<div class="run-boxes">' + summary_of('Last server start', start_run, 'None recorded yet.')
+               + summary_of('Latest full suite', full_run, 'None yet. Select Run all tests, or wait for the weekly run.') + '</div>')
         clear_runs = ui.form('tests/clear-runs', row['csrf'], 'Clear previous runs', style='secondary',
                              confirm=('Clear the list of previous runs?', 'Every recorded test run is removed from this list. New runs are recorded as usual.', 'Clear runs', True)) if rows else ''
         passed = sum(1 for r in runs if r['passed']); failed = sum(1 for r in runs if r['passed'] == 0)
@@ -56,7 +60,10 @@ def register(router, ctx):
                  f'<span class="ok" style="flex:{passed}">{passed} passed</span><span class="bad" style="flex:{failed}">{failed} failed</span></div>') if passed or failed else ''
         body += ui.card('Previous runs', chart + picker_runs + (ui.table(['Run', 'Started', 'Finished', 'Result', 'Failing tests'], rows, 'Previous test runs') if rows else '<p>No test runs match.</p>') + ui.actions(clear_runs),
                         'previous', note='Select a run for its details. The bar shows how many of the last runs passed. Clear previous runs deletes the saved history; Clear this view on an output box only hides it.')
-        body = body.replace('<!--latest-results-->', ui.card('Latest results', top, 'latest', note='The newest recorded suite, separate from anything started on this page since the server started.'))
+        body = body.replace('<!--latest-results-->', ui.card('Latest results', top, 'latest', note='The critical tests run at every server start; the full suite runs weekly or when you select Run all tests. Every run is kept under Previous runs.'
+                                     + ui.info('About system tests', '<p>Critical tests: a short set that must pass before the server starts, so a broken update never goes live.</p>'
+                                               '<p>Full suite: every test, including pages in a real browser. It takes several minutes and the site stays up while it runs.</p>'
+                                               '<p>These check the program. How accurate the forecasts are is checked on Models, Test.</p>')))
         summary = '\n\n'.join(p.read_text(encoding='utf-8', errors='replace') for p in (ctx.reports / n for n in ('startup-summary.txt', 'python-summary.txt', 'javascript-summary.txt')) if p.is_file())
         body += ui.card('Results and coverage summary', ui.output('summary', summary or 'No summary yet.', 'Summary'))
         log = log if log in LOGS else 'jobs'
@@ -65,7 +72,7 @@ def register(router, ctx):
         clear_log = ui.form('tests/logs/clear', row['csrf'], f'Clear {LOGS[log][1].lower()} log', f'<input type="hidden" name="log" value="{log}">', 'secondary',
                             confirm=(f'Clear the {LOGS[log][1].lower()} log?', 'The log file is emptied. This cannot be undone; copy it first if you need it.', 'Clear log', True))
         body += ui.card('Logs', picker + ui.output('log', ctx.tail(log, 200000), LOGS[log][1]) + ui.actions(clear_log), 'logs')
-        return ctx.page('Tests and logs', body, row, active='tests')
+        return ctx.page('System tests and logs', body, row, active='tests')
 
     def tests_status(repo=None):
         job = ctx.running('tests')
@@ -101,7 +108,7 @@ def register(router, ctx):
         facts = ui.table(['Item', 'Value'], [['Category', ui.escape(KINDS.get(r['kind'], r['kind']))], ['Started', ui.when(r['started_at'])],
                                              ['Finished', ui.when(r['finished_at'])], ['Result', result(r)]]
                          + [['Failed test', ui.escape(name)] for name in r['failures']], 'Test run')
-        body = ui.heading('Test run details', '<a href="/admin/tests">Back to Tests and logs</a>') + ui.card('Run', facts + ui.output('run-summary', r['summary'] or 'No details recorded.', 'Details'))
+        body = ui.heading('Test run details', '<a href="/admin/tests">Back to System tests and logs</a>') + ui.card('Run', facts + ui.output('run-summary', r['summary'] or 'No details recorded.', 'Details'))
         return ctx.page('Test run', body, row, active='tests')
 
     @router.post('/admin/tests/clear-runs')

@@ -36,6 +36,11 @@ def money(value):
     return f'${value:,.0f}'
 
 
+def cents(value):
+    # A payment is shown to the cent, as on the results page: 200,000 at 6% for 30 years is $1,199.10.
+    return f'${value:,.2f}'
+
+
 def forecast_methods(monthly):
     """Each series that has forecast months, with the method that made them, e.g. ('Rent', 'statistical baseline ...', 'November 2026 to December 2026')."""
     out = []
@@ -118,7 +123,7 @@ def render(result):
     table(rows, [150, 150, 170])
     para('Results', 'Heading2')
     table([['', 'Buying', 'Renting and investing'], ['Ending wealth', money(result['final']['buy']), money(result['final']['rent'])],
-           ['Monthly mortgage payment', money(result['mortgage_payment']), ''], ['Closing costs and down payment', f"{money(result['closing_cost'])} and {money(result['down_payment'])}", '']], [170, 150, 150])
+           ['Monthly mortgage payment', cents(result['mortgage_payment']), ''], ['Closing costs and down payment', f"{money(result['closing_cost'])} and {money(result['down_payment'])}", '']], [170, 150, 150])
     methods = forecast_methods(result.get('monthly') or [])
     para(KEY)
     if methods:

@@ -21,10 +21,19 @@ SECTION_OF = {key: section for section, pages in GROUPS.items() for key, *_ in p
 IN_WORKFLOW = {key for key, *_ in WORKFLOW}
 
 
+PUBLIC_SITE = 'https://brainiacly.github.io/MarketMirror/'
+
+
 def public_site():
-    """Where RETURN TO MARKET MIRROR and CANCEL lead: the public website."""
-    return (os.getenv('MM_PUBLIC_SITE_URL', '').strip() or (os.getenv('MM_LOCAL_FRONTEND_ORIGIN', '').strip() + '/' if os.getenv('MM_LOCAL_FRONTEND_ORIGIN', '').strip() else '')
-            or 'https://brainiacly.github.io/MarketMirror/')
+    """Where Main site, Cancel and signing out lead: the public website on GitHub Pages. A local preview address (MM_LOCAL_FRONTEND_ORIGIN) is used
+    only on a development computer, never on the production server, and MM_PUBLIC_SITE_URL must be an https address."""
+    chosen = os.getenv('MM_PUBLIC_SITE_URL', '').strip()
+    if chosen.startswith('https://'):
+        return chosen if chosen.endswith('/') else chosen + '/'
+    local = os.getenv('MM_LOCAL_FRONTEND_ORIGIN', '').strip()
+    if local and os.getenv('MM_DEPLOYMENT', 'development').strip().lower() == 'development':
+        return local + '/'
+    return PUBLIC_SITE
 
 
 HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY'}

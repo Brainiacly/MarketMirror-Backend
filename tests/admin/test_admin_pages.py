@@ -1050,3 +1050,19 @@ def test_tested_models_show_two_scores(repo, client):
     sign_in(client)
     model(repo, 'b' * 32, 'candidate', admin_tested=True, eligible=True)
     assert 'Beat the simple baseline: <strong>1/' in client.get('/admin/testing').text
+
+
+@pytest.mark.parametrize('env,expected', [
+    ({}, 'https://brainiacly.github.io/MarketMirror/'),
+    ({'MM_DEPLOYMENT': 'production', 'MM_LOCAL_FRONTEND_ORIGIN': 'http://127.0.0.1:5173'}, 'https://brainiacly.github.io/MarketMirror/'),
+    ({'MM_DEPLOYMENT': 'development', 'MM_LOCAL_FRONTEND_ORIGIN': 'http://127.0.0.1:5173'}, 'http://127.0.0.1:5173/'),
+    ({'MM_DEPLOYMENT': 'production', 'MM_PUBLIC_SITE_URL': 'https://example.org/mm'}, 'https://example.org/mm/'),
+    ({'MM_DEPLOYMENT': 'production', 'MM_PUBLIC_SITE_URL': 'http://142.44.240.172:8080/'}, 'https://brainiacly.github.io/MarketMirror/'),
+])
+def test_main_site_links_go_to_github_pages_on_the_server(monkeypatch, env, expected):
+    from marketmirror.admin import ui
+    for name in ('MM_DEPLOYMENT', 'MM_LOCAL_FRONTEND_ORIGIN', 'MM_PUBLIC_SITE_URL'):
+        monkeypatch.delenv(name, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    assert ui.public_site() == expected

@@ -769,10 +769,11 @@ details.row-action > summary.btn-danger { color: var(--red); }
 .pick-column .check.pick small { color: var(--muted); font-weight: 400; }
 .admin-footer nav { align-items: baseline; }
 
-/* The footer sits at the bottom of the window on short pages and tabs, and after the content on long ones. */
+/* The footer stays at the bottom of the window on every page and tab, long or short; only the content scrolls behind it. */
 main { display: flex; flex-direction: column; }
 main > .content { flex: 1 0 auto; width: 100%; box-sizing: border-box; align-content: start; }
-main > .footer-frame { flex: 0 0 auto; }
+main > .footer-frame { flex: 0 0 auto; position: sticky; bottom: 0; z-index: 5; max-width: none; background: var(--page-bg);
+  padding-inline: max(16px, calc((100% - 1200px) / 2 + 16px)); box-shadow: 0 -6px 12px -10px rgba(0, 0, 0, .35); }
 
 /* Chart pickers on Train and Test: one button per chart, with room between them; they wrap onto more rows on a phone. */
 .chart-pick { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 12px; }

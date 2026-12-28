@@ -40,8 +40,10 @@ def editor(settings, features, ident, exact=None):
         body = (f'<div class="seg-row" role="radiogroup" aria-label="{title}">{switch}</div>'
                 + f'<div data-mode="{ident}-{kind}=random">{random_part}</div><div data-mode="{ident}-{kind}=set">{set_part}</div>')
         count = sum(len(v) * (len(v[0]) if v and isinstance(v[0], list) else 1) for v in each.values())
-        parts += ui.dialog(title, title, body, 'secondary', intro=f'{count:,} {kind}s for {hidden} hidden units, {features} inputs and 5 outputs. '
-                           'Random gives each its own value in the range; Set values fixes them.')
+        plural = 'weights' if kind == 'weight' else 'biases'
+        intro = (f'{count:,} {plural} for {hidden} hidden units, {features} inputs and 5 outputs. Random gives each its own value in the range; Set values fixes them.'
+                 if count else 'This model has no biases (Bias was off when it was trained). Turn Bias on in the settings to give it some.')
+        parts += ui.dialog(title, title, body, 'secondary', intro=intro)
     return f'<div class="start-values">{parts}</div>'
 
 

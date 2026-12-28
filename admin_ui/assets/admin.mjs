@@ -119,6 +119,15 @@ export function initChoiceWindows(doc) {
   return true;
 }
 
+// The network's parts in plain words, for the groups of boxes in Starting weights and biases.
+export function partName(name) {
+  const lstm = /^lstm\.(weight|bias)_(ih|hh)_l(\d+)$/.exec(name);
+  if (lstm) return `${lstm[2] === 'ih' ? 'Inputs into the memory' : 'Memory to memory'}, layer ${Number(lstm[3]) + 1}`;
+  if (name.startsWith('projection.')) return 'Dense layer';
+  if (name.startsWith('head.')) return 'Outputs';
+  return name;
+}
+
 // Starting weights and biases windows: Random or Set values shows its own boxes; Each one builds a box per value from the numbers sent with the page
 // and, on submit, packs them back into one field, so a form with thousands of values stays one field.
 export function initStartValues(doc) {
@@ -143,13 +152,13 @@ export function initStartValues(doc) {
     for (const [name, rows] of Object.entries(values)) {
       const box = doc.createElement('details'); box.className = 'each-param';
       const flat = rows.flat();
-      box.innerHTML = `<summary>${name} (${flat.length.toLocaleString('en-US')})</summary>`;
+      box.innerHTML = `<summary>${partName(name)} (${flat.length.toLocaleString('en-US')})</summary>`;
       const list = doc.createElement('div'); list.className = 'each-values';
       (Array.isArray(rows[0]) ? rows : [rows]).forEach((row, r) => row.forEach((v, c) => {
         const input = doc.createElement('input');
         input.type = 'number'; input.step = '0.00001'; input.min = '-10'; input.max = '10'; input.value = v;
         input.dataset.param = name; input.dataset.row = r; input.dataset.col = c; input.dataset.flat = Array.isArray(rows[0]) ? '' : '1';
-        input.setAttribute('aria-label', `${name} ${Array.isArray(rows[0]) ? `row ${r + 1} column ${c + 1}` : `value ${c + 1}`}`);
+        input.setAttribute('aria-label', `${partName(name)} ${Array.isArray(rows[0]) ? `row ${r + 1} column ${c + 1}` : `value ${c + 1}`}`);
         list.append(input);
       }));
       box.append(list); grid.append(box);

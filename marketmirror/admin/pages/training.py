@@ -92,11 +92,31 @@ def ranges_from(epochs, window):
     return out
 
 
+def saved_epochs(m):
+    """A saved model's loss and alpha for every epoch, from TrainingEpochs.csv beside its weights (the details keep only the summary)."""
+    import csv
+    from marketmirror.core.config import ROOT
+    from marketmirror.forecasting.artifact_paths import model_path
+    try:
+        with (model_path(ROOT, m['artifact']).parent / 'TrainingEpochs.csv').open(encoding='utf8', newline='') as f:
+            rows = list(csv.DictReader(f))
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+    out = []
+    for r in rows:
+        try:
+            out.append({'epoch': int(r['epoch']), 'training_loss': _number(r.get('training_loss') or 'nan'), 'validation_loss': _number(r.get('validation_loss') or 'nan'),
+                        'alpha': _number(r.get('alpha') or 'nan')})
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
 def model_view(m):
     """Everything recorded about a saved model, for the charts."""
     meta = m['metadata_json']
     summary = meta.get('training_summary') or {}
-    history = summary.get('history') or []
+    history = summary.get('history') or saved_epochs(m)
     epochs = [{'epoch': h.get('epoch'), 'training_loss': h.get('training_loss'), 'validation_loss': h.get('validation_loss'), 'alpha': h.get('alpha')} for h in history]
     events = []
     for a, b in zip(epochs, epochs[1:]):

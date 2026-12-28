@@ -1277,3 +1277,24 @@ def test_sign_in_with_a_bad_code_and_setup_pages_without_a_pending_sign_in(clien
     real = builtins.__import__
     monkeypatch.setattr(builtins, '__import__', lambda name, *a, **k: (_ for _ in ()).throw(ImportError('no segno')) if name == 'segno' else real(name, *a, **k))
     assert signin.qr_svg('otpauth://totp/x') == ''
+
+
+def test_a_saved_model_shows_its_loss_by_epoch_from_its_file(tmp_path, monkeypatch):
+    import marketmirror.core.config as config
+    from marketmirror.admin.pages import training
+    monkeypatch.setattr(config, 'ROOT', tmp_path)
+    folder = tmp_path / 'runtime' / 'models' / 'run-1'
+    folder.mkdir(parents=True)
+    (folder / 'TrainingEpochs.csv').write_text('epoch,training_loss,validation_loss,gradient_norm_before_clip,alpha\n1,0.9,1.1,2,0.001\n2,0.7,,2,0.0005\nx,1,1,1,1\n')
+    m = {'id': 'a' * 32, 'state': 'candidate', 'artifact': 'runtime/models/run-1/weights.pt', 'metadata_json': {'training_summary': {}}}
+    view = training.model_view(m)
+    assert [e['epoch'] for e in view['epochs']] == [1, 2] and view['epochs'][1]['validation_loss'] is None and view['epochs'][1]['alpha'] == .0005
+    assert [e['text'] for e in view['events'] if e['kind'] == 'alpha'] == ['alpha 0.001 → 0.0005']
+    assert training.saved_epochs(dict(m, artifact='../outside.pt')) == [] and training.saved_epochs(dict(m, artifact='runtime/models/none/w.pt')) == []
+
+
+def test_starting_biases_window_says_when_a_model_has_none():
+    from marketmirror.admin.pages import start_values
+    from marketmirror.forecasting.training_settings import TrainingSettings
+    html = start_values.editor(TrainingSettings(hidden=8, bias=False), 5, 'c', exact={'weight': {'head.weight': [[0.1] * 8] * 5}, 'bias': {}})
+    assert 'This model has no biases' in html and '40 weights for 8 hidden units' in html and 'biass' not in html

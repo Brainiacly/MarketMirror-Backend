@@ -145,8 +145,9 @@ test('starting values: random or set shows its own boxes; each one builds a box 
   fire(window, scope, 'change');
   const boxes = document.querySelectorAll('input[data-param]');
   assert.equal(boxes.length, 6);
-  assert.equal(boxes[0].getAttribute('aria-label'), 'lstm.weight_ih_l0 row 1 column 1');
-  assert.equal(boxes[5].getAttribute('aria-label'), 'head.bias value 2');
+  assert.equal(boxes[0].getAttribute('aria-label'), 'Inputs into the memory, layer 1 row 1 column 1');
+  assert.equal(boxes[5].getAttribute('aria-label'), 'Outputs value 2');
+  assert.equal(document.querySelector('.each-param summary').textContent, 'Inputs into the memory, layer 1 (4)');
   boxes[3].value = '0.9';
   fire(window, scope, 'change');
   assert.equal(document.querySelectorAll('input[data-param]').length, 6, 'built once');
@@ -504,4 +505,11 @@ test('the page start runs the job output only where there are no workflow tabs',
     globalThis.setTimeout = original;
   }
   assert.deepEqual(waits, [], 'the Models pages show progress in their own charts');
+});
+
+test('value groups are named in plain words', () => {
+  assert.equal(admin.partName('lstm.weight_hh_l1'), 'Memory to memory, layer 2');
+  assert.equal(admin.partName('lstm.bias_ih_l0'), 'Inputs into the memory, layer 1');
+  assert.equal(admin.partName('projection.0.weight'), 'Dense layer');
+  assert.equal(admin.partName('something.else'), 'something.else');
 });

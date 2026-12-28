@@ -147,7 +147,7 @@ def test_an_uploaded_logo_replaces_the_built_in_one_on_both_sites(repo, client):
                        follow_redirects=False).status_code == 303
     assert client.get('/api/public/view').json()['items']['logo'] == [{'item': 'image', 'shown': True, 'image': f'/api/public/view?image={ident}', 'alt': 'Team logo'}]
     page = client.get('/admin/settings').text
-    assert f'<img class="custom-logo" src="/api/public/view?image={ident}" alt="" height="40">' in page and 'src="/static/brand.png"' not in page
+    assert f'<img class="custom-logo" src="/api/public/view?image={ident}" alt="" height="40">' in page and '<img src="/static/brand.png" alt="" width="40" height="40">' not in page
     assert page_items.images(repo)[0]['used'] == ['Logo (every page)']
     client.post('/admin/settings/pictures', data={'token': token, 'page_logo': '', 'page_home': '', 'page_compare': '', 'page_signin': ''})
     assert page_items.logo(repo) is None and 'src="/static/brand.png"' in client.get('/admin/settings').text

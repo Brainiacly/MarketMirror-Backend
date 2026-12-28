@@ -147,6 +147,18 @@ def register(router, ctx):
         ctx.start_job('Model training (new candidate)', ['train'], stoppable=True, repo=request.app.state.repo)
         return ctx.back(ctx.same_site(request, '/admin/models'))
 
+    @router.post('/admin/job/pause')
+    async def job_pause(request: Request):
+        _, data = await ctx.protected(request)
+        ctx.hold_job(data.get('job'), True)
+        return ctx.back(ctx.same_site(request, '/admin/models'))
+
+    @router.post('/admin/job/continue')
+    async def job_continue(request: Request):
+        _, data = await ctx.protected(request)
+        ctx.hold_job(data.get('job'), False)
+        return ctx.back(ctx.same_site(request, '/admin/models'))
+
     @router.post('/admin/job/stop')
     async def job_stop(request: Request):
         _, data = await ctx.protected(request)

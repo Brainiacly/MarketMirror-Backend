@@ -53,14 +53,14 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
                    f'<nav id="sidebarNav" aria-label="Administration">{links}</nav></aside>')
         name = str(row['username'])
         account = (f'<a class="top-link" href="{escape(public_site())}?admin=1" data-keep-theme title="Open the public site; you stay signed in here">'
-                   '<span aria-hidden="true">⌂</span><span class="top-link-text">&nbsp;Main site</span></a>'
+                   '<span aria-hidden="true">⌂</span><span class="top-link-text">&nbsp;Site</span></a>'
                    f'<span class="who" title="Signed in"><span class="avatar" aria-hidden="true">{escape(name[:1].upper())}</span>'
                    f'<span class="visually-hidden">Signed in as </span><span class="who-name">{escape(name[:1].upper() + name[1:])}</span></span>'
-                   + form('logout', row['csrf'], 'Sign out', style='secondary'))
+                   + form('logout', row['csrf'], 'Logout', style='secondary'))
         layout = 'with-sidebar'
     else:
         sidebar, layout = '', 'no-sidebar'
-        account = f'<a class="top-link" href="{escape(public_site())}" data-keep-theme><span aria-hidden="true">⌂</span>&nbsp;Main site</a>'
+        account = f'<a class="top-link" href="{escape(public_site())}" data-keep-theme title="Open the public site"><span aria-hidden="true">⌂</span>&nbsp;Site</a>'
     home = '/admin' if row else escape(public_site())
     # Every signed-in page shows a progress bar under the top bar while a data, training or test job runs.
     jobbar = ('<div class="job-bar" id="jobBar" data-url="/admin/job" hidden><div class="job-bar-text"><span class="job-dot" aria-hidden="true"></span>'
@@ -84,13 +84,12 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
                         for key, href, label in GROUPS[section])
         body = f'<nav class="workflow-tabs" aria-label="{escape(name)}">{strip}</nav>' + body
     site = escape(public_site())
-    # Signed in: Sign out and Main site side by side (Main site tells the public site you are signed in). Signed out: Main site only.
-    about = f'<a href="{site}credits.html" data-keep-theme>About</a>'
-    links = (about + '<a href="/admin/learn">Learn</a>' + f'<a href="{site}?admin=1" data-keep-theme>Main site</a>' + form('logout', row['csrf'], 'Sign out', style='link')) if row \
-        else about + f'<a href="{site}" data-keep-theme>Main site</a>'
-    # A slim footer (team review): one short line with About, Learn, Main site and Sign out.
-    footer = (f'<footer class="admin-footer"><span>Market Mirror Admin · CSC 687 capstone</span>'
-              f'<nav aria-label="Admin footer">{links}</nav></footer>')
+    # The footer matches the public site's: the mark, the same one-line note and one-word links. Site and Logout are only in the top bar.
+    links = (f'<a href="{site}index.html#about" data-keep-theme>About</a><a href="{site}credits.html" data-keep-theme>Credits</a>'
+             + ('<a href="/admin/learn">Learn</a>' if row else ''))
+    footer = ('<footer class="admin-footer"><span class="footer-note"><img class="footer-mark" src="/static/brand.png" alt="" width="24" height="24">'
+              'Market Mirror is an educational simulator, not financial advice.</span>'
+              f'<nav aria-label="Site information">{links}</nav></footer>')
     html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle, footer=footer)
     if logo:
         # A logo chosen in Settings > Pictures and charts replaces the built-in one in the top bar.

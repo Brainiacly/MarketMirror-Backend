@@ -89,6 +89,36 @@ export function initClear(doc) {
   });
 }
 
+// Train new model: picking "Clone of …" opens that model's settings window; a window marked data-open-now (Clone on a model's page) opens on arrival.
+export function initChoiceWindows(doc) {
+  for (const select of doc.querySelectorAll?.('[data-open-choice]') || []) {
+    select.addEventListener('change', () => {
+      const id = select.selectedOptions?.[0]?.dataset?.popover;
+      const box = id && doc.getElementById(id);
+      if (box?.showPopover) { box.showPopover(); select.value = ''; }
+    });
+  }
+  for (const box of doc.querySelectorAll?.('[data-open-now]') || []) { try { box.showPopover?.(); } catch { /* already open */ } }
+  // Current settings means what is in the Settings form now, saved or not: its fields go along with Train.
+  for (const start of doc.querySelectorAll?.('form.start-train') || []) {
+    start.addEventListener('submit', () => {
+      const settings = doc.querySelector('form[action="/admin/models/settings"]');
+      if (!settings || start.elements.from?.value !== 'current') return;
+      for (const old of start.querySelectorAll('[data-copied]')) old.remove();
+      for (const field of settings.elements) {
+        if (!field.name || field.name === 'token' || field.name === 'then' || ((field.type === 'checkbox' || field.type === 'radio') && !field.checked)) continue;
+        const copy = doc.createElement('input');
+        copy.type = 'hidden'; copy.name = field.name; copy.value = field.value; copy.dataset.copied = '';
+        start.append(copy);
+      }
+      const marker = doc.createElement('input');
+      marker.type = 'hidden'; marker.name = 'from_form'; marker.value = '1'; marker.dataset.copied = '';
+      start.append(marker);
+    });
+  }
+  return true;
+}
+
 // The progress bar under the top bar: on every page while a job runs, with how far it has got. With several jobs, ‹ and › step through them
 // (each shows its own progress and time), the count says which one this is and how many wait, and Watch opens that exact run.
 export function jobBarText(s, index = 0) {
@@ -155,18 +185,19 @@ export function initArrange(doc, storage, path = globalThis.location?.pathname |
   // The move and reset controls stay out of everyday work: they appear only after Edit layout is pressed.
   const edit = doc.createElement('button');
   edit.type = 'button'; edit.className = 'head-btn layout-edit';
-  edit.innerHTML = '<span class="head-icon" aria-hidden="true">✎</span><span class="head-label">Edit layout</span>';
+  edit.innerHTML = '<span class="head-icon" aria-hidden="true">✎</span><span class="head-label">Arrange</span>';
   edit.title = 'Show the controls that move the sections of this page'; edit.setAttribute('aria-pressed', 'false');
   const reset = doc.createElement('button');
   reset.type = 'button'; reset.className = 'head-btn layout-reset';
-  reset.innerHTML = '<span class="head-icon" aria-hidden="true">⟲</span><span class="head-label">Reset layout</span>';
+  reset.innerHTML = '<span class="head-icon" aria-hidden="true">⟲</span><span class="head-label">Reset</span>';
   reset.title = 'Put the sections of this page back in their original order'; reset.setAttribute('aria-label', 'Reset page layout');
   reset.hidden = true;
   reset.addEventListener('click', () => { try { for (const [, key] of areas) storage?.removeItem(key); } catch { /* ignore */ } globalThis.location?.reload(); });
   edit.addEventListener('click', () => {
     const on = edit.getAttribute('aria-pressed') !== 'true';
     edit.setAttribute('aria-pressed', String(on));
-    edit.querySelector('.head-label').textContent = on ? 'Done editing' : 'Edit layout';
+    edit.querySelector('.head-label').textContent = on ? 'Done' : 'Arrange';
+    edit.title = on ? 'Done arranging this page' : 'Show the controls that move the sections of this page';
     doc.body?.classList.toggle('editing-layout', on);
     reset.hidden = !on;
   });
@@ -317,7 +348,7 @@ export function initIntro(doc, storage, path = globalThis.location?.pathname || 
   intro.appendChild(close);
   const open = doc.createElement('button');
   open.type = 'button'; open.className = 'head-btn intro-open';
-  open.innerHTML = '<span class="head-icon" aria-hidden="true">ⓘ</span><span class="head-label">About this page</span>';
+  open.innerHTML = '<span class="head-icon" aria-hidden="true">ⓘ</span><span class="head-label">About</span>';
   open.title = 'Show or hide what this page is for'; open.setAttribute('aria-controls', intro.id);
   const show = (visible) => {
     intro.hidden = !visible;
@@ -427,6 +458,7 @@ if (typeof document !== 'undefined') {
   initArrange(document, globalThis.localStorage);
   initAnchors(document);
   watchJobBar(document);
+  initChoiceWindows(document);
   initModelNavigation(document, globalThis.sessionStorage);
   initKeepPlace(document, globalThis.sessionStorage);
   initSigninPicture(document);

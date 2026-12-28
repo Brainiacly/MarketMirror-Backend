@@ -411,6 +411,12 @@ export function render(doc, data, hover = null) {
 /** Stop training and Stop testing work only while that kind of job runs; otherwise they are off, with the reason under them. */
 export function syncStop(doc, live) {
   const state = (live && live.stop) || {};
+  // Pause and Continue: on only while there is something to pause or continue.
+  for (const form of doc.querySelectorAll("[data-hold]")) {
+    const button = form.querySelector("button"), why = form.querySelector(".why");
+    if (button) button.disabled = !state[form.dataset.hold];
+    if (why && button) why.hidden = !button.disabled;
+  }
   for (const box of doc.querySelectorAll("[data-stop]")) {
     const kind = box.dataset.stop, button = box.querySelector("button"), form = box.querySelector("form");
     if (!button || !form) continue;

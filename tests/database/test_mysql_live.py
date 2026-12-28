@@ -122,7 +122,7 @@ def test_mysql_api_end_to_end():
             assert '<h1>Dashboard</h1>' in admin_page.text or '>Dashboard</h1>' in admin_page.text
             assert all(f'href="{h}"' in admin_page.text for h in ('/admin/data', '/admin/held', '/admin/model-library', '/admin/tests', '/admin/alerts', '/admin/settings', '/admin/accounts', '/admin/backups'))
             models_page=client.get('/admin/models')
-            assert 'action="/admin/job/train"' in models_page.text and 'Train new model' in models_page.text
+            assert 'action="/admin/models/start"' in models_page.text and 'Train new model' in models_page.text
             assert client.get('/admin/models').status_code==200
             s=dict(city='San Diego, CA',year=2020,years=2,cash=80000)
             assert client.get('/api/health').json()=={'status':'ok'}

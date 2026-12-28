@@ -198,3 +198,15 @@ def test_new_data_retrains_the_model_in_use_and_the_best_runner_ups_with_their_o
     repo.models.return_value = []
     trained.clear()
     assert pipeline.retrain(repo, said.append) == ['a' * 32] and trained == [(1000, 16)], 'with no models yet it trains one new candidate'
+
+
+def test_retraining_skips_models_without_settings_stops_when_asked_and_reports_refusals(training, monkeypatch):
+    repo, trained = training
+    no_settings = {'id': 'n' * 32, 'state': 'approved', 'metadata_json': {'training_summary': {}}}
+    ok = {'id': 'o' * 32, 'state': 'retired', 'metadata_json': {'training_summary': {'settings': {'hidden': 8}}, 'features': []}}
+    repo.models.return_value = [no_settings, ok]
+    assert [p['from'] for p in pipeline.retrain_plan(repo)] == ['o' * 32]
+    assert pipeline.retrain(repo, lambda _: None, stop_requested=lambda: True) == []
+    monkeypatch.setattr(pipeline, 'train', lambda *a, **k: (_ for _ in ()).throw(ValueError('revisions are held')))
+    said = []
+    assert pipeline.retrain(repo, said.append) == [] and said[-1] == 'Retraining oooooooo skipped: revisions are held'

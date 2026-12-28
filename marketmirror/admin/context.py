@@ -219,17 +219,35 @@ class Context:
         """True when a running or queued job already works on this model."""
         return any(j.get('model') == version for j in self.active(('test',)) + self.queue)
 
+    def testing_now(self, job):
+        """The model a training job is testing now (its automatic test), or None. The whole log is read once, then only what is new, so the
+        test is still recognised after thousands of lines of test output have pushed its first line out of view."""
+        import re as _re
+        try:
+            with open(job['log'], 'rb') as f:
+                start = max(0, job.get('scan_at', 0) - 200)
+                f.seek(start)
+                chunk = f.read()
+        except (OSError, KeyError, TypeError):
+            return job.get('testing')
+        job['scan_at'] = start + len(chunk)
+        text = chunk.decode('utf-8', errors='replace')
+        began = text.rfind('Model testing started: ')
+        ended = max(text.rfind('Model testing finished'), text.rfind('Training started'))
+        if began > ended:
+            found = _re.match(r'Model testing started: ([0-9a-f]{32})', text[began:])
+            job['testing'] = found.group(1) if found else job.get('testing')
+        elif ended >= 0:
+            job['testing'] = None
+        return job.get('testing')
+
     def testing_in_training(self):
         """Trainings that finished and are now testing their new model (the automatic test): [(job, model version)]."""
-        import re as _re
         out = []
         for j in self.active(('train',)):
-            tail = self.read_log(j, 20000)
-            started = tail.rfind('Model testing started: ')
-            if started >= 0 and 'Model testing finished' not in tail[started:]:
-                found = _re.match(r'Model testing started: ([0-9a-f]{32})', tail[started:])
-                if found:
-                    out.append((j, found.group(1)))
+            version = self.testing_now(j)
+            if version:
+                out.append((j, version))
         return out
 
     def using(self, version):
@@ -357,7 +375,7 @@ class Context:
                     newest['paused'] = True
                     self.note(newest, f'Server memory at {mem["percent"]:.0f}%: this job is paused until memory drops below {resources.RESUME_BELOW:.0f}%.')
             elif mem['percent'] < resources.RESUME_BELOW:
-                paused = [j for j in models if j['paused']]
+                paused = [j for j in models if j['paused'] and not j.get('held')]  # a job an administrator paused waits for Continue
                 if paused and resources.resume(paused[0]['process'].pid):
                     paused[0]['paused'] = False
                     self.note(paused[0], f'Server memory at {mem["percent"]:.0f}%: resumed.')
@@ -428,11 +446,40 @@ class Context:
                 current['paused'] = False
             return 'stopping'
 
-    def stop_state(self):
-        """Whether Stop training and Stop testing can be used now, with the reason shown when they cannot."""
+    def of_kind(self, kind):
+        """Running jobs of a kind for the Pause, Continue and Stop buttons: 'train' means trainings still learning; 'test' includes a training testing its new model."""
         after = {id(j) for j, _ in self.testing_in_training()}
-        trains = [j for j in self.active(('train',)) if id(j) not in after]
-        tests = self.active(('test',)) + [j for j in self.active(('train',)) if id(j) in after]
+        if kind == 'train':
+            return [j for j in self.active(('train',)) if id(j) not in after]
+        return self.active(('test',)) + [j for j in self.active(('train',)) if id(j) in after]
+
+    def hold_job(self, ident, on):
+        """Pause (on) or Continue the newest running training or test ('kind:train' / 'kind:test'). A paused job keeps its memory and its place;
+        only Continue starts it again (the memory guard never resumes it)."""
+        from marketmirror.operations import resources
+        if not resources.can_pause():
+            raise HTTPException(409, 'Pausing is not available on this computer.')
+        with self.lock:
+            jobs = self.of_kind(str(ident or '').removeprefix('kind:'))
+            pick = [j for j in jobs if not j['paused']] if on else [j for j in jobs if j.get('held')]
+            if not pick:
+                raise HTTPException(409, ('No job of that kind is running.' if not jobs else 'It is already paused.') if on else 'Nothing of that kind is paused.')
+            job = pick[-1]
+            if on and resources.pause(job['process'].pid):
+                job['paused'] = job['held'] = True
+                self.note(job, 'Paused by an administrator. Select Continue to go on from here.')
+                return 'paused'
+            if not on and resources.resume(job['process'].pid):
+                job['paused'] = job['held'] = False
+                self.note(job, 'Continued by an administrator.')
+                return 'continued'
+            raise HTTPException(409, 'The job could not be paused or continued.')
+
+    def stop_state(self):
+        """Whether Stop, Pause and Continue for training and testing can be used now, with the reason shown when they cannot."""
+        from marketmirror.operations import resources
+        trains, tests = self.of_kind('train'), self.of_kind('test')
+        after = bool(self.testing_in_training())
 
         def can(jobs, idle):
             jobs = [j for j in jobs if j.get('marker')]
@@ -443,7 +490,10 @@ class Context:
             return True, ''
         train, train_reason = can(trains, 'Training is done. Its automatic test is running: stop it on Test, Watch a test.' if after else 'No training is running.')
         test, test_reason = can(tests, 'No test is running.')
-        return {'train': train, 'train_reason': train_reason, 'test': test, 'test_reason': test_reason}
+        pausable = resources.can_pause()
+        return {'train': train, 'train_reason': train_reason, 'test': test, 'test_reason': test_reason,
+                'pause_train': pausable and any(not j['paused'] for j in trains), 'continue_train': any(j.get('held') for j in trains),
+                'pause_test': pausable and any(not j['paused'] for j in tests), 'continue_test': any(j.get('held') for j in tests)}
 
     def start_tests(self):
         with self.lock:
@@ -484,6 +534,11 @@ class Context:
     def describe(self, job):
         mine = self.read_log(job)
         title, phase = phase_of(job['label'], mine)
+        testing = self.testing_now(job) if job.get('kind') == 'train' else None
+        if testing and phase != 'testing':
+            # The automatic test's first line has scrolled out of the last part of the log; it is still testing.
+            stage = re.findall(r'^Testing (\d)/5', mine, re.M)
+            title, phase = f'Testing model {testing[:8]}' + (f' · step {stage[-1]} of 5' if stage else ''), 'testing'
         seconds = int(time.monotonic() - job['started'])
         return {'id': job['id'], 'label': job['label'], 'title': title, 'phase': phase, 'progress': progress_of(mine), 'seconds': seconds,
                 'state': 'paused' if job.get('paused') else 'stopping' if job.get('requeue') else 'running', 'mb': job.get('mb'),

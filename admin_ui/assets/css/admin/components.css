@@ -902,3 +902,21 @@ td .actions > .btn, td .actions > form { width: auto; }
 /* Sources and rules > Add a data series: the checked file's columns, then the picks. */
 .series-preview { margin: 0 0 18px; padding: 14px; border: 2px solid var(--blue); border-radius: 12px; }
 .series-preview h3 { margin-top: 0; }
+/* Page buttons (About, Arrange, Reset) are round icons everywhere; the word stays for screen readers and shows as a tooltip. */
+.head-btn { width: 34px; padding: 0; justify-content: center; }
+.head-btn .head-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.head-btn .head-icon { font-size: 1.05rem; line-height: 1; }
+/* Footer: the public site's mark and note on the left, one-word links on the right. */
+.admin-footer .footer-note { display: inline-flex; align-items: center; gap: 8px; }
+.admin-footer .footer-mark { border-radius: 5px; flex: none; }
+/* Train new model: Train and test or Train, a Clone picker and Random, in one row that wraps on small screens. */
+.start-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 4px; flex-basis: 100%; }
+.start-row .start-train { display: contents; }
+.start-row .start-train .note { flex-basis: 100%; }
+.start-row .settings-actions { display: flex; gap: 10px; margin: 0; }
+.start-row .btn, .stop-control .btn { width: auto; min-width: 7rem; }
+.stop-control { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.start-row > form { margin: 0; }
+.start-row .note { margin: 0 0 6px; }
+.clone-pick label { display: grid; gap: 4px; font-weight: 600; }
+.clone-dialog[popover] { width: min(860px, calc(100vw - 32px)); }

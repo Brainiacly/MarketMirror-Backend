@@ -143,7 +143,12 @@ def _stop(t, kind, state):
     if not state[key]:
         html = html.replace('<button class="btn btn-danger">', f'<button class="btn btn-danger" disabled aria-describedby="why-stop-{key}">', 1)
         html = html.replace('</form>', f'<p class="why" id="why-stop-{key}">{ui.escape(state[key + "_reason"])}</p></form>', 1)
-    return f'<div class="stop-control" data-stop="{key}">{html}</div>'
+    # Pause keeps the job where it is (its memory stays in use); Continue goes on from there. training.mjs turns them on and off.
+    hold = ''.join(ui.form(f'job/{act}', t, label, ui.hidden(job='kind:' + key), 'secondary',
+                           disabled_reason=None if state.get(f'{act}_{key}') else ('Nothing to continue.' if act == 'continue' else 'Nothing to pause.'))
+                   .replace('<form ', f'<form data-hold="{act}_{key}" ', 1) for act, label in (('pause', 'Pause'), ('continue', 'Continue')))
+    html = html.replace('>Stop training</button>', '>Stop</button>').replace('>Stop testing</button>', '>Stop</button>')  # one word; the confirm box names what stops
+    return f'<div class="stop-control" data-stop="{key}">{hold}{html}</div>'
 
 
 def memory_meter(ram):
@@ -160,13 +165,13 @@ def memory_meter(ram):
             f'<ul class="memory-jobs" id="memoryJobs"></ul></div>')
 
 
-def training_dashboard(ctx, request, row):
-    """Train page, step 2: the Train button and the live graph of the training picked in the dropdown."""
+def training_dashboard(ctx, request, row, start=None):
+    """Train page, step 2: where every training starts (current, default, cloned or random settings), and the live graph of the training picked in the dropdown."""
     from marketmirror.operations.pipeline import held_message
     waiting = held_message(request.app.state.repo)
     locked = waiting or ctx.model_lock_reason()
     t = row['csrf']
-    controls = ui.form('job/train', t, 'Train new model', disabled_reason=locked, land='train-model') + _stop(t, 'training', ctx.stop_state())
+    controls = (start if start is not None else ui.form('job/train', t, 'Train new model', disabled_reason=locked, land='train-model')) + _stop(t, 'training', ctx.stop_state())
     ram = ctx.resources_now()
     notice = ui.message(waiting + ' <a href="/admin/held">Go to Held revisions</a>', 'warn') if waiting else ''
     return notice + f'''
@@ -193,7 +198,7 @@ def training_dashboard(ctx, request, row):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=14"></script>'''
+<script type="module" src="/static/training.mjs?v=15"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -223,7 +228,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=14"></script>'''
+<script type="module" src="/static/training.mjs?v=15"></script>'''
 
 
 def register(router, ctx):

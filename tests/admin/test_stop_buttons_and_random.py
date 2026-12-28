@@ -23,7 +23,7 @@ def client(repo, tmp_path, monkeypatch):
 
 def job(ctx, tmp_path, name, kind, log, done=False):
     path = tmp_path / f'{name}.log'; path.write_text(log, encoding='utf-8')
-    process = FakeProcess(); process.returncode = 0 if done else None
+    process = FakeProcess(); process.returncode = 0 if done else None; process.pid = 4242
     ctx.jobs[name] = {'id': name, 'process': process, 'label': 'Model training (new candidate)' if kind == 'train' else 'Model tests', 'started': 0,
                       'marker': tmp_path / f'{name}.stop', 'kind': kind, 'model': None, 'args': [], 'stoppable': True, 'log': path, 'paused': False, 'requeue': False}
     return ctx.jobs[name]
@@ -34,7 +34,8 @@ TESTING = 'Training started\nEpoch 1000/1000\nModel testing started: ' + 'a' * 3
 
 def test_both_stops_are_off_when_nothing_runs_or_the_job_has_finished(client, tmp_path):
     ctx = client.app.state.admin
-    assert ctx.stop_state() == {'train': False, 'train_reason': 'No training is running.', 'test': False, 'test_reason': 'No test is running.'}
+    assert ctx.stop_state() == {'train': False, 'train_reason': 'No training is running.', 'test': False, 'test_reason': 'No test is running.',
+                                'pause_train': False, 'continue_train': False, 'pause_test': False, 'continue_test': False}
     job(ctx, tmp_path, 'old', 'train', 'Epoch 3/1000\n', done=True)
     assert not ctx.stop_state()['train']
     from fastapi import HTTPException
@@ -51,8 +52,9 @@ def test_a_training_that_moved_on_to_its_test_is_stopped_by_stop_testing(client,
     with pytest.raises(HTTPException):
         ctx.stop_job('kind:train')
     assert ctx.stop_job('kind:test') == 'stopping' and j['marker'].exists()
-    assert ctx.stop_state() == {'train': False, 'train_reason': 'Training is done. Its automatic test is running: stop it on Test, Watch a test.',
-                                'test': False, 'test_reason': 'Stopping at the next step.'}
+    state = ctx.stop_state()
+    assert {k: state[k] for k in ('train', 'train_reason', 'test', 'test_reason')} == {'train': False, 'train_reason': 'Training is done. Its automatic test is running: stop it on Test, Watch a test.',
+                                                                                    'test': False, 'test_reason': 'Stopping at the next step.'}
 
 
 def test_stop_training_stops_only_a_training_still_learning(client, tmp_path):
@@ -94,7 +96,7 @@ def test_random_settings_stay_inside_every_range_and_a_trainable_size():
 def test_random_settings_button_also_picks_inputs_from_those_with_data(client, repo, monkeypatch):
     sign_in(client)
     page = client.get('/admin/models').text
-    assert 'Random settings (Beta)' in page and 'action="/admin/models/settings/random"' in page and 'model inputs are replaced' in page
+    assert 'Train models with random settings' in page and 'name="count"' in page and 'Random settings (Beta)' not in page
     token = page.split('name="token" value="')[1].split('"')[0]
     monkeypatch.setattr(indicators, 'choices', lambda r: {'cpi': 1, 'yield10': 1})
     seen = set()
@@ -115,3 +117,59 @@ def test_random_settings_button_also_picks_inputs_from_those_with_data(client, r
 def test_random_settings_report_when_nothing_fits():
     with pytest.raises(ValueError):
         ts.random_settings(300, 10, random.Random(1), tries=0)
+
+
+def test_a_long_automatic_test_is_still_recognised_after_its_first_line_scrolls_away(client, tmp_path):
+    ctx = client.app.state.admin
+    noise = ''.join(f'Testing 3/5: downturn refit epoch {n} of 3000\n' for n in range(1, 3001))
+    j = job(ctx, tmp_path, 'long', 'train', TESTING + noise)
+    assert len(noise) > 20000 and ctx.stop_state()['test'] and not ctx.stop_state()['train']
+    seen = ctx.describe(j)
+    assert seen['phase'] == 'testing' and seen['title'].startswith('Testing model aaaaaaaa')
+    assert [v for _, v in ctx.testing_in_training()] == ['a' * 32]
+    with j['log'].open('a', encoding='utf-8') as f:
+        f.write('Model testing finished: not eligible.\n')
+    assert ctx.testing_in_training() == [] and ctx.describe(j)['phase'] == 'training'
+    j['log'] = tmp_path / 'missing.log'
+    assert ctx.testing_now(j) is None
+
+
+def test_pause_and_continue_hold_a_job_until_an_administrator_continues_it(client, tmp_path, monkeypatch):
+    ctx = client.app.state.admin
+    calls = []
+    monkeypatch.setattr(resources, 'can_pause', lambda: True)
+    monkeypatch.setattr(resources, 'pause', lambda pid: calls.append(('pause', pid)) or True)
+    monkeypatch.setattr(resources, 'resume', lambda pid: calls.append(('resume', pid)) or True)
+    learning = job(ctx, tmp_path, 'learn', 'train', 'Training started\nEpoch 12/1000\n')
+    tested = job(ctx, tmp_path, 'auto', 'train', TESTING)
+    state = ctx.stop_state()
+    assert state['pause_train'] and state['pause_test'] and not state['continue_train'] and not state['continue_test']
+    assert ctx.hold_job('kind:test', True) == 'paused' and tested['held'] and not learning['paused'], 'Pause on Test pauses the automatic test, not the other training'
+    assert ctx.stop_state()['continue_test'] and not ctx.stop_state()['pause_test']
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        ctx.hold_job('kind:test', True)
+    monkeypatch.setattr(resources, 'ram', lambda: {'total_mb': 12000, 'used_mb': 1000, 'percent': 8.0})
+    ctx.tick()
+    assert tested['paused'], 'low memory never resumes a job an administrator paused'
+    assert ctx.hold_job('kind:test', False) == 'continued' and not tested['paused'] and 'Continued by an administrator.' in tested['log'].read_text()
+    with pytest.raises(HTTPException):
+        ctx.hold_job('kind:train', False)
+    monkeypatch.setattr(resources, 'can_pause', lambda: False)
+    with pytest.raises(HTTPException):
+        ctx.hold_job('kind:train', True)
+    assert not ctx.stop_state()['pause_train']
+
+
+def test_the_pause_routes_and_buttons(client, tmp_path, monkeypatch):
+    t = sign_in(client)
+    monkeypatch.setattr(resources, 'can_pause', lambda: True)
+    monkeypatch.setattr(resources, 'pause', lambda pid: True)
+    monkeypatch.setattr(resources, 'resume', lambda pid: True)
+    ctx = client.app.state.admin
+    job(ctx, tmp_path, 'learn', 'train', 'Training started\nEpoch 12/1000\n')
+    page = client.get('/admin/models').text
+    assert 'data-hold="pause_train"' in page and 'data-hold="continue_train"' in page
+    assert client.post('/admin/job/pause', data={'token': t, 'job': 'kind:train'}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/job/continue', data={'token': t, 'job': 'kind:train'}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/job/continue', data={'token': t, 'job': 'kind:train'}).status_code == 409

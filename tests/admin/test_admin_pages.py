@@ -196,7 +196,10 @@ def test_frame_sidebar_and_errors(repo, client):
     assert 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data updates</span>' in data
     tabs = client.get('/admin/messages').text
     assert 'aria-label="Alerts"' in tabs and '>Alerts</a>' in tabs and '>Visitor reports</a>' in tabs
-    assert '>Sign out</button>' in page[page.index('admin-footer'):] and '?admin=1" data-keep-theme>Main site</a>' in page
+    footer = page[page.index('class="admin-footer"'):]
+    assert '>Logout</button>' in page and '>Logout</button>' not in footer and 'Site</span></a>' in page and 'Site</span></a>' not in footer, 'Site and Logout only in the top bar'
+    assert 'Market Mirror is an educational simulator, not financial advice.' in footer and '>About</a>' in footer and '>Credits</a>' in footer and '>Learn</a>' in footer
+    assert 'Market Mirror Admin' not in footer, 'Admin is named once, at the top'
     assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span><span class="who-name">Admin</span>' in page and '<h1 class="top-title">' in page
     assert page.count('aria-current="page"') == 1
     missing = client.get('/admin/data/unknown', headers={'referer': 'http://testserver/admin/data'})
@@ -209,7 +212,7 @@ def test_dashboard_and_jobs(repo, client, processes):
     model(repo, 'a' * 32, 'approved')
     model(repo, 'b' * 32, 'candidate')
     page = client.get('/admin').text
-    for text in ('Data updates', 'aaaaaaaa', '2 trained · ', 'None open', 'Held revisions', 'None waiting', 'Latest system test', 'Memory ', 'Last backup', 'Main site', 'id="jobBar"'):
+    for text in ('Data updates', 'aaaaaaaa', '2 trained · ', 'None open', 'Held revisions', 'None waiting', 'Latest system test', 'Memory ', 'Last backup', 'Site</span>', 'id="jobBar"'):
         assert text in page, text
     assert client.post('/admin/job/stop', data={'token': token}).status_code == 409
     assert client.post('/admin/job/update', data={'token': token}, headers={'referer': 'http://testserver/admin/data'}, follow_redirects=False).headers['location'] == '/admin/data', 'back to the page the button was on'
@@ -265,8 +268,8 @@ def test_model_management(repo, client, processes):
     model(repo, 'f' * 32, 'rejected', protocol='legacy', reason='old')
     page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
     for text in ('In use', 'Passed: ready to approve', 'Not tested yet', 'Did not pass', 'See the scores', '>Approve<', '>Reject<', '>Test<', '>Test again<',
-                 'A model can be approved after it passes its test.', '1. Settings', 'Save settings', 'Save and train', 'Train with these settings (not saved)',
-                 'Start from a preset', 'Default (recommended)', 'Train new model', 'Models you can use', 'Use this model', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
+                 'A model can be approved after it passes its test.', '1. Settings', 'Save settings', 'Train and test</button>', 'action="/admin/models/start"',
+                 'Start from a preset', 'Default (recommended)', '2. Train new model and watch', 'Models you can use', 'Use this model', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
         assert text in page, text
     testing = client.get('/admin/testing').text
     for version in ('b', 'c', 'd'):
@@ -560,7 +563,7 @@ def test_training_and_testing_are_separate(client):
     """Train: settings first, then train and watch. Test: the rules first, then the new models, then watch a test."""
     token = sign_in(client)
     training, testing = client.get('/admin/models').text, client.get('/admin/testing').text
-    assert training.index('1. Settings') < training.index('Start from a preset') < training.index('2. Train and watch') < training.index('lossChart')
+    assert training.index('1. Settings') < training.index('Start from a preset') < training.index('2. Train new model and watch') < training.index('lossChart')
     assert 'Test rules' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
     # Three tabs: the models to test first, then the live test, then the rules.
     assert testing.index('>New models (') < testing.index('>Watch a test</button>') < testing.index('>Test rules</button>')
@@ -1018,7 +1021,7 @@ def test_test_buttons_show_testing_now_and_land_on_the_test_charts(repo, client,
     with patch.object(Context, 'using', lambda self, v: v == 'b' * 32):
         assert 'Testing now…' in client.get('/admin/testing').text and 'Testing now…' in client.get('/admin/model-library').text
     train = client.get('/admin/models').text
-    assert train.count('data-land="train-model"') >= 3 and 'id="trainView"' in train and 'Guesses vs real' in train and 'Miss by output' in train
+    assert 'class="start-train"' in train and 'Train models with random settings' in train and 'id="trainView"' in train and 'Guesses vs real' in train and 'Miss by output' in train
 
 
 

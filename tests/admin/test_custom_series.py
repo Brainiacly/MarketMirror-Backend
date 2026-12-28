@@ -89,3 +89,51 @@ def test_the_cross_check_compares_our_data_with_another_source_year_by_year(repo
     assert 'Cross-check with other sources' in page and 'Not enough data yet' in page and 'About the cross-check' in page
     from marketmirror.data import indicators
     assert 'rent_cpi_sd' in indicators.KEYS and 'rent_cpi_sd' not in indicators.ACTIVE_KEYS, 'downloaded for the check, never a model input'
+
+
+def test_the_edges_of_adding_a_series(repo, client, files, monkeypatch):
+    from marketmirror.admin.pages.series import key_for
+    assert key_for('Rent!', {'x_rent'}) == 'x_rent_2' and key_for('???', set()) == 'x_series'
+    token = sign_in(client)
+    files['https://example.org/ok.csv'] = b"date,v\n2020-01-01,1\n2020-02-01,2\n"
+    form = {'token': token, 'address': 'https://example.org/ok.csv', 'date_column': 'date', 'value_column': 'v'}
+    assert client.post('/admin/sources/add', data=dict(form, name='', unit='x')).status_code == 422
+    assert client.post('/admin/sources/add', data=dict(form, name='Ok', unit='')).status_code == 422
+    def broken(url):
+        raise providers.ProviderError('example.org: timed out')
+    monkeypatch.setattr(providers, 'fetch_provider', broken)
+    failed = client.post('/admin/sources/check', data={'token': token, 'name': 'Ok', 'address': 'https://example.org/ok.csv', 'unit': 'x'})
+    assert failed.status_code == 422 and 'timed out' in failed.text
+
+
+def test_the_file_readers_refuse_what_they_cannot_use(monkeypatch):
+    import socket
+    with pytest.raises(ValueError, match='at least two columns'):
+        providers.column_report(b"only\n1\n")
+    with pytest.raises(ValueError, match='no longer has the column'):
+        providers.CsvAdapter('k', 'u', 'date', 'gone').parse(b"date,v\n2020-01-01,1\n")
+    with pytest.raises(ValueError, match='No row has both'):
+        providers.CsvAdapter('k', 'u', 'date', 'v').parse(b"date,v\nsoon,.\n")
+    def nowhere(host, port):
+        raise OSError('no such host')
+    monkeypatch.setattr(socket, 'getaddrinfo', nowhere)
+    with pytest.raises(ValueError, match='could not be found'):
+        providers.safe_address('https://no-such-host.example/a.csv')
+    monkeypatch.setattr(socket, 'getaddrinfo', lambda host, port: [(0, 0, 0, '', ('93.184.216.34', 443))])
+    assert providers.safe_address('https://example.org/a.csv') == 'https://example.org/a.csv'
+
+
+def test_email_problems_are_recorded_on_the_alert(repo, monkeypatch):
+    from marketmirror.operations import notify as n
+    monkeypatch.setattr(n, 'settings', lambda r: {'enabled': True, 'alerts': True})
+    def not_set_up(*a, **k):
+        raise RuntimeError('no mail server')
+    def broken(*a, **k):
+        raise OSError('refused')
+    for send, status in ((not_set_up, 'not_set_up'), (broken, 'failed')):
+        monkeypatch.setattr(n, 'send_email', send)
+        ident = n.notify(repo, 'failed', f'Download failed ({status})')
+        assert [a['email_status'] for a in repo.rows(select(design.alerts).where(design.alerts.c.alert_id == ident))] == [status]
+    with repo.engine.begin() as c:
+        c.execute(design.notification_rules.insert().values(kind='retired_kind', make_alert=False, send_email=False))
+    assert 'retired_kind' not in n.rules(repo), 'a saved choice for a kind that no longer exists is ignored'

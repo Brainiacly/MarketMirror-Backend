@@ -81,8 +81,10 @@ def password_step(repo,username,password):
     """First sign-in step: the password. A wrong password counts toward the lockout (NFR-SEC-08)."""
     with repo.engine.begin() as c:
         record=_record(c,username)
-        if _locked(record):return False
-        if password_matches(password,record['password_hash']):return True
+        if _locked(record):
+            return False
+        if password_matches(password,record['password_hash']):
+            return True
         _failed(c,record)
         return False
 
@@ -92,7 +94,8 @@ def code_step(repo,username,code):
     from marketmirror.security import recovery_codes as codes
     with repo.engine.begin() as c:
         record=_record(c,username)
-        if _locked(record):return None
+        if _locked(record):
+            return None
         second='authenticator' if authenticator_match(c,username,code) else 'one-time recovery code' if codes.consume(c,username,code) else None
         if second is None:
             _failed(c,record)
@@ -165,7 +168,8 @@ def validate_password(password):
 def change_password(repo,username,old,new):
     with repo.engine.begin() as c:
         row=_record(c,username)
-        if row is None:raise ValueError('This account no longer exists.')
+        if row is None:
+            raise ValueError('This account no longer exists.')
         matches=password_matches(old,row['password_hash'])
         if matches:
             validate_password(new)
@@ -194,7 +198,8 @@ def touch(repo,token):
     if not token:return None
     with repo.engine.begin() as c:
         row=c.execute(select(admin_sessions).where(admin_sessions.c.token_hash==token_hash(token)).with_for_update()).mappings().first()
-        if row is None or row['expires_at']<=now():return None
+        if row is None or row['expires_at']<=now():
+            return None
         until=min(now()+IDLE,row['created_at']+LONGEST)
         if until-row['expires_at']>timedelta(minutes=1):
             c.execute(update(admin_sessions).where(admin_sessions.c.token_hash==token_hash(token)).values(expires_at=until))

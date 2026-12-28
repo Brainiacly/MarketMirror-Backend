@@ -1166,3 +1166,114 @@ def test_saved_models_are_one_line_each_with_aligned_buttons(repo, client):
     model(repo, 'c' * 32, 'retired')
     page = client.get('/admin/model-library').text
     assert 'class="row-more"><summary>All scores</summary>' in page and '<div class="model-actions">' in page and 'Forecasts that qualify' in page
+
+
+def test_backup_window_more_rows_than_shown_empty_tables_and_odd_dumps(client, monkeypatch, tmp_path):
+    from marketmirror.operations import backup_tools, backup_view
+    folder = tmp_path / 'runtime' / 'backups'
+    folder.mkdir(parents=True)
+    dump = folder / 'two.sql'
+    many = ','.join(f"({i},_binary 'x{i}')" for i in range(150))
+    dump.write_text("CREATE TABLE `events` (\n  `id` int NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB;\nCREATE TABLE `events` (\n  `id` int NOT NULL,\n  `blob` blob\n) ENGINE=InnoDB;\n"
+                    f"INSERT INTO `events` VALUES {many};\nINSERT INTO `events` VALUES (999,'late');\n"
+                    "INSERT INTO `orphans` (`a`, `b`) VALUES (1,2);\nCREATE TABLE `empty` (\n  `id` int\n) ENGINE=InnoDB;\n", encoding='utf-8')
+    tables = backup_view.read(dump)
+    assert [t['name'] for t in tables] == ['events', 'orphans', 'empty'] and tables[0]['count'] == 151 and len(tables[0]['rows']) == 100
+    assert tables[0]['rows'][0] == ['0', 'x0'] and tables[1]['columns'] == ['a', 'b']
+    assert backup_view.summary(dump)['completed'] is None
+    monkeypatch.setattr(backup_tools, 'ROOT', tmp_path)
+    sign_in(client)
+    assert 'Showing the first 100 of 151 rows' in client.get('/admin/backups/view?backup=two.sql&table=events').text
+    assert 'was empty when the backup was made' in client.get('/admin/backups/view?backup=two.sql&table=empty').text
+    (folder / 'good.sql').write_text('-- Dump completed on 2026-12-01 00:00:00\n')
+    assert 'Latest verified restore point' in client.get('/admin/backups').text
+    t = sign_in(client)
+    monkeypatch.setattr(client.app.state.admin, 'busy', lambda: True)
+    assert client.post('/admin/recovery/delete', data={'token': t, 'backup': 'two.sql'}).status_code == 409
+    assert client.post('/admin/recovery/delete-many', data={'token': t, 'pick': 'two.sql'}).status_code == 409
+    short = folder / 'short.sql'
+    short.write_text('-- MySQL dump 10.13\n')
+    assert backup_view.summary(short)['completed'] is None
+    from marketmirror.admin.pages.recovery import backup_check
+    assert 'Cannot read' in backup_check(folder / 'missing.sql')
+
+
+def test_alerts_filters_links_and_message_refusals(repo, client):
+    from datetime import datetime
+    from sqlalchemy import insert
+    from marketmirror.database.design import alerts
+    from marketmirror.admin.pages.messages import record
+    t = sign_in(client)
+    now = datetime(2026, 12, 1)
+    report = record(repo, 'general', 'Broken chart')
+    with repo.engine.begin() as c:
+        c.execute(insert(alerts), [dict(created_at=now, category='problem', message='A visitor reported a problem', email_status='off', report_id=report, cleared_at=None),
+                                   dict(created_at=now, category='failed', message='Download failed', email_status='off', report_id=None, cleared_at=None),
+                                   dict(created_at=now, category='odd_kind', message='Something else', email_status='off', report_id=None, cleared_at=now)])
+    open_page = client.get('/admin/alerts').text
+    assert f'/admin/messages#report-{report}' in open_page and 'Open Data updates and try the update again' in open_page
+    assert 'Cleared' in client.get('/admin/alerts?show=cleared').text and 'Odd kind' in client.get('/admin/alerts?show=all&kind=odd_kind').text
+    assert 'Recent events' in client.get('/admin/alerts?events=failed').text
+    assert client.post('/admin/messages/update', data={'token': t, 'id': str(report), 'status': 'new', 'note': 'x' * 2001}).status_code == 422
+    assert client.post('/admin/messages/update', data={'token': t, 'id': '99999', 'status': 'new'}).status_code == 404
+    assert client.post('/admin/messages/update', data={'token': t, 'id': str(report), 'status': 'progress'}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/messages/delete', data={'token': t, 'id': 'x'}).status_code == 422
+
+
+def test_dashboard_survives_odd_dates_and_update_needs_a_ticked_box(repo, client, processes, monkeypatch):
+    from marketmirror.operations import automation
+    from marketmirror.data import prepared_market
+    t = sign_in(client)
+    monkeypatch.setattr(automation, 'due_at', lambda *a: (_ for _ in ()).throw(TypeError('no schedule')))
+    monkeypatch.setattr(prepared_market, 'published', lambda repo: {'version': 'v', 'created_at': 'not a date'})
+    assert client.get('/admin').status_code == 200
+    assert client.post('/admin/job/update', data={'token': t, 'picked': '1'}).status_code == 422
+    from marketmirror.data.maintenance import active_adapters
+    key = active_adapters()[0].key
+    assert client.post('/admin/job/update', data={'token': t, 'picked': '1', 'm_' + key: '1'}, follow_redirects=False).status_code == 303
+    assert f'market={key}' in ' '.join(map(str, processes[-1].args[0]))
+
+
+def test_train_and_data_page_helpers_with_odd_values(repo, client, monkeypatch):
+    from marketmirror.admin.pages import training, data
+    from marketmirror.data import prepared_market, maintenance
+    assert training._number('fast') is None and training._number('nan') is None and training._number('0.5') == .5
+    assert training.ranges_from([{'epoch': 1, 'validation_loss': None}, {'epoch': 2, 'validation_loss': 1.0}], 2) == []
+    view = training.model_view({'id': 'a' * 32, 'state': 'candidate', 'metadata_json': {'training_summary': {'history': [
+        {'epoch': 1, 'alpha': .001}, {'epoch': 2, 'alpha': .0005}, {'epoch': 3, 'alpha': .0005}]}}})
+    assert [e['text'] for e in view['events'] if e['kind'] == 'alpha'] == ['alpha 0.001 → 0.0005']
+    assert 'download timed out' in data.result_cell({'status': 'failed', 'message': 'FRED: Error: download timed out; stored data kept'})
+    sign_in(client)
+    assert client.get('/admin/training/data?model=' + 'f' * 32).status_code == 404
+    monkeypatch.setattr(prepared_market, 'published', lambda r: {'verified': {'home': {'2020-01': 1.0}}, 'estimates': {'home': {'2019-12': {'value': 1.0, 'method': 'Carried back'}, '2019-11': {'value': 1.0}}}})
+    held = [{'id': 7, 'source': 'home', 'region': 'San Diego, CA', 'month': '2020-02', 'old_value': None, 'new_value': 2.0, 'reason': 'A sudden jump', 'status': 'pending'}]
+    monkeypatch.setattr(maintenance, 'pending_revisions', lambda r: held)
+    page = client.get('/admin/data/home').text
+    assert 'Carried back' in page and 'A sudden jump. Accept loads it as reported.' in page
+
+
+def test_tests_page_status_and_clearing_logs_in_use_or_missing(client, monkeypatch, tmp_path):
+    t = sign_in(client)
+    ctx = client.app.state.admin
+    monkeypatch.setattr(ctx, 'reports', tmp_path)
+    assert 'label' in client.get('/admin/tests/status').json()
+    monkeypatch.setattr(ctx, 'busy', lambda: True)
+    assert client.post('/admin/tests/logs/clear', data={'token': t, 'log': 'jobs'}).status_code == 409
+    monkeypatch.setattr(ctx, 'busy', lambda: False)
+    assert client.post('/admin/tests/logs/clear', data={'token': t, 'log': 'jobs'}, follow_redirects=False).status_code == 303
+    assert not (tmp_path / 'admin-jobs.log').exists()
+    (tmp_path / 'admin-jobs.log').write_text('old output')
+    assert client.post('/admin/tests/logs/clear', data={'token': t, 'log': 'jobs'}, follow_redirects=False).status_code == 303
+    assert (tmp_path / 'admin-jobs.log').read_text() == ''
+
+
+def test_sign_in_with_a_bad_code_and_setup_pages_without_a_pending_sign_in(client, monkeypatch):
+    import builtins
+    from marketmirror.admin.pages import signin
+    failed = client.post('/admin/login', data={'username': 'admin', 'password': PASSWORD, 'code': '000000'})
+    assert 'Sign-in failed' in failed.text
+    assert client.get('/admin/login/setup', follow_redirects=False).headers['location'] == '/admin/login'
+    assert 'The setup step timed out' in client.post('/admin/login/setup', data={'new': 'x'}).text
+    real = builtins.__import__
+    monkeypatch.setattr(builtins, '__import__', lambda name, *a, **k: (_ for _ in ()).throw(ImportError('no segno')) if name == 'segno' else real(name, *a, **k))
+    assert signin.qr_svg('otpauth://totp/x') == ''

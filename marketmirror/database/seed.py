@@ -1,7 +1,7 @@
 # /marketmirror/database/seed.py
 """The fixed rows every Market Mirror database starts with: the reference lists, the data sources and series, the check types,
 the report categories and statuses, and the default settings. Running it again changes nothing that is already there."""
-from datetime import datetime, timezone
+from datetime import datetime
 from sqlalchemy import select, insert
 from marketmirror.database import design as d
 
@@ -77,10 +77,6 @@ FONTS = (('title', 'site', 22, 700), ('header', 'site', 16, 600), ('sidebar', 's
 DEFAULTS_FROM = datetime(2026, 1, 1)
 
 
-def now():
-    return datetime.now(timezone.utc).replace(tzinfo=None)
-
-
 def _missing(c, table, key, rows):
     have = {r[0] for r in c.execute(select(table.c[key]))}
     return [r for r in rows if r[key] not in have]
@@ -91,11 +87,6 @@ def _add(c, table, key, rows):
     if rows:
         c.execute(insert(table), rows)
     return len(rows)
-
-
-def series_ids(c):
-    """{series code: series_id}."""
-    return {code: sid for code, sid in c.execute(select(d.market_series.c.code, d.market_series.c.series_id))}
 
 
 def seed(c):
@@ -112,10 +103,7 @@ def seed(c):
     sources = [dict(source_id=code, name=name, publisher=pub, url=url, frequency=frequency.get(code, 'monthly')) for code, _, _, _, name, pub, url in MARKET]
     series = [dict(code=code, measure=measure, region_id=regions[place], source_id=code, price_level=level) for code, measure, place, level, *_ in MARKET]
     measures = []
-    for i, place in indicator_rows():
-        if place not in regions:
-            regions[place] = c.execute(insert(d.regions).values(name=place[0], state=place[1], kind=place[2])).inserted_primary_key[0]
-            added += 1
+    for i, place in indicator_rows():  # every indicator is in San Diego or the nation, both added above
         measures.append(dict(measure=i.key, label=i.name[:80], unit=i.unit[:20], error_metric='Not forecast', baseline_method='Not forecast'))
         sources.append(dict(source_id=i.key, name=i.name[:100], publisher='Robert Shiller, Yale University' if i.source == 'shiller' else 'FRED',
                             url=i.page, frequency='monthly'))

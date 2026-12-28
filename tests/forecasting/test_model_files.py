@@ -113,3 +113,75 @@ def test_automatic_cleanup_is_off_until_turned_on_and_keeps_what_it_must(library
     assert sorted(v[0] for v in removed) == ['c', 'd', 'e']
     assert sorted(m['id'][0] for m in repo.models()) == ['a', 'b', 'f']
     assert mf.run_cleanup(repo) == []
+
+
+def rebuilt(payload, change=None, add=None, drop=None):
+    """The export again, with one file changed, added or left out."""
+    source = zipfile.ZipFile(io.BytesIO(payload))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as z:
+        for name in source.namelist():
+            if drop and name.endswith(drop):
+                continue
+            data = source.read(name)
+            z.writestr(name, change(name, data) if change else data)
+        for name, data in (add or {}).items():
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def test_import_refuses_big_empty_incomplete_or_mismatched_exports(library, tmp_path_factory, monkeypatch):
+    repo, root = library
+    v = 'd' * 32
+    payload = mf.export_zip(repo, [v], root)
+    fresh = lambda: (make_repo(), tmp_path_factory.mktemp('i'))
+    monkeypatch.setattr(mf, 'MAX_IMPORT_BYTES', 10)
+    with pytest.raises(ValueError, match='larger than 200 MB'):
+        mf.import_zip(*fresh()[:1], payload, fresh()[1])
+    monkeypatch.undo()
+    empty = io.BytesIO()
+    with zipfile.ZipFile(empty, 'w') as z:
+        z.writestr(zipfile.ZipInfo(f'{v}/'), b'')
+    with pytest.raises(ValueError, match='has no models'):
+        mf.import_zip(make_repo(), empty.getvalue(), tmp_path_factory.mktemp('e'))
+    with pytest.raises(ValueError, match='incomplete in this export'):
+        mf.import_zip(make_repo(), rebuilt(payload, drop='weights.pt'), tmp_path_factory.mktemp('w'))
+    with pytest.raises(ValueError, match='does not match its checksum'):
+        mf.import_zip(make_repo(), rebuilt(payload, change=lambda n, d: json.dumps(dict(json.loads(d), files={'checkpoint.pt': 'x'})).encode() if n.endswith('manifest.json') else d), tmp_path_factory.mktemp('m'))
+    # Details that name other weights than the ones in the file.
+    def other_weights(name, data):
+        if name.endswith('metadata.json'):
+            return json.dumps(dict(json.loads(data), artifact_sha256='0' * 64)).encode()
+        if name.endswith('manifest.json'):
+            body = json.loads(data)
+            body['files'].pop('metadata.json', None)
+            return json.dumps(body).encode()
+        return data
+    with pytest.raises(ValueError, match='weights do not match the model details'):
+        mf.import_zip(make_repo(), rebuilt(payload, change=other_weights), tmp_path_factory.mktemp('d'))
+
+
+def test_cleanup_skips_unknown_dates_waits_its_turn_and_sizes_read_plainly(library):
+    repo, root = library
+    assert mf.readable(5 * 1024 ** 4) == '5,120.0 GB' and mf.readable(10) == '10 bytes'
+    mf.save_cleanup(repo, {'enabled': 'true', 'keep': '1', 'older_than_days': '100', 'every_days': '7'})
+    from marketmirror.database import model_store
+    with repo.engine.begin() as c:
+        model_store.add(c, '7' * 32, 'retired', 'runtime/models/x/weights.pt', {'protocol': 'five-v1', 'trained_at': '0000-not-a-date'})
+    save_model(repo, root, '6' * 32, 'retired', 2)
+    picked = mf.cleanup_candidates(repo, dict(mf.cleanup_settings(repo), keep=0))
+    assert '7' * 32 not in picked and '6' * 32 not in picked, 'an unknown date and a model too young are both kept'
+    now = datetime.now(timezone.utc)
+    mf.run_cleanup(repo, now=now)
+    assert mf.run_cleanup(repo, now=now + timedelta(days=1)) == [], 'not due again yet'
+    assert mf.run_cleanup(repo, now=now + timedelta(days=8)) == [], 'due, but nothing left to remove'
+    # Only listed leftover folders are removed, and only inside the models folder.
+    assert mf.remove_orphan_folders(repo, ['leftover_from_a_failed_run', 'model_' + 'a' * 32, '..'], root) == ['leftover_from_a_failed_run']
+    assert mf.run_cleanup(repo, now=now + timedelta(days=9), force=True) == []
+    # A folder listed a moment ago but gone now is skipped.
+    real = mf.inventory
+    mf_inventory = lambda repo, root=None: dict(real(repo, root), orphans=[{'name': 'gone', 'bytes': 0}])
+    import unittest.mock
+    with unittest.mock.patch.object(mf, 'inventory', mf_inventory):
+        assert mf.remove_orphan_folders(repo, ['gone'], root) == []
+    assert mf.inventory(repo, root / 'nowhere')['orphans'] == []

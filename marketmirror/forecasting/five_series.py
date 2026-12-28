@@ -78,15 +78,18 @@ def apply_initial(net,settings):
                 for _,p in params:p.fill_(float(getattr(settings,kind+'_value')))
             elif scope=='node':
                 nodes=json.loads(getattr(settings,kind+'_nodes') or '[]')
-                if len(nodes)!=hidden+5:raise ValueError(f'Starting {kind}s by node need {hidden+5} values ({hidden} hidden units and 5 outputs); {len(nodes)} were given. Open Starting {kind}s again after changing the size.')
+                if len(nodes)!=hidden+5:
+                    raise ValueError(f'Starting {kind}s by node need {hidden+5} values ({hidden} hidden units and 5 outputs); {len(nodes)} were given. Open Starting {kind}s again after changing the size.')
                 for n,p in params:
                     for r,node in enumerate(node_rows(n,p.shape,hidden)):p[r]=float(nodes[node])
             else:
                 each=json.loads(getattr(settings,kind+'_each') or '{}')
                 for n,p in params:
-                    if n not in each:raise ValueError(f'Starting {kind}s: no values for {n}. Open Starting {kind}s again after changing the size or inputs.')
+                    if n not in each:
+                        raise ValueError(f'Starting {kind}s: no values for {n}. Open Starting {kind}s again after changing the size or inputs.')
                     t=torch.as_tensor(each[n],dtype=p.dtype)
-                    if tuple(t.shape)!=tuple(p.shape):raise ValueError(f'Starting {kind}s: {n} needs {tuple(p.shape)} values, {tuple(t.shape)} were given.')
+                    if tuple(t.shape)!=tuple(p.shape):
+                        raise ValueError(f'Starting {kind}s: {n} needs {tuple(p.shape)} values, {tuple(t.shape)} were given.')
                     p.copy_(t)
     return net
 

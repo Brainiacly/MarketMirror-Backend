@@ -282,7 +282,7 @@ def register(router, ctx):
         source = next((s for s in repo.rows(read.source_rows()) if s['key'] == key), None)
         methods = {}
         for info in estimated.values():
-            method = info.get('method', 'Estimated') if isinstance(info, dict) else 'Estimated'
+            method = info.get('method', 'Estimated')
             methods[method] = methods.get(method, 0) + 1
         facts = [['Address', ui.escape(source['url']) if source else '—'], ['Latest download', ui.when(source['retrieved_at']) if source else 'Not downloaded'],
                  ['File checksum (SHA-256)', f'<code>{ui.escape(source["sha256"][:16])}…</code>' if source else '—'],

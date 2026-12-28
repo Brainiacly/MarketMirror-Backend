@@ -58,3 +58,44 @@ def test_sources_page_needs_sign_in_and_the_cross_check_lists_years(repo, client
     assert 'Home values: close in 0 of 3 years' in page and '+5.00%' in page and '+20.00%' in page and '>Differs<' in page
     monkeypatch.setattr(type(repo), 'snapshot', lambda self: (_ for _ in ()).throw(RuntimeError('database is restarting')))
     assert 'Not enough data yet' in client.get('/admin/sources').text
+
+
+def test_busy_server_bad_places_and_a_broken_schedule(repo, client, processes, monkeypatch, tmp_path):
+    from filelock import Timeout
+    from marketmirror.operations import automation, pipeline
+    t = sign_in(client)
+    ctx = client.app.state.admin
+    # A schedule that cannot be worked out shows that downloads are off rather than failing the page.
+    monkeypatch.setattr(automation, 'due_at', lambda *a: (_ for _ in ()).throw(ValueError('bad date')))
+    assert 'Automatic downloads are off' in client.get('/admin/settings').text
+    monkeypatch.undo()
+    assert client.post('/admin/settings/items', data={'token': t, 'page': 'home', 'order_about': 'first'}).status_code == 422
+    secure = lambda **extra: dict({'token': t, 'password': PASSWORD, 'code': fresh_code()}, **extra)
+    monkeypatch.setattr(ctx, 'verify_security', lambda repo, row, data: None)  # the password and code check has its own tests
+    monkeypatch.setattr('marketmirror.operations.backup_tools.backup', lambda *a, **k: str(tmp_path / 'half.sql'))
+    (tmp_path / 'half.sql').write_text('CREATE TABLE x;')
+    # Forecast length saved while a job runs: the forecasts are prepared later, not now.
+    monkeypatch.setattr(ctx, 'busy', lambda: True)
+    started = len(processes)
+    assert client.post('/admin/settings/forecast-limit', data={'token': t, 'years': '11'}, follow_redirects=False).status_code == 303 and len(processes) == started
+    assert client.post('/admin/settings/advanced/reset', data=secure(reset_site='1')).status_code == 409
+    assert client.post('/admin/settings/advanced/clear-models', data=secure(confirm='1')).status_code == 409
+    assert client.post('/admin/settings/advanced/purge-database', data=secure(confirm='1', word='PURGE')).status_code == 409
+    monkeypatch.setattr(ctx, 'busy', lambda: False)
+    # The pipeline lock is taken by a job that started a moment ago.
+    from contextlib import contextmanager
+
+    @contextmanager
+    def taken(root):
+        raise Timeout('lock')
+        yield
+    monkeypatch.setattr(pipeline, 'exclusive', taken)
+    assert client.post('/admin/settings/advanced/clear-models', data=secure(confirm='1')).status_code == 409
+    assert client.post('/admin/settings/advanced/purge-database', data=secure(confirm='1', word='PURGE')).status_code == 409
+
+    @contextmanager
+    def free(root):
+        yield
+    monkeypatch.setattr(pipeline, 'exclusive', free)
+    incomplete = client.post('/admin/settings/advanced/purge-database', data=secure(confirm='1', word='PURGE'))
+    assert incomplete.status_code == 500 and 'looks incomplete' in incomplete.text

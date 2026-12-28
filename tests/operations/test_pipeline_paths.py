@@ -210,3 +210,12 @@ def test_retraining_skips_models_without_settings_stops_when_asked_and_reports_r
     monkeypatch.setattr(pipeline, 'train', lambda *a, **k: (_ for _ in ()).throw(ValueError('revisions are held')))
     said = []
     assert pipeline.retrain(repo, said.append) == [] and said[-1] == 'Retraining oooooooo skipped: revisions are held'
+
+
+def test_a_one_off_run_can_turn_its_own_automatic_test_off_and_start_from_a_seed(training, tmp_path):
+    repo, trained = training
+    once = tmp_path / 'once.json'
+    once.write_text(json.dumps({'settings': {'hidden': 24}, 'epochs': 1200, 'auto_test': False, 'seed': 7, 'from': 'c' * 32}), encoding='utf-8')
+    said = []
+    pipeline.train(repo, None, said.append, settings_file=str(once))
+    assert trained == [(1200, 24, 7)] and said[-1].startswith('Automatic testing is off') and 'Starting from the same weights as model cccccccc' in said

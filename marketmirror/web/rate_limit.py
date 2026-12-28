@@ -11,10 +11,12 @@ class RateLimiter:
         with self.lock:
             while self.entries and next(iter(self.entries.values()))[0]+self.window<=now:self.entries.popitem(last=False)
             if key not in self.entries:
-                if len(self.entries)>=self.max_clients:return False
+                if len(self.entries)>=self.max_clients:
+                    return False
                 self.entries[key]=(now,1);return True
             since,count=self.entries[key]
-            if count>=self.limit:return False
+            if count>=self.limit:
+                return False
             self.entries[key]=(since,count+1);return True
 
 

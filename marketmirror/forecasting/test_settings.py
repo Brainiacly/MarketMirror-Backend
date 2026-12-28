@@ -97,30 +97,6 @@ class TestSettings:
     def downturn_factor(self):
         return 1 + self.downturn_allowance / 100
 
-    @property
-    def horizon_home(self):
-        return QUALIFYING_HORIZON
-
-    @property
-    def horizon_rent(self):
-        return QUALIFYING_HORIZON
-
-    @property
-    def horizon_stock(self):
-        return QUALIFYING_HORIZON
-
-    @property
-    def limit_home(self):
-        return self.limit_home_12
-
-    @property
-    def limit_rent(self):
-        return self.limit_rent_12
-
-    @property
-    def limit_stock(self):
-        return self.limit_stock_12
-
 
 DEFAULTS = TestSettings()
 

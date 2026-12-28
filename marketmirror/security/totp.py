@@ -34,9 +34,7 @@ def secret_for(username='admin'):
     return os.getenv(env_key(username), '')
 
 
-def configured(username='admin'):
-    try:secret_bytes(secret_for(username));return True
-    except ValueError:return False
+
 
 
 def required():

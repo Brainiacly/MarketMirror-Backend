@@ -167,9 +167,7 @@ def _fits(key, value):
     if key in INT_KEYS:
         limit = 2**63 if key == 'seed' else 2**31
         return isinstance(value, int) and not isinstance(value, bool) and -limit < value < limit
-    if key in FLOAT_KEYS:
-        return isinstance(value, float) and value == value and abs(value) != float('inf')
-    return False
+    return isinstance(value, float) and value == value and abs(value) != float('inf')  # FLOAT_KEYS, the only keys left
 
 
 def _split(meta, c=None):
@@ -328,9 +326,3 @@ def undelete(c, ident, artifact, meta):
 def remove_all(c):
     for (ident,) in c.execute(select(d.lstm_versions.c.version_id)).all():
         remove(c, ident)
-
-
-def delete_all_details(c, ident=None):
-    """Kept for callers that clear a model's stored details before rewriting them: the features are rewritten by write()."""
-    if ident is not None:
-        c.execute(delete(d.model_features).where(d.model_features.c.version_id == ident))

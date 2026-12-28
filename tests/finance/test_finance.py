@@ -167,3 +167,16 @@ def test_one_estimated_month_does_not_mark_later_months_estimated():
     labels = [m['label'] for m in result['monthly']]
     assert labels[2] == 'Estimated'
     assert labels[3:] == ['Calculated'] * len(labels[3:])
+
+
+def test_simulation_refuses_bad_markets_and_a_stay_longer_than_the_period():
+    from marketmirror.finance.simulation import cash_check
+    bad = rows()
+    bad[3] = dict(bad[3], stock=-1.5)
+    with pytest.raises(ValueError, match='Invalid market observation'):
+        simulate(bad, 70000)
+    with pytest.raises(ValueError, match='within comparison period'):
+        simulate(rows(), 70000, years_in_home=99)
+    with pytest.raises(ValueError, match='Nonfinite'):
+        simulate(rows(stock=1e200), 70000)
+    assert cash_check(1e6, 0, 300000, .03)['warning'] is None, 'no lowest price: no warning'

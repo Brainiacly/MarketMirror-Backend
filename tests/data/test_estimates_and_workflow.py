@@ -225,3 +225,27 @@ def test_a_canceled_run_is_discarded_and_a_canceled_test_keeps_the_model(tmp_pat
     with pytest.raises(five_series.Canceled):
         five_series.test_candidate(None, record, print, lambda: True)
     assert not (tmp_path / 'runtime' / 'models' / 'none').exists()
+
+
+def test_pdf_report_with_forecast_months_sources_and_no_monthly_data():
+    from api_fixture import FixtureRepo
+    from marketmirror.web import report_pdf
+    from marketmirror.finance import comparison as service
+    from marketmirror.web.api import Scenario
+    result = service.compare(FixtureRepo(), Scenario(city='San Diego, CA', year=2020, years=2, cash=80000))
+    for m in result['monthly'][-3:]:
+        m['month_data_type'] = 'Forecast'
+        m['market_provenance'] = dict(m.get('market_provenance') or {}, rent={'value': 2000., 'classification': 'Forecast', 'method': 'lstm'})
+    result['monthly'][0]['market_provenance'] = dict(result['monthly'][0].get('market_provenance') or {}, rate={'value': None})
+    result.pop('plain_story', None)
+    result['sources'] = [{'key': 'home', 'retrieved_at': '2026-01-02T00:00:00', 'url': 'https://example.com/home', 'sha256': 'a' * 64},
+                         {'key': 'rent', 'retrieved_at': '2026-01-02T00:00:00', 'url': 'https://example.com/rent'}]
+    result['forecast_ranges'] = [{'month': '2021-06', 'series': 'home', 'value': 1., 'low': .5, 'high': 2.},
+                                 {'month': '2021-07', 'series': 'home', 'value': 1., 'low': .5, 'high': 2.}]
+    picture = result.get('monthly_picture')
+    for p in (None, dict(picture or {}, budget=3000, budget_growth=0) if picture else None, dict(picture or {}, budget=3000, budget_growth=2.0, last_budget=3500) if picture else None):
+        result['monthly_picture'] = p
+        assert report_pdf.render(result).startswith(b'%PDF')
+    assert report_pdf.forecast_methods(result['monthly'])[0][0] == 'Rent'
+    result['monthly'], result['forecast_ranges'] = [], []
+    assert report_pdf.render(result).startswith(b'%PDF')

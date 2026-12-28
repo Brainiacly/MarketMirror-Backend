@@ -104,3 +104,46 @@ def test_fred_names_the_program_and_uses_a_short_read_timeout():
     assert 'MarketMirror' in HEADERS['User-Agent']
 
 
+
+
+def test_failure_reasons_pacing_and_refused_files(monkeypatch):
+    import subprocess
+    import requests
+    from marketmirror.data import providers as p, fred_usage
+    assert p.reason(subprocess.CalledProcessError(6, ['curl'])) == 'curl exit code 6'
+    assert p.reason(KeyError('x')) == 'unexpected reply format'
+    assert p.reason(RuntimeError('odd')) == 'RuntimeError: odd'
+    monkeypatch.setattr(fred_usage, 'count', lambda: (_ for _ in ()).throw(RuntimeError('db down')))
+    p.pace_fred()
+    monkeypatch.setattr(p.requests, 'get', lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError('no route')))
+    with pytest.raises(p.ProviderError, match='example.com: could not connect'):
+        p.fetch_provider('https://example.com/file.csv')
+    with pytest.raises(ValueError, match='Unknown FRED series'):
+        p.fred_series('https://fred.stlouisfed.org/graph/fredgraph.csv?id=bad-id')
+    fred = FredAdapter('cpi', 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL')
+    with pytest.raises(ValueError, match='one date and one data column'):
+        fred.parse(b'DATE,A,B\n2020-01-01,1,2\n')
+    with pytest.raises(ValueError, match='different series'):
+        fred.parse(b'DATE,OTHER\n2020-01-01,1\n')
+    with pytest.raises(ValueError, match='no recognized date column'):
+        FredAdapter('cpi', 'https://example.com/x.csv').parse(b'WHEN,CPIAUCSL\n2020-01-01,1\n')
+    zillow = ZillowAdapter('home', 'https://example.com/z.csv')
+    with pytest.raises(ValueError, match='missing RegionName'):
+        zillow.parse(b'Name,2020-01-31\nX,1\n')
+    with pytest.raises(ValueError, match='missing configured metro'):
+        zillow.parse(b'RegionName,2020-01-31\nNowhere,1\n')
+    with pytest.raises(ValueError, match='no monthly date columns'):
+        zillow.parse(b'RegionName,Size\nSan Diego, CA,1\n'.replace(b'San Diego, CA', b'"San Diego, CA"'))
+
+
+def test_shiller_rows_that_cannot_be_read_are_skipped(monkeypatch):
+    import pandas as pd
+    from marketmirror.data import providers as p
+    frame = pd.DataFrame([[2020.01, 100, 2], [2020.02, 'n/a', 2], [2020.03, 0, 2], [2020.04, 50, 1]])
+    monkeypatch.setattr(p.pd, 'read_excel', lambda *a, **k: frame)
+    monkeypatch.setattr(p, 'shiller_columns', lambda df: {'dividend_yield': None, 'gs10': 3, 'cape': None})
+    rows = p.ShillerFieldAdapter('dividend_yield', 'dividend_yield').parse(b'')
+    assert [r['month'] for r in rows] == ['2020-01', '2020-04']
+    frame = pd.DataFrame([['Date', 0, 0, 'GS10'], [2020.01, 1, 1, 2.5], [2020.01, 1, 1, 2.6], [2020.02, 1, 1, 'x']])
+    monkeypatch.setattr(p.pd, 'read_excel', lambda *a, **k: frame)
+    assert [(r['month'], r['value']) for r in p.ShillerFieldAdapter('gs10', 'gs10').parse(b'')] == [('2020-01', 2.5)]

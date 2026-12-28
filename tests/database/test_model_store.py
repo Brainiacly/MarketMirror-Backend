@@ -60,3 +60,60 @@ def test_replacing_details_and_state_guard(repo):
     assert [m['id'] for m in repo.models()] == ['c' * 32, 'd' * 32]
     with repo.engine.connect() as c:
         assert model_store.load(c, ident='d' * 32)[0]['metadata_json']['continued_from'] == 'c' * 32
+
+
+def test_odd_details_files_tests_and_removing_a_model_with_runs_and_tests(repo, tmp_path, monkeypatch):
+    from datetime import datetime
+    from sqlalchemy import delete, insert
+    monkeypatch.setattr(model_store, '_root', lambda: tmp_path / 'runtime' / 'models')
+    ident = 'e' * 32
+    # A details file that cannot be read counts as no details.
+    folder = tmp_path / 'runtime' / 'models' / ident
+    folder.mkdir(parents=True)
+    (folder / 'details.json').write_text('{broken')
+    assert model_store._read_details(ident) == {}
+    # A test time that cannot be read records no test; inputs the database does not know are kept in the file.
+    repo.candidate(dict(id=ident, state='candidate', artifact='w.pt', metadata_json={'admin_tested': True, 'tested_at': 'soon', 'methods': {'home': {}},
+                                                                                     'features': ['nope'], 'mean': [0.0], 'sd': [1.0]}))
+    assert repo.rows(select(d.evaluations)) == [] and repo.models()[0]['metadata_json']['features'] == ['nope']
+    # A test without its periods, with an unknown series, a missing error and a non-yes/no check.
+    tested = {'admin_tested': True, 'tested_at': '2026-01-02T03:04:05', 'artifact_reproduced': 'maybe',
+              'methods': {'ghost': {'lstm_error': 1.0}, 'home': {'method': 'lstm', 'lstm_error': 'n/a'}}}
+    repo.candidate(dict(id='f' * 32, state='candidate', artifact='w.pt', metadata_json=tested))
+    assert len(repo.rows(select(d.evaluations))) == 1 and repo.rows(select(d.test_periods)) == [] and repo.rows(select(d.evaluation_errors)) == []
+    assert [c['check_code'] for c in repo.rows(select(d.acceptance_checks))] == ['error_limit']
+    # With full periods, an unknown series is skipped and a missing error is left out.
+    full = dict(tested, tested_at='2026-02-02T03:04:05', train_through='2010-12', validation_through='2015-12', last_month='2020-12',
+                methods={'ghost': {'lstm_error': 1.0}, 'home': {'lstm_error': 2.0, 'baseline_error': 'n/a'}})
+    repo.candidate(dict(id='9' * 32, state='candidate', artifact='w.pt', metadata_json=full))
+    assert len(repo.rows(select(d.evaluation_errors))) == 1
+    # No acceptance policy: the test is not recorded.
+    with repo.engine.begin() as c:
+        c.execute(delete(d.acceptance_policies))
+    repo.candidate(dict(id='8' * 32, state='candidate', artifact='w.pt', metadata_json=dict(tested, tested_at='2026-03-02T03:04:05')))
+    assert len(repo.rows(select(d.evaluations))) == 2
+    # Removing a model clears its forecast runs and tests; a folder that cannot be removed stays.
+    with repo.engine.begin() as c:
+        run = c.execute(insert(d.forecast_runs).values(made_with='9' * 32, version_id='9' * 32, series_id=1, data_date='2020-12', generated_at=datetime(2026, 1, 1))).inserted_primary_key[0]
+        (tmp_path / 'runtime' / 'models' / ('9' * 32)).mkdir(parents=True, exist_ok=True)
+        (tmp_path / 'runtime' / 'models' / ('9' * 32) / 'weights.pt').write_text('w')
+        model_store.remove(c, '9' * 32)
+        assert c.execute(select(d.forecast_runs).where(d.forecast_runs.c.run_id == run)).first() is None
+        assert c.execute(select(d.evaluations).where(d.evaluations.c.candidate_version_id == '9' * 32)).first() is None
+        (tmp_path / 'runtime' / 'models' / ('8' * 32)).mkdir(parents=True, exist_ok=True)
+        (tmp_path / 'runtime' / 'models' / ('8' * 32) / 'weights.pt').write_text('w')
+        model_store.mark_deleted(c, '8' * 32)
+    assert (tmp_path / 'runtime' / 'models' / ('8' * 32) / 'weights.pt').exists()
+
+
+
+def test_removing_one_of_two_models_trained_on_the_same_file_keeps_the_file_record(repo):
+    shared = {'protocol': 'five-v1', 'training_data_path': 'runtime/models/x/training-data.json', 'training_data_sha256': 'f' * 64}
+    repo.candidate(dict(id='1' * 32, state='candidate', artifact='runtime/models/x/w1.pt', metadata_json=shared))
+    repo.candidate(dict(id='2' * 32, state='candidate', artifact='runtime/models/x/w2.pt', metadata_json=shared))
+    with repo.engine.begin() as c:
+        model_store.remove(c, '1' * 32)
+    assert len(repo.rows(select(d.training_datasets))) == 1
+    with repo.engine.begin() as c:
+        model_store.remove(c, '2' * 32)
+    assert repo.rows(select(d.training_datasets)) == []

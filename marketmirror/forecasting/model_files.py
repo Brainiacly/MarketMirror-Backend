@@ -43,10 +43,11 @@ def size_of(path):
 
 
 def readable(size):
-    for unit in ('bytes', 'KB', 'MB', 'GB'):
-        if size < 1024 or unit == 'GB':
+    for unit in ('bytes', 'KB', 'MB'):
+        if size < 1024:
             return f'{size:,.0f} {unit}' if unit == 'bytes' else f'{size:,.1f} {unit}'
         size /= 1024
+    return f'{size:,.1f} GB'
 
 
 def previous_approved(records):

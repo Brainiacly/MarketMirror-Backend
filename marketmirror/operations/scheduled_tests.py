@@ -13,7 +13,8 @@ def tick(repo, now, runner=subprocess.run):
     # Catch up a missed weekly slot after the server returns; never replay every missed week.
     report=ROOT/'runtime'/'quality';report.mkdir(parents=True,exist_ok=True)
     with FileLock(str(report/'weekly-scheduler.lock'),timeout=0):
-        if automation.load(repo,'weekly_tests').get('slot')==slot:return False
+        if automation.load(repo,'weekly_tests').get('slot')==slot:
+            return False
         if (report/'test-run.lock').exists():
             # Check whether the existing lock is held (lock files may persist after release).
             try:

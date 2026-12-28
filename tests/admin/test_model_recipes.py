@@ -116,8 +116,12 @@ def test_starting_weights_and_biases_can_be_set_for_all_by_node_or_each(repo, cl
     each, _ = settings_from_form({**base, 'weight_mode': 'set', 'weight_scope': 'each', 'weight_each': json.dumps(values['weight'])})
     assert fs.initial_values(5, each, 99)['weight'] == values['weight'], 'each value by hand: the seed no longer matters'
     wrong, _ = settings_from_form({**base, 'weight_mode': 'set', 'weight_scope': 'each', 'weight_each': json.dumps({'head.weight': [[0.1]]})})
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='no values for lstm.weight_ih_l0'):
         start_values.check(wrong, 5)
+    short = dict(values['weight'], **{'head.weight': [[0.1]]})
+    misshaped, _ = settings_from_form({**base, 'weight_mode': 'set', 'weight_scope': 'each', 'weight_each': json.dumps(short)})
+    with pytest.raises(ValueError, match=r'head.weight needs \(5, 8\) values'):
+        start_values.check(misshaped, 5)
     refused = client.post('/admin/models/start', data={'token': token, 'from': 'current', 'from_form': '1', **base, 'weight_mode': 'set', 'weight_scope': 'node', 'weight_nodes': '[1]'})
     assert refused.status_code == 422 and 'need 13 values' in refused.text
     saved = client.post('/admin/models/settings', data={'token': token, 'then': 'save', **base, 'bias_mode': 'set', 'bias_scope': 'all', 'bias_value': '0.03'}, follow_redirects=False)
@@ -135,3 +139,55 @@ def test_the_train_show_list_has_saved_models_and_a_saved_one_can_be_watched(rep
     page = client.get('/admin/models').text
     assert '<label for="labJobPick">Show</label><select id="labJobPick" data-job-select><option value="">Last training</option>' in page
     assert 'showing the last one' not in page and '<p class="note">Train uses' not in page
+
+
+def test_model_page_refusals_held_revisions_and_odd_models(repo, client, processes, monkeypatch):
+    from marketmirror.operations import pipeline
+    from marketmirror.forecasting import training_settings, five_series
+    from marketmirror.forecasting.artifact_paths import model_path
+    import marketmirror.core.config as config
+    monkeypatch.setattr(config, 'ROOT', repo_root := __import__('pathlib').Path(__import__('tempfile').mkdtemp()))
+    token = sign_in(client)
+    ident, old, odd = 'a1' * 16, 'b2' * 16, 'c3' * 16
+    trained(repo, ident, hidden=16)
+    from marketmirror.database import model_store
+    with repo.engine.begin() as c:
+        model_store.add(c, old, 'candidate', f'runtime/models/{old}/weights.pt', {'protocol': 'legacy'})
+        model_store.add(c, odd, 'candidate', f'runtime/models/{odd}/weights.pt', {'protocol': 'five-v1', 'epochs': 1000,
+                        'features': ['home', 'rent', 'stock', 'home_lower', 'home_upper', 'not_a_series'],
+                        'training_summary': {'settings': {'hidden': 16}, 'seed': 'abc'}})
+    # A test summary without an error is not a problem; an old model says to train a new one.
+    summary = model_path(repo_root, f'runtime/models/{ident}/weights.pt').parent
+    summary.mkdir(parents=True, exist_ok=True)
+    (summary / 'TestingSummary.txt').write_text('Testing summary\n{"tested_at": "2099"}', encoding='utf8')
+    listing = client.get('/admin/testing').text
+    assert 'Old format: train a new model' in listing
+    # A seed that cannot rebuild the start values shows no exact values.
+    real_values = five_series.initial_values
+    monkeypatch.setattr(five_series, 'initial_values', lambda f, s, seed=None: (_ for _ in ()).throw(RuntimeError('too big')) if seed == 5 else real_values(f, s, seed))
+    trained_seed = 'd4' * 16
+    from dataclasses import asdict
+    from marketmirror.forecasting.training_settings import TrainingSettings
+    with repo.engine.begin() as c:
+        model_store.add(c, trained_seed, 'candidate', f'runtime/models/{trained_seed}/weights.pt',
+                        {'protocol': 'five-v1', 'epochs': 1000, 'features': ['home', 'rent', 'stock', 'home_lower', 'home_upper'],
+                         'training_summary': {'settings': asdict(TrainingSettings(hidden=16)), 'seed': 5}})
+    window = client.get(f'/admin/models?clone={trained_seed}').text
+    assert 'show the values this model started from' not in window
+    # A copy whose inputs this site does not have is refused.
+    assert 'inputs this site does not have' in client.post('/admin/models/clone', data={'token': token, 'version': odd}).text
+    # Wrong starting values are refused before anything starts.
+    form = {'token': token, 'epochs': '1200', 'hidden': '16', 'weight_mode': 'set', 'weight_scope': 'node', 'weight_nodes': '[1]'}
+    assert client.post(f'/admin/models/{ident}/clone', data=form).status_code == 422
+    # A preset the checks refuse, and random settings that cannot be used.
+    monkeypatch.setattr(training_settings, 'settings_from_form', lambda values: (_ for _ in ()).throw(ValueError('Too big for this server')))
+    assert client.post('/admin/models/settings/preset', data={'token': token, 'preset': 'default'}).status_code == 422
+    assert 'No random settings fit' in client.post('/admin/models/random-runs', data={'token': token, 'count': '2'}).text
+    monkeypatch.undo()
+    # Held revisions stop every way of starting.
+    monkeypatch.setattr(pipeline, 'held_message', lambda repo: '2 data revisions are held for review.')
+    started = len(processes)
+    assert client.post('/admin/models/start', data={'token': token, 'from': 'current'}).status_code == 409
+    assert client.post('/admin/models/random-runs', data={'token': token, 'count': '1'}).status_code == 409
+    assert client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'hidden': '16'}).status_code == 409
+    assert len(processes) == started

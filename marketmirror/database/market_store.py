@@ -37,17 +37,3 @@ def load(c, version, series_keys, verified):
     fc.update(body.get('forecasts') or {})
     return {'version': body['version'], 'created_at': body['created_at'], 'data_sha256': body['data_sha256'], 'verified': verified,
             'estimates': est, 'forecasts': fc, 'model_id': body.get('model_id'), 'report': body.get('report') or {}, 'coverage': body.get('coverage') or {}}
-
-
-def remove_others(c, keep):
-    """Delete every publication except `keep`."""
-    import shutil
-    from marketmirror.core.config import ROOT
-    root = ROOT / 'runtime' / 'prepared'
-    removed = 0
-    if root.is_dir():
-        for folder in root.iterdir():
-            if folder.is_dir() and folder.name != keep and (folder / 'market.json').is_file():
-                shutil.rmtree(folder, ignore_errors=True)
-                removed += 1
-    return removed

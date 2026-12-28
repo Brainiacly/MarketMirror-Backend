@@ -137,6 +137,12 @@ def test_new_actuals_are_checked_against_approved_forecasts(repo):
     assert len(rows) == 1 and rows[0]['actual'] == 102. and rows[0]['error'] == pytest.approx(abs(101 / 102 - 1) * 100)
     repo.replace(source('e' * 64), obs(('2020-01', 100.), ('2020-02', 102.)))
     assert len(repo.rows(read.evaluation_rows())) == 1
+    # Stored again for the same model, series and data date: the earlier run is replaced, not doubled. Nothing to store changes nothing.
+    with repo.engine.begin() as c:
+        create.add_series_forecasts(c, [dict(model_id='a', series='home', month='2020-02', method='lstm', value=101.5, low=99., high=103.,
+                                             generated_at='2020-01-16T00:00:00', as_of='2020-01')])
+        create.add_series_forecasts(c, [])
+    assert count(repo, d.forecast_runs) == 1 and count(repo, d.forecasts) == 1
 
 
 @pytest.mark.parametrize('kind', ['healthy', 'missing', 'warning', 'disabled'])

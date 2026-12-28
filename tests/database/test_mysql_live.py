@@ -173,3 +173,31 @@ def test_mysql_installed_schema_and_repeated_bootstrap_ddl():
     finally:schema.metadata.drop_all(repo.engine);repo.engine.dispose()
 
 
+
+
+@pytest.mark.mysql
+def test_mysql_upgrade_drops_retired_columns_adds_new_ones_and_widens_old_rules():
+    if os.getenv('MM_RUN_MYSQL_TESTS')!='1':pytest.skip('Offline diagnostics only; startup requires live MySQL')
+    from marketmirror.database import upgrade
+    repo=Repository.connect(database_url(True))
+    reset_test_schema(repo);repo.initialize()
+    try:
+        with repo.engine.begin() as c:
+            # A database from before: a retired column with its rule, a missing new column and an old, narrower rule.
+            c.exec_driver_sql("ALTER TABLE `job_settings` ADD COLUMN `tuning_cpu_share` INT NOT NULL DEFAULT 50, ADD CONSTRAINT `ck_cpu_share` CHECK (tuning_cpu_share BETWEEN 10 AND 90)")
+            c.exec_driver_sql("ALTER TABLE `training_settings` ADD COLUMN `train_to_target` BOOLEAN NOT NULL DEFAULT 0")
+            c.exec_driver_sql("ALTER TABLE `training_settings` DROP COLUMN `bias_each`")
+            c.exec_driver_sql("ALTER TABLE `site_images` DROP CHECK `ck_image_type`")
+            c.exec_driver_sql("ALTER TABLE `site_images` ADD CONSTRAINT `ck_image_type` CHECK (mime_type IN ('image/png','image/jpeg'))")
+            c.exec_driver_sql("ALTER TABLE `version_decisions` DROP CHECK `ck_decision`")
+        lines=upgrade.plan(repo.engine)
+        assert 'Add bias_each to training_settings' in lines and 'Widen the ck_image_type rule on site_images' in lines and 'Widen the ck_decision rule on version_decisions' in lines
+        assert any('tuning_cpu_share' in l for l in lines) and any('train_to_target' in l for l in lines)
+        upgrade.upgrade(repo)
+        assert upgrade.plan(repo.engine)==[]
+        from sqlalchemy import inspect
+        with repo.engine.connect() as c:
+            assert 'tuning_cpu_share' not in {col['name'] for col in inspect(c).get_columns('job_settings')}
+            assert 'image/gif' in {k['name']:str(k['sqltext']) for k in inspect(c).get_check_constraints('site_images')}['ck_image_type']
+    finally:
+        reset_test_schema(repo);repo.engine.dispose()

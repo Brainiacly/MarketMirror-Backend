@@ -4,8 +4,7 @@ import re
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
 from marketmirror.admin.pages import start_values
-from filelock import FileLock, Timeout
-from marketmirror.database import read
+from filelock import Timeout
 from marketmirror.admin import ui
 from marketmirror.core.model_names import name_of, full_name
 from marketmirror.admin.pages.data import SERIES

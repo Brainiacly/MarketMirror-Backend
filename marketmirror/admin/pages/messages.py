@@ -25,15 +25,6 @@ def record(repo, category, message, alert_id=None):
     return ident
 
 
-def new_count(repo):
-    from sqlalchemy import select, func
-    from marketmirror.database.design import problem_reports
-    try:
-        return repo.rows(select(func.count().label('n')).select_from(problem_reports).where(problem_reports.c.status == 'new'))[0]['n'] or 0
-    except Exception:
-        return 0
-
-
 def _clear_alert(c, report_id):
     from sqlalchemy import update
     from marketmirror.database.design import alerts

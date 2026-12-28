@@ -9,8 +9,6 @@ LOCAL = ('home', 'home_lower', 'home_upper', 'rent', 'fhfa')
 CITY = 'San Diego, CA'
 
 
-def region_of(code):
-    return CITY if code in LOCAL else 'US'
 
 
 def _region():

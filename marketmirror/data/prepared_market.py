@@ -92,21 +92,6 @@ def qualified_methods(meta):
         out[k]=method if method in allowed[k] else 'none'
     return out,allowed
 
-def cumulative_backtest(net,a,settings,mean,sd,methods,base,va):
-    evidence={}
-    for h in (12,24):
-        origins=list(range(max(va,settings.lookback),len(a)-h+1));errors={k:[] for k in five.TARGETS};refs={k:[] for k in five.TARGETS};invalid={k:0 for k in five.TARGETS}
-        for i in origins:
-            try:p=recursive(net,a[i-settings.lookback:i],settings,mean,sd,methods,base,h)
-            except ValueError:continue
-            predicted=np.prod(1+p,axis=0)-1;actual=np.prod(1+a[i:i+h,:5],axis=0)-1;reference=(1+base)**h-1
-            for j,k in enumerate(five.TARGETS):
-                if np.isfinite(actual[j]):
-                    if np.isfinite(predicted[j]) and np.isfinite(reference[j]):errors[k].append(abs(predicted[j]-actual[j]));refs[k].append(abs(reference[j]-actual[j]))
-                    else:invalid[k]+=1
-        evidence[str(h)]={k:{'origins':len(errors[k]),'invalid_origins':invalid[k],'selected_error':float(np.mean(errors[k])) if errors[k] else None,'baseline_error':float(np.mean(refs[k])) if refs[k] else None} for k in five.TARGETS}
-    return evidence
-
 def path_check(path,a):
     """Reject recursive paths that repeatedly exceed observed annual stress bounds. Historical extremes are a screening guard, not a calibrated prediction interval."""
     bad=set();evidence={}

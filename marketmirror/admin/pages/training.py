@@ -5,7 +5,6 @@ import re
 import time
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from marketmirror.database import read
 from marketmirror.admin import ui
 from marketmirror.admin.pages.data import SERIES
 

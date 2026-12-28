@@ -164,10 +164,6 @@ def coverage_limit(repo,scenario):
 def approved_forecasts(repo,city,price_tier='middle'):
     _,_,f,model,_=context(repo,city,30,price_tier);return model,f
 
-def comparison_estimates(repo,city,data,forecasts=None,policy=None,term=30,price_tier='middle'):
-    # Retained public API for callers; no legacy interpolation or rent-ratio calculation.
-    return context(repo,city,term,price_tier)[1]
-
 def has_downturn(observed):
     """True when the verified history has a 12-month stretch that ended lower than it started (a decline, as in the downturn test)."""
     months=sorted(observed)
@@ -353,9 +349,8 @@ def minimum_cash_lookup(repo):
         refresh_minimum_cash(repo)
         prices,loans=read()
     out={}
-    for r in prices:
-        if r['code'] in tier_of:
-            out.setdefault(str(r['start_year']),{})[tier_of[r['code']]]={'home_price':r['home_price'],'price_type':KIND_WORD[r['price_kind']],'closing_costs':r['closing_costs']}
+    for r in prices:  # only the price-level series are stored here (refresh_minimum_cash)
+        out.setdefault(str(r['start_year']),{})[tier_of[r['code']]]={'home_price':r['home_price'],'price_type':KIND_WORD[r['price_kind']],'closing_costs':r['closing_costs']}
     for r in loans:
         row=out.get(str(r['start_year']),{}).get(tier_of.get(r['code']))
         if row is not None:row[r['loan_type']]={'down_payment':r['down_payment'],'total_cash':round(r['down_payment']+row['closing_costs'],2)}

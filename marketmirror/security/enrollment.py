@@ -81,11 +81,6 @@ def state(c, username):
     return 'active' if has_authenticator(c, username) else 'setup'
 
 
-def needs_setup(repo, username):
-    with repo.engine.connect() as c:
-        return state(c, username) == 'setup'
-
-
 def overview(repo):
     with repo.engine.connect() as c:
         names = [r[0] for r in c.execute(select(admins.c.username).where(admins.c.removed_at.is_(None)).order_by(admins.c.username))]
@@ -150,7 +145,8 @@ def complete(repo, username, new_password, confirm, key, code, codes=None, saved
         row = _account(c, username, lock=True)
         if not row:
             raise ValueError('This account no longer exists.')
-        if state(c, username) != 'setup': raise ValueError('This account is already set up. Sign in normally.')
+        if state(c, username) != 'setup':
+            raise ValueError('This account is already set up. Sign in normally.')
         if auth.password_matches(new_password, row['password_hash']):
             raise ValueError('Choose a new password, not the temporary one.')
         c.execute(update(admins).where(admins.c.admin_id == row['admin_id']).values(

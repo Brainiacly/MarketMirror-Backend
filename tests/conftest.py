@@ -6,8 +6,8 @@ import pytest
 from marketmirror.security import totp
 from auth_fixture import SECRET
 # The server's .env may close the admin at its own address (MM_ADMIN_SHELL_ONLY). The tests open admin pages directly and test that setting on
-# their own, so it is removed here, after .env is read, for every test including ones whose app is built before the per-test settings below.
-os.environ.pop('MM_ADMIN_SHELL_ONLY', None)
+# their own, so it is set to false here. Set, not removed: some tests read .env again, and that never replaces a value already set.
+os.environ['MM_ADMIN_SHELL_ONLY'] = 'false'
 @pytest.fixture(autouse=True)
 def test_authenticator(monkeypatch):
     monkeypatch.setenv('MM_ADMIN_TOTP_SECRET',SECRET)

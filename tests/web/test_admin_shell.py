@@ -49,6 +49,8 @@ def test_pages_origin_must_be_a_plain_https_origin(monkeypatch):
         assert admin_shell.pages_origin() == expected
     monkeypatch.setenv('MM_ADMIN_SHELL_ONLY', 'TRUE')
     assert admin_shell.shell_only()
+    monkeypatch.setenv('MM_ADMIN_SHELL_ONLY', 'false')
+    assert not admin_shell.shell_only()
     monkeypatch.delenv('MM_ADMIN_SHELL_ONLY')
     assert not admin_shell.shell_only()
     assert admin_shell.cookie_lines([(b'content-type', b'x')]) == ''

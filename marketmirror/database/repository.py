@@ -113,9 +113,9 @@ class Repository:
         with self.engine.begin() as c:
             c.execute(create.add_event().values(occurred_at=now(), category=status[:40], description=message))
             c.execute(delete(design.events).where(design.events.c.occurred_at < now() - timedelta(days=90)))
-        if status in ('failed', 'review', 'backup_failed', 'candidate'):
-            from marketmirror.operations.notify import notify
-            notify(self, status, message)
+        from marketmirror.operations.notify import KINDS, notify
+        if status in KINDS:
+            notify(self, status, message, logged=True)
 
     def survey(self, answer):
         with self.engine.begin() as c: c.execute(create.add_survey().values(answer=answer, answered_at=now()))

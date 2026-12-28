@@ -276,6 +276,9 @@ alerts = Table('alerts', metadata,
     # Added: a problem report's alert points to the report instead of copying its text.
     Column('report_id', Integer, ForeignKey('problem_reports.report_id', ondelete='SET NULL')),
     CheckConstraint("email_status IN ('not_set_up','queued','sent','failed','off')", name='ck_alert_email'))
+# Added: Settings > Notifications, for each kind of event: whether it opens an alert and whether it is emailed. A kind with no row uses its default.
+notification_rules = Table('notification_rules', metadata,
+    Column('kind', String(CODE), primary_key=True), Column('make_alert', Boolean, nullable=False), Column('send_email', Boolean, nullable=False))
 maintenance_notices = Table('maintenance_notices', metadata,
     Column('notice_id', Integer, primary_key=True), Column('created_by', Integer, ForeignKey('admins.admin_id', ondelete='SET NULL')),
     Column('starts_at', DateTime, nullable=False), Column('ends_at', DateTime, nullable=False), Column('message', String(500), nullable=False),
@@ -307,7 +310,7 @@ REPORT_TABLES = ('measures', 'horizons', 'regions', 'check_types', 'data_sources
                  'test_results', 'backups', 'restores', 'survey_responses')
 ADDED_TABLES = ('start_prices', 'minimum_cash', 'job_settings', 'site_settings', 'calculation_values', 'site_images', 'layout_items',
                 'dashboard_dismissals', 'report_categories', 'report_statuses', 'problem_reports', 'site_fonts', 'training_settings',
-                'training_inputs', 'loan_terms', 'national_values', 'calculation_sources', 'held_backfills', 'forecast_settings', 'chart_colors')
+                'training_inputs', 'loan_terms', 'national_values', 'calculation_sources', 'held_backfills', 'forecast_settings', 'chart_colors', 'notification_rules')
 
 for _table in metadata.tables.values():
     _table.dialect_kwargs.update(mysql_engine='InnoDB', mysql_charset='utf8mb4', mysql_collate='utf8mb4_0900_ai_ci')

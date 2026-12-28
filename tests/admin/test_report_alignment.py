@@ -40,7 +40,7 @@ def test_alerts_persist_and_clear_separately(monkeypatch):
         html=c.get('/admin/alerts').text;assert 'First' in html and 'Second' in html
         token=re.search(r'name="token" value="([^"]+)"',html).group(1)
         assert c.post('/admin/alerts/clear',data={'token':token,'id':str(a)},follow_redirects=False).status_code==303
-        html=c.get('/admin/alerts').text;assert 'First' not in html and 'Second' in html
+        html=c.get('/admin/alerts').text.split('Recent events')[0];assert 'First' not in html and 'Second' in html, 'cleared from the open list; Recent events keeps the record'
         assert c.post('/admin/alerts/clear',data={'token':token,'id':'x'}).status_code==422
         assert c.post('/admin/alerts/clear',data={'token':token},follow_redirects=False).status_code==303
         assert 'No open alerts' in c.get('/admin/alerts').text

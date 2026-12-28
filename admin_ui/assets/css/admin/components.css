@@ -541,7 +541,8 @@ dl.facts dt {
 .intro-close { position: absolute; top: 6px; right: 8px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer; }
 .intro-close:hover { color: var(--text); background: var(--surface-grey); }
 .link-btn { background: none; border: 0; padding: 0; color: var(--blue); text-decoration: underline; cursor: pointer; font: inherit; }
-.arrangeable > .card-head { padding-right: 110px; }
+/* Room for the move buttons only while Edit layout is on, so headings and notes use the full card width otherwise. */
+.editing-layout .arrangeable > .card-head { padding-right: 110px; }
 
 /* Real and estimated months by series. */
 .coverage { display: grid; gap: 8px; }
@@ -872,3 +873,9 @@ td .actions > .btn, td .actions > form { width: auto; }
 .look-row .seg-field { margin: 0; padding: 0; border: 0; min-width: 0; }
 .look-row .seg-field legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
 .look-row .seg-row { display: flex; flex-wrap: wrap; gap: 8px; min-height: var(--control-h); align-items: center; }
+/* Settings > Notifications: one tick box per kind and choice, centered in its column. */
+.check-cell { display: flex; justify-content: center; align-items: center; gap: 8px; }
+.check-cell .phone-label { display: none; }
+@media (max-width: 600px) { .check-cell { justify-content: flex-start; } .check-cell .phone-label { display: inline; font-weight: 600; } }
+.check-cell input { width: 22px; height: 22px; margin: 0; }
+#rules th:not(:first-child), #rules td:not(:first-child) { width: 6rem; text-align: center; }

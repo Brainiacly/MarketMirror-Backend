@@ -162,6 +162,13 @@ CREATE TABLE model_versions (
 	CONSTRAINT ck_version_kind CHECK (kind IN ('lstm','baseline'))
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE notification_rules (
+	kind VARCHAR(40) NOT NULL, 
+	make_alert BOOL NOT NULL, 
+	send_email BOOL NOT NULL, 
+	PRIMARY KEY (kind)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE regions (
 	region_id INTEGER NOT NULL AUTO_INCREMENT, 
 	name VARCHAR(100) NOT NULL, 
@@ -874,6 +881,13 @@ CREATE TABLE model_versions (
 	created_at DATETIME NOT NULL, 
 	PRIMARY KEY (version_id), 
 	CONSTRAINT ck_version_kind CHECK (kind IN ('lstm','baseline'))
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE notification_rules (
+	kind VARCHAR(40) NOT NULL, 
+	make_alert BOOL NOT NULL, 
+	send_email BOOL NOT NULL, 
+	PRIMARY KEY (kind)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE regions (

@@ -272,9 +272,21 @@ def register(router, ctx):
                                   status=('All set', 'ok') if not missing else ('Needs setup', 'warn'))
         groups['calc'] += calculations_card(repo, t)
         e = email_settings(repo)
-        groups['alerts'] += ui.card('Notifications', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send alerts by email', e['enabled'] and e['alerts']))
+        from marketmirror.operations import notify as _notify
+        chosen = _notify.rules(repo)
+        tick = lambda name, on, label: (f'<label class="check-cell"><input type="checkbox" name="{name}" value="1"{" checked" if on else ""} aria-label="{ui.escape(label)}">'
+                                        f'<span class="phone-label" aria-hidden="true">{label.split()[0]}</span></label>')
+        rule_rows = [[f'<strong>{ui.escape(name)}</strong><br><small>{ui.escape(why)}</small>', tick('alert_' + k, chosen[k]['alert'], f'Alert for {name.lower()}'),
+                      tick('email_' + k, chosen[k]['email'], f'Email for {name.lower()}')] for k, (name, why, _, _) in _notify.KINDS.items()]
+        groups['alerts'] += ui.card('What needs your attention', settings_form('settings/notifications', t, 'Save choices',
+                                    '<div class="stack-on-phone">' + ui.table(['Kind', 'Alert', 'Email'], rule_rows, 'Alerts and emails for each kind') + '</div>'),
+                                    'rules', note='Alert puts it on the Alerts page and the Dashboard until you clear it. Email sends it to the administrator inbox when email is on below. '
+                                                  'Everything is still written to Recent events on Alerts, whatever you choose. A repeat of an alert that is still open is not added again.'
+                                    + ui.info('About alerts and emails', '<p>Turn off Alert for things that are routine, like restarts during an update, and they are only logged.</p>'
+                                              '<p>Server restarted is on by default because the report requires a restart alert (NFR-PA-05).</p>'))
+        groups['alerts'] += ui.card('Email', settings_form('settings/email', t, 'Save settings', ui.check('enabled', 'Send emails for the kinds ticked above', e['enabled'] and e['alerts']))
                         + ui.actions(ui.form('settings/test-email', t, 'Send test email', style='secondary')),
-                        'email', note='Alerts always appear in Alerts. Email is optional and never used for sign-in. See <a href="/admin/instructions/Email.txt">Email.txt</a>.')
+                        'email', note='Email is optional and never used for sign-in. See <a href="/admin/instructions/Email.txt">Email.txt</a>.')
         upcoming = notices.upcoming(repo)
         tz = notices.zone(repo)
         from datetime import datetime as _dt, timezone as _tz
@@ -623,6 +635,13 @@ def register(router, ctx):
                 raise ValueError('Set the email account and administrator inbox on the server first (Email.txt).')
             automation.save(repo, 'email_alerts', {'enabled': enabled, 'alerts': enabled})
         return await saved(request, change, 'Email notifications changed', 'email')
+
+    @router.post('/admin/settings/notifications')
+    async def save_notifications(request: Request):
+        def change(repo, data):
+            from marketmirror.operations.notify import save_rules
+            save_rules(repo, data)
+        return await saved(request, change, 'Alert and email choices changed', 'rules')
 
     @router.post('/admin/settings/test-email')
     async def test_email(request: Request):

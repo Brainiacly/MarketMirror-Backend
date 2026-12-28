@@ -205,7 +205,7 @@ def test_dashboard_and_jobs(repo, client, processes):
     model(repo, 'a' * 32, 'approved')
     model(repo, 'b' * 32, 'candidate')
     page = client.get('/admin').text
-    for text in ('Data updates', 'aaaaaaaa', '1 to review', 'None open', 'Held revisions', 'None waiting', 'Tests and logs', 'Accounts', 'Backup and restore', 'Main site', 'id="jobBar"'):
+    for text in ('Data updates', 'aaaaaaaa', '2 trained · ', 'None open', 'Held revisions', 'None waiting', 'Latest system test', 'Memory ', 'Last backup', 'Main site', 'id="jobBar"'):
         assert text in page, text
     assert client.post('/admin/job/stop', data={'token': token}).status_code == 409
     assert client.post('/admin/job/update', data={'token': token}, headers={'referer': 'http://testserver/admin/data'}, follow_redirects=False).headers['location'] == '/admin/data', 'back to the page the button was on'
@@ -899,8 +899,9 @@ def test_dashboard_lists_what_needs_attention_first(repo, client):
     windows = page[page.index('windowsHeading'):]
     cards = __import__('re').findall(r'class="tile-label">([^<]+)<', windows) or __import__('re').findall(r'<span class="label">([^<]+)</span>', windows)
     assert '>Dashboard</h1>' in page
-    for label in ('Data updates', 'Held revisions', 'Models', 'Tests and logs', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'):
-        assert label in windows, label
+    labels = __import__('re').findall(r'<span class="stat-label">([^<]+?) ?(?:<|</span>)', windows)
+    assert labels == ['Alerts', 'Held revisions', 'Data updates', 'Models', 'Latest system test', 'Server'], labels
+    assert 'class="cards dash-tiles"' in page, 'six windows, three across, without the Settings and Accounts windows'
     from marketmirror.admin.pages.messages import record
     record(repo, 'general', 'The chart is blank', None)
     from marketmirror.operations.notify import notify

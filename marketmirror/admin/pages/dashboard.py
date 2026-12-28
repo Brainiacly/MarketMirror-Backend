@@ -34,9 +34,7 @@ def register(router, ctx):
         test_text, test_kind = ('No runs yet', 'neutral') if not last_test else ('Running', 'neutral') if last_test['passed'] is None else \
             ('Passed', 'ok') if last_test['passed'] else ('Failed', 'bad')
         from marketmirror.operations import backup_tools
-        from marketmirror.security import enrollment
         backups = backup_tools.available_backups()
-        accounts = len(list(enrollment.overview(repo)))
         settings = automation.policy(repo)
         from marketmirror.admin.pages.models import candidate_state
         ready = [m for m in waiting if candidate_state(m['metadata_json'])[0] == 'Ready to approve']
@@ -58,22 +56,33 @@ def register(router, ctx):
 
         failed = bool(last_test and last_test['passed'] is False)
         model_value = ui.escape(full_name(active)) if active else 'None in use'
-        # One card per window, in the sidebar's order (the report's Figure 34).
+        trained = [m for m in models if m['metadata_json'].get('protocol') == 'five-v1' and m['state'] != 'deleted']
+        tested = [m for m in trained if m['metadata_json'].get('admin_tested')]
+        from marketmirror.operations import resources
+        ram = resources.ram()
+        use = backup_tools.storage()
+        disk = round(100 * (use['disk'] - use['free']) / use['disk']) if use.get('disk') and use.get('free') is not None else None
+        last_backup = ui.when(datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(), True) if backups else 'none yet'
+        from marketmirror.admin.pages.tests import KINDS as RUN_KINDS
+        test_when = (f'{RUN_KINDS.get(last_test["kind"], last_test["kind"])}, {ui.when(last_test["started_at"], True)}' if last_test else 'Run all tests on Tests and logs')
+        # Six windows, three across: what needs a decision first, then how the data, models, tests and server are doing.
         windows = [
+            tile('Alerts', f'{alerts} open' if alerts else 'None open', 'bad' if alerts else 'ok', '/admin/alerts',
+                 f'{unread} new from visitors' if unread else 'Choose what alerts in Settings, Notifications', badge=alerts + unread, bad=bool(alerts)),
+            tile('Held revisions', f'{held} waiting' if held else 'None waiting', 'warn' if held else 'ok', '/admin/held',
+                 'Accept or reject them before the next update' if held else 'New data passed its checks', badge=held),
             tile('Data updates', ui.when(prepared.get('created_at'), True) if prepared.get('created_at') else 'Not yet', 'warn' if stale else 'neutral', '/admin/data',
                  'Needs an update' if stale or not prepared.get('created_at') else (f'Next {ui.when(due.isoformat())}' if due else ''), badge=int(stale or not prepared.get('created_at'))),
-            tile('Held revisions', f'{held} waiting' if held else 'None waiting', 'warn' if held else 'ok', '/admin/held', badge=held),
             tile('Models', model_value, 'ok' if active else 'warn', '/admin/model-library',
-                 ui.escape(job.get('title') or 'Working') if job['running'] else (f'{len(ready)} ready to use' if ready else f'{len(waiting)} to review on Test' if waiting else ''), badge=len(waiting)),
-            tile('Tests and logs', test_text, test_kind, '/admin/tests', badge=int(failed), bad=True),
-            tile('Alerts', f'{alerts} open' if alerts else 'None open', 'bad' if alerts else 'ok', '/admin/alerts',
-                 f'{unread} new from visitors' if unread else '', badge=alerts + unread, bad=bool(alerts)),
-            tile('Settings', f'Update on day {automation.policy(repo)["month_day"]}', 'neutral', '/admin/settings'),
-            tile('Accounts', f'{accounts} administrator' + ('s' if accounts != 1 else ''), 'neutral', '/admin/accounts'),
-            tile('Backup and restore', ui.when(datetime.fromtimestamp(backups[0].stat().st_mtime).isoformat(), True) if backups else 'No backups yet', 'neutral', '/admin/backups'),
+                 (ui.escape(job.get('title') or 'Working') + ' · ' if job['running'] else '') + f'{len(trained)} trained · {len(tested)} trained and tested'
+                 + (f' · {len(ready)} ready to use' if ready else ''), badge=len(waiting)),
+            tile('Latest system test', test_text, test_kind, '/admin/tests', ui.escape(test_when), badge=int(failed), bad=True),
+            tile('Server', f'Memory {ram["percent"]:.0f}%' + (f' · Disk {disk}%' if disk is not None else ''),
+                 'bad' if ram['percent'] >= resources.CEILING or (disk or 0) >= 90 else 'warn' if ram['percent'] >= 70 or (disk or 0) >= 80 else 'ok', '/admin/backups',
+                 f'Last backup {last_backup}'),
         ]
         body = ui.heading('Dashboard', 'A number on a window means it has something for you. Select the window to see it.')
-        body += f'<section class="dash-group" aria-labelledby="windowsHeading"><h2 id="windowsHeading" class="visually-hidden">Windows</h2><div class="cards">{"".join(windows)}</div></section>'
+        body += f'<section class="dash-group" aria-labelledby="windowsHeading"><h2 id="windowsHeading" class="visually-hidden">Windows</h2><div class="cards dash-tiles">{"".join(windows)}</div></section>'
         return ctx.page('Dashboard', body, row, active='dashboard')
 
     # Addresses used before the sections matched Figure 22.

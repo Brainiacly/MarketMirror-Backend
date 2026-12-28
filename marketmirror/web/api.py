@@ -128,7 +128,7 @@ def create_app(repo=None, admin=True):
         if exc.status_code==401 and request.method=='GET':return RedirectResponse('/admin/login',303)
         back=request.headers.get('referer') or '/admin'
         if not back.startswith(str(request.base_url)):back='/admin'
-        body=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not completed | Market Mirror Admin</title><link rel="stylesheet" href="/static/css/admin.css?v=52"></head><body><main><section class="panel error"><h1>Not completed</h1><p>{escape(str(exc.detail))}</p><p><a href="{escape(back)}">Go back</a></p></section></main></body></html>'
+        body=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not completed | Market Mirror Admin</title><link rel="stylesheet" href="/static/css/admin.css?v=53"></head><body><main><section class="panel error"><h1>Not completed</h1><p>{escape(str(exc.detail))}</p><p><a href="{escape(back)}">Go back</a></p></section></main></body></html>'
         return HTMLResponse(body,status_code=exc.status_code,headers={'Cache-Control':'no-store'})
     mimetypes.add_type('text/javascript', '.mjs', strict=True)
     mimetypes.add_type('text/javascript', '.js', strict=True)

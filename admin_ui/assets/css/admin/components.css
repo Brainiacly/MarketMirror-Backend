@@ -879,3 +879,7 @@ td .actions > .btn, td .actions > form { width: auto; }
 @media (max-width: 600px) { .check-cell { justify-content: flex-start; } .check-cell .phone-label { display: inline; font-weight: 600; } }
 .check-cell input { width: 22px; height: 22px; margin: 0; }
 #rules th:not(:first-child), #rules td:not(:first-child) { width: 6rem; text-align: center; }
+/* Dashboard: six windows, three across on a computer, two on a tablet, one on a phone. */
+.cards.dash-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 900px) { .cards.dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .cards.dash-tiles { grid-template-columns: minmax(0, 1fr); } }

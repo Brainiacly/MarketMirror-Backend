@@ -133,3 +133,27 @@ def test_startup_adds_the_new_picture_columns_to_an_older_database(tmp_path):
     upgrade.upgrade(repo, backup=lambda: None)
     assert {'alt_text', 'archived'} <= {c['name'] for c in inspect(engine).get_columns('site_images')}
     assert not any(line.startswith('Add ') for line in upgrade.plan(engine))
+
+
+def test_an_uploaded_logo_replaces_the_built_in_one_on_both_sites(repo, client):
+    """Settings > Pictures and charts: the built-in logo is the default; an uploaded picture can be chosen instead and goes back with Built-in logo."""
+    token = sign_in(client)
+    page = client.get('/admin/settings').text
+    assert 'name="page_logo"' in page and '>Built-in logo<' in page and 'Market Mirror logo (built-in)' in page and 'src="/static/brand.png"' in page
+    assert page_items.logo(repo) is None and page_items.logo(object()) is None
+    client.post('/admin/settings/images', data={'token': token, 'name': 'Our logo', 'alt': 'Team logo'}, files={'file': ('l.png', io.BytesIO(png(120, 40)), 'image/png')})
+    ident = str(page_items.images(repo)[0]['image_id'])
+    assert client.post('/admin/settings/pictures', data={'token': token, 'page_logo': ident, 'page_home': '', 'page_compare': '', 'page_signin': ''},
+                       follow_redirects=False).status_code == 303
+    assert client.get('/api/public/view').json()['items']['logo'] == [{'item': 'image', 'shown': True, 'image': f'/api/public/view?image={ident}', 'alt': 'Team logo'}]
+    page = client.get('/admin/settings').text
+    assert f'<img class="custom-logo" src="/api/public/view?image={ident}" alt="" height="40">' in page and 'src="/static/brand.png"' not in page
+    assert page_items.images(repo)[0]['used'] == ['Logo (every page)']
+    client.post('/admin/settings/pictures', data={'token': token, 'page_logo': '', 'page_home': '', 'page_compare': '', 'page_signin': ''})
+    assert page_items.logo(repo) is None and 'src="/static/brand.png"' in client.get('/admin/settings').text
+
+
+def test_look_and_page_links_sit_on_one_line(repo, client):
+    sign_in(client)
+    page = client.get('/admin/settings').text
+    assert '<div class="fields two look-row">' in page and '<p class="hint" id="siteNavHint">' in page and 'aria-describedby="siteNavHint"' in page

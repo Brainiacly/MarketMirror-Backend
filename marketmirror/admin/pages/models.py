@@ -30,7 +30,7 @@ def accuracy(meta, label=''):
         reason = str(m.get('reason', ''))
         short = reason.split(':')[0].split(';')[0].split(' (')[0]
         detail = ui.escape(reason)
-        why = f'<details class="why-detail"><summary>{ui.escape(short[:90])}</summary><p>{detail}</p></details>' if reason else '—'
+        why = f'{ui.escape(short[:90])}{ui.info("Why: " + SERIES[key], detail)}' if reason else '—'
         rows.append([ui.escape(SERIES[key]), fmt(m.get('lstm_error')), fmt(m.get('baseline_error')), (fmt(m.get('error_limit')) + (f' (accepted to {fmt(m.get("error_allowance"))})' if m.get('error_allowance') else '')), using, why])
     legend = ('<p class="note"><strong>How to read this.</strong> Each error is how far off the 12-month-ahead forecasts were on months the model never saw. '
               'Home values and rent use <strong>MAPE</strong> (mean absolute percentage error: the average miss, in percent). '
@@ -48,9 +48,12 @@ def two_scores(meta):
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     within = sum(1 for m in methods if num(m.get('lstm_error')) and num(m.get('error_limit')) and m['lstm_error'] <= max(m['error_limit'], m.get('error_allowance') or 0))
     beat = sum(1 for m in methods if num(m.get('lstm_error')) and num(m.get('baseline_error')) and m['lstm_error'] < m['baseline_error'])
+    qualify = sum(1 for m in methods if m.get('method') == 'lstm')
     n = len(methods)
-    chip = lambda label, k: f'<span class="score-chip {"ok" if k == n else "warn" if k else "bad"}">{label}: <strong>{k}/{n}</strong></span>'
-    return f'<div class="score-chips">{chip("Within the allowed error", within)}{chip("Beat the simple baseline", beat)}</div>'
+    chip = lambda label, k: f'<span class="score-chip {"ok" if k == n else "warn" if k else "bad"}">{label}: <strong>{k} of {n}</strong></span>'
+    about = ui.info('About these scores', '<p>Forecasts that qualify: the model is used for that forecast because it was within the allowed error and beat the simple baseline.</p>'
+                    '<p>Within the allowed error and Beat the simple baseline count each test on its own. A forecast that does not qualify uses the baseline when the baseline is accurate enough.</p>')
+    return f'<div class="score-chips">{chip("Forecasts that qualify", qualify)}{chip("Within the allowed error", within)}{chip("Beat the simple baseline", beat)}{about}</div>'
 
 
 def inputs_fieldset(repo):
@@ -405,7 +408,7 @@ def register(router, ctx):
                 ident = ui.hidden(version=m['id'])
                 job_reason = ctx.model_lock_reason() or ('This model is being tested now.' if ctx.using(m['id']) else None)
                 ready = bool(meta.get('eligible') and meta.get('admin_tested'))
-                scores = (f'<details class="why-detail"><summary>See the scores</summary><p>{ui.escape(score_line(meta))}</p>{accuracy(meta)}</details>'
+                scores = (ui.dialog('See the scores', 'Scores for model ' + str(m['id'])[:8], f'<p>{ui.escape(score_line(meta))}</p>{accuracy(meta)}')
                           if meta.get('admin_tested') and meta.get('protocol') == 'five-v1' else '')
                 buttons = ui.actions(
                     ui.form('models/test', t, 'Test again' if meta.get('admin_tested') else 'Test', ident, 'secondary', disabled_reason=job_reason, land='test-model'),
@@ -456,7 +459,7 @@ def register(router, ctx):
         rows = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>', kind(m) + two_scores(m['metadata_json']), ui.when(m['metadata_json'].get('trained_at')),
                  ui.actions(use_button(m), *[b for b in manage_buttons(m, t, locked) if 'Restore model' not in b])] for m in usable]
         failed = [[f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>',
-                   ui.status_tag('Rejected', 'bad') if m['state'] == 'rejected' else ui.status_tag('Did not pass', 'bad'),
+                   (ui.status_tag('Rejected', 'bad') if m['state'] == 'rejected' else ui.status_tag('Did not pass', 'bad')) + two_scores(m['metadata_json']),
                    ui.when(m['metadata_json'].get('trained_at')), ui.actions(*manage_buttons(m, t, locked))] for m in others]
         body = ui.heading('Saved models', 'The model in use, and every tested model you can switch to.')
         body += ui.card('In use now', in_use or '<p>No model is in use yet. Train one, test it, then select Use this model.</p>', 'approved')

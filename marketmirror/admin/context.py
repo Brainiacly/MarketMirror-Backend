@@ -100,7 +100,8 @@ class Context:
 
     # ---------- pages ----------
     def page(self, title, body, row=None, status=200, active=None):
-        return ui.page(self.root, title, body, row, status, active)
+        from marketmirror.web import page_items
+        return ui.page(self.root, title, body, row, status, active, logo=page_items.logo(self.repo) if self.repo is not None else None)
 
     @staticmethod
     def same_site(request, fallback):

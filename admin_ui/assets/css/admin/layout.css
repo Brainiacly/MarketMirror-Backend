@@ -246,3 +246,6 @@ main:focus {
 .signin-art { margin: 0; flex: 0 0 auto; }
 .signin-art svg { display: block; max-width: 100%; height: auto; }
 @media (max-width: 760px) { .signin-art { display: none; } }
+
+/* A logo chosen in Settings > Pictures and charts keeps the built-in logo's height and its own shape. */
+.top .brand img.custom-logo { width: auto; max-width: 160px; height: 40px; object-fit: contain; }

@@ -25,17 +25,19 @@ def settings_form(action, token, label, controls, **kw):
 
 
 def pictures_card(repo, t):
-    """FR-ADM-11: the picture on Home, Compare and the Admin sign-in page; upload with alt text; archive, restore or delete unused pictures."""
+    """FR-ADM-11: the logo, and the picture on Home, Compare and the Admin sign-in page; upload with alt text; archive, restore or delete unused pictures."""
     from marketmirror.web import page_items
     live = page_items.images(repo, archived=False)
     slots = ''
-    for page in ('home', 'compare', 'signin'):
+    for page in ('logo', 'home', 'compare', 'signin'):
         chosen = next((x['image_id'] for x in page_items.load(repo, page) if x['picture']), None)
-        first = 'Built-in picture' if page in page_items.BUILT_IN else 'No picture'
+        first = 'Built-in logo' if page == 'logo' else 'Built-in picture' if page in page_items.BUILT_IN else 'No picture'
         options = f'<option value="">{first}</option>' + ''.join(
             f'<option value="{p["image_id"]}"{" selected" if p["image_id"] == chosen else ""}>{ui.escape(p["name"])}</option>' for p in live)
         slots += ui.field(page_items.PAGES[page], f'<select name="page_{page}">{options}</select>')
-    choose = settings_form('settings/pictures', t, 'Save pictures', f'<div class="fields three">{slots}</div>')
+    choose = settings_form('settings/pictures', t, 'Save pictures', f'<div class="fields four">{slots}</div>'
+                           '<p class="hint">The logo shows beside the name Market Mirror at the top of every public and admin page. A wide or square picture works; '
+                           'it is shown at the same height as the built-in logo.</p>')
     upload = (f'<form method="post" action="/admin/settings/images" enctype="multipart/form-data" class="upload-form"><input type="hidden" name="token" value="{ui.escape(t)}">'
               '<div class="fields three">'
               + ui.field('Name', '<input name="name" maxlength="100" required>')
@@ -89,7 +91,7 @@ PLAIN = {
     'maintenance': ('Repairs and upkeep each year', 'A share of the home price spent on repairs every year.'),
     'insurance': ('Home insurance each year', 'What owners pay for insurance in a year.'),
     'renter_insurance': ('Renters insurance each year', 'What renters pay for insurance in a year.'),
-    'low_cash_margin': ('Warn when cash is short by more than', 'Visitors see a warning when their cash is this far below the down payment.'),
+    'low_cash_margin': ('Warn when cash falls short by', 'Visitors see a warning when their cash is this far below the down payment.'),
     'conventional_pmi': ('Mortgage insurance (PMI) each year', 'Charged on a regular loan with a small down payment.'),
     'conventional_pmi_threshold': ('No PMI with this much down', 'PMI stops once the down payment reaches this share.'),
     'conventional_min_down': ('Smallest down payment, regular loan', ''),
@@ -99,7 +101,7 @@ PLAIN = {
     'va_fee_low': ('VA fee, under 5% down', ''), 'va_fee_mid': ('VA fee, 5% to under 10% down', ''), 'va_fee_high': ('VA fee, 10% or more down', ''),
 }
 EVERYDAY = (('Buying and selling', ('closing', 'selling')), ('Owning a home', ('tax', 'maintenance', 'insurance')),
-            ('Renting', ('renter_insurance',)), ('Warnings', ('low_cash_margin',)))
+            ('Renting and cash warnings', ('renter_insurance', 'low_cash_margin')))
 LOAN_RULES = (('Regular and FHA loans', ('conventional_pmi', 'conventional_pmi_threshold', 'conventional_min_down', 'fha_upfront', 'fha_min_down', 'fha_high_balance')),
               ('VA loans', ('va_fee_low', 'va_fee_mid', 'va_fee_high')))
 
@@ -238,9 +240,9 @@ def register(router, ctx):
         nav = ''.join(f'<label class="seg-pick"><input type="radio" name="nav" value="{k}"{" checked" if (view == "sidebar") == (k == "sidebar") else ""}> {name}</label>'
                       for k, name in (('top', 'Across the top'), ('sidebar', 'In a sidebar')))
         look_select = '<select name="view" id="siteLook">' + options + '</select>'
-        pick = (f'<div class="fields two">{ui.field("Look", look_select)}'
-                f'<fieldset class="seg-field" id="siteNav"><legend>Page links</legend><div class="seg-row">{nav}</div>'
-                '<span class="hint" id="siteNavHint">The sidebar works with the Newer look.</span></fieldset></div>')
+        pick = (f'<div class="fields two look-row">{ui.field("Look", look_select)}'
+                f'<fieldset class="seg-field" id="siteNav" aria-describedby="siteNavHint"><legend>Page links</legend><div class="seg-row">{nav}</div></fieldset></div>'
+                '<p class="hint" id="siteNavHint">The sidebar works with the Newer look.</p>')
         preview = (f'<div class="site-preview" id="sitePreview" data-site="{ui.escape(ui.public_site())}">'
                    '<div class="pv-controls" role="group" aria-label="Preview options"><label>Page <select data-pv="page">'
                    + ''.join(f'<option value="{v}">{l}</option>' for v, l in (('index.html', 'Home'), ('compare.html', 'Compare'), ('results.html', 'Results'), ('learn.html', 'Help')))
@@ -261,7 +263,7 @@ def register(router, ctx):
                       'Get a free key at api.census.gov/data/key_signup.html. Then sign in to the server and run <code>python -m api.census_key</code> from the backend folder.'))
         missing = [name for name, ready, _, _ in providers if not ready and 'optional' not in name]
         rows = [[ui.escape(name), ui.status_tag('All set', 'ok') if ready else (ui.status_tag('Not set up (optional)', 'neutral') if 'optional' in name else ui.status_tag('Needs setup', 'warn')), ui.escape(what),
-                 f'<details><summary>{"Replace key" if ready and ("FRED" in name or "Census" in name) else "Set up" if not ready else "Details"}</summary><p>{how}</p></details>'] for name, ready, what, how in providers]
+                 ui.dialog("Replace key" if ready and ("FRED" in name or "Census" in name) else "Set up" if not ready else "Details", name, f'<p>{how}</p>', 'primary' if not ready and 'optional' not in name else 'secondary')] for name, ready, what, how in providers]
         groups['data'] += ui.card('API settings', f'<details class="review"{" open" if missing else ""}><summary>'
                                   + ('All set: every data provider is ready' if not missing else 'Needs setup: ' + ui.escape(', '.join(missing))) + '</summary>'
                                   + ui.table(['Provider', 'Status', 'What it supplies', 'Edit or replace'], rows, 'Data providers')
@@ -360,23 +362,20 @@ def register(router, ctx):
             if name == row['username']:
                 actions = '<span class="note">This is you</span>'
             else:
-                # Each action shows its password and code boxes only after it is chosen, so the list stays easy to scan.
+                # Each action opens its own panel with the password and code boxes, so the list stays easy to scan.
                 actions = ui.actions(
-                    '<details class="row-action"><summary class="btn btn-secondary">Reset sign-in…</summary>'
-                    + ui.form('settings/accounts/reset', t, 'Reset sign-in', ui.hidden(username=name) + ui.security_fields(), 'secondary',
-                              confirm=(f'Reset sign-in for {name}?', f'{name} gets a new temporary password and must set up a new password and authenticator. Their old phone and recovery codes stop working.', 'Reset sign-in', True))
-                    + '</details>',
-                    '<details class="row-action"><summary class="btn btn-danger">Remove…</summary>'
-                    + ui.form('settings/accounts/remove', t, 'Remove account', ui.hidden(username=name) + ui.security_fields(), 'danger',
-                              confirm=(f'Remove {name}?', f'{name} can no longer sign in. This cannot be undone. At least one other administrator who can sign in should remain.', 'Remove account', True))
-                    + '</details>')
+                    ui.dialog('Reset sign-in', f'Reset sign-in for {name}',
+                              ui.form('settings/accounts/reset', t, 'Reset sign-in', ui.hidden(username=name) + ui.security_fields(), 'primary'),
+                              intro=f'{name} gets a new temporary password and must set up a new password and authenticator. Their old phone and recovery codes stop working.'),
+                    ui.dialog('Remove', f'Remove {name}',
+                              ui.form('settings/accounts/remove', t, 'Remove account', ui.hidden(username=name) + ui.security_fields(), 'danger'),
+                              'danger', intro=f'{name} can no longer sign in. This cannot be undone. Keep at least one other administrator who can sign in.'))
             rows.append([ui.escape(name), ui.status_tag(labels[status], 'ok' if status == 'active' else 'warn'), actions])
         add = ui.form('settings/accounts/add', t, 'Add administrator', ui.field('Username (3–32 lowercase letters, digits or underscores)',
                       '<input name="username" pattern="[a-z][a-z0-9_]{2,31}" maxlength="32" autocomplete="off" required>') + ui.security_fields(), 'primary',
                       confirm=('Add an administrator?', 'Market Mirror creates a temporary password and shows it once. Give the username and temporary password to the new administrator in person.', 'Add administrator', False))
-        body += ui.card('Administrator accounts', '<div class="stack-on-phone">' + ui.table(['Username', 'Status', 'Actions'], rows, 'Administrator accounts') + '</div>', 'accounts',
-                        note=f'Each administrator has their own password, authenticator and recovery codes. A new or reset account signs in with a temporary password '
-                             f'(valid {enrollment.TEMPORARY_HOURS} hours) and then sets up their own password and authenticator. Use Reset sign-in for a lost phone or forgotten password.')
+        body += ui.card('Who can sign in', '<div class="stack-on-phone">' + ui.table(['Username', 'Status', 'Actions'], rows, 'Who can sign in') + '</div>', 'accounts',
+                        note=f'Everyone has their own password and authenticator. Use Reset sign-in for a lost phone or a forgotten password; a temporary password lasts {enrollment.TEMPORARY_HOURS} hours.')
         body += ui.card('Add an administrator', add, 'add-account', note='The new administrator gets a temporary password, shown once, and sets up their own password and authenticator on first sign-in.')
         body += ui.card('Recovery codes', ui.form('settings/recovery-codes', t, 'Create recovery codes', ui.security_fields(), 'secondary',
                         confirm=('Create new recovery codes?', 'All unused codes stop working. The new codes are shown once.', 'Create recovery codes', True)),
@@ -573,7 +572,7 @@ def register(router, ctx):
         _, data = await ctx.protected(request)
         from marketmirror.web import page_items
         try:
-            for page in ('home', 'compare', 'signin'):
+            for page in ('logo', 'home', 'compare', 'signin'):
                 raw = str(data.get(f'page_{page}', '')).strip()
                 page_items.set_picture(request.app.state.repo, page, int(raw) if raw else None)
         except ValueError as exc:

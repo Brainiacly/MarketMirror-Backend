@@ -595,7 +595,7 @@ def test_backups_can_be_deleted_and_storage_is_shown(client, monkeypatch, tmp_pa
     token = sign_in(client)
     page = client.get('/admin/backups').text
     assert 'Storage used' in page and 'Protected copy, always kept' in page and 'Delete backup' in page and 'Whole disk' in page and 'Within Market Mirror' in page
-    assert page.index('>Open</a>') < page.index('Restore…') < page.index('Delete backup')
+    assert page.index('>Open</a>') < page.index('>Restore</button>') < page.rindex('Delete backup')
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': 'new.sql'}).status_code == 422
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': '../x.sql'}).status_code == 422
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': 'old.sql'}, follow_redirects=False).status_code == 303
@@ -1043,14 +1043,15 @@ def test_tested_models_show_two_scores(repo, client):
     """Each tested model shows how many forecasts were within the allowed error and how many beat the simple baseline."""
     from marketmirror.admin.pages.models import two_scores
     meta = {'admin_tested': True, 'methods': {
-        'home': {'lstm_error': 3.0, 'baseline_error': 4.0, 'error_limit': 5.0}, 'rent': {'lstm_error': 6.0, 'baseline_error': 5.0, 'error_limit': 5.0},
+        'home': {'lstm_error': 3.0, 'baseline_error': 4.0, 'error_limit': 5.0, 'method': 'lstm'}, 'rent': {'lstm_error': 6.0, 'baseline_error': 5.0, 'error_limit': 5.0},
         'stock': {'lstm_error': 2.0, 'baseline_error': 1.0, 'error_limit': 3.0}, 'home_lower': {'lstm_error': None}, 'home_upper': {'lstm_error': 4.0, 'baseline_error': 9.0, 'error_limit': 3.0}}}
     html = two_scores(meta)
-    assert 'Within the allowed error: <strong>2/5</strong>' in html and 'Beat the simple baseline: <strong>2/5</strong>' in html
+    assert 'Within the allowed error: <strong>2 of 5</strong>' in html and 'Beat the simple baseline: <strong>2 of 5</strong>' in html
+    assert html.index('Forecasts that qualify: <strong>1 of 5</strong>') < html.index('Within the allowed error') and 'About these scores' in html
     assert two_scores({'methods': meta['methods']}) == '', 'untested models show no scores'
     sign_in(client)
     model(repo, 'b' * 32, 'candidate', admin_tested=True, eligible=True)
-    assert 'Beat the simple baseline: <strong>1/' in client.get('/admin/testing').text
+    assert 'Beat the simple baseline: <strong>1 of ' in client.get('/admin/testing').text
 
 
 @pytest.mark.parametrize('env,expected', [
@@ -1125,3 +1126,11 @@ def test_info_buttons_open_a_short_explanation_without_script():
     assert f'id="{target}" popover' in html and 'aria-label="About this chart"' in html
     assert '• Two' in html and 'popovertargetaction="hide"' in html and '<ul>' not in html
     assert ui.info('About this chart', '<p>Other</p>') != html
+
+
+def test_row_actions_open_a_full_width_panel_without_dots():
+    from marketmirror.admin import ui
+    html = ui.dialog('Remove', 'Remove cwoods', '<form></form>', 'danger', intro='cwoods can no longer sign in.')
+    target = html.split('popovertarget="')[1].split('"')[0]
+    assert f'id="{target}" popover' in html and 'class="btn btn-danger dialog-open"' in html and '>Remove</button>' in html
+    assert 'popovertargetaction="hide"' in html and 'cwoods can no longer sign in.' in html and '…' not in html

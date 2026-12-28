@@ -39,7 +39,7 @@ def public_site():
 HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY'}
 
 
-def page(root, title, body, row=None, status=200, active=None):
+def page(root, title, body, row=None, status=200, active=None, logo=None):
     template = Template((root / 'admin_ui' / 'templates' / 'shell.html').read_text(encoding='utf-8'))
     if row:
         current = SECTION_OF.get(active, active)
@@ -86,6 +86,9 @@ def page(root, title, body, row=None, status=200, active=None):
     footer = (f'<footer class="admin-footer"><span>Market Mirror Admin · an educational buy-versus-rent simulator</span>'
               f'<nav aria-label="Admin footer">{links}</nav></footer>')
     html = template.substitute(title=escape(title), sidebar=sidebar, account=account, body=body, layout=layout, home=home, jobbar=jobbar, toptitle=toptitle, footer=footer)
+    if logo:
+        # A logo chosen in Settings > Pictures and charts replaces the built-in one in the top bar.
+        html = html.replace('<img src="/static/brand.png" alt="" width="40" height="40">', f'<img class="custom-logo" src="{escape(logo)}" alt="" height="40">', 1)
     return HTMLResponse(html, status_code=status, headers=HEADERS)
 
 
@@ -168,6 +171,19 @@ def info(label, text):
     return (f'<button type="button" class="info-tip" popovertarget="{ident}" aria-label="{escape(label)}" title="{escape(label)}"><span aria-hidden="true">i</span></button>'
             f'<span id="{ident}" popover class="info-text" role="note"><strong class="info-title">{escape(label)}</strong><br>{flat}'
             f'<br><button type="button" class="btn btn-secondary info-close" popovertarget="{ident}" popovertargetaction="hide">Close</button></span>')
+
+
+def dialog(label, title, content, style='secondary', intro=''):
+    """A button that opens a centered panel over the page (the browser's popover: no script). Used for row actions so their boxes span a readable
+    width instead of squeezing into one table column."""
+    import hashlib
+    ident = 'dlg-' + hashlib.sha1((label + title + content).encode()).hexdigest()[:10]
+    lead = f'<p class="note">{intro}</p>' if intro else ''
+    return (f'<button type="button" class="btn btn-{style} dialog-open" popovertarget="{ident}">{escape(label)}</button>'
+            f'<div id="{ident}" popover class="action-dialog" role="dialog" aria-labelledby="{ident}-t">'
+            f'<div class="dialog-head"><h2 id="{ident}-t">{escape(title)}</h2>'
+            f'<button type="button" class="dialog-x" popovertarget="{ident}" popovertargetaction="hide" aria-label="Close">×</button></div>'
+            f'{lead}{content}</div>')
 
 
 def exact(value, scale=1):

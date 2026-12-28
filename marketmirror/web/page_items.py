@@ -17,10 +17,12 @@ CATALOG = {
              ('image', 'Home picture', False, True)],
     'compare': [('image', 'Compare picture', False, True)],
     'signin': [('image', 'Sign-in picture', False, True)],
+    'logo': [('image', 'Logo', False, True)],
 }
-PAGES = {'results': 'Results', 'home': 'Home', 'compare': 'Compare', 'signin': 'Admin sign-in'}
+PAGES = {'results': 'Results', 'home': 'Home', 'compare': 'Compare', 'signin': 'Admin sign-in', 'logo': 'Logo (every page)'}
 # Built-in pictures are files that ship with the site; they are always the fallback and cannot be deleted (FR-ADM-11).
-BUILT_IN = {'home': ('Home picture (built-in)', 'assets/home-picture.webp'), 'signin': ('House drawing (built-in)', 'drawn on the page')}
+BUILT_IN = {'logo': ('Market Mirror logo (built-in)', 'assets/logo.svg'), 'home': ('Home picture (built-in)', 'assets/home-picture.webp'),
+            'signin': ('House drawing (built-in)', 'drawn on the page')}
 TYPES = {'image/png': b'\x89PNG\r\n\x1a\n', 'image/jpeg': b'\xff\xd8\xff', 'image/webp': b'RIFF', 'image/gif': b'GIF8'}
 MAX_BYTES = 5 * 1024 * 1024
 
@@ -170,3 +172,12 @@ def set_shown(repo, page, shown):
     current = load(repo, page)
     save(repo, page, [x['item'] for x in current], {x['item'] for x in current if not x['required'] and x['item'] not in shown},
          {x['item']: x['image_id'] for x in current if x['picture']})
+
+
+def logo(repo):
+    """The address of the custom logo, or None for the built-in one."""
+    try:
+        chosen = next((x['image_id'] for x in load(repo, 'logo') if x['picture']), None)
+    except Exception:
+        return None
+    return f'/api/public/view?image={int(chosen)}' if chosen else None

@@ -401,6 +401,30 @@ def downturn_window(a,lookback,validation_end):
         if counts[0][0]>=24 and counts[0][1]>=6:eligible.append((-covered,float(np.prod(1+window)),i))
     return min(eligible)[2] if eligible else None
 
+PAST_PERIODS=4  # earlier test periods refit during testing (Table 10 Held-out period: independent testing covers multiple historical periods)
+PERIOD_MONTHS=24
+
+
+def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test=None,count=PAST_PERIODS):
+    """The same settings refit on earlier stretches, each using only the data before its test period, then scored like the holdout
+    (each forecast's acceptance horizon, LSTM against its baseline). One test window can be luck; several show whether the setup really works.
+    Evidence only: which method a forecast uses is still decided on the holdout by the Table 10 rules."""
+    test=test or TestSettings();seed=resolve_seed(seed);out=[]
+    starts=[validation_end-PERIOD_MONTHS*k for k in range(1,count*2+1)]
+    usable=[c for c in starts if c-PERIOD_MONTHS-settings.lookback>=24]
+    for n,c in enumerate(sorted(usable[:count]),1):
+        progress(f'Testing 3/5: past period {n} of {min(count,len(usable))} ({months[c]} to {months[c+PERIOD_MONTHS-1]})')
+        net,mean,sd,_=fit_model(a[:c],settings,epochs,c-PERIOD_MONTHS,c,seed=seed,progress=lambda _:None)
+        base=baseline(a,c-PERIOD_MONTHS);series={}
+        for j,key in enumerate(TARGETS):
+            horizon,_=test.acceptance(key)
+            lstm,stat=recursive_errors(net,a[:c+PERIOD_MONTHS],settings,mean,sd,base,c,c+PERIOD_MONTHS,horizon)[key]
+            series[key]={'horizon_months':horizon,'origins':int(len(lstm)),'lstm':float(lstm.mean()) if len(lstm) else None,'baseline':float(stat.mean()) if len(stat) else None,
+                         'lstm_better':bool(len(lstm) and len(stat) and test.beats(float(lstm.mean()),float(stat.mean())))}
+        out.append({'first':months[c],'last':months[c+PERIOD_MONTHS-1],'fit_through':months[c-PERIOD_MONTHS-1],'series':series})
+    return {'seed':seed,'periods':out,'beaten':{k:f"{sum(p['series'][k]['lstm_better'] for p in out)} of {sum(p['series'][k]['origins']>0 for p in out)}" for k in TARGETS}}
+
+
 def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,seed=None,test=None):
     test=test or TestSettings()
     if validation_end is None:_,validation_end=split(a,settings.lookback)
@@ -533,6 +557,9 @@ def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,t
     reproduced=bool(expected) and len(expected)==len(actual) and all((r['series'],r['month'],r['method']) in actual and all(math.isclose(r[k],actual[(r['series'],r['month'],r['method'])][k],rel_tol=1e-6,abs_tol=1e-7) for k in ('value','low','high')) for r in expected)
     stage('Testing 3/5: independent downturn evaluation')
     downturn=downturn_test(a,series,months,settings,epochs,progress,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test);qualify(methods,downturn,test)
+    periods=past_periods(a,months,settings,epochs,progress,va,seed=(meta.get('past_periods') or {}).get('seed'),test=test)
+    for k in TARGETS:
+        if methods[k].get('reason'):methods[k]['reason']+=f"; earlier periods: LSTM beat the baseline in {periods['beaten'][k]}"
     _,published=repo.snapshot()
     stage('Testing 4/5: current data and output compatibility')
     available,compatible,compatibility_details=compatibility_check(series,methods,stored,published)
@@ -543,9 +570,9 @@ def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,t
     eligible=bool(reproduced and inputs['passed'] and any(v['method']!='none' for v in methods.values()))
     stage('Testing 5/5: cumulative diagnostics and saving evidence')
     rent_note=None if any(series['rent'][b]<series['rent'][a] for a,b in zip(sorted(series['rent']),sorted(series['rent'])[12:])) else 'The rent history has no downturn: the rent forecast was never tested in a falling market, and rents could also fall if home values decline at the same time (NFR-MOD-03).'
-    write_report(weights.parent,'TestingSummary.txt',{'model':version,'rent_downturn_note':rent_note,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'inputs':inputs,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
+    write_report(weights.parent,'TestingSummary.txt',{'model':version,'past_periods':periods,'rent_downturn_note':rent_note,'data':split_report(a,months,features,settings.lookback,tr,va),'methods':methods,'downturn':downturn,'downturn_note':'No qualifying earlier downturn window; missing evidence is not a pass' if downturn is None else 'Retrospective chronological refit on pre-downturn data only; configuration may have been selected using later validation data.','reproduction':{'passed':reproduced,'expected_rows':len(expected),'stored_rows':len(stored)},'available_outputs':sorted(available),'compatibility':{'passed':compatible,'details':compatibility_details,'reason':'Each output qualifies separately; complete comparisons require compatible home, rent and stock coverage'},'eligible':eligible,'inputs':inputs,'horizon_diagnostics':horizon_diagnostics(net,a,settings,mean,sd,tr,va),'notice':'One-month errors; forecast ranges are illustrative, not calibrated long-range intervals.'})
     if rent_note:methods['rent']['reason']=(methods['rent'].get('reason') or '')+'. '+rent_note
-    return {'methods':methods,'base':base,'stored':stored,'reproduced':reproduced,'downturn':downturn,'compatible':compatible,'compatibility_details':compatibility_details,
+    return {'methods':methods,'base':base,'stored':stored,'reproduced':reproduced,'downturn':downturn,'past_periods':periods,'compatible':compatible,'compatibility_details':compatibility_details,
             'available':sorted(available),'inputs':inputs,'eligible':eligible,'first_test':first_test}
 
 
@@ -567,8 +594,8 @@ def _test_candidate(repo,record,progress=print,stop_requested=None):
     test=tests_config.load(repo);progress('Test settings: '+', '.join(f'{k}={v}' for k,v in _asdict(test).items()))
     stored=repo.rows(read.series_forecast_rows(stored_runs.c.made_with==version))
     checks=official_checks(repo,version,net,months,a,series,features,settings,mean,sd,tr,va,data['epochs'],weights,meta,stored,first_test_of(meta,stored),test,stage,progress)
-    methods,inputs,reproduced,downturn,compatible,eligible,stored,first_test=(checks[k] for k in ('methods','inputs','reproduced','downturn','compatible','eligible','stored','first_test'))
-    meta.update(methods=methods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
+    methods,inputs,reproduced,downturn,compatible,eligible,stored,first_test,periods=(checks[k] for k in ('methods','inputs','reproduced','downturn','compatible','eligible','stored','first_test','past_periods'))
+    meta.update(methods=methods,past_periods=periods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
     if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
     with repo.engine.begin() as c:
         latest=model_store.load(c,lock=True,ident=version)

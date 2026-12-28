@@ -785,6 +785,20 @@ def register(router, ctx):
             rows = [[ui.escape(SERIES.get(k, k)), f'{v["lstm"]:.2f}' if isinstance(v.get('lstm'), (int, float)) else '—', f'{v["statistical"]:.2f}' if isinstance(v.get('statistical'), (int, float)) else '—', 'Yes' if v.get('coverage_passed') else 'No'] for k, v in down.get('series', {}).items()]
             body += ui.card('Housing downturn test', ui.table(['Series', 'LSTM error', 'Baseline error', 'Enough data'], rows, 'Downturn test'), 'downturn',
                             note=f'{ui.escape(str(down.get("first", "?")))} to {ui.escape(str(down.get("last", "?")))}, with the model refit on earlier data only.')
+        past = (meta.get('past_periods') or {}).get('periods') or []
+        if past:
+            keys = [k for k in ('home', 'rent', 'stock', 'home_lower', 'home_upper') if any(k in p['series'] for p in past)]
+
+            def cell(v):
+                if not v or v.get('lstm') is None or v.get('baseline') is None:
+                    return '—'
+                return f'{v["lstm"]:.2f} vs {v["baseline"]:.2f} ' + (ui.status_tag('LSTM better', 'ok') if v.get('lstm_better') else ui.status_tag('Baseline better', 'warn'))
+            rows = [[f'{ui.escape(p["first"])} to {ui.escape(p["last"])}'] + [cell(p['series'].get(k)) for k in keys] for p in past]
+            rows.append(['<strong>LSTM better in</strong>'] + [ui.escape(meta['past_periods']['beaten'].get(k, '—')) + ' periods' for k in keys])
+            body += ui.card('Earlier test periods', ui.table(['Test period'] + [ui.escape(SERIES.get(k, k)) for k in keys], rows, 'Earlier test periods'), 'past',
+                            note='The same settings were trained again for each earlier period, using only the data before it, and scored the same way as the holdout '
+                                 '(LSTM error vs baseline error; lower is better). One test period can be luck; several show whether the setup really works. '
+                                 'Which method each forecast uses is still decided on the holdout.')
         try:
             folder = model_path(ctx.root, m['artifact']).parent
         except ValueError:

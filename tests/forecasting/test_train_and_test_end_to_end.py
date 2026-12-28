@@ -57,10 +57,15 @@ def test_a_real_training_then_test_saves_files_scores_each_series_and_stores_for
 
     steps = []
     tested = fs.test_candidate(repo, record, progress=steps.append)
-    assert [s for s in steps if s[:12] in {f'Testing {n}/5:' for n in range(1, 6)}][:5] == [
+    assert [s for s in steps if s[:12] in {f'Testing {n}/5:' for n in range(1, 6)} and 'past period' not in s][:5] == [
         'Testing 1/5: scoring verified holdout observations and baselines', 'Testing 2/5: generating and reproducing frozen forecasts',
         'Testing 3/5: independent downturn evaluation', 'Testing 4/5: current data and output compatibility', 'Testing 5/5: cumulative diagnostics and saving evidence']
     assert tested['admin_tested'] and tested['artifact_reproduced'] is True
+    # Several earlier periods, each refit only on data before it, are scored like the holdout and summed up per forecast.
+    periods = tested['past_periods']
+    assert len(periods['periods']) == 4 and all(p['fit_through'] < p['first'] for p in periods['periods'])
+    assert all(set(p['series']) == set(fs.TARGETS) for p in periods['periods']) and periods['beaten']['stock'].endswith('of 4')
+    assert 'earlier periods: LSTM beat the baseline in' in tested['methods']['home']['reason'] and any('past period 4 of 4' in s for s in steps)
     assert tested['downturn_evaluation'] and tested['downturn_evaluation']['first'].startswith(('2006', '2007', '2008'))
     assert set(tested['methods']) == set(fs.TARGETS) and all('reason' in v for v in tested['methods'].values())
     assert tested['input_tests']['inputs'][0]['input'] == 'rate15' and tested['input_tests']['inputs'][0]['available_now']

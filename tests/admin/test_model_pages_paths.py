@@ -159,3 +159,15 @@ def test_test_rules_tag_within_the_standard(site):
     data['limit_home_12'] = str(tests_config.REPORT_LIMITS['home'][12] - 1); data['beat_baseline'] = 'true'
     tests_config.save_from_form(repo, data)
     assert 'Your values, within the standard limits' in client.get('/admin/testing').text
+
+
+def test_the_details_page_lists_earlier_test_periods(site):
+    client, repo, token, version, root = site
+    meta = next(m for m in repo.models() if m['id'] == version)['metadata_json']
+    meta['past_periods'] = {'seed': 1, 'beaten': {'home': '1 of 2', 'rent': '0 of 1'}, 'periods': [
+        {'first': '2016-01', 'last': '2017-12', 'fit_through': '2013-12', 'series': {'home': {'lstm': 3.0, 'baseline': 4.0, 'lstm_better': True}, 'rent': {'lstm': None, 'baseline': None}}},
+        {'first': '2018-01', 'last': '2019-12', 'fit_through': '2015-12', 'series': {'home': {'lstm': 5.0, 'baseline': 4.0, 'lstm_better': False}, 'rent': {'lstm': 2.0, 'baseline': 1.0, 'lstm_better': False}}}]}
+    with repo.engine.begin() as c:
+        fs.model_store.set_meta(c, version, meta, state='candidate')
+    page = client.get(f'/admin/models/{version}').text
+    assert 'Earlier test periods' in page and '3.00 vs 4.00' in page and 'LSTM better' in page and 'Baseline better' in page and '1 of 2 periods' in page

@@ -306,3 +306,15 @@ def test_extra_inputs_keep_their_last_value_through_a_multi_month_forecast():
     assert len(rows) == 15
     from marketmirror.forecasting.training_settings import TrainingSettings as T
     assert (T().weight_min, T().weight_max, T().bias_min, T().bias_max) == (-0.18, 0.18, -0.18, 0.18)
+
+
+def test_past_periods_use_only_earlier_data_and_skip_what_history_cannot_cover():
+    months, a, series, features = fs.prepare(market())
+    tr, va = fs.split(a, 6)
+    said = []
+    out = fs.past_periods(a, months, SMALL, 2, said.append, va, seed=4, count=20)
+    assert 1 <= len(out['periods']) < 20 and out['seed'] == 4 and said[0].startswith('Testing 3/5: past period 1 of')
+    gap = a.copy(); gap[:, 1] = np.nan
+    none = fs.past_periods(gap, months, SMALL, 2, lambda _: None, va, seed=4, count=1)
+    assert none['periods'][0]['series']['rent'] == {'horizon_months': 12, 'origins': 0, 'lstm': None, 'baseline': None, 'lstm_better': False}
+    assert none['beaten']['rent'] == '0 of 0'

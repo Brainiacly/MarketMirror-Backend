@@ -248,6 +248,13 @@ training_settings = Table('training_settings', metadata,
     Column('output_head', String(12), nullable=False), Column('weight_min', Double, nullable=False), Column('weight_max', Double, nullable=False),
     Column('bias_min', Double, nullable=False), Column('bias_max', Double, nullable=False), Column('optimizer', String(12), nullable=False),
     Column('start_from', String(12), nullable=False, server_default='zero'),
+    # Starting weights and biases set by hand: random (within the ranges) or set for all, by node or each one; the values themselves as JSON.
+    Column('weight_mode', String(6), nullable=False, server_default='random'), Column('weight_scope', String(4), nullable=False, server_default='all'),
+    Column('weight_value', Double, nullable=False, server_default='0'), Column('weight_nodes', Text),
+    Column('weight_each', Text(16_000_000)),
+    Column('bias_mode', String(6), nullable=False, server_default='random'), Column('bias_scope', String(4), nullable=False, server_default='all'),
+    Column('bias_value', Double, nullable=False, server_default='0'), Column('bias_nodes', Text),
+    Column('bias_each', Text(16_000_000)),
     Column('adam_beta1', Double, nullable=False), Column('adam_beta2', Double, nullable=False), Column('adam_epsilon', Double, nullable=False),
     Column('weight_decay', Double, nullable=False), CheckConstraint('settings_id = 1', name='ck_training_settings_one_row'))
 # Added: the extra series chosen as model inputs, in order.

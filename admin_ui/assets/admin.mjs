@@ -119,6 +119,70 @@ export function initChoiceWindows(doc) {
   return true;
 }
 
+// Starting weights and biases windows: Random or Set values shows its own boxes; Each one builds a box per value from the numbers sent with the page
+// and, on submit, packs them back into one field, so a form with thousands of values stays one field.
+export function initStartValues(doc) {
+  const show = (form) => {
+    for (const el of form.querySelectorAll('[data-mode]')) {
+      const [key, want] = el.dataset.mode.split('='); const kind = key.split('-').pop();
+      const picked = form.querySelector(`[data-switch="${key}"]:checked`);
+      el.hidden = !picked || picked.value !== want;
+      if (!picked && el.dataset.mode.endsWith('=random')) el.hidden = false;
+      void kind;
+    }
+    for (const el of form.querySelectorAll('[data-when]')) {
+      const [key, want] = el.dataset.when.split('=');
+      const scope = form.querySelector(`[data-scope="${key}"]`);
+      el.hidden = !scope || scope.value !== want;
+    }
+  };
+  const build = (grid) => {
+    if (grid.dataset.built) return;
+    const source = grid.parentElement.querySelector(`[data-each-values="${grid.dataset.eachGrid}"]`);
+    let values = {};
+    try { values = JSON.parse(source?.textContent || '{}'); } catch { values = {}; }
+    for (const [name, rows] of Object.entries(values)) {
+      const box = doc.createElement('details'); box.className = 'each-param';
+      const flat = rows.flat ? rows.flat() : rows;
+      box.innerHTML = `<summary>${name} (${flat.length.toLocaleString('en-US')})</summary>`;
+      const list = doc.createElement('div'); list.className = 'each-values';
+      (Array.isArray(rows[0]) ? rows : [rows]).forEach((row, r) => row.forEach((v, c) => {
+        const input = doc.createElement('input');
+        input.type = 'number'; input.step = '0.00001'; input.min = '-10'; input.max = '10'; input.value = v;
+        input.dataset.param = name; input.dataset.row = r; input.dataset.col = c; input.dataset.flat = Array.isArray(rows[0]) ? '' : '1';
+        input.setAttribute('aria-label', `${name} ${Array.isArray(rows[0]) ? `row ${r + 1} column ${c + 1}` : `value ${c + 1}`}`);
+        list.append(input);
+      }));
+      box.append(list); grid.append(box);
+    }
+    grid.dataset.built = '1';
+  };
+  const pack = (grid) => {
+    const out = {};
+    for (const input of grid.querySelectorAll('input[data-param]')) {
+      const name = input.dataset.param, r = Number(input.dataset.row), c = Number(input.dataset.col), v = Number(input.value);
+      if (input.dataset.flat) { (out[name] ??= [])[c] = v; } else { ((out[name] ??= [])[r] ??= [])[c] = v; }
+    }
+    return JSON.stringify(out);
+  };
+  for (const form of doc.querySelectorAll?.('form') || []) {
+    if (!form.querySelector('[data-switch]')) continue;
+    show(form);
+    form.addEventListener('change', (e) => {
+      show(form);
+      if (e.target.matches?.('[data-scope]') && e.target.value === 'each') for (const g of form.querySelectorAll('[data-each-grid]')) build(g);
+    });
+    for (const scope of form.querySelectorAll('[data-scope]')) if (scope.value === 'each') for (const g of form.querySelectorAll('[data-each-grid]')) build(g);
+    form.addEventListener('submit', () => {
+      for (const grid of form.querySelectorAll('[data-each-grid]')) {
+        const field = grid.parentElement.querySelector(`input[name="${grid.dataset.eachGrid}_each"]`);
+        if (field) field.value = grid.dataset.built ? pack(grid) : (grid.parentElement.querySelector(`[data-each-values="${grid.dataset.eachGrid}"]`)?.textContent || '');
+      }
+    });
+  }
+  return true;
+}
+
 // The progress bar under the top bar: on every page while a job runs, with how far it has got. With several jobs, ‹ and › step through them
 // (each shows its own progress and time), the count says which one this is and how many wait, and Watch opens that exact run.
 export function jobBarText(s, index = 0) {
@@ -459,6 +523,7 @@ if (typeof document !== 'undefined') {
   initAnchors(document);
   watchJobBar(document);
   initChoiceWindows(document);
+  initStartValues(document);
   initModelNavigation(document, globalThis.sessionStorage);
   initKeepPlace(document, globalThis.sessionStorage);
   initSigninPicture(document);

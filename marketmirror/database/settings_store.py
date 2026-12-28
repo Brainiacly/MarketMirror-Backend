@@ -242,7 +242,7 @@ TRAINING_COLUMNS = [col.name for col in d.training_settings.columns if col.name 
 
 def _training(c):
     r = _row(c, d.training_settings)
-    return {k: r[k] for k in TRAINING_COLUMNS}
+    return {k: ('' if r[k] is None and k.endswith(('_nodes', '_each')) else r[k]) for k in TRAINING_COLUMNS}
 
 
 def _save_training(c, v):

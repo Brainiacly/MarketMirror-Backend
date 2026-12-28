@@ -1,6 +1,7 @@
 # /marketmirror/forecasting/training_settings.py
 """Validated training controls shared by the administrator and automatic pipeline."""
 from dataclasses import dataclass, asdict
+import json
 import math
 
 
@@ -17,6 +18,14 @@ PRESET_KEYS = ('adam_beta1', 'adam_beta2', 'adam_epsilon', 'weight_decay')
 MOST_HIDDEN = 1024
 MOST_LAYERS = 8
 HEAVY_WEIGHTS = 2_000_000
+
+
+def _flatten(values):
+    if isinstance(values,dict):
+        for v in values.values():yield from _flatten(v)
+    elif isinstance(values,list):
+        for v in values:yield from _flatten(v)
+    else:yield values
 
 
 def size_estimate(hidden, layers, lookback, inputs=5, rows=400, epochs=1000):
@@ -71,6 +80,17 @@ class TrainingSettings:
     bias_max: float = 0.18
     optimizer: str = 'adam'  # how backpropagated gradients update the weights
     start_from: str = 'zero'  # 'baseline': forecasts start as the simple baseline and the network learns only the difference
+    # Starting weights and biases: 'random' draws each within its range; 'set' gives them chosen values, for all, by node, or each one.
+    weight_mode: str = 'random'
+    weight_scope: str = 'all'
+    weight_value: float = 0.0
+    weight_nodes: str = ''   # JSON list: one value per hidden unit, then one per output
+    weight_each: str = ''    # JSON object: parameter name -> nested list in its exact shape
+    bias_mode: str = 'random'
+    bias_scope: str = 'all'
+    bias_value: float = 0.0
+    bias_nodes: str = ''
+    bias_each: str = ''
     adam_beta1: float = .9       # Adam: how much each step keeps of the previous direction
     adam_beta2: float = .999     # Adam: how much each step keeps of the previous step sizes
     adam_epsilon: float = 1e-8   # Adam: keeps steps finite when gradients are tiny
@@ -88,6 +108,19 @@ class TrainingSettings:
                 raise ValueError(f'{name} must be an integer between {low} and {high}')
         if self.optimizer not in OPTIMIZERS:raise ValueError('Unknown optimizer')
         if self.start_from not in START_FROM:raise ValueError('Unknown starting point')
+        for kind in ('weight','bias'):
+            if getattr(self,kind+'_mode') not in ('random','set'):raise ValueError(f'Starting {kind}s must be random or set')
+            if getattr(self,kind+'_scope') not in ('all','node','each'):raise ValueError(f'Set {kind}s for all, by node or each one')
+            v=getattr(self,kind+'_value')
+            if not isinstance(v,(int,float)) or not math.isfinite(v) or not -10<=v<=10:raise ValueError(f'Starting {kind} values must be from -10 to 10')
+            for name in (kind+'_nodes',kind+'_each'):
+                raw=getattr(self,name)
+                if raw:
+                    try:found=json.loads(raw)
+                    except ValueError:raise ValueError(f'The {kind} values could not be read') from None
+                    flat=[x for x in _flatten(found)]
+                    if not flat or any(not isinstance(x,(int,float)) or isinstance(x,bool) or not math.isfinite(x) or not -10<=x<=10 for x in flat):
+                        raise ValueError(f'Every starting {kind} value must be a number from -10 to 10')
         if not isinstance(self.max_epochs,int) or not 0<=self.max_epochs<=20000:raise ValueError('Most epochs must be from 0 to 20,000')
         for name,low,high in (('adam_beta1',0.,.9999),('adam_beta2',0.,.99999),('adam_epsilon',1e-12,1e-3),('weight_decay',0.,.1)):
             value=getattr(self,name)
@@ -109,7 +142,18 @@ class TrainingSettings:
         if automatic not in ('true','false'):raise ValueError('Invalid training mode')
         if bias not in ('true', 'false'):
             raise ValueError('Invalid bias setting')
-        return cls(start_from=data.get('start_from',defaults.start_from),output_head=data.get('output_head',defaults.output_head),optimizer=data.get('optimizer',defaults.optimizer),automatic=automatic=='true',learning_rate=float(data.get('learning_rate', defaults.learning_rate)),
+        hand={}
+        for kind in ('weight','bias'):
+            hand[kind+'_mode']=data.get(kind+'_mode',defaults.weight_mode)
+            hand[kind+'_scope']=data.get(kind+'_scope','all')
+            hand[kind+'_value']=float(data.get(kind+'_value',0) or 0)
+            nodes=data.get(kind+'_nodes','')
+            if not nodes and any(k.startswith(kind+'_node_') for k in data):
+                count=sum(1 for k in data if k.startswith(kind+'_node_'))
+                nodes=json.dumps([float(data[f'{kind}_node_{i}']) for i in range(count)])
+            hand[kind+'_nodes']=nodes
+            hand[kind+'_each']=data.get(kind+'_each','')
+        return cls(**hand,start_from=data.get('start_from',defaults.start_from),output_head=data.get('output_head',defaults.output_head),optimizer=data.get('optimizer',defaults.optimizer),automatic=automatic=='true',learning_rate=float(data.get('learning_rate', defaults.learning_rate)),
                    hidden=int(data.get('hidden', defaults.hidden)),
                    layers=int(data.get('layers', defaults.layers)),
                    lookback=int(data.get('lookback', defaults.lookback)),
@@ -125,7 +169,7 @@ class TrainingSettings:
 
     def train_kwargs(self, epochs):
         result = asdict(self)
-        for key in ('start_from','checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head','weight_min','weight_max','bias_min','bias_max','adam_beta1','adam_beta2','adam_epsilon','weight_decay','optimizer'):result.pop(key)
+        for key in ('weight_mode','weight_scope','weight_value','weight_nodes','weight_each','bias_mode','bias_scope','bias_value','bias_nodes','bias_each','start_from','checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head','weight_min','weight_max','bias_min','bias_max','adam_beta1','adam_beta2','adam_epsilon','weight_decay','optimizer'):result.pop(key)
         result['min_epochs'] = min(self.min_epochs, epochs)
         if not self.automatic:result.pop('automatic')
         return result
@@ -148,13 +192,14 @@ FIELDS = (('epochs', 'Fewest epochs per round (at least 1,000)', MIN_EPOCHS, MAX
 ADVANCED = (('start_from', 'Forecasts start from: zero, or the simple baseline (the network learns only the difference)', 'choice', START_FROM),
             ('optimizer', 'Weight update method (optimizer)', 'choice', OPTIMIZERS), ('output_head', 'Activation function (output layer after the LSTM; the LSTM gates use sigmoid and tanh)', 'choice', OUTPUT_HEADS), ('automatic', 'Smart alpha: raise it when validation stops improving, lower it when it gets worse', 'yesno', None),
             ('recovery_factor', 'Alpha multiplier when lowered (it doubles when raised)', .1, .9, 'any'),
-            ('bias', 'Use biases', 'yesno', None),
-            ('weight_min', 'Starting weights: minimum', -10, 10, 'any'), ('weight_max', 'Starting weights: maximum', -10, 10, 'any'),
-            ('bias_min', 'Starting biases: minimum', -10, 10, 'any'), ('bias_max', 'Starting biases: maximum', -10, 10, 'any'))
+            ('bias', 'Use biases', 'yesno', None))
+# The starting ranges live in the Starting weights and Starting biases windows, beside the values set by hand.
+RANGES = (('weight_min', 'Lowest', -10, 10, 'any'), ('weight_max', 'Highest', -10, 10, 'any'), ('bias_min', 'Lowest', -10, 10, 'any'), ('bias_max', 'Highest', -10, 10, 'any'))
 # Expert settings: the optimizer constants one by one (the preset sets them otherwise).
 EXPERT = (('adam_beta1', 'Beta 1 (momentum)', 0, .9999, 'any'), ('adam_beta2', 'Beta 2 (step-size memory)', 0, .99999, 'any'), ('adam_epsilon', 'Epsilon', 1e-12, 1e-3, 'any'),
           ('weight_decay', 'Weight decay (0 = off)', 0, .1, 'any'))
-SAVED = ('max_epochs', 'start_from', 'optimizer', 'learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'output_head', 'automatic', 'recovery_factor', 'adam_beta1', 'adam_beta2',
+HAND_SET = ('weight_mode', 'weight_scope', 'weight_value', 'weight_nodes', 'weight_each', 'bias_mode', 'bias_scope', 'bias_value', 'bias_nodes', 'bias_each')
+SAVED = HAND_SET + ('max_epochs', 'start_from', 'optimizer', 'learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'output_head', 'automatic', 'recovery_factor', 'adam_beta1', 'adam_beta2',
          'adam_epsilon', 'weight_decay', 'bias', 'weight_min', 'weight_max', 'bias_min', 'bias_max')
 
 
@@ -204,7 +249,7 @@ def settings_from_form(data):
     if preset in OPTIMIZER_PRESETS:
         data.update({k: str(v) for k, v in OPTIMIZER_PRESETS[preset][2].items()})
     try:
-        settings = TrainingSettings.from_form({k: data[k] for k in SAVED if k in data}, epochs)
+        settings = TrainingSettings.from_form({k: data[k] for k in data if k in SAVED or k.startswith(('weight_node_', 'bias_node_'))}, epochs)
     except (TypeError, ValueError) as exc:
         raise ValueError(str(exc) if 'must' in str(exc) else 'Check the training settings: each value must be a number in its range') from None
     size = size_estimate(settings.hidden, settings.layers, settings.lookback, epochs=max(epochs, settings.max_epochs or epochs))

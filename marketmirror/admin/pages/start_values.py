@@ -1,0 +1,53 @@
+# /marketmirror/admin/pages/start_values.py
+"""Train > Advanced (and the Clone window): Starting weights and Starting biases. Each opens a small window with a switch: random values within a
+range, or values set by hand, for all of them, one per node, or each one. In a clone every value is shown in its own box to change by typing or arrows."""
+import json
+from marketmirror.admin import ui
+
+OUTPUTS = ('home value', 'rent', 'stock return', 'lower-priced home', 'upper-priced home')
+SCOPES = (('all', 'All to one value'), ('node', 'By node'), ('each', 'Each one'))
+
+
+def editor(settings, features, ident, exact=None):
+    """Both windows for a form. features: number of model inputs (5 market series plus extras). exact: {'weight': {...}, 'bias': {...}} to show
+    every value (a clone shows the values its model started from)."""
+    from marketmirror.forecasting.five_series import initial_values
+    from marketmirror.forecasting.training_settings import RANGES
+    start = exact or initial_values(features, settings, 1)
+    hidden = settings.hidden
+    parts = ''
+    for kind, title in (('weight', 'Starting weights'), ('bias', 'Starting biases')):
+        mode = 'set' if exact else getattr(settings, kind + '_mode')
+        scope = 'each' if exact else getattr(settings, kind + '_scope')
+        switch = ''.join(f'<label class="seg-pick"><input type="radio" name="{kind}_mode" value="{v}"{" checked" if mode == v else ""} data-switch="{ident}-{kind}"> {label}</label>'
+                         for v, label in (('random', 'Random'), ('set', 'Set values')))
+        low, high = [r for r in RANGES if r[0].startswith(kind)]
+        random_part = ('<div class="fields two">' + ''.join(ui.field(f'{label} {kind}', ui.number(name, lo, hi, getattr(settings, name), step)) for name, label, lo, hi, step in (low, high))
+                       + '</div><p class="hint">Each one starts at its own random value between these, on a grid of 0.00001.</p>')
+        nodes = json.loads(getattr(settings, kind + '_nodes') or '[]') or [0.0] * (hidden + 5)
+        if len(nodes) != hidden + 5:
+            nodes = (nodes + [0.0] * (hidden + 5))[:hidden + 5]
+        node_fields = ''.join(ui.field(f'Hidden unit {i + 1}' if i < hidden else f'Output: {OUTPUTS[i - hidden]}', ui.number(f'{kind}_node_{i}', -10, 10, nodes[i], 'any'))
+                              for i in range(hidden + 5))
+        each = start[kind]
+        set_part = (ui.field('Set', f'<select name="{kind}_scope" data-scope="{ident}-{kind}">' + ''.join(f'<option value="{v}"{" selected" if scope == v else ""}>{label}</option>' for v, label in SCOPES) + '</select>')
+                    + f'<div data-when="{ident}-{kind}=all">' + ui.field(f'Every {kind}', ui.number(f'{kind}_value', -10, 10, getattr(settings, kind + '_value'), 'any')) + '</div>'
+                    + f'<div data-when="{ident}-{kind}=node"><p class="hint">One value for each node: every {kind} leading into that node starts at it (all layers and gates of a hidden unit share it).</p>'
+                    + f'<div class="fields four">{node_fields}</div></div>'
+                    + f'<div data-when="{ident}-{kind}=each"><p class="hint">Every {kind}, one box each. Type a value or use the arrows.</p>'
+                    + f'<input type="hidden" name="{kind}_each" value=""><div class="each-grid" data-each-grid="{kind}"></div>'
+                    + f'<script type="application/json" data-each-values="{kind}">{json.dumps(each).replace("</", "<\\/")}</script></div>')
+        body = (f'<div class="seg-row" role="radiogroup" aria-label="{title}">{switch}</div>'
+                + f'<div data-mode="{ident}-{kind}=random">{random_part}</div><div data-mode="{ident}-{kind}=set">{set_part}</div>')
+        count = sum(len(v) * (len(v[0]) if v and isinstance(v[0], list) else 1) for v in each.values())
+        parts += ui.dialog(title, title, body, 'secondary', intro=f'{count:,} {kind}s for {hidden} hidden units, {features} inputs and 5 outputs. '
+                           'Random gives each its own value in the range; Set values fixes them.')
+    return f'<div class="start-values">{parts}</div>'
+
+
+def check(settings, features):
+    """Refuse hand-set values that do not fit the network, before a job starts."""
+    from marketmirror.forecasting.five_series import FiveOutputNet, apply_initial
+    if settings.weight_mode == 'random' and settings.bias_mode == 'random':
+        return
+    apply_initial(FiveOutputNet(features, settings.hidden, settings.layers, settings.bias, settings.bias_init, settings.output_head, seed=1), settings)

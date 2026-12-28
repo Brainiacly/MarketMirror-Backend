@@ -912,11 +912,39 @@ td .actions > .btn, td .actions > form { width: auto; }
 /* Train new model: Train and test or Train, a Clone picker and Random, in one row that wraps on small screens. */
 .start-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 4px; flex-basis: 100%; }
 .start-row .start-train { display: contents; }
-.start-row .start-train .note { flex-basis: 100%; }
 .start-row .settings-actions { display: flex; gap: 10px; margin: 0; }
 .start-row .btn, .stop-control .btn { width: auto; min-width: 7rem; }
 .stop-control { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
 .start-row > form { margin: 0; }
 .start-row .note { margin: 0 0 6px; }
-.clone-pick label { display: grid; gap: 4px; font-weight: 600; }
 .clone-dialog[popover] { width: min(860px, calc(100vw - 32px)); }
+/* Starting weights and biases: two buttons that open their windows; Each one shows a box per value. */
+.start-values { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 14px; }
+.start-values .dialog-open { width: auto; }
+.each-param { margin: 6px 0; }
+.each-param > summary { cursor: pointer; font-weight: 600; }
+.each-values { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 4px; max-height: 40vh; overflow: auto; padding: 6px 0; }
+.each-values input { min-height: 34px; padding: 4px 6px; font-size: .85rem; }
+[data-mode][hidden], [data-when][hidden] { display: none; }
+/* Pause, continue and stop as round icons. */
+.icon-controls .btn { width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; font-size: 1.05rem; line-height: 1; }
+.icon-controls .why { flex-basis: 100%; }
+/* The job picker with pause, continue and stop right beside it. */
+.pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pick-row > label { font-weight: 600; margin: 0; }
+.pick-row > select { width: auto; min-width: 14rem; max-width: 100%; min-height: 44px; margin: 0; }
+.pick-row .stop-control { align-items: center; }
+.pick-row .icon-controls .why { display: none; }
+/* Start row: Train and test, Train, Clone and Random sit on one line at the same height. */
+.start-row { align-items: center; }
+.start-row .btn, .start-row select { min-height: 44px; margin: 0; }
+.start-row .clone-pick select { width: auto; min-width: 9rem; }
+.start-row .clone-pick { display: flex; }
+/* Phones: the start controls sit two to a row instead of one long column. */
+@media (max-width: 600px) {
+  .start-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .start-row .settings-actions, .start-row .start-train { display: contents; }
+  .start-row > .clone-pick, .start-row .settings-actions > .btn, .start-row > .dialog-open { flex: 1 1 40%; min-width: 0; }
+  .start-row .btn, .start-row select { width: 100%; min-width: 0; white-space: nowrap; padding-inline: 8px; }
+  .pick-row > select { flex: 1; min-width: 0; }
+}

@@ -17,6 +17,10 @@ ADDED_COLUMNS = (('site_images', 'alt_text', "VARCHAR(250) NOT NULL DEFAULT ''",
                  ('held_backfills', 'reason', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"),
                  ('training_settings', 'start_from', "VARCHAR(12) NOT NULL DEFAULT 'zero'", "VARCHAR(12) NOT NULL DEFAULT 'zero'"),
                  ('job_settings', 'next_training_seed', 'BIGINT NULL', 'BIGINT NULL'), ('job_settings', 'next_seed_from', 'VARCHAR(32) NULL', 'VARCHAR(32) NULL'))
+# Starting weights and biases set by hand (Train, Advanced). TEXT columns cannot have a default in MySQL, so empty values are stored as NULL.
+ADDED_COLUMNS += tuple(('training_settings', f'{kind}_{name}', mysql, sqlite) for kind in ('weight', 'bias') for name, mysql, sqlite in (
+    ('mode', "VARCHAR(6) NOT NULL DEFAULT 'random'", "VARCHAR(6) NOT NULL DEFAULT 'random'"), ('scope', "VARCHAR(4) NOT NULL DEFAULT 'all'", "VARCHAR(4) NOT NULL DEFAULT 'all'"),
+    ('value', 'DOUBLE NOT NULL DEFAULT 0', 'FLOAT NOT NULL DEFAULT 0'), ('nodes', 'TEXT NULL', 'TEXT NULL'), ('each', 'MEDIUMTEXT NULL', 'TEXT NULL')))
 # Check rules that were widened: (table, name, new rule, text only the new rule has). Startup replaces the old rule on MySQL.
 WIDENED_CHECKS = (('site_images', 'ck_image_type', "mime_type IN ('image/png','image/jpeg','image/webp','image/gif')", 'image/gif'),
                   ('version_decisions', 'ck_decision', "decision IN ('approved','rejected','retired','restored','deleted')", 'deleted'),

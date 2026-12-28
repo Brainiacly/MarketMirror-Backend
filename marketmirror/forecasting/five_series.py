@@ -59,6 +59,48 @@ class FiveOutputNet(nn.Module):
         return out if self.anchor is None else out+self.anchor
 
 
+def node_rows(name,shape,hidden):
+    """Which node each row of a parameter feeds: LSTM gate rows repeat the hidden units (4 gates), the projection feeds hidden units,
+    and the head feeds the five outputs (numbered after the hidden units)."""
+    if name.startswith('head.'):return [hidden+r for r in range(shape[0])]
+    return [r%hidden for r in range(shape[0])]
+
+
+def apply_initial(net,settings):
+    """Starting weights and biases an administrator set (Train, Advanced, Starting weights and biases): all one value, one value per node,
+    or each value by hand. Random ones keep their seeded draw."""
+    hidden=net.lstm.hidden_size
+    with torch.no_grad():
+        for kind in ('weight','bias'):
+            if getattr(settings,kind+'_mode','random')!='set':continue
+            scope=getattr(settings,kind+'_scope');params=[(n,p) for n,p in net.named_parameters() if (('bias' in n)==(kind=='bias'))]
+            if scope=='all':
+                for _,p in params:p.fill_(float(getattr(settings,kind+'_value')))
+            elif scope=='node':
+                nodes=json.loads(getattr(settings,kind+'_nodes') or '[]')
+                if len(nodes)!=hidden+5:raise ValueError(f'Starting {kind}s by node need {hidden+5} values ({hidden} hidden units and 5 outputs); {len(nodes)} were given. Open Starting {kind}s again after changing the size.')
+                for n,p in params:
+                    for r,node in enumerate(node_rows(n,p.shape,hidden)):p[r]=float(nodes[node])
+            else:
+                each=json.loads(getattr(settings,kind+'_each') or '{}')
+                for n,p in params:
+                    if n not in each:raise ValueError(f'Starting {kind}s: no values for {n}. Open Starting {kind}s again after changing the size or inputs.')
+                    t=torch.as_tensor(each[n],dtype=p.dtype)
+                    if tuple(t.shape)!=tuple(p.shape):raise ValueError(f'Starting {kind}s: {n} needs {tuple(p.shape)} values, {tuple(t.shape)} were given.')
+                    p.copy_(t)
+    return net
+
+
+def initial_values(features,settings,seed):
+    """The exact starting weights and biases a training with this seed and these settings begins from: {'weight'|'bias': {name: nested list}}."""
+    net=FiveOutputNet(features,settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,seed=seed,weight_min=settings.weight_min,
+                      weight_max=settings.weight_max,bias_min=settings.bias_min,bias_max=settings.bias_max)
+    apply_initial(net,settings)
+    out={'weight':{},'bias':{}}
+    for n,p in net.named_parameters():out['bias' if 'bias' in n else 'weight'][n]=[round(float(x),5) for x in p.detach().reshape(-1)] if p.dim()==1 else [[round(float(x),5) for x in row] for row in p.detach().reshape(p.shape[0],-1)]
+    return out
+
+
 def restore_net(features,settings,state):
     # Old direct-linear float32 weights retain their original architecture and precision.
     dtype=state['lstm.weight_ih_l0'].dtype
@@ -137,6 +179,7 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
     if anchor is not None and not np.isfinite(anchor).all():raise ValueError('The simple baseline could not be worked out from the training months')
     net=FiveOutputNet(a.shape[1],settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,seed=seed,initialize=initial is None,weight_min=settings.weight_min,weight_max=settings.weight_max,bias_min=settings.bias_min,bias_max=settings.bias_max,anchor=anchor)
     if initial is not None:net.load_state_dict(initial)
+    else:apply_initial(net,settings)  # weights and biases an administrator set by hand replace the random ones
     initial_checksum=parameter_checksum(net)
     progress(f"Starting {'restored' if initial is not None else 'new'} model; seed={seed}; initial parameter SHA256={initial_checksum}")
     opt=make_optimizer(net,settings)

@@ -13,7 +13,7 @@ test('nothing running: one disabled choice that says the last one is shown', () 
   const box = pick();
   assert.equal(renderJobPick(doc(box), { trainings: [] }, 'train'), 0);
   assert.equal(box.disabled, true);
-  assert.match(box.innerHTML, /No training running: showing the last one/);
+  assert.match(box.innerHTML, /<option value="">Last training<\/option>/);
   assert.equal(renderJobPick({ querySelector: () => null }, {}, 'train'), false);
 });
 
@@ -33,6 +33,18 @@ test('the Test page lists running tests, not trainings', () => {
   assert.match(box.innerHTML, /value="7" selected>1\. Model tests for abcd1234/);
   assert.doesNotMatch(box.innerHTML, /Training/);
   assert.match(renderJobPick(doc(pick()), { tests: [] }, 'test') === 0 ? 'ok' : '', /ok/);
+});
+
+test('Train also lists saved models, keeps them while trainings change and keeps a picked one', () => {
+  const box = { innerHTML: '<option value="">Last training</option><optgroup label="Saved models" data-saved><option value="model:ab">Model ab</option></optgroup>', disabled: true, value: '' };
+  assert.equal(renderJobPick(doc(box), { trainings: [] }, 'train'), 0);
+  assert.equal(box.disabled, false, 'saved models can be picked even with nothing running');
+  assert.match(box.innerHTML, /<optgroup label="Running now"><option value="">Last training<\/option><\/optgroup><optgroup label="Saved models" data-saved>/);
+  box.value = 'model:ab';
+  renderJobPick(doc(box), { trainings: [{ id: '5', title: 'Model training' }], job: '5' }, 'train');
+  assert.match(box.innerHTML, /<option value="5">Model training<\/option>/);
+  assert.equal(box.value, 'model:ab', 'a saved model picked stays picked');
+  assert.match(box.innerHTML, /Model ab/);
 });
 
 const { trainGuesses, testFinished, initPickers } = await import('../../admin_ui/assets/training.mjs');

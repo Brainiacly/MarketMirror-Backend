@@ -450,18 +450,22 @@ export function renderMemory(doc, live) {
   return true;
 }
 
-/** The dropdown of jobs running now (trainings on Train, tests on Test); the graph follows the one picked. */
+/** The dropdown: what is running now (trainings on Train, tests on Test), then saved models on Train; the graph follows the one picked. */
 export function renderJobPick(doc, live, kind) {
   const pick = doc.querySelector?.("[data-job-select]"); if (!pick) return false;
   const list = (live && (kind === "test" ? live.tests : live.trainings)) || [];
-  const word = kind === "test" ? "test" : "training";
   const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  // Saved models come from the page once and are kept below the running ones.
+  if (pick.savedHtml === undefined) { const m = /<optgroup[^>]*data-saved[\s\S]*<\/optgroup>/.exec(pick.innerHTML || ""); pick.savedHtml = m ? m[0] : ""; }
+  const before = pick.value || "";
   const shown = (live && (kind === "test" ? live.test : live.job)) || "";
-  const html = list.length
-    ? list.map((j, i) => `<option value="${esc(j.id)}"${j.id === shown ? " selected" : ""}>${list.length > 1 ? `${i + 1}. ` : ""}${esc(j.title)}</option>`).join("")
-    : `<option value="">No ${word} running: showing the last one</option>`;
-  if (pick.innerHTML !== html) pick.innerHTML = html;
-  pick.disabled = list.length < 2;
+  const keep = before.startsWith("model:");
+  const running = list.length
+    ? list.map((j, i) => `<option value="${esc(j.id)}"${!keep && j.id === shown ? " selected" : ""}>${list.length > 1 ? `${i + 1}. ` : ""}${esc(j.title)}</option>`).join("")
+    : `<option value="">${kind === "test" ? "Last test" : "Last training"}</option>`;
+  const html = pick.savedHtml ? `<optgroup label="Running now">${running}</optgroup>${pick.savedHtml}` : running;
+  if (pick.innerHTML !== html) { pick.innerHTML = html; if (keep) pick.value = before; }
+  pick.disabled = list.length < 2 && !pick.savedHtml;
   return list.length;
 }
 
@@ -490,8 +494,10 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   const tick = async () => {
     const request = ++requestNumber;
     const chosen = (pick && pick.value) || wanted;
+    // "model:<id>" shows a saved model; anything else is a running job.
+    const query = chosen.startsWith("model:") ? `?model=${encodeURIComponent(chosen.slice(6))}` : chosen ? `?${kind === "test" ? "test" : "job"}=${encodeURIComponent(chosen)}` : "";
     try {
-      const response = await fetcher(`${root.dataset.url}${chosen ? `?${kind === "test" ? "test" : "job"}=${encodeURIComponent(chosen)}` : ""}`, { credentials: "same-origin", cache: "no-store" });
+      const response = await fetcher(`${root.dataset.url}${query}`, { credentials: "same-origin", cache: "no-store" });
       if (response.ok) {
         const received = await response.json();
         if (request !== requestNumber) return;

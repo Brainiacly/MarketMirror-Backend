@@ -147,8 +147,12 @@ def _stop(t, kind, state):
     hold = ''.join(ui.form(f'job/{act}', t, label, ui.hidden(job='kind:' + key), 'secondary',
                            disabled_reason=None if state.get(f'{act}_{key}') else ('Nothing to continue.' if act == 'continue' else 'Nothing to pause.'))
                    .replace('<form ', f'<form data-hold="{act}_{key}" ', 1) for act, label in (('pause', 'Pause'), ('continue', 'Continue')))
-    html = html.replace('>Stop training</button>', '>Stop</button>').replace('>Stop testing</button>', '>Stop</button>')  # one word; the confirm box names what stops
-    return f'<div class="stop-control" data-stop="{key}">{hold}{html}</div>'
+    # Icons: pause, continue and stop, each named for screen readers and in its tooltip; the confirm box still says what stops.
+    icon = lambda word, mark, tip: (f' title="{tip}" aria-label="{tip}"><span aria-hidden="true">{mark}</span><span class="visually-hidden">{word}</span></button>')
+    noun = 'training' if key == 'train' else 'testing'
+    hold = hold.replace('>Pause</button>', icon('Pause', '❚❚', f'Pause {noun}')).replace('>Continue</button>', icon('Continue', '▶', f'Continue {noun}'))
+    html = html.replace('>Stop training</button>', icon('Stop', '■', 'Stop training')).replace('>Stop testing</button>', icon('Stop', '■', 'Stop testing'))
+    return f'<div class="stop-control icon-controls" data-stop="{key}">{hold}{html}</div>'
 
 
 def memory_meter(ram):
@@ -165,13 +169,25 @@ def memory_meter(ram):
             f'<ul class="memory-jobs" id="memoryJobs"></ul></div>')
 
 
+def _saved_options(repo, most=30):
+    """Saved models for the Show dropdown on Train, newest first, so a past training can be looked at again."""
+    from marketmirror.core.model_names import full_name
+    models = sorted((m for m in repo.models() if m.get('state') != 'deleted'), key=lambda m: (m.get('metadata_json') or {}).get('trained_at', ''), reverse=True)[:most]
+    if not models:
+        return ''
+    rows = ''.join(f'<option value="model:{ui.escape(m["id"])}">{ui.escape(full_name(m))}</option>' for m in models)
+    return f'<optgroup label="Saved models" data-saved>{rows}</optgroup>'
+
+
 def training_dashboard(ctx, request, row, start=None):
     """Train page, step 2: where every training starts (current, default, cloned or random settings), and the live graph of the training picked in the dropdown."""
     from marketmirror.operations.pipeline import held_message
     waiting = held_message(request.app.state.repo)
     locked = waiting or ctx.model_lock_reason()
     t = row['csrf']
-    controls = (start if start is not None else ui.form('job/train', t, 'Train new model', disabled_reason=locked, land='train-model')) + _stop(t, 'training', ctx.stop_state())
+    controls = start if start is not None else ui.form('job/train', t, 'Train new model', disabled_reason=locked, land='train-model')
+    icons = _stop(t, 'training', ctx.stop_state())
+    saved = _saved_options(request.app.state.repo)
     ram = ctx.resources_now()
     notice = ui.message(waiting + ' <a href="/admin/held">Go to Held revisions</a>', 'warn') if waiting else ''
     return notice + f'''
@@ -182,7 +198,7 @@ def training_dashboard(ctx, request, row, start=None):
   </header>
   <div class="lab-controls">
 <div class="lab-buttons">{controls}</div>
-<label>Show <select id="labJobPick" data-job-select disabled><option value="">No training running: showing the last one</option></select></label>
+<div class="pick-row"><label for="labJobPick">Show</label><select id="labJobPick" data-job-select><option value="">Last training</option>{saved}</select>{icons}{ui.info('Show', 'Pick a training that is running now, or a saved model to see how it trained. Pause, continue and stop act on the running training.')}</div>
   </div>
   <details class="review"><summary>Server memory</summary>{memory_meter(ram)}</details>
   <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("training", "Training loss")}{_ring("validation", "Validation loss")}{_ring("best", "Best range average")}</div>
@@ -198,13 +214,13 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=15"></script>'''
+<script type="module" src="/static/training.mjs?v=16"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
     """Test page, step 3: the live picture of the test picked in the dropdown: each stage, accuracy against the limits and the downturn result."""
     t = row['csrf']
-    controls = _stop(t, 'testing', ctx.stop_state())
+    icons = _stop(t, 'testing', ctx.stop_state())
     return f'''
 <section class="lab lab-test" id="testLab" data-url="/admin/training/data">
   <header class="lab-top">
@@ -212,8 +228,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <div class="lab-status" aria-live="polite"><span class="lab-pill" id="testPill" data-state="loading">Loading</span><span id="testJob">Checking for a running test…</span></div>
   </header>
   <div class="lab-controls">
-<div class="lab-buttons">{controls}</div>
-<label>Show <select id="testJobPick" data-job-select disabled><option value="">No test running: showing the last one</option></select></label>
+<div class="pick-row"><label for="testJobPick">Show</label><select id="testJobPick" data-job-select disabled><option value="">Last test</option></select>{icons}{ui.info('Show', 'Pick which running test the charts follow. Pause, continue and stop act on the running test.')}</div>
   </div>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted (LSTM or baseline)")}{_ring("lstm", "LSTM qualified (baseline fallbacks do not count)")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <p class="message bad" id="testProblem" role="alert" hidden></p>
@@ -228,7 +243,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=15"></script>'''
+<script type="module" src="/static/training.mjs?v=16"></script>'''
 
 
 def register(router, ctx):

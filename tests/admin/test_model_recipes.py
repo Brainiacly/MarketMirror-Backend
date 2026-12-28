@@ -57,7 +57,8 @@ def test_clone_opens_the_whole_recipe_in_train_new_model_and_trains_from_it(repo
     window = page[page.index(f'id="clone-{ident[:12]}"'):]
     assert 'data-open-now' in page[page.index(f'id="clone-{ident[:12]}"') - 300:page.index(f'id="clone-{ident[:12]}"') + 200], 'Clone on a model page opens its window on Train'
     assert 'These are the settings this model was trained with' in window and 'name="hidden"' in window and 'value="48"' in window and 'value="1200"' in window
-    assert 'Start from the same weights as this model (seed 8123456789012345678)' in window and '>Train and test</button>' in window and '>Cancel</button>' in window
+    assert 'show the values this model started from (seed 8123456789012345678)' in window and '>Train and test</button>' in window and '>Cancel</button>' in window
+    assert 'data-each-values="weight"' in window and 'data-each-values="bias"' in window and 'name="weight_mode" value="set" checked' in window
     assert f'data-popover="clone-{ident[:12]}"' in page, 'the Clone picker opens the same window'
     form = {k: v for k, v in {**{f: str(getattr(TrainingSettings(hidden=48), f)) for f in ('learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'max_epochs')}}.items()}
     test_too = client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'same_start': '1', 'then': 'train_test', **form, 'hidden': '64'}, follow_redirects=False)
@@ -74,7 +75,7 @@ def test_train_new_model_uses_the_form_or_random_settings(repo, client, processe
     import json
     token = sign_in(client)
     page = client.get('/admin/models').text
-    assert 'Train uses the settings above as they are now.' in page and 'Save and train' not in page and 'not saved)' not in page
+    assert 'title="Uses the settings above as they are now"' in page and 'Save and train' not in page and 'not saved)' not in page
     from_form = client.post('/admin/models/start', data={'token': token, 'from': 'current', 'from_form': '1', 'then': 'train', 'epochs': '1000', 'hidden': '40'}, follow_redirects=False)
     assert from_form.headers['location'] == '/admin/models#train-model'
     once = json.loads(open(processes[-1].args[0][-1].split('settings=', 1)[1]).read())
@@ -89,3 +90,48 @@ def test_train_new_model_uses_the_form_or_random_settings(repo, client, processe
     assert client.post('/admin/models/start', data={'token': token, 'from': 'random', 'count': '50'}).status_code == 422
     assert client.post('/admin/models/start', data={'token': token, 'from': 'random', 'count': 'x'}).status_code == 422
     assert client.post('/admin/models/start', data={'token': token, 'from': 'current', 'from_form': '1', 'epochs': '5'}).status_code == 422
+
+
+
+def test_starting_weights_and_biases_can_be_set_for_all_by_node_or_each(repo, client, processes):
+    import json
+    from marketmirror.forecasting.training_settings import settings_from_form
+    from marketmirror.admin.pages import start_values
+    from marketmirror.forecasting import five_series as fs
+    token = sign_in(client)
+    page = client.get('/admin/models').text
+    assert '>Starting weights</button>' in page and '>Starting biases</button>' in page and 'name="weight_mode" value="random" checked' in page
+    assert 'Hidden unit 1' in page and 'Output: home value' in page and 'name="bias_node_0"' in page
+    base = {'epochs': '1000', 'hidden': '8', 'layers': '1', 'lookback': '12'}
+    nodes = {f'weight_node_{i}': str(i / 100) for i in range(13)}
+    settings, _ = settings_from_form({**base, 'weight_mode': 'set', 'weight_scope': 'node', **nodes, 'bias_mode': 'set', 'bias_scope': 'all', 'bias_value': '0.02'})
+    assert json.loads(settings.weight_nodes)[12] == .12
+    start_values.check(settings, 5)
+    values = fs.initial_values(5, settings, 3)
+    assert values['weight']['lstm.weight_hh_l0'][9] == [0.01] * 8 and values['weight']['head.weight'][4] == [0.12] * 8 and values['bias']['head.bias'] == [0.02] * 5
+    too_few, _ = settings_from_form({**base, 'weight_mode': 'set', 'weight_scope': 'node', 'weight_nodes': '[0.1, 0.2]'})
+    import pytest
+    with pytest.raises(ValueError, match='need 13 values'):
+        start_values.check(too_few, 5)
+    each, _ = settings_from_form({**base, 'weight_mode': 'set', 'weight_scope': 'each', 'weight_each': json.dumps(values['weight'])})
+    assert fs.initial_values(5, each, 99)['weight'] == values['weight'], 'each value by hand: the seed no longer matters'
+    wrong, _ = settings_from_form({**base, 'weight_mode': 'set', 'weight_scope': 'each', 'weight_each': json.dumps({'head.weight': [[0.1]]})})
+    with pytest.raises(ValueError):
+        start_values.check(wrong, 5)
+    refused = client.post('/admin/models/start', data={'token': token, 'from': 'current', 'from_form': '1', **base, 'weight_mode': 'set', 'weight_scope': 'node', 'weight_nodes': '[1]'})
+    assert refused.status_code == 422 and 'need 13 values' in refused.text
+    saved = client.post('/admin/models/settings', data={'token': token, 'then': 'save', **base, 'bias_mode': 'set', 'bias_scope': 'all', 'bias_value': '0.03'}, follow_redirects=False)
+    assert saved.status_code == 303 and load_saved(repo)[0].bias_mode == 'set' and load_saved(repo)[0].bias_value == .03
+    assert client.post('/admin/models/settings', data={'token': token, 'then': 'save', **base, 'weight_mode': 'set', 'weight_scope': 'node', 'weight_nodes': '[1]'}).status_code == 422
+    with pytest.raises(ValueError):
+        settings_from_form({**base, 'weight_mode': 'sometimes'})
+
+
+
+def test_the_train_show_list_has_saved_models_and_a_saved_one_can_be_watched(repo, client, processes):
+    from marketmirror.admin.pages.training import _saved_options
+    assert _saved_options(type('R', (), {'models': lambda self: []})()) == ''
+    sign_in(client)
+    page = client.get('/admin/models').text
+    assert '<label for="labJobPick">Show</label><select id="labJobPick" data-job-select><option value="">Last training</option>' in page
+    assert 'showing the last one' not in page and '<p class="note">Train uses' not in page

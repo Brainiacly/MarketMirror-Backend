@@ -3,6 +3,7 @@
 import re
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse
+from marketmirror.admin.pages import start_values
 from filelock import FileLock, Timeout
 from marketmirror.database import read
 from marketmirror.admin import ui
@@ -94,7 +95,7 @@ def preset_inputs(repo):
     return max(0, months - 48 - 12), 2 * (5 + len(indicators.chosen(repo)))
 
 
-def recipe_fields(repo, settings, epochs, inputs):
+def recipe_fields(repo, settings, epochs, inputs, exact=None, ident='clone'):
     """Every training setting of a model, filled in and editable, with its model inputs: the Clone window shows the whole recipe at once."""
     from marketmirror.forecasting.training_settings import FIELDS, ADVANCED, EXPERT, SAVED, form_value
     from marketmirror.data import indicators
@@ -107,6 +108,7 @@ def recipe_fields(repo, settings, epochs, inputs):
         else:
             out += ui.field(label, ui.number(name, kind, rest[0], values[name], rest[1]))
     out += ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in EXPERT) + '</div>'
+    out += start_values.editor(settings, 5 + len(inputs), ident, exact)
     have = indicators.choices(repo)
     picks = ''.join(f'<li>{ui.check("input_" + k, indicators.names([k])[0], k in inputs)}</li>' for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if k in have)
     gone = [k for k in inputs if k not in have]
@@ -141,13 +143,13 @@ def settings_form(repo, t, parts=False):
         + f'<option value="custom"{" selected" if chosen == "custom" else ""}>Custom (Expert settings)</option></select>',
         ' '.join(f'{label}: {why} ({exact(v)}).' for label, why, v in OPTIMIZER_PRESETS.values()))
     expert = ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in EXPERT)
-    changed = sum(values[name] != defaults[name] for name, *_ in ADVANCED) + sum(values[name] != defaults[name] for name, *_ in EXPERT)
     inputs_html, inputs_chosen = inputs_fieldset(repo)
+    changed = sum(values[name] != defaults[name] for name, *_ in ADVANCED) + sum(values[name] != defaults[name] for name, *_ in EXPERT)
     changed += bool(inputs_chosen)
     controls += (f'<details class="review advanced"><summary>Advanced settings{f" ({changed} changed)" if changed else ""}</summary>'
                  '<p class="note">Weight update method, layer activation, smart alpha, an optimizer preset and the ranges for the random starting weights and biases. '
                  'Each weight and bias starts at its own random value within its range. The defaults suit most data. <a href="/admin/learn#settings">What each setting means</a></p>'
-                 f'<div class="fields three">{fields}</div>'
+                 f'<div class="fields three">{fields}</div>' + start_values.editor(settings, 5 + len(inputs_chosen), 'train') +
                  f'<details class="review expert"><summary>Expert settings (optimizer constants one by one; used when the preset is Custom)</summary><div class="fields four">{expert}</div></details>'
                  f'{inputs_html}</details>')
     from marketmirror.forecasting.training_settings import size_presets
@@ -528,6 +530,7 @@ def register(router, ctx):
             start_training(request, str(path))
             return ctx.back('/admin/models')
         try:
+            start_values.check(settings_from_form(data)[0], 5 + sum(1 for k, v in data.items() if k.startswith('input_') and v))
             save_from_form(request.app.state.repo, data)
             before = indicators.chosen(request.app.state.repo)
             after = indicators.save_chosen(request.app.state.repo, [k[6:] for k, v in data.items() if k.startswith('input_') and v])
@@ -599,6 +602,10 @@ def register(router, ctx):
                 raise HTTPException(422, str(exc)) from exc
             have = indicators.choices(repo)
             inputs, name = [k for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if data.get('input_' + k) and k in have], 'settings on this page'
+            try:
+                start_values.check(settings, 5 + len(inputs))
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
         else:
             (settings, epochs), inputs, name = load_saved(repo), list(indicators.chosen(repo)), 'current settings'
         path = one_off(settings, epochs, inputs=inputs, auto_test=test_too, label=f'Training with the {name}')
@@ -753,22 +760,24 @@ def register(router, ctx):
         else:
             go = '<button class="btn btn-primary" name="then" value="train_test">Train and test</button><button class="btn btn-secondary" name="then" value="train">Train</button>'
         # Train uses whatever is in the Settings form above, saved or not (admin.mjs sends its fields along).
+        go = go.replace('<button ', '<button title="Uses the settings above as they are now" ', 2)
         form = (f'<form method="post" action="/admin/models/start" class="start-train">{ui.hidden(token=t, **{"from": "current"})}'
-                f'<p class="note">Train uses the settings above as they are now. Reset to defaults in the Settings box to train with the defaults.</p>'
                 f'<div class="settings-actions">{go}</div></form>')
         clone = ''
         if clones:
-            options = '<option value="">Clone a saved model…</option>' + ''.join(
+            options = '<option value="">Clone…</option>' + ''.join(
                 f'<option value="clone:{ui.escape(m["id"])}" data-popover="clone-{ui.escape(m["id"][:12])}">{ui.escape(full_name(m))}</option>' for m, _ in clones)
             clone = (f'<form method="post" action="/admin/models/start" class="clone-pick">{ui.hidden(token=t)}'
-                     f'<label>Clone <select name="from" data-open-choice>{options}</select></label>'
+                     f'<select name="from" data-open-choice aria-label="Clone a saved model">{options}</select>'
                      '<noscript><button class="btn btn-secondary">Open</button></noscript></form>')
         runs = ('<div class="fields two">' + ui.field('How many models', ui.number('count', 1, 20, 3, 1), '1 to 20. They wait in the queue for a free job slot and memory.') + '</div>'
                 + ui.hidden(**{'from': 'random'}) + '<div class="settings-actions"><button class="btn btn-primary" name="then" value="train_test">Train and test</button>'
                 '<button class="btn btn-secondary" name="then" value="train">Train</button></div>')
         random_box = ui.dialog('Random', 'Train models with random settings', f'<form method="post" action="/admin/models/start">{ui.hidden(token=t)}{runs}</form>',
                                intro=f'Each model gets its own random training settings and model inputs. {RANDOM_POLICY} Your saved settings are not changed.')
-        form = f'<div class="start-row">{form}{clone}{random_box}</div>'
+        help_text = ui.info('How training starts', '<p>Train and test, and Train, use the settings above as they are now, saved or not. Reset to defaults there to train with the defaults.</p>'
+                            '<p>Clone opens a saved model\'s whole recipe to change and train. Random trains several models with random settings; they wait for a free slot and memory.</p>')
+        form = f'<div class="start-row">{form}{clone}{random_box}{help_text}</div>'
         return form + dialogs
 
     def clone_dialog(m, recipe, t, opened=False):
@@ -777,12 +786,20 @@ def register(router, ctx):
         repo = m.get('_repo')
         settings = TrainingSettings(**{k: v for k, v in recipe['settings'].items() if k in TrainingSettings.__dataclass_fields__})
         seed = (m['metadata_json'].get('training_summary') or {}).get('seed')
-        same = ui.check('same_start', f'Start from the same weights as this model (seed {int(seed)})', True) if isinstance(seed, int) else ''
+        exact = None
+        if isinstance(seed, int):
+            from marketmirror.forecasting.five_series import initial_values
+            try:
+                exact = initial_values(5 + len(recipe['inputs']), settings, seed)  # the values this model started from, rebuilt from its seed
+            except (ValueError, RuntimeError):
+                exact = None
+        same = (f'<p class="note">Starting weights and biases show the values this model started from (seed {int(seed)}). Change any of them, '
+                'or switch to Random.</p>' + ui.hidden(same_start='1')) if exact else ''
         buttons = ('<div class="settings-actions"><button class="btn btn-primary" name="then" value="train_test">Train and test</button>'
                    '<button class="btn btn-secondary" name="then" value="train">Train</button>'
                    f'<button type="button" class="btn btn-secondary" popovertarget="{{dialog}}" popovertargetaction="hide">Cancel</button></div>')
         body = (f'<form method="post" action="/admin/models/{ui.escape(m["id"])}/clone">{ui.hidden(token=t)}'
-                + recipe_fields(repo, settings, recipe['epochs'], recipe['inputs']) + same + buttons + '</form>')
+                + recipe_fields(repo, settings, recipe['epochs'], recipe['inputs'], exact, 'clone-' + m['id'][:8]) + same + buttons + '</form>')
         ident = 'clone-' + m['id'][:12]
         intro = ('<p class="note">These are the settings this model was trained with. Change any of them, then choose Train and test, Train, or Cancel. '
                  'This model and your saved Training settings stay as they are.</p>')
@@ -808,6 +825,10 @@ def register(router, ctx):
             raise HTTPException(422, str(exc)) from exc
         have = indicators.choices(repo)
         inputs = [k for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if data.get('input_' + k) and k in have]
+        try:
+            start_values.check(settings, 5 + len(inputs))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         waiting = held_message(repo)
         if waiting:
             raise HTTPException(409, waiting)

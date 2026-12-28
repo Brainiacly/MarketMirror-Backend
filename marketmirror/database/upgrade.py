@@ -17,7 +17,8 @@ ADDED_COLUMNS = (('site_images', 'alt_text', "VARCHAR(250) NOT NULL DEFAULT ''",
                  ('held_backfills', 'reason', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"))
 # Check rules that were widened: (table, name, new rule, text only the new rule has). Startup replaces the old rule on MySQL.
 WIDENED_CHECKS = (('site_images', 'ck_image_type', "mime_type IN ('image/png','image/jpeg','image/webp','image/gif')", 'image/gif'),
-                  ('version_decisions', 'ck_decision', "decision IN ('approved','rejected','retired','restored','deleted')", 'deleted'))
+                  ('version_decisions', 'ck_decision', "decision IN ('approved','rejected','retired','restored','deleted')", 'deleted'),
+                  ('job_settings', 'ck_parallel_limit', 'parallel_limit BETWEEN 1 AND 32', '32'))
 
 
 def added(c):

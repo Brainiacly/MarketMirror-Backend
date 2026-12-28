@@ -187,7 +187,7 @@ job_settings = Table('job_settings', metadata,
     Column('settings_id', Integer, primary_key=True, autoincrement=False), Column('parallel_limit', Integer, nullable=False), Column('memory_ceiling_pct', Integer, nullable=False),
     Column('auto_test', Boolean, nullable=False), Column('cleanup_enabled', Boolean, nullable=False), Column('cleanup_keep', Integer, nullable=False),
     Column('cleanup_older_than_days', Integer, nullable=False), Column('cleanup_every_days', Integer, nullable=False), Column('cleanup_last_run', DateTime),
-    CheckConstraint('settings_id = 1', name='ck_job_settings_one_row'), CheckConstraint('parallel_limit BETWEEN 1 AND 6', name='ck_parallel_limit'),
+    CheckConstraint('settings_id = 1', name='ck_job_settings_one_row'), CheckConstraint('parallel_limit BETWEEN 1 AND 32', name='ck_parallel_limit'),
     CheckConstraint('memory_ceiling_pct BETWEEN 50 AND 95', name='ck_memory_ceiling'))
 # Added: how many years past the last verified data the forecasts run (Settings > Schedules and limits). The report's default is 10.
 forecast_settings = Table('forecast_settings', metadata,

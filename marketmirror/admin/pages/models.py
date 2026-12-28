@@ -132,9 +132,10 @@ def settings_form(repo, t, parts=False):
               + '</select></label><button class="btn btn-secondary">Use this preset</button>'
               + '<details class="preset-why"><summary>What the presets mean</summary><ul class="preset-notes">'
               + ''.join(f'<li><strong>{ui.escape(label)}:</strong> {ui.escape(why)}</li>' for label, why, _ in presets.values()) + '</ul></details></form>')
+    from marketmirror.forecasting.training_settings import RANDOM_POLICY
     beta = ui.form('models/settings/random', t, 'Random settings (Beta)', style='secondary',
-                   confirm=('Fill every training setting at random?', 'Beta: every training setting gets a random value inside its allowed range, kept to a size this server can train. '
-                            'Your current training settings are replaced; model inputs and test rules stay the same. Use Reset to defaults to go back.', 'Fill at random', False))
+                   confirm=('Fill every training setting at random?', 'Beta: every training setting and the model inputs get random values inside their allowed ranges, kept to a size this server can train. '
+                            'Your current training settings and model inputs are replaced (inputs are picked only from those with downloaded data); test rules stay the same. Use Reset to defaults to go back.', 'Fill at random', False))
     preset += f'<div class="beta-row">{beta}</div>'
     from marketmirror.operations import automation as _auto
     auto_test = (_auto.load(repo, 'training_flow') or {}).get('auto_test', True)
@@ -161,12 +162,12 @@ def test_settings_form(repo, t):
         for h in tests_config.HORIZONS:
             name = f'limit_{g}_{h}'
             looser = current.looser_than_report(g, h)
-            cells += (f'<td>{ui.number(name, .5, 100, f"{getattr(current, name):g}", .1)}'
+            cells += (f'<td>{ui.number(name, .5, 100, ui.exact(getattr(current, name)), "any")}'
                       f'<small class="hint">Default: {tests_config.REPORT_LIMITS[g][h]:g}{"" if not looser else " (yours is looser)"}</small></td>')
         body += f'<tr><th scope="row">{tests_config.GROUP_NAMES[g]} ({"points" if g == "stock" else "%"})</th>{cells}</tr>'
     grid = (f'<table class="limits-grid"><caption>Largest average error allowed at each horizon. A forecast is used only when it meets the standard limit, '
             f'even if your setting is looser.</caption><thead><tr><th scope="col">Series</th>{head}</tr></thead><tbody>{body}</tbody></table>')
-    others = ''.join(ui.field(label, ui.number(name, low, high, f'{getattr(current, name):g}', step) + f'<small class="hint">{ui.escape(hint)}</small>')
+    others = ''.join(ui.field(label, ui.number(name, low, high, ui.exact(getattr(current, name)), step) + f'<small class="hint">{ui.escape(hint)}</small>')
                      for name, label, hint, low, high, step in tests_config.OTHER_FIELDS)
     beat = (f'<select name="beat_baseline"><option value="true"{" selected" if current.beat_baseline else ""}>Yes (the standard rule)</option>'
             f'<option value="false"{"" if current.beat_baseline else " selected"}>No, the limit is enough (below the standard)</option></select>')
@@ -532,16 +533,25 @@ def register(router, ctx):
 
     @router.post('/admin/models/settings/random')
     async def random_training_settings(request: Request):
-        """Beta: replace the training settings with random values inside their allowed ranges; the model inputs stay as they are."""
+        """Beta: every training setting and the model inputs picked at random inside their allowed ranges (inputs only from those with
+        downloaded data), kept to a network this server can train."""
         _, _ = await ctx.protected(request)
+        import random as _random
         from marketmirror.forecasting.training_settings import random_settings, settings_from_form, form_value, SAVED, KEY
+        from marketmirror.data import indicators
+        repo = request.app.state.repo
+        rng = _random.SystemRandom()
+        have = [k for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if k in indicators.choices(repo)]
+        inputs = sorted(rng.sample(have, rng.randint(0, len(have)))) if have else []
+        months, _ = preset_inputs(repo)
         try:
-            checked, fewest = settings_from_form(random_settings(*preset_inputs(request.app.state.repo)))
+            checked, fewest = settings_from_form(random_settings(months, 2 * (5 + len(inputs)), rng))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         from marketmirror.operations import automation
-        automation.save(request.app.state.repo, KEY, {'epochs': fewest, **{k: form_value(checked, k) for k in SAVED}})
-        request.app.state.repo.event('settings', 'Training settings filled at random (Beta)')
+        automation.save(repo, KEY, {'epochs': fewest, **{k: form_value(checked, k) for k in SAVED}})
+        indicators.save_chosen(repo, inputs)
+        repo.event('settings', 'Training settings and model inputs filled at random (Beta); inputs: ' + (', '.join(indicators.names(inputs)) or 'the five market series only'))
         return ctx.back('/admin/models#train')
 
     @router.post('/admin/models/test-settings')
@@ -795,7 +805,9 @@ def register(router, ctx):
                 return f'{v["lstm"]:.2f} vs {v["baseline"]:.2f} ' + (ui.status_tag('LSTM better', 'ok') if v.get('lstm_better') else ui.status_tag('Baseline better', 'warn'))
             rows = [[f'{ui.escape(p["first"])} to {ui.escape(p["last"])}'] + [cell(p['series'].get(k)) for k in keys] for p in past]
             rows.append(['<strong>LSTM better in</strong>'] + [ui.escape(meta['past_periods']['beaten'].get(k, '—')) + ' periods' for k in keys])
-            body += ui.card('Earlier test periods', ui.table(['Test period'] + [ui.escape(SERIES.get(k, k)) for k in keys], rows, 'Earlier test periods'), 'past',
+            body += ui.card('Earlier test periods', ui.info('About earlier test periods', '<p>Each row is a two-year stretch from the past. The model\'s settings were trained '
+                                                             'again using only the data before it, then asked to forecast it. The two numbers are the average miss of the model and of the '
+                                                             'simple baseline (lower is better).</p><p>If the model wins in most rows, it really works; if it wins only once, that win may be luck.</p>') + ui.table(['Test period'] + [ui.escape(SERIES.get(k, k)) for k in keys], rows, 'Earlier test periods'), 'past',
                             note='The same settings were trained again for each earlier period, using only the data before it, and scored the same way as the holdout '
                                  '(LSTM error vs baseline error; lower is better). One test period can be luck; several show whether the setup really works. '
                                  'Which method each forecast uses is still decided on the holdout.')

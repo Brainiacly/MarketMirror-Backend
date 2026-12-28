@@ -46,12 +46,12 @@ def test_a_training_that_moved_on_to_its_test_is_stopped_by_stop_testing(client,
     ctx = client.app.state.admin
     j = job(ctx, tmp_path, 'run', 'train', TESTING)
     state = ctx.stop_state()
-    assert state['test'] and not state['train'] and 'Watch testing' in state['train_reason']
+    assert state['test'] and not state['train'] and 'Watch a test' in state['train_reason']
     from fastapi import HTTPException
     with pytest.raises(HTTPException):
         ctx.stop_job('kind:train')
     assert ctx.stop_job('kind:test') == 'stopping' and j['marker'].exists()
-    assert ctx.stop_state() == {'train': False, 'train_reason': 'Training is done. Its automatic test is running: stop it under Watch testing.',
+    assert ctx.stop_state() == {'train': False, 'train_reason': 'Training is done. Its automatic test is running: stop it on Test, Watch a test.',
                                 'test': False, 'test_reason': 'Stopping at the next step.'}
 
 
@@ -81,24 +81,35 @@ def test_random_settings_stay_inside_every_range_and_a_trainable_size():
         values = ts.random_settings(300, 10, random.Random(seed))
         settings, epochs = ts.settings_from_form(values)
         assert ts.MIN_EPOCHS <= epochs <= ts.MAX_EPOCHS and epochs <= settings.max_epochs
-        for name, _, lo, hi, _ in ts.FIELDS[1:] + ts.EXPERT:
+        for name, _, lo, hi, _ in ts.FIELDS[1:]:
             assert lo <= float(values[name]) <= hi, name
+        assert 1e-5 <= float(values['learning_rate']) <= 3e-3 and 8 <= int(values['hidden']) <= 128 and 1 <= int(values['layers']) <= 3
+        assert int(values['max_epochs']) <= 2 * epochs and epochs <= 3000 and float(values['weight_max']) <= .3 and float(values['weight_min']) == -float(values['weight_max'])
         assert float(values['weight_min']) <= float(values['weight_max']) and float(values['bias_min']) <= float(values['bias_max'])
         assert not ts.size_estimate(int(values['hidden']), int(values['layers']), int(values['lookback']), 5, 300, int(values['max_epochs']))['heavy']
     assert len({ts.random_settings(300, 10, random.Random(s))['hidden'] for s in range(40)}) > 5
+    assert 'log scale' in ts.RANDOM_POLICY
 
 
-def test_random_settings_button_saves_new_settings_and_keeps_the_inputs(client, repo):
+def test_random_settings_button_also_picks_inputs_from_those_with_data(client, repo, monkeypatch):
     sign_in(client)
     page = client.get('/admin/models').text
-    assert 'Random settings (Beta)' in page and 'action="/admin/models/settings/random"' in page
+    assert 'Random settings (Beta)' in page and 'action="/admin/models/settings/random"' in page and 'model inputs are replaced' in page
     token = page.split('name="token" value="')[1].split('"')[0]
-    automation.save(repo, indicators.INPUTS_KEY, {'extra': ['yield10']})
-    r = client.post('/admin/models/settings/random', data={'token': token}, follow_redirects=False)
-    assert r.status_code in (303, 302) and r.headers['location'].endswith('/admin/models#train')
-    saved = automation.load(repo, ts.KEY)
-    assert saved and ts.MIN_EPOCHS <= saved['epochs'] <= ts.MAX_EPOCHS
-    assert automation.load(repo, indicators.INPUTS_KEY) == {'extra': ['yield10']}
+    monkeypatch.setattr(indicators, 'choices', lambda r: {'cpi': 1, 'yield10': 1})
+    seen = set()
+    for _ in range(12):
+        r = client.post('/admin/models/settings/random', data={'token': token}, follow_redirects=False)
+        assert r.status_code in (303, 302) and r.headers['location'].endswith('/admin/models#train')
+        saved = automation.load(repo, ts.KEY)
+        assert saved and ts.MIN_EPOCHS <= saved['epochs'] <= ts.MAX_EPOCHS
+        chosen = tuple(indicators.chosen(repo))
+        assert set(chosen) <= {'cpi', 'yield10'}
+        seen.add(chosen)
+    assert len(seen) > 1, 'different runs pick different inputs'
+    monkeypatch.setattr(indicators, 'choices', lambda r: {})
+    assert client.post('/admin/models/settings/random', data={'token': token}, follow_redirects=False).status_code == 303
+    assert tuple(indicators.chosen(repo)) == ()
 
 
 def test_random_settings_report_when_nothing_fits():

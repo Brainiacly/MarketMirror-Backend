@@ -157,6 +157,28 @@ def field(label, control, note=''):
     return f'<label class="field"><span class="field-label">{escape(label)}</span>{control}{f"<span class=\"note\">{escape(note)}</span>" if note else ""}</label>'
 
 
+def info(label, text):
+    """A small "i" button that opens a short explanation (the browser's built-in popover: click, tap or Enter opens it; Esc, a tap outside or Close
+    shuts it; no script). Allowed inside a sentence or a note, so it can sit right beside what it explains."""
+    import hashlib
+    ident = 'info-' + hashlib.sha1((label + text).encode()).hexdigest()[:10]
+    flat = (text.replace('<p>', '').replace('</p>', '<br><br>').replace('<ul>', '').replace('</ul>', '').replace('<li>', '• ').replace('</li>', '<br>'))
+    while flat.endswith('<br>'):
+        flat = flat[:-4]
+    return (f'<button type="button" class="info-tip" popovertarget="{ident}" aria-label="{escape(label)}" title="{escape(label)}"><span aria-hidden="true">i</span></button>'
+            f'<span id="{ident}" popover class="info-text" role="note"><strong class="info-title">{escape(label)}</strong><br>{flat}'
+            f'<br><button type="button" class="btn btn-secondary info-close" popovertarget="{ident}" popovertargetaction="hide">Close</button></span>')
+
+
+def exact(value, scale=1):
+    """A stored number written out in full for an editable box: every digit kept, no exponent, no float noise (1.2000000000000002 -> 1.2).
+    The short format :g keeps only six digits, so 1,209,751 became 1.20975e+06 and saved back as 1,209,750."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
+    text = f'{round(value * scale, 10):.10f}'.rstrip('0').rstrip('.')
+    return '0' if text in ('-0', '') else text
+
+
 def number(name, lo, hi, value, step=1):
     return f'<input type="number" name="{name}" min="{lo}" max="{hi}" step="{step}" value="{escape(str(value))}" required>'
 

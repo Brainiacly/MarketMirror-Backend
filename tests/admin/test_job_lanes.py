@@ -89,7 +89,9 @@ def test_training_and_testing_run_at_once_up_to_the_limit_then_queue(repo, clien
 
 def test_the_ram_ceiling_queues_jobs_even_with_open_slots_and_a_saved_limit(repo, client, made, roomy):
     token = sign_in(client)
-    assert client.post('/admin/settings/jobs', data={'token': token, 'max_parallel': '9'}).status_code == 422
+    assert client.post('/admin/settings/jobs', data={'token': token, 'max_parallel': '33'}).status_code == 422
+    assert client.post('/admin/settings/jobs', data={'token': token, 'max_parallel': '12'}, follow_redirects=False).status_code == 303
+    assert automation.load(repo, 'job_limits') == {'max_parallel': 12}
     assert client.post('/admin/settings/jobs', data={'token': token, 'max_parallel': '4'}, follow_redirects=False).status_code == 303
     assert automation.load(repo, 'job_limits') == {'max_parallel': 4}
     assert 'name="max_parallel"' in client.get('/admin/settings').text

@@ -7,7 +7,6 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 import socket, threading, time, os, shutil
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
 from fastapi.testclient import TestClient
 from fastapi.middleware.cors import CORSMiddleware
 from marketmirror.database.repository import Repository, now
@@ -22,9 +21,10 @@ import uvicorn
 ROOT=Path(__file__).resolve().parents[1]
 
 @pytest.fixture
-def page_repo(monkeypatch):
+def page_repo(monkeypatch, tmp_path):
     monkeypatch.setenv('MM_EMAIL_ENABLED','false');monkeypatch.setenv('MM_EMAIL_ALERTS','false');monkeypatch.delenv('MM_PUBLIC_FRONTEND_ORIGIN',raising=False);monkeypatch.delenv('MM_LOCAL_FRONTEND_ORIGIN',raising=False)
-    repo=Repository(create_engine('sqlite://',connect_args={'check_same_thread':False},poolclass=StaticPool));repo.initialize();auth.bootstrap(repo,'FixtureOnlyPassword2026!')
+    # A file database, so the browser's several requests at once each get their own connection instead of sharing one.
+    repo=Repository(create_engine(f"sqlite:///{tmp_path/'pages.db'}",connect_args={'check_same_thread':False,'timeout':30}));repo.initialize();auth.bootstrap(repo,'FixtureOnlyPassword2026!')
     values={'home':300000,'home_lower':240000,'home_upper':420000,'rent':1800,'rate30':5,'rate15':4,'cpi':100,'stock':.003,'fhfa':100}
     for key,_,region,*_ in SERIES:
         repo.replace(dict(key=key,url='https://example.com/'+key,retrieved_at=now(),sha256='a'*64),[dict(source=key,region=region,month=f'{2020+i//12}-{i%12+1:02}',value=float(values[key])) for i in range(25)])

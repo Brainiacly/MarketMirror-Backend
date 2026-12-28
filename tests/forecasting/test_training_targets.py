@@ -32,3 +32,11 @@ def test_presets_set_the_exact_constants_and_custom_keeps_typed_values():
     settings, _ = load_saved(repo)
     assert preset_of(settings) == 'custom' and settings.adam_beta1 == .85
     assert preset_of(admin_defaults()) == 'recommended'
+
+
+def test_preset_explanations_show_the_real_arithmetic():
+    from marketmirror.forecasting.training_settings import size_presets
+    small = size_presets(261, 26)
+    assert '= 1.68, raised to the smallest allowed size, 8 units.' in small['data'][1] and small['data'][2]['hidden'] == 8
+    assert '= 22.33, so 22 units.' in small['two_thirds'][1] and small['two_layers'][2] == dict(small['two_layers'][2], hidden=8, layers=2)
+    assert 'lowered to the largest allowed size, 1024 units.' in size_presets(10_000_000, 10)['data'][1]

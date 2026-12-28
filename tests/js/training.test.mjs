@@ -83,9 +83,9 @@ function stopBox(kind) {
 test('Stop training and Stop testing turn on only while that kind of job runs, with the reason when off', () => {
   const train = stopBox('train'), testing = stopBox('test');
   const doc = { querySelectorAll: () => [train.box, testing.box], createElement: () => ({ hidden: false, textContent: '' }) };
-  syncStop(doc, { stop: { train: false, train_reason: 'Training is done. Its automatic test is running: stop it under Watch testing.', test: true } });
+  syncStop(doc, { stop: { train: false, train_reason: 'Training is done. Its automatic test is running: stop it on Test, Watch a test.', test: true } });
   assert.equal(train.button.disabled, true);
-  assert.match(train.form.children[0].textContent, /Watch testing/);
+  assert.match(train.form.children[0].textContent, /Watch a test/);
   assert.equal(train.button.attrs['aria-describedby'], 'why-stop-train');
   assert.equal(testing.button.disabled, false);
   syncStop(doc, { stop: { train: true, test: false } });

@@ -7,7 +7,11 @@ from marketmirror.database.design import test_runs, test_results
 
 KINDS = ('startup', 'weekly', 'manual')
 SUITE = 'suite'
-FAILED = re.compile(r'^(?:FAILED|ERROR)\s+(\S+)', re.M)
+# A failing Python test is named by its node id (FAILED (0.003s) tests/a.py::test_b - message, or FAILED tests/a.py::test_b); a failing script test by its TAP line.
+FAILED = re.compile(r'^(?:\[[^\]]*\]\s+)?(?:FAILED|ERROR)\s+(?:\([^)]*\)\s+)?(tests/\S+?)(?:\s+-\s.*)?$', re.M)
+NOT_OK = re.compile(r'^(?:\[[^\]]*\]\s+)?not ok \d+ - (.+)$', re.M)
+# Why a run failed when no single test did: the gate's own line (coverage, a missing tool, a blocked start).
+REASON = re.compile(r'^(?:\[[^\]]*\]\s+)?((?:FAIL|STARTUP BLOCKED:|Mandatory startup gate failed|FINAL: BLOCKED|Incomplete Python coverage|Python source absent|RuntimeError:)\s*.+)$', re.M)
 
 
 def record(repo, kind, started, passed, summary, by=None):
@@ -17,7 +21,13 @@ def record(repo, kind, started, passed, summary, by=None):
         ident = c.execute(insert(test_runs).values(kind=kind if kind in KINDS else 'manual', started_by=by, started_at=started, finished_at=now())).inserted_primary_key[0]
         rows = [dict(test_run_id=ident, test_name=SUITE, passed=bool(passed), message=summary[-60000:])]
         seen = {SUITE}
-        for name in FAILED.findall(summary):
+        # A run that passed names no failures, even if its output mentions one (a test run twice, a quoted log line).
+        names = [] if passed else [n.strip() for n in FAILED.findall(summary) + NOT_OK.findall(summary)]
+        if not passed and not names:
+            # The run failed without one failing test (a coverage gate, a crash, a missing tool): record the reason instead of nothing.
+            reasons = [r.strip() for r in REASON.findall(summary) if not r.strip().startswith('FAIL ') or len(r.strip()) > 5]
+            names = ['Run stopped: ' + (reasons[-1] if reasons else 'no reason was printed; see the details below')]
+        for name in names:
             name = name[:255]
             if name not in seen:
                 seen.add(name)

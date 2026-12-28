@@ -26,7 +26,7 @@ def register(router, ctx):
         body = ui.heading('Tests and logs', 'System tests check that the Market Mirror program itself works: pages, calculations, data checks and security. '
                           'They do not measure forecast accuracy; model tests are on <a href="/admin/testing">Testing</a>. <a href="/admin/learn#tests">Learn more</a>')
         body += '<!--latest-results-->'
-        status = tests_status()
+        status = tests_status(repo)
         run = '' if busy else ui.actions(ui.form('tests/run', row['csrf'], 'Run all tests', confirm=('Run all tests?', 'The full suite takes several minutes. The site stays available while it runs.', 'Run all tests', False)))
         tag = ui.status_tag('Running', 'warn') if busy else (ui.status_tag('Last run passed', 'ok') if status['passed'] else ui.status_tag('Last run failed', 'bad') if status['passed'] is False else ui.status_tag('Not run yet'))
         body += (f'<section class="card" id="tests-run" data-job-url="/admin/tests/status" data-running="{str(busy).lower()}" data-label="test-label" data-log="test-output">'
@@ -35,7 +35,7 @@ def register(router, ctx):
         body += ui.card('Test categories', categories)
         runs_shown = runs_shown if runs_shown in ('all', 'passed', 'failed') else 'all'
         listed = [r for r in runs if runs_shown == 'all' or (runs_shown == 'passed' and r['passed']) or (runs_shown == 'failed' and r['passed'] is False)]
-        rows = [[f'<a href="/admin/tests/{int(r["id"])}">{ui.escape(KINDS.get(r["kind"], r["kind"]))}</a>', ui.when(r['started_at']), ui.when(r['finished_at']), result(r),
+        rows = [[f'<a href="/admin/tests/{int(r["id"])}">#{int(r["id"])} {ui.escape(KINDS.get(r["kind"], r["kind"]))}</a>', ui.when(r['started_at']), ui.when(r['finished_at']), result(r),
                  str(max(0, (r['failed'] or 0) - (1 if r['passed'] is False else 0))) if r['passed'] is False else '0'] for r in listed]
         picker_runs = ('<div class="segmented" role="group" aria-label="Show runs">' + ''.join(
             f'<a href="/admin/tests?runs_shown={k}&log={log}#previous"{" aria-current=\"true\"" if k == runs_shown else ""}>{v}</a>'
@@ -44,8 +44,8 @@ def register(router, ctx):
         if latest:
             detail = test_record.one(repo, latest['id'])
             names = detail['failures'] if detail else []
-            top = (f'<p class="last-check"><strong>Last recorded run:</strong> {ui.escape(KINDS.get(latest["kind"], latest["kind"]))}, {ui.when(latest["started_at"])} · {result(latest)}</p>'
-                   + (f'<p><strong>{len(names)} failing test{"s" if len(names) != 1 else ""}:</strong></p><ul>' + ''.join(f'<li><code>{ui.escape(n)}</code></li>' for n in names[:20]) + '</ul>'
+            top = (f'<p class="last-check"><strong>Last recorded run:</strong> <a href="/admin/tests/{int(latest["id"])}">#{int(latest["id"])}</a> {ui.escape(KINDS.get(latest["kind"], latest["kind"]))}, {ui.when(latest["started_at"])} · {result(latest)}</p>'
+                   + (f'<p><strong>What failed:</strong></p><ul>' + ''.join(f'<li><code>{ui.escape(n)}</code></li>' for n in names[:20]) + '</ul>'
                       if names else ''))
         else:
             top = '<p class="last-check"><strong>Last recorded run:</strong> none recorded yet.</p>'
@@ -67,22 +67,29 @@ def register(router, ctx):
         body += ui.card('Logs', picker + ui.output('log', ctx.tail(log, 200000), LOGS[log][1]) + ui.actions(clear_log), 'logs')
         return ctx.page('Tests and logs', body, row, active='tests')
 
-    def tests_status():
+    def tests_status(repo=None):
         job = ctx.running('tests')
         if job:
             import time
             return {'running': True, 'passed': None, 'log': ctx.tail('manual-tests', 12000),
                     'label': f"The full test suite is running ({int(time.monotonic() - job['started'])} seconds so far). This page updates when it finishes."}
-        last = ctx.jobs.get('tests')
-        passed = None if not last else last['process'].returncode == 0
-        label = 'No tests have been started from this page since the server started.' if not last else \
-            ('The last run passed. Its results are listed under Previous runs.' if passed else 'The last run failed. See the output below and the run under Previous runs.')
-        return {'running': False, 'passed': passed, 'label': label, 'log': ctx.tail('manual-tests', 12000)}
+        # One answer for the whole page: the newest recorded run (startup, weekly or manual), the same run Latest results shows.
+        from marketmirror.operations import test_record
+        repo = repo if repo is not None else ctx.repo
+        recorded = test_record.runs(repo, 1) if repo is not None else []
+        latest = recorded[0] if recorded else None
+        passed = None if not latest else latest['passed']
+        name = KINDS.get(latest['kind'], latest['kind']).lower() if latest else ''
+        label = ('No test run has been recorded yet.' if not latest else
+                 f'The last recorded run (#{latest["id"]}, {name}) passed.' if passed else
+                 f'The last recorded run (#{latest["id"]}, {name}) failed. Its details name what failed.' if passed is False else
+                 f'The last recorded run (#{latest["id"]}, {name}) has not finished.')
+        return {'running': False, 'passed': passed, 'label': label, 'log': ctx.tail('manual-tests', 12000), 'run': latest['id'] if latest else None}
 
     @router.get('/admin/tests/status')
     def tests_status_json(request: Request):
         ctx.require(request)
-        return JSONResponse(tests_status(), headers={'Cache-Control': 'no-store'})
+        return JSONResponse(tests_status(request.app.state.repo), headers={'Cache-Control': 'no-store'})
 
     @router.get('/admin/tests/{ident}')
     def test_run(ident: int, request: Request):

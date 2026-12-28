@@ -66,7 +66,15 @@ def coverage_chart(verified, estimates):
                    f'<span class="cov-real" style="width:{real / most * 100:.1f}%" title="{real} historical months"></span>'
                    f'<span class="cov-est" style="width:{est / most * 100:.1f}%" title="{est} estimated months"></span></span>'
                    f'<span class="cov-num">{real:,} historical · {est:,} est.</span></div>' for name, real, est in rows)
-    return f'<div class="coverage" role="img" aria-label="Historical and estimated months by series">{bars}</div><p class="note"><span class="cov-key cov-real"></span> Historical &nbsp; <span class="cov-key cov-est"></span> Estimated</p>'
+    about = ui.info('About this chart', '<p>Each bar is one data series, drawn to the same scale, so a longer bar means more months of history.</p>'
+                    '<ul><li><strong>Green (historical):</strong> months with a real published value from the source.</li>'
+                    '<li><strong>Amber (estimated):</strong> months with no published value, filled in so comparisons can start earlier. '
+                    'Estimates are used only in comparisons, never to train or test the model.</li></ul>'
+                    '<p>Why the lengths differ: stock returns start in 1871, mortgage rates in 1971, Zillow home values in 2000 and Zillow rent in 2015. '
+                    'Home values before 2000 are estimated from the FHFA index, and rent before 2015 from the rent-to-home-value ratio. Point at a bar for exact counts.</p>')
+    return (f'<div class="coverage" role="img" aria-label="Historical and estimated months by series">{bars}</div>'
+            f'<p class="note cov-legend"><span class="cov-key cov-real"></span> Historical (real data) &nbsp; <span class="cov-key cov-est"></span> Estimated (filled in) {about}</p>'
+            '<p class="note">Longer green bars mean more real history. Amber is filled in for comparisons only.</p>')
 
 
 def indicators_tab(repo, t, events, sources, locked):
@@ -104,8 +112,8 @@ def limits_form(repo, t):
     from marketmirror.data.maintenance import revision_limits
     limits = revision_limits(repo)
     return ui.form('held/limits', t, 'Save hold limits',
-                   '<div class="fields two">' + ui.field('Hold a change larger than (% of the old value)', ui.number('share_percent', 1, 500, f"{limits['share'] * 100:g}", 'any'))
-                   + ui.field('For stock returns, hold a change larger than (percentage points)', ui.number('stock_points', .1, 100, f"{limits['stock_points'] * 100:g}", 'any')) + '</div>')
+                   '<div class="fields two">' + ui.field('Hold a change larger than (% of the old value)', ui.number('share_percent', 1, 500, ui.exact(limits['share'], 100), 'any'))
+                   + ui.field('For stock returns, hold a change larger than (percentage points)', ui.number('stock_points', .1, 100, ui.exact(limits['stock_points'], 100), 'any')) + '</div>')
 
 
 def register(router, ctx):
@@ -233,10 +241,14 @@ def register(router, ctx):
             body += ui.message(f'{len(held)} to review. Training waits until each one is accepted or rejected; the model in use keeps serving visitors meanwhile.', 'warn')
         else:
             body += ui.message('Nothing to review. You can train a model on <a href="/admin/models#train-model">Train</a>.', 'ok')
+        held_help = ui.info('About held revisions', '<p>When a source changes a number it published before, the change waits here if it is large '
+                            '(over the hold limit). <strong>Verified value</strong> is the number in use now; <strong>New value</strong> is what the source sent; '
+                            '<strong>Change</strong> is the difference.</p><p><strong>Accept</strong> uses the new value and keeps the old one in the history; '
+                            '<strong>Reject</strong> keeps the verified value. Training waits until nothing is held, so a model never learns from unsettled data.</p>')
         body += ui.card('Waiting for review',
                         ui.table(['Source', 'Month', 'Verified value', 'New value', 'Change', 'Actions'], revision_rows(held, row['csrf']), 'Held revisions')
                         if held else ui.message('No revisions are waiting for review.', 'ok'), 'held',
-                        note='After accepting a revision, run Update data in Data updates to publish it.')
+                        note='After accepting a revision, run Update data in Data updates to publish it. ' + held_help)
         body += '<p class="note">How big a change must be to wait here is set in <a href="/admin/settings#tab-schedule">Settings, Schedules and limits</a>.</p>'
         from marketmirror.data.prepared_market import published
         prepared = published(request.app.state.repo)

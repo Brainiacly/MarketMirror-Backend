@@ -76,7 +76,7 @@ def stop_button(token, title, job=None):
 
 
 DEFAULT_PARALLEL = 2
-MAX_PARALLEL = 6
+MAX_PARALLEL = 32  # the 85% RAM ceiling still holds extra jobs in the queue, however many slots are allowed
 
 
 class Context:
@@ -440,7 +440,7 @@ class Context:
             if all(j['marker'].exists() for j in jobs):
                 return False, 'Stopping at the next step.'
             return True, ''
-        train, train_reason = can(trains, 'Training is done. Its automatic test is running: stop it under Watch testing.' if after else 'No training is running.')
+        train, train_reason = can(trains, 'Training is done. Its automatic test is running: stop it on Test, Watch a test.' if after else 'No training is running.')
         test, test_reason = can(tests, 'No test is running.')
         return {'train': train, 'train_reason': train_reason, 'test': test, 'test_reason': test_reason}
 

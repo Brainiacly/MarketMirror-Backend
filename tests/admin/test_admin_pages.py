@@ -482,7 +482,8 @@ def test_training_center(repo, client, processes):
     testing = client.get('/admin/testing')
     assert testing.status_code == 200 and 'Advanced settings' not in testing.text and 'lossChart' not in testing.text
     both = page.text + testing.text
-    for text in ('Watch training', 'Watch testing', 'lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model',
+    assert 'Watch training</h2>' not in client.get('/admin/models').text, 'the card is already called Train and watch'
+    for text in ('lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model',
                  'data-job-select', 'Advanced settings', 'Default (recommended)', '/static/training.mjs', 'Test rules'):
         assert text in both, text
     from marketmirror.admin.pages import training
@@ -1066,3 +1067,61 @@ def test_main_site_links_go_to_github_pages_on_the_server(monkeypatch, env, expe
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     assert ui.public_site() == expected
+
+
+def test_the_session_survives_a_link_from_the_public_site(repo, client):
+    # The public site is another site (GitHub Pages): a Strict cookie is not sent on its Admin link, so a signed-in admin saw the sign-in page
+    # until a reload. Lax sends it on that top-level link while still keeping it off other sites' form posts; forms also carry a token.
+    first = client.post('/admin/login', data={'username': 'admin', 'password': PASSWORD}, follow_redirects=False)
+    assert 'samesite=strict' in first.headers['set-cookie'].lower(), 'the half-finished sign-in stays Strict'
+    done = client.post('/admin/login/verify', data={'code': fresh_code()}, follow_redirects=False)
+    cookie = done.headers['set-cookie'].lower()
+    assert cookie.startswith('mm_admin=') and 'samesite=lax' in cookie and 'httponly' in cookie
+    assert client.get('/admin', headers={'Referer': 'https://brainiacly.github.io/MarketMirror/'}, follow_redirects=False).status_code == 200
+
+
+@pytest.mark.parametrize('value,scale,text', [(1209751.0, 1, '1209751'), (216390.25, 1, '216390.25'), (0.012, 100, '1.2'), (0.01234567, 100, '1.234567'),
+                                              (0.0, 1, '0'), (-0.5, 1, '-0.5'), (5, 1, '5'), (True, 1, 'True'), (1e-05, 1, '0.00001')])
+def test_editable_boxes_keep_every_digit(value, scale, text):
+    from marketmirror.admin import ui
+    assert ui.exact(value, scale) == text
+
+
+def test_a_large_calculation_setting_saves_back_unchanged(repo, client):
+    token = sign_in(client)
+    page = client.get('/admin/settings').text
+    form = dict(re.findall(r'<input name="([a-z_]+)" inputmode="decimal" value="([^"]*)"', page))
+    form.update(token=token, fha_high_balance='1209751', tax='1.234567%', insurance='2345.67')
+    assert client.post('/admin/settings/calculations', data=form, follow_redirects=False).status_code == 303
+    page = client.get('/admin/settings').text
+    assert 'value="1209751"' in page and 'value="1.234567%"' in page and 'value="2345.67"' in page and 'e+06' not in page
+
+
+def test_failed_runs_name_what_failed_and_the_page_shows_one_answer(repo, client):
+    from datetime import datetime
+    from marketmirror.operations import test_record
+    started = datetime(2026, 12, 27, 18, 15)
+    output = ('[Critical] tests/a.py::test_ok PASSED (0.1s)\nFAILED (0.003s) tests/a.py::test_b - AssertionError\n'
+              '[Python] FAILED tests/c.py::test_d\nERROR    marketmirror:api.py:110 Public request failed\nnot ok 4 - chart picker remembers the choice\n')
+    named = test_record.record(repo, 'manual', started, False, output)
+    assert sorted(test_record.one(repo, named)['failures']) == sorted(['tests/a.py::test_b', 'tests/c.py::test_d', 'chart picker remembers the choice'])
+    gate = test_record.record(repo, 'weekly', started, False, 'Python: 600 passed\nIncomplete Python coverage: marketmirror/x.py\n')
+    assert test_record.one(repo, gate)['failures'] == ['Run stopped: Incomplete Python coverage: marketmirror/x.py']
+    silent = test_record.record(repo, 'startup', started, False, 'nothing useful')
+    assert test_record.one(repo, silent)['failures'][0].startswith('Run stopped: no reason was printed')
+    ok = test_record.record(repo, 'startup', started, True, 'FAILED tests/flaky.py::t\n')
+    sign_in(client)
+    page = client.get('/admin/tests').text
+    assert f'The last recorded run (#{ok}, critical tests at server start) passed.' in page and 'Last run passed' in page
+    test_record.record(repo, 'manual', started, False, 'STARTUP BLOCKED: RuntimeError: tests failed\n')
+    page = client.get('/admin/tests').text
+    assert 'Last run failed' in page and 'Last run passed' not in page and 'Run stopped: STARTUP BLOCKED: RuntimeError: tests failed' in page
+
+
+def test_info_buttons_open_a_short_explanation_without_script():
+    from marketmirror.admin import ui
+    html = ui.info('About this chart', '<p>One.</p><ul><li>Two</li></ul>')
+    target = html.split('popovertarget="')[1].split('"')[0]
+    assert f'id="{target}" popover' in html and 'aria-label="About this chart"' in html
+    assert '• Two' in html and 'popovertargetaction="hide"' in html and '<ul>' not in html
+    assert ui.info('About this chart', '<p>Other</p>') != html

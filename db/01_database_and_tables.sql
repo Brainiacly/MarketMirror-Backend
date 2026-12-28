@@ -134,7 +134,7 @@ CREATE TABLE job_settings (
 	cleanup_last_run DATETIME, 
 	PRIMARY KEY (settings_id), 
 	CONSTRAINT ck_job_settings_one_row CHECK (settings_id = 1), 
-	CONSTRAINT ck_parallel_limit CHECK (parallel_limit BETWEEN 1 AND 6), 
+	CONSTRAINT ck_parallel_limit CHECK (parallel_limit BETWEEN 1 AND 32), 
 	CONSTRAINT ck_memory_ceiling CHECK (memory_ceiling_pct BETWEEN 50 AND 95)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
@@ -848,7 +848,7 @@ CREATE TABLE job_settings (
 	cleanup_last_run DATETIME, 
 	PRIMARY KEY (settings_id), 
 	CONSTRAINT ck_job_settings_one_row CHECK (settings_id = 1), 
-	CONSTRAINT ck_parallel_limit CHECK (parallel_limit BETWEEN 1 AND 6), 
+	CONSTRAINT ck_parallel_limit CHECK (parallel_limit BETWEEN 1 AND 32), 
 	CONSTRAINT ck_memory_ceiling CHECK (memory_ceiling_pct BETWEEN 50 AND 95)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 

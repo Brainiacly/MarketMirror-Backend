@@ -147,7 +147,7 @@ def register(router, ctx):
             return setup_form(entry, ui.message(str(error), 'error'))
         pending.pop(token, None)
         response = RedirectResponse('/admin', 303)
-        response.set_cookie(COOKIE, session, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=int(auth.LONGEST.total_seconds()))
+        response.set_cookie(COOKIE, session, httponly=True, samesite='lax', secure=request.url.scheme == 'https', max_age=int(auth.LONGEST.total_seconds()))
         response.delete_cookie(PENDING, path='/admin/login')
         return response
 
@@ -185,7 +185,7 @@ def register(router, ctx):
 
     def signed_in(request, token):
         response = RedirectResponse('/admin', 303)
-        response.set_cookie(COOKIE, token, httponly=True, samesite='strict', secure=request.url.scheme == 'https', max_age=int(auth.LONGEST.total_seconds()))
+        response.set_cookie(COOKIE, token, httponly=True, samesite='lax', secure=request.url.scheme == 'https', max_age=int(auth.LONGEST.total_seconds()))
         response.delete_cookie(PENDING, path='/admin/login')
         return response
 

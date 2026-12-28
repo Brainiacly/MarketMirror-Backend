@@ -213,24 +213,38 @@ def settings_from_form(data):
 def size_presets(training_months, inputs, outputs=5):
     """Size presets from rules of thumb, Default first; inputs counts each series and its "has data" flag, outputs the five forecasts."""
     clamp = lambda n: max(8, min(MOST_HIDDEN, int(round(n))))
-    by_data = clamp(training_months / (5 * (inputs + outputs)))   # Ns / (alpha (Ni + No)), alpha = 5 (middle of the usual 2 to 10)
-    two_thirds = clamp(2 / 3 * inputs + outputs)                   # two-thirds of the inputs plus the outputs (Heaton)
+    raw_data = training_months / (5 * (inputs + outputs))   # Ns / (alpha (Ni + No)), alpha = 5 (middle of the usual 2 to 10)
+    raw_two = 2 / 3 * inputs + outputs                      # two-thirds of the inputs plus the outputs (Heaton)
+    by_data, two_thirds = clamp(raw_data), clamp(raw_two)
+    each = max(8, by_data // 2)
+
+    def worked(raw, used):
+        # Show the real arithmetic, and say so when the result is raised to the smallest size (8) or lowered to the largest.
+        text = f' = {raw:.2f}'
+        return text + (f', raised to the smallest allowed size, {used} units.' if used > round(raw) else
+                       f', lowered to the largest allowed size, {used} units.' if used < round(raw) else f', so {used} units.')
     base = {'epochs': EPOCHS, 'max_epochs': DEFAULT_MOST, 'learning_rate': .0001, 'patience': 20}
     return {
         'default': ('Default (recommended)', 'The settings Market Mirror starts with: 32 units, 1 layer, 24 months of history.',
                     dict(base, hidden=32, layers=1, lookback=24)),
-        'data': (f'Sized to the data ({by_data} units)', f'Units = months to learn from ÷ (5 × (inputs + outputs)) = {training_months} ÷ (5 × ({inputs} + {outputs})). '
-                 'Keeps the model small enough for the data it has, which helps it avoid memorizing. One year of history per step.',
+        'data': (f'Sized to the data ({by_data} units)', f'Units = months to learn from ÷ (5 × (inputs + outputs)) = {training_months} ÷ (5 × ({inputs} + {outputs}))'
+                 + worked(raw_data, by_data) + ' Keeps the model small enough for the data it has, which helps it avoid memorizing. One year of history per step.',
                  dict(base, hidden=by_data, layers=1, lookback=12)),
-        'two_thirds': (f'Two-thirds rule ({two_thirds} units)', f'Units = two-thirds of the inputs plus the outputs = ⅔ × {inputs} + {outputs}. A small, quick model.',
-                       dict(base, hidden=two_thirds, layers=1, lookback=12)),
-        'two_layers': (f'Two layers ({max(8, by_data // 2)} units each)', 'The same size as "Sized to the data", split over two layers, with two years of history per step.',
-                       dict(base, hidden=max(8, by_data // 2), layers=2, lookback=24)),
+        'two_thirds': (f'Two-thirds rule ({two_thirds} units)', f'Units = two-thirds of the inputs plus the outputs = ⅔ × {inputs} + {outputs}' + worked(raw_two, two_thirds)
+                       + ' A small, quick model.', dict(base, hidden=two_thirds, layers=1, lookback=12)),
+        'two_layers': (f'Two layers ({each} units each)', f'Two layers of {each} units (half of "Sized to the data", at least 8), with two years of history per step. '
+                       'Two layers have more weights than one layer of the same width.', dict(base, hidden=each, layers=2, lookback=24)),
     }
 
 
+# Beta random settings draw from ranges people really train with (not every legal value): alpha on a log scale from 0.00001 to 0.003,
+# 8 to 128 hidden units, 1 to 3 layers, lookback 6 months to 5 years, 1,000 to 3,000 epochs (most at most 2x the fewest), small starting weights.
+RANDOM_POLICY = ('Alpha 0.00001 to 0.003 (log scale); 8 to 128 hidden units; 1 to 3 layers; lookback 6 to 60 months; 1,000 to 3,000 fewest epochs, '
+                 'most up to twice that; starting weights and biases within plus or minus 0.05 to 0.3; a standard optimizer preset. Sizes too slow for this server are skipped.')
+
+
 def random_settings(months, inputs, rng=None, tries=500):
-    """Beta: every training setting picked at random within its allowed range, kept to a network the server can train (not heavy, not too big).
+    """Beta: training settings picked at random from sensible ranges (RANDOM_POLICY), kept to a network the server can train.
     Returns the form values (strings) ready for settings_from_form; the model inputs are not touched."""
     import math
     import random
@@ -238,21 +252,19 @@ def random_settings(months, inputs, rng=None, tries=500):
     log = lambda lo, hi: math.exp(rng.uniform(math.log(lo), math.log(hi)))
     rows = max(24, months)
     for _ in range(tries):
-        hidden, layers = round(log(8, MOST_HIDDEN)), rng.randint(1, MOST_LAYERS)
-        lookback = rng.randint(2, max(2, min(600, rows // 2)))
-        epochs = rng.randint(MIN_EPOCHS, MAX_EPOCHS)
-        most = rng.randint(epochs, 20000)
+        hidden, layers = round(log(8, 128)), rng.randint(1, 3)
+        lookback = rng.randint(6, max(6, min(60, rows // 4)))
+        epochs = rng.randint(MIN_EPOCHS, 3000)
+        most = rng.randint(epochs, min(2 * epochs, 20000))
         size = size_estimate(hidden, layers, lookback, inputs=inputs // 2 or 5, rows=rows, epochs=most)
         if size['heavy'] or size['too_big']:
             continue
-        w = sorted(round(rng.uniform(-10, 10), 3) for _ in range(2))
-        b = sorted(round(rng.uniform(-10, 10), 3) for _ in range(2))
-        values = {'epochs': epochs, 'max_epochs': most, 'learning_rate': f'{log(1e-6, .1):.6g}', 'hidden': hidden, 'layers': layers,
-                  'lookback': lookback, 'patience': rng.randint(1, min(2000, epochs)), 'optimizer': rng.choice(list(OPTIMIZERS)),
-                  'output_head': rng.choice(list(OUTPUT_HEADS)), 'automatic': rng.choice(('true', 'false')), 'recovery_factor': round(rng.uniform(.1, .9), 2),
-                  'bias': rng.choice(('true', 'false')), 'weight_min': w[0], 'weight_max': w[1], 'bias_min': b[0], 'bias_max': b[1],
-                  'optimizer_preset': rng.choice([*OPTIMIZER_PRESETS, 'custom']), 'adam_beta1': round(rng.uniform(0, .9999), 4),
-                  'adam_beta2': round(rng.uniform(0, .99999), 5), 'adam_epsilon': f'{log(1e-12, 1e-3):.3g}', 'weight_decay': round(rng.uniform(0, .1), 4)}
+        w, b = round(rng.uniform(.05, .3), 3), round(rng.uniform(.05, .3), 3)
+        values = {'epochs': epochs, 'max_epochs': most, 'learning_rate': f'{log(1e-5, 3e-3):.6g}', 'hidden': hidden, 'layers': layers,
+                  'lookback': lookback, 'patience': rng.randint(5, 100), 'optimizer': rng.choice(list(OPTIMIZERS)),
+                  'output_head': rng.choice(list(OUTPUT_HEADS)), 'automatic': rng.choice(('true', 'false')), 'recovery_factor': round(rng.uniform(.3, .8), 2),
+                  'bias': rng.choice(('true', 'false')), 'weight_min': -w, 'weight_max': w, 'bias_min': -b, 'bias_max': b,
+                  'optimizer_preset': rng.choice(list(OPTIMIZER_PRESETS))}
         values = {k: str(v) for k, v in values.items()}
         try:
             settings_from_form(values)

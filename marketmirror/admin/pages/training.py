@@ -172,8 +172,8 @@ def training_dashboard(ctx, request, row):
     return notice + f'''
 <section class="lab" id="lab" data-url="/admin/training/data">
   <header class="lab-top">
-<div><h2 class="lab-title">Watch training</h2><p>Each line on the graph is one round of learning (an epoch). Lower loss is better.</p></div>
-<div class="lab-status"><span class="lab-pill" id="labPill">Idle</span><span id="labJob">No job is running.</span></div>
+<div><p>Each line on the graph is one round of learning (an epoch). Lower loss is better.</p></div>
+<div class="lab-status" aria-live="polite"><span class="lab-pill" id="labPill" data-state="loading">Loading</span><span id="labJob">Checking for a running training…</span></div>
   </header>
   <div class="lab-controls">
 <div class="lab-buttons">{controls}</div>
@@ -203,8 +203,8 @@ def testing_dashboard(ctx, request, row, settings_html=''):
     return f'''
 <section class="lab lab-test" id="testLab" data-url="/admin/training/data">
   <header class="lab-top">
-<div><h2 class="lab-title">Watch testing</h2><p>A test checks the model on months it never saw. Start one with Test on the New models tab.</p></div>
-<div class="lab-status"><span class="lab-pill" id="testPill">Idle</span><span id="testJob">No test is running.</span></div>
+<div><p>A test checks the model on months it never saw. Start one with Test on the New models tab.</p></div>
+<div class="lab-status" aria-live="polite"><span class="lab-pill" id="testPill" data-state="loading">Loading</span><span id="testJob">Checking for a running test…</span></div>
   </header>
   <div class="lab-controls">
 <div class="lab-buttons">{controls}</div>

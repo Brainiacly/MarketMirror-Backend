@@ -119,7 +119,7 @@ def calculations_card(repo, t):
     def one(name):
         unit = calc_settings.FIELDS[name][1]
         label, hint = PLAIN[name]
-        shown = f'{values[name] * 100:g}%' if unit == 'fraction' else f'{values[name]:g}'
+        shown = ui.exact(values[name], 100) + '%' if unit == 'fraction' else ui.exact(values[name])
         box = f'<input name="{name}" inputmode="decimal" value="{shown}" required aria-describedby="hint-{name}">'
         extra = ''
         if name in national_values.SOURCES:

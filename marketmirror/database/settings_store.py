@@ -111,6 +111,16 @@ def _save_flow(c, v):
     _set(c, d.job_settings, auto_test=bool(v.get('auto_test', True)))
 
 
+def _next_seed(c):
+    # Copy with the same starting weights: the seed the next training uses once, and the model it came from.
+    r = _row(c, d.job_settings)
+    return {'seed': int(r['next_training_seed']), 'from': r['next_seed_from']} if r['next_training_seed'] is not None else {}
+
+
+def _save_next_seed(c, v):
+    _set(c, d.job_settings, next_training_seed=int(v['seed']) if v.get('seed') is not None else None, next_seed_from=str(v.get('from') or '')[:32] or None)
+
+
 def _cleanup(c):
     r = _row(c, d.job_settings)
     return {'enabled': r['cleanup_enabled'], 'keep': r['cleanup_keep'], 'older_than_days': r['cleanup_older_than_days'],
@@ -333,7 +343,7 @@ def _save_dismissed(c, v):
 
 KEYS = {
     'policy': (_policy, _save_policy), 'state': (_state, _save_state), 'weekly_tests': (_weekly, _save_weekly),
-    'email_alerts': (_email, _save_email), 'job_limits': (_jobs, _save_jobs), 'training_flow': (_flow, _save_flow),
+    'email_alerts': (_email, _save_email), 'job_limits': (_jobs, _save_jobs), 'training_flow': (_flow, _save_flow), 'next_training_seed': (_next_seed, _save_next_seed),
     'model_cleanup': (_cleanup, _save_cleanup), 'revision_limits': (_revisions, _save_revisions), 'historical_gap_limits': (_gaps, _save_gaps),
     'forecast_limit': (_forecast, _save_forecast), 'national_values': (_national, _save_national), 'calculation_sources': (_sources, _save_sources),
     'site_view': (_view, _save_view), 'site_layout': (_layout, _save_layout), 'calculation_settings': (_calculations, _save_calculations),

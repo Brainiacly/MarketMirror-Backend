@@ -41,8 +41,11 @@ CITY='San Diego, CA'
 MINIMUM_MONTHS={'rent':60}
 
 class FiveOutputNet(nn.Module):
-    def __init__(self,features,hidden=16,layers=1,bias=True,bias_init=0.,output_head='linear',dtype=torch.float64,seed=None,initialize=True,weight_min=-1.,weight_max=1.,bias_min=-1.,bias_max=1.):
+    def __init__(self,features,hidden=16,layers=1,bias=True,bias_init=0.,output_head='linear',dtype=torch.float64,seed=None,initialize=True,weight_min=-1.,weight_max=1.,bias_min=-1.,bias_max=1.,anchor=None):
         super().__init__()
+        # Start from the baseline: the forecast is the simple baseline plus what the network learns, so a network that learned nothing equals the baseline.
+        if anchor is not None:self.register_buffer('anchor',torch.as_tensor(np.asarray(anchor,dtype=np.float64),dtype=dtype))
+        else:self.anchor=None
         self.lstm=nn.LSTM(2*features,hidden,num_layers=layers,bias=bias,batch_first=True,dtype=dtype)
         activations={'relu':nn.ReLU,'leaky_relu':lambda:nn.LeakyReLU(.01),'tanh':nn.Tanh,'gelu':nn.GELU}
         if output_head=='linear':self.projection=nn.Identity()
@@ -51,13 +54,15 @@ class FiveOutputNet(nn.Module):
         self.head=nn.Linear(hidden,5,bias=bias,dtype=dtype)
         self.output_head=output_head
         self.initialization_seed=random_initial_parameters(self,seed,weight_min,weight_max,bias_min,bias_max) if initialize else None
-    def forward(self,x):return self.head(self.projection(self.lstm(x)[0][:,-1,:]))
+    def forward(self,x):
+        out=self.head(self.projection(self.lstm(x)[0][:,-1,:]))
+        return out if self.anchor is None else out+self.anchor
 
 
 def restore_net(features,settings,state):
     # Old direct-linear float32 weights retain their original architecture and precision.
     dtype=state['lstm.weight_ih_l0'].dtype
-    net=FiveOutputNet(features,settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,initialize=False)
+    net=FiveOutputNet(features,settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,initialize=False,anchor=state['anchor'].numpy() if 'anchor' in state else None)
     net.load_state_dict(state);net.eval();return net
 
 
@@ -128,7 +133,9 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
     torch.set_num_threads(max(1,int(torch_threads)));seed=resolve_seed(seed) if initial is None else seed;x,y,mask,mean,sd,ix=fitting_data(a,settings.lookback,train_end,validation_end)
     dtype=initial['lstm.weight_ih_l0'].dtype if initial is not None else torch.float64
     x=x.to(dtype=dtype);y=y.to(dtype=dtype)
-    net=FiveOutputNet(a.shape[1],settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,seed=seed,initialize=initial is None,weight_min=settings.weight_min,weight_max=settings.weight_max,bias_min=settings.bias_min,bias_max=settings.bias_max)
+    anchor=(baseline(a,train_end)-mean[:5])/sd[:5] if getattr(settings,'start_from','zero')=='baseline' else None
+    if anchor is not None and not np.isfinite(anchor).all():raise ValueError('The simple baseline could not be worked out from the training months')
+    net=FiveOutputNet(a.shape[1],settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,seed=seed,initialize=initial is None,weight_min=settings.weight_min,weight_max=settings.weight_max,bias_min=settings.bias_min,bias_max=settings.bias_max,anchor=anchor)
     if initial is not None:net.load_state_dict(initial)
     initial_checksum=parameter_checksum(net)
     progress(f"Starting {'restored' if initial is not None else 'new'} model; seed={seed}; initial parameter SHA256={initial_checksum}")
@@ -470,14 +477,14 @@ def qualify(methods,downturn,test=None):
 
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 
-def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,stop_requested=None):
+def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,stop_requested=None,seed=None):
     """Train a new candidate on a copy of the verified data; the approved model stays in use (NFR-MOD-05)."""
     settings=replace(settings or TrainingSettings(),bias_init=0.)
     _,rows=repo.snapshot();months,a,series,features=prepare(rows,optional);tr,va=split(a,settings.lookback)
     if features[5:]:progress('Extra inputs: '+', '.join(features[5:])+' (a model trained with different inputs is a different model)')
     version=uuid.uuid4().hex;started=datetime.now(timezone.utc);folder=ROOT/'runtime'/'models'/ (started.strftime('%Y-%m-%d_%H-%M-%S_UTC')+'_'+version);folder.mkdir(parents=True,exist_ok=False)
     progress('Training five-output candidate '+version[:8]+'; no historical estimates are training targets.')
-    seed=new_seed();progress(f'Training seed: {seed}')
+    seed=new_seed() if seed is None else int(seed);progress(f'Training seed: {seed}')
     diag={}
     try:
         net,mean,sd,best=fit_model(a[:va],settings,epochs,tr,va,seed=seed,progress=progress,stop_requested=stop_requested,checkpoint_folder=folder/'checkpoints',diagnostics=diag,months=months)

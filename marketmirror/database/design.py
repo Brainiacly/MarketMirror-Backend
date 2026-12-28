@@ -185,7 +185,8 @@ system_settings = Table('system_settings', metadata,
 # Added: server protection for background jobs (Settings > Jobs).
 job_settings = Table('job_settings', metadata,
     Column('settings_id', Integer, primary_key=True, autoincrement=False), Column('parallel_limit', Integer, nullable=False), Column('memory_ceiling_pct', Integer, nullable=False),
-    Column('auto_test', Boolean, nullable=False), Column('cleanup_enabled', Boolean, nullable=False), Column('cleanup_keep', Integer, nullable=False),
+    Column('auto_test', Boolean, nullable=False), Column('next_training_seed', BigInteger, nullable=True), Column('next_seed_from', String(32), nullable=True),
+    Column('cleanup_enabled', Boolean, nullable=False), Column('cleanup_keep', Integer, nullable=False),
     Column('cleanup_older_than_days', Integer, nullable=False), Column('cleanup_every_days', Integer, nullable=False), Column('cleanup_last_run', DateTime),
     CheckConstraint('settings_id = 1', name='ck_job_settings_one_row'), CheckConstraint('parallel_limit BETWEEN 1 AND 32', name='ck_parallel_limit'),
     CheckConstraint('memory_ceiling_pct BETWEEN 50 AND 95', name='ck_memory_ceiling'))
@@ -246,6 +247,7 @@ training_settings = Table('training_settings', metadata,
     Column('recovery_attempts', Integer, nullable=False), Column('recovery_factor', Double, nullable=False), Column('automatic', Boolean, nullable=False),
     Column('output_head', String(12), nullable=False), Column('weight_min', Double, nullable=False), Column('weight_max', Double, nullable=False),
     Column('bias_min', Double, nullable=False), Column('bias_max', Double, nullable=False), Column('optimizer', String(12), nullable=False),
+    Column('start_from', String(12), nullable=False, server_default='zero'),
     Column('adam_beta1', Double, nullable=False), Column('adam_beta2', Double, nullable=False), Column('adam_epsilon', Double, nullable=False),
     Column('weight_decay', Double, nullable=False), CheckConstraint('settings_id = 1', name='ck_training_settings_one_row'))
 # Added: the extra series chosen as model inputs, in order.

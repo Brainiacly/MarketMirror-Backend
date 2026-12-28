@@ -185,7 +185,7 @@ def schedule_form(repo, t):
         due = None
     nxt = f'<p class="last-check"><strong>Next scheduled download:</strong> {ui.when(due.isoformat()) if due else "Automatic downloads are off"}</p>'
     controls = (ui.check('download', 'Download and check data each month', p['download'])
-                + ui.check('train', 'Train a new candidate after new data loads (only when no revisions are held and the data passed its checks)', p['train'])
+                + ui.check('train', 'Retrain after new data loads: the model in use and the two best other models, one at a time, each with its own settings (only when no revisions are held and the data passed its checks; none is put in use without you)', p['train'])
                 + '<div class="fields four">' + ui.field('Monthly update day (1–28)', ui.number('month_day', 1, 28, p['month_day']))
                 + ui.field(f'Update time ({ui.escape(label)})', hours('refresh_hour', p['refresh_hour']))
                 + ui.field('Weekly test day', '<select name="test_weekday">' + ''.join(f'<option value="{i}"{" selected" if p["test_weekday"] == i else ""}>{d}</option>' for i, d in enumerate(DAYS)) + '</select>')

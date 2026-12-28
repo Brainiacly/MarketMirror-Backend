@@ -14,7 +14,9 @@ RETIRED = (('job_settings', 'ck_cpu_share', ('tuning_cpu_share', 'tuning_cpu_sha
 # Columns added after the rebuild, with how to add them to a database that predates them: (table, column, MySQL definition, SQLite definition).
 ADDED_COLUMNS = (('site_images', 'alt_text', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"),
                  ('site_images', 'archived', 'BOOLEAN NOT NULL DEFAULT 0', 'BOOLEAN NOT NULL DEFAULT 0'),
-                 ('held_backfills', 'reason', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"))
+                 ('held_backfills', 'reason', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"),
+                 ('training_settings', 'start_from', "VARCHAR(12) NOT NULL DEFAULT 'zero'", "VARCHAR(12) NOT NULL DEFAULT 'zero'"),
+                 ('job_settings', 'next_training_seed', 'BIGINT NULL', 'BIGINT NULL'), ('job_settings', 'next_seed_from', 'VARCHAR(32) NULL', 'VARCHAR(32) NULL'))
 # Check rules that were widened: (table, name, new rule, text only the new rule has). Startup replaces the old rule on MySQL.
 WIDENED_CHECKS = (('site_images', 'ck_image_type', "mime_type IN ('image/png','image/jpeg','image/webp','image/gif')", 'image/gif'),
                   ('version_decisions', 'ck_decision', "decision IN ('approved','rejected','retired','restored','deleted')", 'deleted'),

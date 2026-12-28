@@ -318,3 +318,23 @@ def test_past_periods_use_only_earlier_data_and_skip_what_history_cannot_cover()
     none = fs.past_periods(gap, months, SMALL, 2, lambda _: None, va, seed=4, count=1)
     assert none['periods'][0]['series']['rent'] == {'horizon_months': 12, 'origins': 0, 'lstm': None, 'baseline': None, 'lstm_better': False}
     assert none['beaten']['rent'] == '0 of 0'
+
+
+def test_starting_from_the_baseline_means_an_untrained_network_forecasts_the_baseline():
+    import numpy as np, torch
+    from dataclasses import replace
+    from marketmirror.forecasting import five_series as fs
+    from marketmirror.forecasting.training_settings import TrainingSettings
+    anchor = np.array([-.5, -.25, 0., -.5, -.5])
+    net = fs.FiveOutputNet(5, hidden=8, seed=3, anchor=anchor, weight_min=-.1, weight_max=.1, bias_min=-.1, bias_max=.1)
+    with torch.no_grad():
+        for p in net.head.parameters():
+            p.zero_()
+    assert np.allclose(net(torch.zeros((2, 6, 10), dtype=torch.float64)).detach().numpy(), anchor), 'the network adds what it learned to the baseline'
+    again = fs.restore_net(5, TrainingSettings(hidden=8, start_from='baseline'), net.state_dict())
+    assert np.allclose(again.anchor.numpy(), anchor) and fs.FiveOutputNet(5, hidden=8, seed=3).anchor is None
+    assert 'anchor' not in fs.FiveOutputNet(5, hidden=8, seed=3).state_dict(), 'models trained before keep their exact files'
+    import pytest
+    with pytest.raises(ValueError, match='starting point'):
+        TrainingSettings(start_from='middle')
+    assert 'start_from' not in replace(TrainingSettings(), start_from='baseline').train_kwargs(1000)

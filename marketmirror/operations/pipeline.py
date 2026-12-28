@@ -188,17 +188,30 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         once = json.loads(path.read_text(encoding='utf-8'))
         path.unlink(missing_ok=True)
         settings, saved_epochs = TrainingSettings(**once['settings']), int(once['epochs'])
-        progress('Training with settings that were not saved')
+        progress(once.get('label') or 'Training with settings that were not saved')
     epochs = epochs or saved_epochs
     with model_job(f'train-{os.getpid()}'):
         progress('Training started: ' + datetime.now(timezone.utc).isoformat() + f' ({epochs} epochs)')
         from marketmirror.data import indicators
-        optional = indicators.chosen(repo)
+        optional = tuple(once['inputs']) if settings_file and isinstance(once.get('inputs'), list) else indicators.chosen(repo)
         have = indicators.choices(repo)
         missing = [k for k in optional if k not in have]
         if missing:
             raise ValueError('Chosen inputs have no downloaded data: ' + ', '.join(indicators.names(missing)) + '. Download them on Data updates, or untick them in Train > Advanced settings > Model inputs.')
-        version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested)
+        # A Copy with the same starting weights on a model's page applies to this one training, then is cleared.
+        from marketmirror.operations import automation
+        try:
+            exact = automation.load(repo, 'next_training_seed') or {}
+        except Exception:
+            exact = {}
+        if settings_file and once.get('seed') is not None:
+            exact = {'seed': int(once['seed']), 'from': once.get('from', '')}
+            progress(f"Starting from the same weights as model {str(exact['from'])[:8]}")
+        elif exact.get('seed') is not None:
+            automation.save(repo, 'next_training_seed', {})
+            progress(f"Starting from the same weights as model {str(exact.get('from', ''))[:8]}")
+        same_start = {'seed': exact['seed']} if exact.get('seed') is not None else {}
+        version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested, **same_start)
         progress('Training finished: candidate ' + version)
         # Download, train, test: the new candidate is tested against Table 10 straight away, so it is ready to approve or reject when training ends.
         from marketmirror.forecasting.five_series import test_candidate
@@ -219,6 +232,53 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         meta = test_candidate(repo, row, progress, stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible') + '. ' + str(meta.get('reason', '')))
         return version
+
+
+RUNNER_UPS = 2  # besides the model in use, this many of the best other usable models are retrained after new data
+
+
+def retrain_plan(repo):
+    """After verified new data (Table 11): the model in use first, then the best other models that passed their test, each with its own exact settings,
+    inputs and starting weights. Retrained models are only candidates: none is put in use without an administrator."""
+    models = repo.models()
+    def qualifying(m):
+        methods = (m['metadata_json'].get('methods') or {}).values()
+        return sum(1 for v in methods if isinstance(v, dict) and v.get('method') == 'lstm')
+    others = [m for m in models if m['state'] == 'retired' or (m['state'] == 'candidate' and m['metadata_json'].get('eligible'))]
+    others.sort(key=lambda m: str(m['metadata_json'].get('trained_at', '')), reverse=True)  # newest first among equals
+    others.sort(key=qualifying, reverse=True)  # most forecasts that qualify first
+    usable = [m for m in models if m['state'] == 'approved'] + others[:RUNNER_UPS]
+    plan = []
+    for m in usable:
+        summary = m['metadata_json'].get('training_summary') or {}
+        if not summary.get('settings'):
+            continue
+        from marketmirror.forecasting.training_settings import TrainingSettings
+        known = {k: v for k, v in summary['settings'].items() if k in TrainingSettings.__dataclass_fields__}
+        plan.append({'settings': known, 'epochs': int(m['metadata_json'].get('epochs') or 1000), 'inputs': list((m['metadata_json'].get('features') or [])[5:]),
+                     'seed': summary.get('seed'), 'from': m['id'],
+                     'label': f"Retraining {'the model in use' if m['state'] == 'approved' else 'runner-up'} {m['id'][:8]} on the new data with its own settings and starting weights"})
+    return plan
+
+
+def retrain(repo, progress=print, stop_requested=None):
+    """Retrain the planned models one after another; each is tested if automatic testing is on. Returns the new candidates."""
+    import json, tempfile
+    plan = retrain_plan(repo)
+    if not plan:
+        return [train(repo, None, progress, stop_requested)]
+    made = []
+    for n, step in enumerate(plan, 1):
+        if stop_requested and stop_requested():
+            break
+        progress(f'Retraining {n} of {len(plan)}')
+        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False, encoding='utf-8', dir=ROOT / 'runtime' if (ROOT / 'runtime').is_dir() else None) as f:
+            json.dump(step, f)
+        try:
+            made.append(train(repo, None, progress, stop_requested, settings_file=f.name))
+        except ValueError as exc:
+            progress(f'Retraining {step["from"][:8]} skipped: {exc}')
+    return made
 
 
 def test(repo, version, progress=print, stop_requested=None):

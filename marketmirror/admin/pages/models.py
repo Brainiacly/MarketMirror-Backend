@@ -678,7 +678,12 @@ def register(router, ctx):
             apply_recipe(repo, recipe)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        repo.event('settings', f'Training settings copied from model {found["id"][:8]} into a new draft; the model itself is unchanged')
+        from marketmirror.operations import automation
+        seed = (found['metadata_json'].get('training_summary') or {}).get('seed')
+        exact = data.get('exact') == '1' and isinstance(seed, int)
+        # Exact start: the next training (only) uses this model's seed, which makes the same starting weights.
+        automation.save(repo, 'next_training_seed', {'seed': seed, 'from': found['id']} if exact else {})
+        repo.event('settings', f'Training settings copied from model {found["id"][:8]} into a new draft' + (' with the same starting weights' if exact else '') + '; the model itself is unchanged')
         return ctx.back('/admin/models#train')
 
     @router.get('/admin/models/view')
@@ -772,6 +777,10 @@ def register(router, ctx):
                                                                                     ['Extra inputs', ui.escape(', '.join(recipe['inputs']) or 'none')]] + shown, 'Exact settings')
                             + ui.actions(ui.form('models/clone', row['csrf'], 'Start a new candidate from these settings', ui.hidden(version=m['id']), 'secondary',
                                                  confirm=('Copy these settings?', 'The Training form gets these exact settings and inputs as a new draft. This model is not changed. Review them, then select Train new model.', 'Copy settings', False)),
+                                         *([ui.form('models/clone', row['csrf'], 'Copy with the same starting weights', ui.hidden(version=m['id'], exact='1'), 'secondary',
+                                                    confirm=('Copy with the same starting weights?', f'The Training form gets these settings and inputs, and the next training starts from exactly the same weights as this model '
+                                                             f'(seed {int((meta.get("training_summary") or {})["seed"])}). With the same data it trains to the same model; after a data update it learns from the new data. This model is not changed.',
+                                                             'Copy exactly', False))] if isinstance((meta.get('training_summary') or {}).get('seed'), int) else []),
                                          f'<a class="btn btn-secondary" href="/admin/models/{ui.escape(m["id"])}/settings.json" download>Download these settings</a>'),
                             'recipe', note='Copying never overwrites this model; it only fills the Training form so you can adjust and train a new candidate.')
         body += ui.card('Summary', ui.table(['Item', 'Value'], facts, 'Model summary') + ui.actions(*manage_buttons(dict(m, _repo=repo), row['csrf'], 'Another job is running. Wait for it to finish.' if ctx.busy() else None)), 'summary')

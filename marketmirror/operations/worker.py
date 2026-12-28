@@ -38,7 +38,8 @@ def tick(repo, ready_at, progress):
     if settings['train'] and after != before and pipeline.held_message(repo):
         progress('Scheduled training waits: ' + pipeline.held_message(repo))
     elif settings['train'] and after != before:
-        pipeline.train(repo, None, progress)
+        # The model in use and the best runner-ups are retrained one at a time with their own settings; none is put in use automatically.
+        pipeline.retrain(repo, progress)
         state['trained_at'] = automation.utcnow().isoformat()
         automation.save(repo, 'state', state)
     else:

@@ -132,7 +132,7 @@ def training(root, monkeypatch):
     monkeypatch.setattr(indicators, 'chosen', lambda r: ())
     monkeypatch.setattr(indicators, 'choices', lambda r: {})
     trained = []
-    monkeypatch.setattr(five_series, 'train_candidate', lambda repo, epochs, settings, progress, stop_requested=None, optional=(): trained.append((epochs, settings.hidden)) or 'a' * 32)
+    monkeypatch.setattr(five_series, 'train_candidate', lambda repo, epochs, settings, progress, stop_requested=None, optional=(), seed=None: trained.append((epochs, settings.hidden) + ((seed,) if seed else ())) or 'a' * 32)
     monkeypatch.setattr(five_series, 'test_candidate', lambda *a, **k: {'eligible': False, 'reason': 'not yet'})
     repo = Mock(); repo.models.return_value = [{'id': 'a' * 32}]
     return repo, trained
@@ -161,3 +161,40 @@ def test_missing_inputs_stop_training_and_automatic_testing_can_be_off(training,
     monkeypatch.setattr(automation, 'load', lambda r, k: (_ for _ in ()).throw(RuntimeError()))
     pipeline.train(repo, 1000, said.append)
     assert said[-1].startswith('Model testing finished')
+
+
+def test_the_same_starting_weights_apply_to_one_training_only(training, monkeypatch):
+    repo, trained = training
+    stored = {'next_training_seed': {'seed': 42, 'from': 'b' * 32}}
+    monkeypatch.setattr(automation, 'load', lambda r, k: stored.get(k, {'auto_test': False}))
+    monkeypatch.setattr(automation, 'save', lambda r, k, v: stored.__setitem__(k, v))
+    said = []
+    pipeline.train(repo, 1000, said.append)
+    pipeline.train(repo, 1000, said.append)
+    assert trained == [(1000, 16, 42), (1000, 16)] and 'Starting from the same weights as model bbbbbbbb' in said and stored['next_training_seed'] == {}
+
+
+def test_new_data_retrains_the_model_in_use_and_the_best_runner_ups_with_their_own_settings(training, monkeypatch):
+    repo, trained = training
+    from dataclasses import asdict
+    lstm = {'method': 'lstm'}
+    def m(ident, state, qualify, trained_at, eligible=True, seed=7):
+        return {'id': ident * 32, 'state': state, 'metadata_json': {'eligible': eligible, 'trained_at': trained_at, 'epochs': 1200,
+                'features': ['home', 'rent', 'stock', 'home_lower', 'home_upper', 'yield10'][:6 if ident == 'b' else 5],
+                'methods': {k: lstm if i < qualify else {'method': 'statistical'} for i, k in enumerate(('home', 'rent', 'stock', 'home_lower', 'home_upper'))},
+                'training_summary': {'settings': dict(asdict(TrainingSettings(hidden=8 + qualify)), old_field=1), 'seed': seed}}}
+    repo.models.return_value = [m('a', 'approved', 1, '2026-01'), m('b', 'candidate', 3, '2026-02'), m('c', 'retired', 3, '2026-03'),
+                                m('d', 'candidate', 4, '2026-04', eligible=False), m('e', 'candidate', 0, '2026-05')]
+    plan = pipeline.retrain_plan(repo)
+    assert [p['from'][0] for p in plan] == ['a', 'c', 'b'], 'in use first, then most forecasts that qualify (newest first on a tie); failed models are skipped'
+    assert plan[2]['inputs'] == ['yield10'] and plan[0]['epochs'] == 1200 and 'old_field' not in plan[0]['settings'] and plan[0]['seed'] == 7
+    from marketmirror.data import indicators
+    monkeypatch.setattr(indicators, 'choices', lambda r: {'yield10': 'x'})
+    monkeypatch.setattr(automation, 'load', lambda r, k: {'auto_test': False} if k == 'training_flow' else {})
+    said = []
+    made = pipeline.retrain(repo, said.append)
+    assert len(made) == 3 and [t[1:] for t in trained] == [(9, 7), (11, 7), (11, 7)]
+    assert 'Retraining 1 of 3' in said and any('Retraining the model in use aaaaaaaa' in s for s in said) and any('Starting from the same weights as model cccccccc' in s for s in said)
+    repo.models.return_value = []
+    trained.clear()
+    assert pipeline.retrain(repo, said.append) == ['a' * 32] and trained == [(1000, 16)], 'with no models yet it trains one new candidate'

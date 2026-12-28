@@ -40,3 +40,27 @@ def test_clone_download_and_load_settings(repo, client):
     current['inputs'] = ['nonsense']
     odd = client.post('/admin/models/settings/import', data={'token': token}, files={'file': ('s.json', io.BytesIO(json.dumps(current).encode()), 'application/json')})
     assert odd.status_code == 422 and 'inputs this site does not have' in odd.text
+
+
+def test_copy_with_the_same_starting_weights_uses_the_seed_once(repo, client, monkeypatch):
+    from marketmirror.operations import automation, pipeline
+    from marketmirror.database import model_store
+    from dataclasses import asdict
+    from marketmirror.forecasting.training_settings import TrainingSettings
+    token = sign_in(client)
+    ident = 'e' * 32
+    meta = {'protocol': 'five-v1', 'epochs': 1000, 'features': ['home', 'rent', 'stock', 'home_lower', 'home_upper'],
+            'training_summary': {'settings': asdict(TrainingSettings(start_from='baseline')), 'seed': 8_123_456_789_012_345_678}}
+    with repo.engine.begin() as c:
+        model_store.add(c, ident, 'candidate', f'runtime/models/{ident}/weights.pt', meta)
+    page = client.get(f'/admin/models/{ident}').text
+    assert 'Copy with the same starting weights' in page and 'seed 8123456789012345678' in page
+    client.post('/admin/models/clone', data={'token': token, 'version': ident, 'exact': '1'})
+    assert automation.load(repo, 'next_training_seed') == {'seed': 8_123_456_789_012_345_678, 'from': ident}
+    assert load_saved(repo)[0].start_from == 'baseline', 'the starting point is saved with the other settings'
+    used = []
+    monkeypatch.setattr(pipeline, 'train_candidate', lambda *a, seed=None, **k: used.append(seed) or 'f' * 32, raising=False)
+    import marketmirror.forecasting.five_series as fs
+    monkeypatch.setattr(fs, 'train_candidate', lambda *a, seed=None, **k: used.append(seed) or 'f' * 32)
+    client.post('/admin/models/clone', data={'token': token, 'version': ident})
+    assert automation.load(repo, 'next_training_seed') == {}, 'a plain copy clears an earlier exact start'

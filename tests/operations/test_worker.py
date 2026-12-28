@@ -44,7 +44,7 @@ def test_tick_updates_then_trains_only_on_changed_data(repo,monkeypatch):
     prints=iter(['a','b','b','b'])
     monkeypatch.setattr(automation,'fingerprint',lambda repo,features:next(prints))
     calls=[];monkeypatch.setattr(worker.pipeline,'update_data',lambda repo,progress:calls.append('update'))
-    monkeypatch.setattr(worker.pipeline,'train',lambda repo,epochs,progress:calls.append(('train',epochs)))
+    monkeypatch.setattr(worker.pipeline,'train',lambda repo,epochs,progress,*a,**k:calls.append(('train',epochs)))
     assert worker.tick(repo,NOW,print) is True and calls==['update',('train',None)]
     state=automation.load(repo,'state');assert state['trained_at']==later.isoformat() and state['checked_at']==later.isoformat()
     # Data unchanged at the next due date: no training.

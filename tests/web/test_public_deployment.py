@@ -1,4 +1,5 @@
 # /tests/web/test_public_deployment.py
+import re
 from fastapi.testclient import TestClient
 from marketmirror.web.api import create_app
 from page_fixture import exported,page_repo,ROOT
@@ -121,7 +122,12 @@ def test_the_public_api_runs_alone_without_admin_pages():
     assert any(r.path.startswith('/admin') for r in app.routes)
     from pathlib import Path
     conf = (Path(__file__).resolve().parents[2] / 'docs' / 'nginx-marketmirror-api.conf').read_text()
-    assert 'proxy_pass http://127.0.0.1:8002' in conf and '127.0.0.1:8000' not in conf
+    # Only the public API block points at the visitor processes; admin pages and their files stay on the main app (port 8000).
+    chunks = [c.split('{', 1) for c in conf.split('location ')[1:]]
+    by_port = {loc.strip(): ('8002' if '127.0.0.1:8002' in body else '8000' if '127.0.0.1:8000' in body else None) for loc, body in chunks}
+    assert by_port[next(k for k in by_port if k.startswith('~ ^/api/'))] == '8002'
+    assert by_port['~ ^/admin(?:/|$)'] == '8000' and by_port['/static/'] == '8000'
+    assert conf.count('127.0.0.1:8002') == 1
 
 
 def test_start_runs_the_visitor_processes_on_port_8002(monkeypatch):
@@ -145,3 +151,12 @@ def test_warming_builds_each_price_level_once(monkeypatch):
     assert len(seen) == len(comparison.CITIES) * 6
     monkeypatch.setattr(comparison, 'context', lambda *a: (_ for _ in ()).throw(RuntimeError('no data')))
     comparison.warm(object())
+
+
+def test_the_admin_error_page_uses_a_stylesheet_that_exists(page_repo):
+    # A refused admin action shows a plain page; its stylesheet must be a real file, not a 404 that browsers refuse as the wrong type.
+    with TestClient(create_app(page_repo)) as c:
+        page = c.get('/admin/no-such-page').text
+        href = re.search(r'<link rel="stylesheet" href="([^"]+)"', page).group(1)
+        css = c.get(href)
+        assert css.status_code == 200 and css.headers['content-type'].startswith('text/css')

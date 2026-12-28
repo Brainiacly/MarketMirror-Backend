@@ -899,3 +899,6 @@ td .actions > .btn, td .actions > form { width: auto; }
 .run-box { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-grey); }
 .run-box h3 { margin: 0 0 6px; font-size: 1rem; }
 .run-box p { margin: 0 0 6px; }
+/* Sources and rules > Add a data series: the checked file's columns, then the picks. */
+.series-preview { margin: 0 0 18px; padding: 14px; border: 2px solid var(--blue); border-radius: 12px; }
+.series-preview h3 { margin-top: 0; }

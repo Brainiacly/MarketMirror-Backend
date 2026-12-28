@@ -81,6 +81,21 @@ CREATE TABLE check_types (
 	PRIMARY KEY (check_code)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
+CREATE TABLE custom_series (
+	series_key VARCHAR(40) NOT NULL, 
+	name VARCHAR(100) NOT NULL, 
+	address VARCHAR(1024) NOT NULL, 
+	date_column VARCHAR(80) NOT NULL, 
+	value_column VARCHAR(80) NOT NULL, 
+	area VARCHAR(80) NOT NULL, 
+	unit VARCHAR(20) NOT NULL, 
+	zero_ok BOOL NOT NULL, 
+	frequency VARCHAR(20) NOT NULL, 
+	added_at DATETIME NOT NULL, 
+	PRIMARY KEY (series_key), 
+	CONSTRAINT ck_custom_frequency CHECK (frequency IN ('monthly','quarterly','annual','weekly','daily','irregular'))
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
 CREATE TABLE data_sources (
 	source_id VARCHAR(40) NOT NULL, 
 	name VARCHAR(100) NOT NULL, 
@@ -803,6 +818,21 @@ CREATE TABLE check_types (
 	description VARCHAR(255) NOT NULL, 
 	mandatory BOOL NOT NULL, 
 	PRIMARY KEY (check_code)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+
+CREATE TABLE custom_series (
+	series_key VARCHAR(40) NOT NULL, 
+	name VARCHAR(100) NOT NULL, 
+	address VARCHAR(1024) NOT NULL, 
+	date_column VARCHAR(80) NOT NULL, 
+	value_column VARCHAR(80) NOT NULL, 
+	area VARCHAR(80) NOT NULL, 
+	unit VARCHAR(20) NOT NULL, 
+	zero_ok BOOL NOT NULL, 
+	frequency VARCHAR(20) NOT NULL, 
+	added_at DATETIME NOT NULL, 
+	PRIMARY KEY (series_key), 
+	CONSTRAINT ck_custom_frequency CHECK (frequency IN ('monthly','quarterly','annual','weekly','daily','irregular'))
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE data_sources (

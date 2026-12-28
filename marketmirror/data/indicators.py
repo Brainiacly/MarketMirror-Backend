@@ -19,14 +19,19 @@ class Indicator:
     retired: bool = False
     source: str = 'fred'
     field: str = ''
+    check_only: bool = False  # downloaded to cross-check our data (Sources and rules), never offered as a model input
+    custom: bool = False      # added by an administrator on Sources and rules
+    address: str = ''         # a custom CSV file's https address (FRED series use fred_id)
+    date_column: str = ''
+    value_column: str = ''
 
     @property
     def url(self):
-        return SHILLER if self.source == 'shiller' else FRED + self.fred_id
+        return SHILLER if self.source == 'shiller' else self.address if self.source == 'csv' else FRED + self.fred_id
 
     @property
     def page(self):
-        return SHILLER if self.source == 'shiller' else 'https://fred.stlouisfed.org/series/' + self.fred_id
+        return SHILLER if self.source == 'shiller' else self.address if self.source == 'csv' else 'https://fred.stlouisfed.org/series/' + self.fred_id
 
 
 INDICATORS = (
@@ -62,17 +67,42 @@ INDICATORS = (
     Indicator('dividend_yield', 'Stock dividend yield', '', 'U.S. (S&P 500)', 'percent',
               "The S&P 500 dividend over its price, from Shiller's data.",
               'Another long-range valuation signal for stock returns, measured differently from CAPE.', source='shiller', field='dividend_yield'),
+    Indicator('rent_cpi_sd', 'Rent index (San Diego, BLS)', 'CUUSA424SEHA', 'San Diego-Carlsbad metro', 'index',
+              "The Bureau of Labor Statistics' consumer price index for the rent of a primary residence in San Diego, once a year.",
+              'Used only to cross-check Zillow rents on Sources and rules. It is yearly, so it is not offered as a monthly model input.', check_only=True),
 )
+BUILT_IN = INDICATORS
 BY_KEY = {i.key: i for i in INDICATORS}
 KEYS = tuple(BY_KEY)
-ACTIVE_KEYS = tuple(i.key for i in INDICATORS if not i.retired)
+ACTIVE_KEYS = tuple(i.key for i in INDICATORS if not i.retired and not i.check_only)
+
+
+def install(repo):
+    """Add the series administrators added (custom_series) to the list, so every page and job sees them. Safe to call often."""
+    global INDICATORS, KEYS, ACTIVE_KEYS
+    from sqlalchemy import select
+    from marketmirror.database.design import custom_series
+    try:
+        rows = repo.rows(select(custom_series).order_by(custom_series.c.added_at))
+    except Exception:
+        return INDICATORS
+    added = tuple(Indicator(r['series_key'], r['name'], '', r['area'], r['unit'], f"Added by an administrator ({r['frequency']} data).",
+                            'Chosen by an administrator as a possible model input.', zero_ok=bool(r['zero_ok']), source='csv', custom=True,
+                            address=r['address'], date_column=r['date_column'], value_column=r['value_column']) for r in rows)
+    INDICATORS = BUILT_IN + added
+    BY_KEY.clear()
+    BY_KEY.update({i.key: i for i in INDICATORS})
+    KEYS = tuple(BY_KEY)
+    ACTIVE_KEYS = tuple(i.key for i in INDICATORS if not i.retired and not i.check_only)
+    return INDICATORS
 RETIRED_NOTE = ('U.S. unemployment, recession months, months of supply of new homes and San Diego building permits are no longer downloaded '
                 'or offered for training. Their stored data stays so older models can still be read.')
 
 
 def adapters():
-    from marketmirror.data.providers import FredAdapter, ShillerFieldAdapter
-    return [ShillerFieldAdapter(i.key, i.field) if i.source == 'shiller' else FredAdapter(i.key, i.url) for i in INDICATORS if not i.retired]
+    from marketmirror.data.providers import FredAdapter, ShillerFieldAdapter, CsvAdapter
+    return [ShillerFieldAdapter(i.key, i.field) if i.source == 'shiller' else CsvAdapter(i.key, i.url, i.date_column, i.value_column, 'San Diego, CA' if 'San Diego' in i.area else 'US')
+            if i.source == 'csv' else FredAdapter(i.key, i.url) for i in INDICATORS if not i.retired]
 
 
 def check(rows, key):
@@ -90,6 +120,7 @@ def check(rows, key):
 
 def download(repo, progress=print, stop_requested=None, only=None, backup_fn=None, force=False):
     """Download each indicator (or the ones in `only`), check it and store it. Indicators downloaded in the last 24 hours are skipped unless force is set."""
+    install(repo)
     from marketmirror.data.maintenance import recently_downloaded, RECENT_HOURS
     from marketmirror.core.config import ROOT
     if backup_fn is None:
@@ -152,6 +183,7 @@ def download(repo, progress=print, stop_requested=None, only=None, backup_fn=Non
 
 def available(repo):
     """{key: {'months', 'first', 'last', 'retrieved_at', 'url', 'sha256'}} for indicators that have been downloaded."""
+    install(repo)
     from sqlalchemy import select, func
     from marketmirror.database.read import observation_view as observations, source_view as sources
     out = {}
@@ -176,6 +208,7 @@ NAMES_ALSO = {'rate15': '15-year mortgage rate'}
 
 def choices(repo):
     """Every extra input that can be chosen now: market extras that have data, and downloaded indicators."""
+    install(repo)
     from sqlalchemy import select, func
     from marketmirror.database.read import observation_view as observations
     have = {r['source'] for r in repo.rows(select(observations.c.source, func.count().label('n')).where(observations.c.source.in_(tuple(MARKET_EXTRAS))).group_by(observations.c.source)) if r['n']}
@@ -185,6 +218,7 @@ def choices(repo):
 
 
 def chosen(repo):
+    install(repo)
     from marketmirror.operations import automation
     saved = (automation.load(repo, INPUTS_KEY) or {}).get('extra') or []
     return tuple(k for k in saved if k in MARKET_EXTRAS or k in ACTIVE_KEYS)
@@ -192,6 +226,7 @@ def chosen(repo):
 
 def save_chosen(repo, keys):
     """Save the chosen extra inputs; only inputs that have data can be chosen."""
+    install(repo)
     from marketmirror.operations import automation
     allowed = choices(repo)
     wrong = [k for k in keys if k not in allowed]

@@ -216,6 +216,44 @@ def providers_card():
                               status=('All set', 'ok') if not missing else ('Needs setup', 'warn'))
 
 
+def cross_check_card(repo):
+    """Our main data beside another trusted source, year by year (team review: credible outside checks)."""
+    from marketmirror.data import cross_check
+    try:
+        _, rows = repo.snapshot()
+    except Exception:
+        rows = []
+    parts = []
+    for pair in cross_check.compare(rows):
+        if not pair['years']:
+            where = 'with Market data ticked' if pair['label'] == 'Home values' else f'with {ui.escape(pair["other"])} ticked under Economic indicators'
+            parts.append(f'<h3>{ui.escape(pair["label"])}</h3><p>Not enough data yet: run Update data on Data updates {where}.</p>')
+            continue
+        tag = {'Close': 'ok', 'Some difference': 'warn', 'Differs': 'bad'}
+        body = [[p['year'], f'{p["main"]:+.2f}%', f'{p["other"]:+.2f}%', f'{p["gap"]:+.2f}', ui.status_tag(p['verdict'], tag[p['verdict']])] for p in pair['years']]
+        parts.append(f'<h3>{ui.escape(pair["label"])}: close in {pair["close"]} of {len(pair["years"])} years</h3><p class="hint">{ui.escape(pair["why"])}</p>'
+                     + ui.table(['Year', pair['main'], pair['other'], 'Gap (points)', 'Result'], body, f'{pair["label"]} cross-check'))
+    return ui.card('Cross-check with other sources', ''.join(parts), 'cross-check',
+                   note='Each year\'s change in the yearly average, ours beside another trusted source for San Diego. Close means within 3 points; '
+                        'Differs means more than 6.' + ui.info('About the cross-check', '<p>Two sources rarely match exactly because they measure different things. '
+                        'What matters is that they move the same way. A year marked Differs is worth a look on Data updates before training.</p>'
+                        '<p>The BLS rent index is published once a year, so it is used only here and is never a model input.</p>'))
+
+
+def sources_body(repo, t, preview=''):
+    """Data updates > Sources and rules: providers and keys, added series, missing data points and hold limits."""
+    from marketmirror.admin.pages.data import limits_form
+    from marketmirror.admin.pages.series import add_card
+    return (ui.heading('Sources and rules', 'Where the data comes from, how missing months are filled and how large a revision must be to wait for review.')
+            + providers_card() + cross_check_card(repo) + add_card(repo, t, preview)
+            + ui.card('Missing data points', gaps_form(repo, t), 'gaps')
+            + ui.card('Hold limits for revisions', limits_form(repo, t), 'limits',
+                      note='A revised past value larger than these limits waits in Held revisions; smaller corrections load normally. The defaults are 50% and 10 points.'
+                      + ui.info('About hold limits', '<p>Sources sometimes correct numbers they published before. A small correction is normal and loads by itself.</p>'
+                                '<p>A big one could be a mistake, so it waits for you in Held revisions. Example: with the 50% limit, a home value that changes from '
+                                '$400,000 to $650,000 (62% more) waits; one that changes to $410,000 loads.</p>')))
+
+
 def forecast_form(repo, t):
     """How many years past the last verified data the forecasts run. Saving prepares the forecasts again."""
     from marketmirror.data.prepared_market import forecast_years, FORECAST_YEARS, LOWEST_YEARS, HIGHEST_YEARS
@@ -371,17 +409,7 @@ def register(router, ctx):
         row = ctx.session(request)
         if not row:
             return RedirectResponse('/admin/login', 303)
-        repo, t = request.app.state.repo, row['csrf']
-        from marketmirror.admin.pages.data import limits_form
-        body = (ui.heading('Sources and rules', 'Where the data comes from, how missing months are filled and how large a revision must be to wait for review.')
-                + providers_card()
-                + ui.card('Missing data points', gaps_form(repo, t), 'gaps')
-                + ui.card('Hold limits for revisions', limits_form(repo, t), 'limits',
-                          note='A revised past value larger than these limits waits in Held revisions; smaller corrections load normally. The defaults are 50% and 10 points.'
-                          + ui.info('About hold limits', '<p>Sources sometimes correct numbers they published before. A small correction is normal and loads by itself.</p>'
-                                    '<p>A big one could be a mistake, so it waits for you in Held revisions. Example: with the 50% limit, a home value that changes from '
-                                    '$400,000 to $650,000 (62% more) waits; one that changes to $410,000 loads.</p>')))
-        return ctx.page('Sources and rules', body, row, active='sources')
+        return ctx.page('Sources and rules', sources_body(request.app.state.repo, row['csrf']), row, active='sources')
 
     @router.get('/admin/accounts')
     def accounts_page(request: Request):

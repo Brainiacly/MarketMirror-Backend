@@ -71,7 +71,7 @@ def tensor_for(net,values):
 
 def prepare(rows,optional=()):
     features=TARGETS+tuple(dict.fromkeys(optional))
-    if any(k not in OPTIONAL for k in features[5:]):raise ValueError('Unknown optional feature')
+    if any(k not in ('rate15','rate30','cpi') and k not in INDICATORS for k in features[5:]):raise ValueError('Unknown optional feature')
     series={k:{} for k in features}
     for row in rows:
         k=row['source'];m=row['month'];v=float(row['value'])
@@ -480,6 +480,7 @@ def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,stop_requested=None,seed=None):
     """Train a new candidate on a copy of the verified data; the approved model stays in use (NFR-MOD-05)."""
     settings=replace(settings or TrainingSettings(),bias_init=0.)
+    from marketmirror.data import indicators as _ind;_ind.install(repo)  # series an administrator added
     _,rows=repo.snapshot();months,a,series,features=prepare(rows,optional);tr,va=split(a,settings.lookback)
     if features[5:]:progress('Extra inputs: '+', '.join(features[5:])+' (a model trained with different inputs is a different model)')
     version=uuid.uuid4().hex;started=datetime.now(timezone.utc);folder=ROOT/'runtime'/'models'/ (started.strftime('%Y-%m-%d_%H-%M-%S_UTC')+'_'+version);folder.mkdir(parents=True,exist_ok=False)
@@ -584,6 +585,7 @@ def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,t
 
 
 def _test_candidate(repo,record,progress=print,stop_requested=None):
+    from marketmirror.data import indicators as _ind;_ind.install(repo)  # a model may use a series an administrator added
     def stage(text):
         if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
         progress(text)

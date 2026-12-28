@@ -33,7 +33,7 @@ def fake(monkeypatch, which):
 
 
 def test_indicator_list_uses_fred_ids_and_new_keys():
-    assert [i.fred_id for i in indicators.INDICATORS if i.source == 'fred'] == ['GS10', 'UNRATE', 'SAND706UR', 'USREC', 'SAND706BPPRIVSA', 'MSACSR', 'GASREGWCM']
+    assert [i.fred_id for i in indicators.INDICATORS if i.source == 'fred'] == ['GS10', 'UNRATE', 'SAND706UR', 'USREC', 'SAND706BPPRIVSA', 'MSACSR', 'GASREGWCM', 'CUUSA424SEHA']
     assert [i.key for i in indicators.INDICATORS if i.source == 'shiller'] == ['treasury_long', 'cape', 'dividend_yield']
     from marketmirror.database import seed
     assert set(indicators.KEYS) <= set(seed.codes()), 'every indicator has its own series in the database'
@@ -51,7 +51,7 @@ def test_retired_indicators_appear_nowhere_an_administrator_works(repo):
         assert name not in pages, name
     assert 'Unemployment rate (San Diego)' in pages
     assert set(indicators.ACTIVE_KEYS) == {'yield10', 'unemployment_sd', 'gas_west', 'treasury_long', 'cape', 'dividend_yield'}
-    assert {a.key for a in indicators.adapters()} == set(indicators.ACTIVE_KEYS)
+    assert {a.key for a in indicators.adapters()} == set(indicators.ACTIVE_KEYS) | {'rent_cpi_sd'}, 'the BLS rent index is downloaded only for the cross-check'
     from marketmirror.operations import automation
     automation.save(repo, indicators.INPUTS_KEY, {'extra': ['recession', 'permits_sd', 'gas_west']})
     assert indicators.chosen(repo) == ('gas_west',)
@@ -84,7 +84,7 @@ def test_download_stores_indicators_and_one_failure_does_not_stop_others(repo, m
 
 def test_retired_indicators_are_not_downloaded_or_offered():
     keys = [a.key for a in indicators.adapters()]
-    assert keys == ['yield10', 'unemployment_sd', 'gas_west', 'treasury_long', 'cape', 'dividend_yield']
+    assert keys == ['yield10', 'unemployment_sd', 'gas_west', 'treasury_long', 'cape', 'dividend_yield', 'rent_cpi_sd']
     assert not {'unemployment_us', 'recession', 'permits_sd', 'supply_new'} & set(indicators.ACTIVE_KEYS)
     assert 'rate15' not in indicators.MARKET_EXTRAS and indicators.names(['rate15']) == ['15-year mortgage rate']
 

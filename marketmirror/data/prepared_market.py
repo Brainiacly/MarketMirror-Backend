@@ -207,6 +207,7 @@ def indicator_maps(rows):
 
 def prepare(repo,progress=print,stop_requested=None):
     """Publish verified data, Table 15 estimates and approved forecasts as one shared version."""
+    from marketmirror.data import indicators as _ind;_ind.install(repo)
     sources,rows=repo.snapshot();data=gap_engine.observed_maps(rows);policy=gap_policy.load(repo)
     if stop_requested and stop_requested():raise RuntimeError("Preparation cancelled; published dataset retained")
     estimates,gaps=gap_engine.reconstruct(data,policy,progress);projections={k:{} for k in data};report={'gaps':gaps,'forecast_policy':publication_policy(data)};model=next((m for m in repo.models() if m['state']=='approved' and m['metadata_json'].get('protocol')=='five-v1' and m['metadata_json'].get('baseline_policy')==five.BASELINE_POLICY and m['metadata_json'].get('eligible') and m['metadata_json'].get('admin_tested')),None)

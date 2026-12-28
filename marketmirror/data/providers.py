@@ -153,6 +153,77 @@ class FhfaAdapter(FredAdapter):
         return [self.row('San Diego, CA',str(pd.Period(date,'M')),value) for date,value in zip(dates,values) if pd.notna(value)]
 
 
+def number_column(series):
+    """Text cells to numbers: thousands commas, $ and % are dropped; FRED's '.' and blank cells are missing. Returns (values, cells that are not numbers)."""
+    text=series.astype(str).str.strip()
+    missing=text.isin(('','.','nan','NaN','None','NA','N/A','n/a','#N/A'))|series.isna()
+    clean=text.str.replace(',','',regex=False).str.replace('$','',regex=False).str.replace('%','',regex=False)
+    values=pd.to_numeric(clean.where(~missing),errors='coerce')
+    return values,text[values.isna()&~missing]
+
+
+def column_report(raw):
+    """Data updates > Sources and rules > Add a data series: every column of a CSV file with its kind (date, number or text) and examples,
+    so the administrator picks the date and value columns from what the file really holds."""
+    df=pd.read_csv(BytesIO(raw),dtype=str,keep_default_na=False)
+    if df.empty or len(df.columns)<2:raise ValueError('The file needs at least two columns and one row')
+    out=[]
+    for col in df.columns:
+        cells=df[col]
+        filled=cells[~cells.str.strip().isin(('','.'))]
+        dates=pd.to_datetime(filled,errors='coerce',format='mixed') if len(filled) else pd.Series(dtype='datetime64[ns]')
+        numbers,bad=number_column(cells)
+        date_share=float(dates.notna().mean()) if len(filled) else 0.
+        number_share=1-len(bad)/len(filled) if len(filled) else 0.
+        kind='date' if date_share>=.9 and not (number_share>=.9 and filled.str.fullmatch(r'-?[\d,.$%]+').all() and not filled.str.contains('-',regex=False).any()) else 'number' if number_share>=.9 else 'text'
+        out.append({'name':str(col),'kind':kind,'filled':int(len(filled)),'bad':int(len(bad)) if kind=='number' else 0,
+                    'first':[str(v) for v in filled.head(2)],'last':[str(v) for v in filled.tail(2)]})
+    return out
+
+
+def frequency_of(dates):
+    """monthly, quarterly, annual, weekly or daily from the typical gap between dates."""
+    d=pd.Series(sorted(pd.to_datetime(dates).dropna().unique()))
+    if len(d)<3:return 'irregular'
+    gap=float(d.diff().dt.days.median())
+    return 'daily' if gap<=2 else 'weekly' if gap<=8 else 'monthly' if gap<=40 else 'quarterly' if gap<=100 else 'annual' if gap<=400 else 'irregular'
+
+
+def safe_address(address):
+    """A FRED series ID, or an https address of a public website. Addresses inside a private network or on this server are refused."""
+    import ipaddress,socket
+    address=str(address or '').strip()
+    if re.fullmatch(r'[A-Za-z0-9_]{1,40}',address):return 'https://fred.stlouisfed.org/graph/fredgraph.csv?id='+address.upper()
+    parts=urlparse(address)
+    if parts.scheme!='https' or not parts.hostname or parts.username or parts.password:raise ValueError('Enter a FRED series ID (like CUUSA424SEHA) or an https:// address of a CSV file.')
+    try:infos=socket.getaddrinfo(parts.hostname,443)
+    except OSError as exc:raise ValueError(f'{parts.hostname} could not be found.') from exc
+    for info in infos:
+        ip=ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            raise ValueError('That address is inside a private network or on this server, so it cannot be used.')
+    return address
+
+
+@dataclass(frozen=True)
+class CsvAdapter(Adapter):
+    """A data series an administrator added: the chosen date and value columns of a CSV file, averaged to one value per month."""
+    date_column:str='DATE'
+    value_column:str=''
+    region:str='US'
+    def parse(self,raw):
+        df=pd.read_csv(BytesIO(raw),dtype=str,keep_default_na=False)
+        for col in (self.date_column,self.value_column):
+            if col not in df.columns:raise ValueError(f'The file no longer has the column "{col}"')
+        dates=pd.to_datetime(df[self.date_column],errors='coerce',format='mixed')
+        values,bad=number_column(df[self.value_column])
+        if len(bad):raise ValueError(f'{len(bad)} cells in "{self.value_column}" are not numbers, first "{bad.iloc[0]}"')
+        keep=dates.notna()&values.notna()
+        if not keep.any():raise ValueError('No row has both a date and a number')
+        series=values[keep].groupby(dates[keep].dt.strftime('%Y-%m')).mean()
+        return [self.row(self.region,m,v) for m,v in series.items()]
+
+
 def quarterly_fill(values):
     """Estimated monthly FHFA values: each quarter's index carried to its next two months."""
     out={}

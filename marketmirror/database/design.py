@@ -278,6 +278,13 @@ alerts = Table('alerts', metadata,
     # Added: a problem report's alert points to the report instead of copying its text.
     Column('report_id', Integer, ForeignKey('problem_reports.report_id', ondelete='SET NULL')),
     CheckConstraint("email_status IN ('not_set_up','queued','sent','failed','off')", name='ck_alert_email'))
+# Added: Data updates > Sources and rules, a data series an administrator added (FRED series or a CSV file), with the columns picked for its dates and values.
+custom_series = Table('custom_series', metadata,
+    Column('series_key', String(CODE), primary_key=True), Column('name', String(100), nullable=False), Column('address', String(1024), nullable=False),
+    Column('date_column', String(80), nullable=False), Column('value_column', String(80), nullable=False), Column('area', String(80), nullable=False),
+    Column('unit', String(20), nullable=False), Column('zero_ok', Boolean, nullable=False), Column('frequency', String(20), nullable=False),
+    Column('added_at', DateTime, nullable=False),
+    CheckConstraint("frequency IN ('monthly','quarterly','annual','weekly','daily','irregular')", name='ck_custom_frequency'))
 # Added: Settings > Notifications, for each kind of event: whether it opens an alert and whether it is emailed. A kind with no row uses its default.
 notification_rules = Table('notification_rules', metadata,
     Column('kind', String(CODE), primary_key=True), Column('make_alert', Boolean, nullable=False), Column('send_email', Boolean, nullable=False))
@@ -312,7 +319,7 @@ REPORT_TABLES = ('measures', 'horizons', 'regions', 'check_types', 'data_sources
                  'test_results', 'backups', 'restores', 'survey_responses')
 ADDED_TABLES = ('start_prices', 'minimum_cash', 'job_settings', 'site_settings', 'calculation_values', 'site_images', 'layout_items',
                 'dashboard_dismissals', 'report_categories', 'report_statuses', 'problem_reports', 'site_fonts', 'training_settings',
-                'training_inputs', 'loan_terms', 'national_values', 'calculation_sources', 'held_backfills', 'forecast_settings', 'chart_colors', 'notification_rules')
+                'training_inputs', 'loan_terms', 'national_values', 'calculation_sources', 'held_backfills', 'forecast_settings', 'chart_colors', 'notification_rules', 'custom_series')
 
 for _table in metadata.tables.values():
     _table.dialect_kwargs.update(mysql_engine='InnoDB', mysql_charset='utf8mb4', mysql_collate='utf8mb4_0900_ai_ci')

@@ -82,7 +82,8 @@ def test_other_sites_and_the_server_address_follow_the_settings(monkeypatch):
     assert 'access-control-allow-origin' not in other.headers and other.json()['cookie'] is None
     assert client.options('/admin/echo', headers={'Origin': 'https://evil.test'}).status_code == 405
     assert client.get('/static/admin.mjs', headers={'Origin': PAGES}).headers['access-control-allow-origin'] == PAGES
-    assert 'access-control-allow-origin' not in client.get('/static/admin.mjs').headers
+    plain = client.get('/static/admin.mjs').headers
+    assert plain['access-control-allow-origin'] == PAGES and 'Origin' in plain['vary'], 'a saved copy works for the Pages admin page too'
     assert client.get('/api/data').json() == {'ok': True}
     assert client.get('/admin').text == '<p>Admin</p>', 'open at the server address until MM_ADMIN_SHELL_ONLY is set'
     monkeypatch.setenv('MM_ADMIN_SHELL_ONLY', 'true')
@@ -93,6 +94,7 @@ def test_other_sites_and_the_server_address_follow_the_settings(monkeypatch):
     assert client.get('/static/admin.mjs').status_code == 200, 'styles and scripts stay available to the Pages admin page'
     monkeypatch.delenv('MM_PUBLIC_FRONTEND_ORIGIN')
     assert client.get('/admin', headers=SHELL).status_code == 404, 'with no Pages address set, nothing is answered across sites'
+    assert 'access-control-allow-origin' not in client.get('/static/admin.mjs', headers={'Origin': PAGES}).headers
 
 
 def test_the_real_app_answers_the_pages_admin_page(tmp_path, monkeypatch):
@@ -114,3 +116,27 @@ def test_the_real_app_answers_the_pages_admin_page(tmp_path, monkeypatch):
         assert page.headers['vary'].count('Origin') <= 1
         assert client.get('/admin', headers=SHELL).headers['x-mm-location'] == '/admin/login'
         assert client.get('/api/health', headers={'Origin': PAGES}).headers['access-control-allow-origin'] == PAGES
+
+
+def test_the_not_completed_page_without_admin_pages_or_a_readable_sign_in(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+    from sqlalchemy import create_engine
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from api_fixture import create_app
+    from marketmirror.database.repository import Repository
+    from marketmirror.web import api
+    url = f'sqlite:///{tmp_path / "e.db"}'
+    Repository(create_engine(url)).initialize()
+    monkeypatch.setattr(api, 'database_url', lambda test=False: url)
+    monkeypatch.setenv('MM_ADMIN_PASSWORD', 'Shell-Test-Password-1')
+    with TestClient(create_app(None, admin=False)) as client:
+        plain = client.get('/admin/anything')
+        assert plain.status_code == 404 and '<h1>Not completed</h1>' in plain.text and 'href="/admin"' in plain.text, 'the visitor-only app has no admin frame'
+    with TestClient(create_app(None)) as client:
+        def broken(request):
+            raise RuntimeError('database busy')
+        monkeypatch.setattr(client.app.state.admin, 'session', broken)
+        framed = client.get('/admin/no-such-page')
+        assert framed.status_code == 404 and 'Not completed' in framed.text and 'class="site-footer admin-footer"' in framed.text
+        assert 'id="sidebarToggle"' not in framed.text, 'no sign-in could be read, so no menu'

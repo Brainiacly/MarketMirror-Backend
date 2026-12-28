@@ -109,7 +109,7 @@ def register(router, ctx):
                        f'data-confirm="The selected backup files are removed from the server. This cannot be undone. The latest copy is always kept." '
                        f'data-confirm-action="Delete backups" data-danger>{token}</form>'
                        + ui.table(['Select', 'Created', 'Why it was made', 'Check', 'Size', 'File', 'Actions'], rows, 'Database backups')
-                       + '<script type="module" src="/static/backups.mjs?v=1"></script>')
+                       + '<script type="module" src="/static/backups.mjs?v=2"></script>')
         else:
             listing = '<p>No backups yet.</p>'
         body += ui.card('Storage used', storage_chart(backup_tools.storage()), 'storage',

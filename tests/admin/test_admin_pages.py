@@ -204,7 +204,10 @@ def test_frame_sidebar_and_errors(repo, client):
     assert 'id="sidebarToggle"' in page and 'Collapse sidebar' in page and 'id="confirmDialog"' in page and 'Signed in as </span><span class="who-name">Admin</span>' in page and '<h1 class="top-title">' in page
     assert page.count('aria-current="page"') == 1
     missing = client.get('/admin/data/unknown', headers={'referer': 'http://testserver/admin/data'})
-    assert missing.status_code == 404 and 'href="http://testserver/admin/data"' in missing.text
+    assert missing.status_code == 404 and '<a class="btn btn-primary" href="/admin/data">Go back</a>' in missing.text
+    assert 'class="site-footer admin-footer"' in missing.text and 'id="sidebarToggle"' in missing.text, 'the error page has the same frame as every admin page'
+    elsewhere = client.get('/admin/data/unknown', headers={'referer': 'https://evil.test/admin/x'})
+    assert '<a class="btn btn-primary" href="/admin">Go back</a>' in elsewhere.text
     assert client.get('/api/nothing').json() == {'detail': 'Not Found'}
 
 

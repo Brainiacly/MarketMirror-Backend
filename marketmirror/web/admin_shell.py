@@ -58,8 +58,9 @@ class AdminShell:
         if scope['method'] == 'OPTIONS' and from_pages:
             return await self.preflight(send, allowed)
         if static:
-            # Styles, scripts and pictures for the admin screens shown on Pages (scripts loaded as modules need this header).
-            return await self.app(scope, receive, self.with_cors(send, allowed) if from_pages else send)
+            # Styles, scripts and pictures for the admin screens shown on Pages. Every copy carries the Pages address, asked from there or not:
+            # the browser reuses a saved copy for later requests, and a script saved without it could not run on the Pages admin page.
+            return await self.app(scope, receive, self.with_cors(send, allowed) if allowed else send)
         shell = from_pages and SHELL in headers
         if not shell:
             if shell_only():

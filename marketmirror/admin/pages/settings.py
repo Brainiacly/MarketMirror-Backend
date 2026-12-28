@@ -310,7 +310,7 @@ def register(router, ctx):
                    '<p class="hint">Preview only: nothing changes for visitors until you select Save.</p></div>')
         groups['site'] += ui.card('How the public site looks', settings_form('settings/view', t, 'Save', pick) + preview, 'view',
                                   note='Pick a look and where the page links go. The preview shows it before you save. Every calculation is the same in every look.')
-        groups['site'] += '<script type="module" src="/static/site_preview.mjs?v=1"></script>'
+        groups['site'] += '<script type="module" src="/static/site_preview.mjs?v=2"></script>'
         groups['pictures'] = pictures_card(repo, t) + charts_card(repo, t)
         from marketmirror.core import secrets as _secrets
         groups['calc'] += calculations_card(repo, t)

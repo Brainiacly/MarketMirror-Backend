@@ -63,7 +63,7 @@ def restore_form(t, name, locked, compact=False):
     form = ui.form('recovery/restore', t, 'Restore backup', inner, 'danger',
                    confirm=('Restore this backup?', f'Every table is replaced with {name}. A backup of the current database is made first, and you will be signed out.', 'Confirm restore', True),
                    disabled_reason=locked)
-    return f'<details class="row-action"><summary class="btn btn-secondary">Restore…</summary>{form}</details>' if compact else form
+    return ui.dialog('Restore', f'Restore {name}', form, intro='Every table is replaced with this backup. A backup of the current database is made first.') if compact else form
 
 
 def register(router, ctx):
@@ -95,7 +95,7 @@ def register(router, ctx):
                              ui.escape(why.get(b.name, 'Not recorded').capitalize()), backup_check(b), mb(b.stat().st_size), f'<small>{ui.escape(b.name)}</small>',
                              ui.actions(f'<a class="btn btn-secondary" href="/admin/backups/view?backup={quote(b.name)}">Open</a>', restore_form(t, b.name, locked, compact=True),
                                         delete_form(t, b.name, kept, locked))])
-            restore = (f'<details class="bulk-restore" id="backupRestore"><summary class="btn btn-secondary" aria-disabled="true">Restore…</summary>'
+            restore = (f'<details class="bulk-restore" id="backupRestore"><summary class="btn btn-secondary" aria-disabled="true">Restore selected</summary>'
                        f'<form method="post" action="/admin/recovery/restore" data-confirm-title="Restore this backup?" '
                        f'data-confirm="Every table is replaced with the selected backup. A backup of the current database is made first, and you will be signed out." '
                        f'data-confirm-action="Confirm restore" data-danger>{token}<input type="hidden" name="backup" id="backupRestoreName" value="">'

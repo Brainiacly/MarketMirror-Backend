@@ -124,5 +124,4 @@
   .stack-on-phone tbody td:first-child { font-weight: 700; padding-bottom: 2px; }
   .stack-on-phone tbody tr { border-bottom: 1px solid var(--line); }
   .stack-on-phone tbody td:last-child { grid-column: 1 / -1; border-top: 0; padding-top: 0; }
-  .stack-on-phone td details.row-action[open] { min-width: 0; }
 }

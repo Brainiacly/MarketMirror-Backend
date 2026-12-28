@@ -155,7 +155,11 @@ test('starting values: random or set shows its own boxes; each one builds a box 
   const open = page(`<form><input type="radio" data-switch="c-bias" value="set" checked><select data-scope="c-bias"><option value="each" selected>Each</option></select>
     <div data-each-grid="bias"></div><script data-each-values="bias">{broken</script></form>`);
   admin.initStartValues(open.document);
-  assert.equal(open.document.querySelector('[data-each-grid]').dataset.built, '1', 'opened on Each: built at once, even from unreadable values');
+  assert.equal(open.document.querySelector('[data-each-grid]').dataset.built, undefined, 'not built while its window is closed');
+  fire(open.window, open.document.querySelector('form'), 'toggle', { newState: 'closed' });
+  assert.equal(open.document.querySelector('[data-each-grid]').dataset.built, undefined);
+  fire(open.window, open.document.querySelector('form'), 'toggle', { newState: 'open' });
+  assert.equal(open.document.querySelector('[data-each-grid]').dataset.built, '1', 'built when the window opens, even from unreadable values');
   fire(open.window, open.document.querySelector('form'), 'submit');
 });
 
@@ -437,6 +441,8 @@ test('the rarer ways through: no storage, no paths given, no values sent, links 
   const grids = page(`<form><input type="radio" data-switch="t-weight" value="set" checked><select data-scope="t-weight"><option value="each" selected>Each</option></select>
     <div><div data-each-grid="weight"></div></div><div><input name="bias_each" value="old"><div data-each-grid="bias" data-built=""></div></div></form>`);
   admin.initStartValues(grids.document);
+  fire(grids.window, grids.document.querySelector('form'), 'toggle', { newState: 'open' });
+  assert.equal(grids.document.querySelector('[data-each-grid="weight"]').dataset.built, '1');
   assert.equal(grids.document.querySelectorAll('input[data-param]').length, 0);
   grids.document.querySelector('[data-each-grid="bias"]').dataset.built = '';
   fire(grids.window, grids.document.querySelector('form'), 'submit');

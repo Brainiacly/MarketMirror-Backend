@@ -167,11 +167,13 @@ export function initStartValues(doc) {
   for (const form of doc.querySelectorAll?.('form') || []) {
     if (!form.querySelector('[data-switch]')) continue;
     show(form);
+    // The boxes are built only when their window is open: a page can hold many Clone windows with thousands of values each.
+    const buildShown = (root) => { for (const g of root.querySelectorAll('[data-each-grid]')) if (!g.closest('[data-when]')?.hidden) build(g); };
     form.addEventListener('change', (e) => {
       show(form);
-      if (e.target.matches?.('[data-scope]') && e.target.value === 'each') for (const g of form.querySelectorAll('[data-each-grid]')) build(g);
+      if (e.target.matches('[data-scope]') && e.target.value === 'each') buildShown(e.target.closest('[popover]') || form);
     });
-    for (const scope of form.querySelectorAll('[data-scope]')) if (scope.value === 'each') for (const g of form.querySelectorAll('[data-each-grid]')) build(g);
+    form.addEventListener('toggle', (e) => { if (e.newState === 'open') buildShown(e.target); }, true);
     form.addEventListener('submit', () => {
       for (const grid of form.querySelectorAll('[data-each-grid]')) {
         const field = grid.parentElement.querySelector(`input[name="${grid.dataset.eachGrid}_each"]`);

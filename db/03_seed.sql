@@ -124,7 +124,7 @@ INSERT IGNORE INTO `system_settings` (`settings_id`, `refresh_day`, `weekly_test
   (1, 20, 6, '00:00', 2, 0, 'America/Los_Angeles', '00:00', 1, 1, 'linear', 0.5, 0.1, 'report', NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
 INSERT IGNORE INTO `training_settings` (`settings_id`, `epochs`, `learning_rate`, `hidden`, `layers`, `lookback`, `bias`, `bias_init`, `patience`, `max_epochs`, `min_epochs`, `checkpoint_recent`, `checkpoint_best`, `recovery_attempts`, `recovery_factor`, `automatic`, `output_head`, `weight_min`, `weight_max`, `bias_min`, `bias_max`, `optimizer`, `adam_beta1`, `adam_beta2`, `adam_epsilon`, `weight_decay`) VALUES
-  (1, 1000, 0.0001, 32, 1, 24, 1, 0.0, 20, 0, 100, 5, 5, 3, 0.5, 1, 'linear', -1.0, 1.0, -1.0, 1.0, 'adam', 0.9, 0.999, 1e-08, 0.0);
+  (1, 1000, 0.0001, 32, 1, 24, 1, 0.0, 20, 0, 100, 5, 5, 3, 0.5, 1, 'linear', -0.18, 0.18, -0.18, 0.18, 'adam', 0.9, 0.999, 1e-08, 0.0);
 
 INSERT IGNORE INTO `market_series` (`series_id`, `measure`, `region_id`, `source_id`, `code`, `price_level`) VALUES
   (1, 'home', 1, 'home', 'home', 'middle'),

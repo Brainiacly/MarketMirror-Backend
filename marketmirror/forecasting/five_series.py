@@ -208,7 +208,7 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
     if best is None:raise ValueError('Training stopped before any candidate could be saved')
     net.load_state_dict(best);net.eval()
     if diagnostics is not None:
-        diagnostics.update(output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else 'independent uniform five-decimal grid [-1, 1]',initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
+        diagnostics.update(output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else f'independent uniform five-decimal grid: weights [{settings.weight_min:g}, {settings.weight_max:g}], biases [{settings.bias_min:g}, {settings.bias_max:g}]',initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
     progress(f'{reason}; chosen epoch {best_epoch} (middle of the best {window} consecutive epochs, average validation loss {best_average:.6f}); its validation loss {best_score:.6f}')
     return net,mean,sd,best_epoch
 
@@ -253,7 +253,7 @@ def recursive_errors(net,a,settings,mean,sd,base,start,end,h):
             present=np.isfinite(hist);inp=np.concatenate((np.where(present,(hist-mean)/sd,0),present.astype(hist.dtype)),axis=2)
             step=net(tensor_for(net,inp)).numpy().astype(np.float64)*sd[:5]+mean[:5]
             step=np.where(np.isfinite(step)&(step>-1),step,np.nan);pred.append(step)
-            nextrow=np.concatenate((step,np.full((len(origins),a.shape[1]-5),np.nan)),axis=1)
+            nextrow=np.concatenate((step,hist[:,-1,5:]),axis=1)  # extra inputs keep their last known value; marked missing they would look unlike training
             hist=np.concatenate((hist[:,1:,:],nextrow[:,None,:]),axis=1)
     predicted=np.prod(1+np.stack(pred,axis=1),axis=1)-1
     actual=np.prod(1+np.stack([a[i:i+h,:5] for i in origins]),axis=1)-1
@@ -350,7 +350,7 @@ def horizon_diagnostics(net,a,settings,mean,sd,tr,va,horizons=(1,3,6,12)):
                 present=np.isfinite(hist);inp=np.concatenate((np.where(present,(hist-mean)/sd,0),present.astype(hist.dtype)),axis=2)
                 step=net(tensor_for(net,inp)).numpy()*sd[:5]+mean[:5]
                 step=np.where(np.isfinite(step)&(step>-1),step,np.nan);pred.append(step)
-                nextrow=np.concatenate((step,np.full((len(origins),a.shape[1]-5),np.nan)),axis=1)
+                nextrow=np.concatenate((step,hist[:,-1,5:]),axis=1)  # extra inputs keep their last known value; marked missing they would look unlike training
                 hist=np.concatenate((hist[:,1:,:],nextrow[:,None,:]),axis=1)
             predicted=np.prod(1+np.stack(pred,axis=1),axis=1)-1
             actual=np.prod(1+np.stack([a[i:i+h,:5] for i in origins]),axis=1)-1
@@ -372,7 +372,7 @@ def generate(net,months,a,series,settings,mean,sd,methods,base,version,horizon=1
             raw=np.asarray(history[-settings.lookback:]);present=np.isfinite(raw);x=np.concatenate((np.where(present,(raw-mean)/sd,0),present.astype(raw.dtype)),axis=1)
             with torch.no_grad():p=net(tensor_for(net,x[None])).numpy()[0]*sd[:5]+mean[:5]
             chosen=np.array([p[k] if methods[t]['method']=='lstm' else base[k] if methods[t]['method']=='statistical' else np.nan for k,t in enumerate(TARGETS)])
-            chosen=np.where(np.isfinite(chosen)&(chosen>-1),chosen,np.nan);change=float(chosen[j]);history.append(np.concatenate((chosen,np.full(a.shape[1]-5,np.nan))).astype(a.dtype))
+            chosen=np.where(np.isfinite(chosen)&(chosen>-1),chosen,np.nan);change=float(chosen[j]);history.append(np.concatenate((chosen,np.asarray(history[-1])[5:])).astype(a.dtype))
             if not math.isfinite(change):break
             level=change if key=='stock' else level*(1+change)
             if not math.isfinite(level) or (key!='stock' and level<=0):break

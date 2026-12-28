@@ -289,3 +289,20 @@ def test_deleting_models(saved):
     with pytest.raises(ValueError, match='in use'):
         fs.delete_model(repo, 'a' * 32)
     assert fs.delete_model(repo, 'b' * 32) == 'candidate'
+
+
+def test_extra_inputs_keep_their_last_value_through_a_multi_month_forecast():
+    # Training always sees the extra inputs present; marking them missing after the first forecast month would show the model something it never learned.
+    months, a, series, features = fs.prepare(market(extra=True), ('rate15',))
+    tr, va = fs.split(a, 6)
+    net, mean, sd, _ = fs.fit_model(a[:va], SMALL, 2, tr, va, seed=9)
+    seen = []
+    real = net.forward
+    net.forward = lambda x: (seen.append(x.detach().clone()), real(x))[1]
+    fs.recursive_errors(net, a, SMALL, mean, sd, fs.baseline(a, tr), va, len(a), 4)
+    last_step = seen[-1]
+    assert bool((last_step[:, -3:, 6 + 5] == 1).all()), 'the extra input is still marked present in the forecast months'
+    rows = fs.generate(net, months, a, series, SMALL, mean, sd, {k: {'method': 'lstm', 'residual_quantile': 1.0} for k in fs.TARGETS}, fs.baseline(a, tr), 'v' * 32, horizon=3)
+    assert len(rows) == 15
+    from marketmirror.forecasting.training_settings import TrainingSettings as T
+    assert (T().weight_min, T().weight_max, T().bias_min, T().bias_max) == (-0.18, 0.18, -0.18, 0.18)

@@ -63,10 +63,11 @@ class TrainingSettings:
     recovery_factor: float = .5
     automatic: bool = True  # smart alpha: raise alpha when validation stops improving, lower it when it overshoots
     output_head: str = "linear"
-    weight_min: float = -1.0
-    weight_max: float = 1.0
-    bias_min: float = -1.0
-    bias_max: float = 1.0
+    # About 1/sqrt(hidden units): with +/-1 the gates saturate and runs swing wildly (measured on the December data: home error 3-41% across seeds).
+    weight_min: float = -0.18
+    weight_max: float = 0.18
+    bias_min: float = -0.18
+    bias_max: float = 0.18
     optimizer: str = 'adam'  # how backpropagated gradients update the weights
     adam_beta1: float = .9       # Adam: how much each step keeps of the previous direction
     adam_beta2: float = .999     # Adam: how much each step keeps of the previous step sizes

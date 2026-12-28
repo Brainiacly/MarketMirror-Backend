@@ -124,11 +124,10 @@ export function initChoiceWindows(doc) {
 export function initStartValues(doc) {
   const show = (form) => {
     for (const el of form.querySelectorAll('[data-mode]')) {
-      const [key, want] = el.dataset.mode.split('='); const kind = key.split('-').pop();
+      const [key, want] = el.dataset.mode.split('=');
       const picked = form.querySelector(`[data-switch="${key}"]:checked`);
       el.hidden = !picked || picked.value !== want;
       if (!picked && el.dataset.mode.endsWith('=random')) el.hidden = false;
-      void kind;
     }
     for (const el of form.querySelectorAll('[data-when]')) {
       const [key, want] = el.dataset.when.split('=');
@@ -143,7 +142,7 @@ export function initStartValues(doc) {
     try { values = JSON.parse(source?.textContent || '{}'); } catch { values = {}; }
     for (const [name, rows] of Object.entries(values)) {
       const box = doc.createElement('details'); box.className = 'each-param';
-      const flat = rows.flat ? rows.flat() : rows;
+      const flat = rows.flat();
       box.innerHTML = `<summary>${name} (${flat.length.toLocaleString('en-US')})</summary>`;
       const list = doc.createElement('div'); list.className = 'each-values';
       (Array.isArray(rows[0]) ? rows : [rows]).forEach((row, r) => row.forEach((v, c) => {
@@ -243,7 +242,7 @@ export function initArrange(doc, storage, path = globalThis.location?.pathname |
   const content = doc.querySelector?.('main .content');
   if (!content || !doc.getElementById('sidebar')) return false;
   // On a page with tabs, sections are arranged within each tab, and each tab remembers its own order.
-  const panels = [...(content.querySelectorAll?.('[role=tabpanel]') || [])];
+  const panels = [...content.querySelectorAll('[role=tabpanel]')];
   const areas = panels.length ? panels.map(panel => [panel, `mm-admin-layout:${path}#${panel.id}`]) : [[content, `mm-admin-layout:${path}`]];
   for (const [area, storeKey] of areas) arrangeIn(doc, area, storeKey, storage);
   // The move and reset controls stay out of everyday work: they appear only after Edit layout is pressed.
@@ -460,7 +459,7 @@ export function initKeepPlace(doc, storage, win = globalThis) {
   const panes = () => [doc.getElementById?.('main'), doc.scrollingElement].filter(Boolean);
   doc.addEventListener?.('submit', event => {
     const form = event.target;
-    if (!form || (form.method || '').toLowerCase() !== 'post' || form.hasAttribute?.('download') || /\/logout$/.test(form.action || '')) return;
+    if (form.method.toLowerCase() !== 'post' || form.hasAttribute('download') || /\/logout$/.test(form.action)) return;
     // A button may name the part of the page to show next (Train shows the training charts, Test the testing charts).
     const land = event.submitter?.dataset?.land || form.dataset?.land || '';
     try { storage?.setItem(key, JSON.stringify({path: here(), tops: panes().map(p => p.scrollTop), land})); } catch { /* storage unavailable */ }
@@ -511,22 +510,25 @@ export function initModelNavigation(doc, storage, path = globalThis.location?.pa
   } catch { /* storage unavailable */ }
 }
 
-if (typeof document !== 'undefined') {
-  initSidebar(document, globalThis.localStorage);
-  initSidebarScroll(document, globalThis.sessionStorage);
-  initConfirm(document);
-  initCopy(document, globalThis.navigator?.clipboard);
-  initClear(document);
-  initIntro(document, globalThis.localStorage);
-  initTabs(document, globalThis.localStorage);
-  initArrange(document, globalThis.localStorage);
-  initAnchors(document);
-  watchJobBar(document);
-  initChoiceWindows(document);
-  initStartValues(document);
-  initModelNavigation(document, globalThis.sessionStorage);
-  initKeepPlace(document, globalThis.sessionStorage);
-  initSigninPicture(document);
-  if (!document.querySelector?.('.workflow-tabs')) watchJob(document);
-  watchJob(document, fetch, setTimeout, 5000, 'tests-run');
+// Everything an admin page needs, started once when the page loads.
+export function start(doc, win = globalThis) {
+  initSidebar(doc, win.localStorage);
+  initSidebarScroll(doc, win.sessionStorage);
+  initConfirm(doc);
+  initCopy(doc, win.navigator?.clipboard);
+  initClear(doc);
+  initIntro(doc, win.localStorage);
+  initTabs(doc, win.localStorage);
+  initArrange(doc, win.localStorage);
+  initAnchors(doc);
+  watchJobBar(doc);
+  initChoiceWindows(doc);
+  initStartValues(doc);
+  initModelNavigation(doc, win.sessionStorage);
+  initKeepPlace(doc, win.sessionStorage);
+  initSigninPicture(doc);
+  if (!doc.querySelector?.('.workflow-tabs')) watchJob(doc);
+  watchJob(doc, fetch, setTimeout, 5000, 'tests-run');
 }
+
+if (typeof document !== 'undefined') start(document);

@@ -280,7 +280,7 @@ export function architecture(a) {
 }
 
 function meter(root, name, fraction, value, color) {
-  const fig = (root.ownerDocument || root).querySelector(`[data-meter="${name}"]`); if (!fig) return;
+  const fig = root.ownerDocument.querySelector(`[data-meter="${name}"]`); if (!fig) return;
   const ring = fig.querySelector(".value");
   const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
   ring.style.strokeDasharray = `${RING}`; ring.style.strokeDashoffset = `${RING * (1 - f)}`;
@@ -332,11 +332,12 @@ export function render(doc, data, hover = null) {
   const epochs = data.epochs || [], last = epochs[epochs.length - 1] || {}, first = epochs[0] || {};
   const running = Boolean(data.live && data.live.running);
   // Training and testing can run at once: the testing lab follows the test job, the training lab the training job.
-  const testing = running && (Boolean(data.live?.test_label) || Boolean(data.stage) || /test/i.test(data.live?.label || "") && !/training/i.test(data.live?.label || ""));
-  const trainingNow = running && !/^testing model/i.test(data.live?.label || "") && !(data.live?.test_label && data.live.test_label === data.live.label);
+  const label = String((running && data.live.label) || "");
+  const testing = running && (Boolean(data.live.test_label) || Boolean(data.stage) || /test/i.test(label) && !/training/i.test(label));
+  const trainingNow = running && !/^testing model/i.test(label) && !(data.live.test_label && data.live.test_label === label);
   const saved = data.mode === "model" ? `Model ${data.id.slice(0, 8)} · ${data.state}` : "";
   const pill = doc.getElementById("labPill");
-  const afterTraining = running && /^testing model/i.test(data.live?.label || "");
+  const afterTraining = running && /^testing model/i.test(label);
   if (pill) { pill.textContent = trainingNow ? "Training" : afterTraining ? "Testing (after training)" : saved ? "Saved model" : "Idle"; pill.dataset.state = trainingNow ? "running" : "idle"; }
   setText(doc, "labJob", saved ? `${saved}${data.stop_reason ? ` · ${data.stop_reason}` : ""}` : trainingNow ? data.live.label : "No training is running.");
   const tpill = doc.getElementById("testPill");
@@ -489,8 +490,7 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   const pick = doc.querySelector("[data-job-select]");
   let latest = null, hover = null, timer = null, requestNumber = 0;
   // Watch on the job bar opens this page for one run (?job= or ?test=): show that run until another is picked.
-  let wanted = "";
-  try { wanted = new URLSearchParams(globalThis.location?.search || "").get(kind === "test" ? "test" : "job") || ""; } catch { /* no address */ }
+  const wanted = new URLSearchParams(globalThis.location?.search ?? "").get(kind === "test" ? "test" : "job") || "";
   const tick = async () => {
     const request = ++requestNumber;
     const chosen = (pick && pick.value) || wanted;

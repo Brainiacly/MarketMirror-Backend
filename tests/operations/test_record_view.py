@@ -43,9 +43,9 @@ def test_models_on_record_with_settings_inputs_last_test_and_files(tmp_path):
 
 def test_a_plain_summary_and_a_note_for_every_table():
     s = rv.summary(rows())
-    assert s == {'models': 2, 'in_use': 1, 'new': 1, 'used_before': 0, 'rejected': 0, 'deleted': 1, 'tested': 1, 'data_through': '2026-11',
+    assert s == {'models': 2, 'in_use': 1, 'new': 1, 'used_before': 0, 'rejected': 0, 'deleted': 1, 'tested': 1, 'untested': 1, 'data_through': '2026-11',
                  'observations': 2, 'forecasts': 1234}
-    assert rv.words(s) == '2 models (1 in use, 1 tested, 1 new); 1 deleted kept on record; verified data to 2026-11; 1,234 forecasts'
+    assert rv.words(s) == '2 models (1 in use, 1 tested, 1 not tested); 1 deleted kept on record; verified data to 2026-11; 1,234 forecasts'
     assert set(design.metadata.tables) <= set(rv.TABLE_NOTES), 'every table has a plain note'
     assert rv.note('nothing') == 'Part of the application.'
 

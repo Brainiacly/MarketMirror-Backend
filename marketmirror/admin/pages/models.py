@@ -490,6 +490,9 @@ def register(router, ctx):
             body += ui.card('1. Settings', form + files, 'train', note='The defaults work well. Training only uses verified data. '
                             'How missing months are filled is set in <a href="/admin/sources">Data updates, Sources and rules</a>.')
             body += ui.card('2. Train new model and watch', training_dashboard(ctx, request, row, start_panel(repo, models, t, request.query_params.get('clone', ''))), 'train-model')
+            body += ('<p class="page-foot-link"><a class="btn btn-secondary" href="/admin/models/finder">Settings finder results</a> '
+                     + ui.info('Settings finder results', '<p>What the settings finder on the server has tested, the best settings so far, and every run. '
+                               'Any run\'s settings can be loaded into this form.</p>') + '</p>')
             return ctx.page('Train', body, row, active='models')
         if part == 'testing':
             test_form, rules = test_settings_form(repo, t)
@@ -1046,6 +1049,168 @@ def register(router, ctx):
         body = {'format': 'market-mirror-training-settings', 'version': 1, 'epochs': epochs, 'settings': {k: getattr(settings, k) for k in SAVED},
                 'inputs': list(indicators.chosen(request.app.state.repo))}
         return JSONResponse(body, headers={'Content-Disposition': 'attachment; filename="training-settings.json"', 'Cache-Control': 'no-store'})
+
+    def finder_recipe_rows(r):
+        """A finder run's settings, named and ordered as on the Train form."""
+        from marketmirror.forecasting.training_settings import TrainingSettings, preset_of, OPTIMIZER_PRESETS
+        from marketmirror.admin.pages import finder_results as fr
+        rec = fr.recipe(r)
+        if not rec:
+            return '<p>No settings were saved for this run.</p>'
+        try:
+            preset = OPTIMIZER_PRESETS.get(preset_of(TrainingSettings(**{k: v for k, v in rec['settings'].items() if k in TrainingSettings.__dataclass_fields__})), ('Custom',))[0]
+        except (TypeError, ValueError):
+            preset = 'Custom'
+        return ui.table(['Setting', 'Value'], exact_rows(rec, preset), 'Settings of this run')
+
+    def finder_forecasts(window_list, label):
+        """One row per forecast: pass or miss, and the numbers behind it, from the window where it did worst."""
+        from marketmirror.admin.pages import finder_results as fr
+        if not window_list:
+            return '<p>No results: this run did not finish.</p>'
+        rows = []
+        for k in fr.TARGETS:
+            worst = max(window_list, key=lambda w: w['forecasts'][k].get('score', 99))
+            f = worst['forecasts'][k]
+            unit = ' pts' if k == 'stock' else '%'
+            num = lambda v: f'{v:.2f}{unit}' if isinstance(v, (int, float)) else '—'
+            down = ('—' if not k.startswith('home') else f'{num(f.get("downturn_lstm"))} vs {num(f.get("downturn_baseline"))}'
+                    if f.get('downturn_lstm') is not None else 'none found')
+            passed = all(w['forecasts'][k].get('lstm_qualified') for w in window_list)
+            months = worst.get('test_months') or ['?', '?']
+            rows.append([ui.escape(fr.NAMES[k]), ui.status_tag('Pass', 'ok') if passed else ui.status_tag('Miss', 'bad'), num(f.get('lstm_error')), num(f.get('baseline_error')),
+                         num(f.get('limit')), down, ui.escape(f'{months[0]} to {months[1]}')])
+        return ui.table(['Forecast', 'Every window', 'LSTM error', 'Baseline', 'Limit', 'Downturn (LSTM vs baseline)', 'Worst window'], rows, label)
+
+    def finder_use_buttons(r, t):
+        from marketmirror.admin.pages import finder_results as fr
+        if not fr.recipe(r):
+            return ''
+        return ui.actions(ui.form('models/finder/use', t, 'Use these settings', ui.hidden(id=r['id']), 'primary',
+                                  confirm=('Use these settings?', 'The Train form is filled with this run\'s settings and inputs. Your current Train settings are replaced; no model changes.', 'Use these settings', False)),
+                          f'<a class="btn btn-secondary" href="/admin/models/finder/settings.json?id={r["id"]}" download>Download</a>')
+
+    def finder_label(r):
+        from marketmirror.admin.pages import finder_results as fr
+        return f'{fr.STAGES.get(r["stage"], r["stage"])} run {r["trial"]}'
+
+    @router.get('/admin/models/finder')
+    def finder_page(request: Request):
+        """The settings finder's results: how much it has tested, the best settings so far, and every run."""
+        row = ctx.require(request)
+        t = row['csrf']
+        from marketmirror.admin.pages import finder_results as fr
+        from marketmirror.data import indicators
+        runs = fr.load(ctx.root)
+        body = ui.heading('Settings finder', '<a href="/admin/models">Back to Train</a> · A separate program on the server that searches for training settings '
+                          'where all five forecasts pass. It uses Bayesian optimization (each new run is chosen from the results so far) and tests every run '
+                          'the same way the Test page does. It never changes the model in use. '
+                          + ui.info('About the settings finder', '<p>It trains each choice of settings on three earlier windows (0, 12 and 24 months back) and '
+                                    'counts a forecast only if it passes in all three. A run that passes all five is checked again on the newest months, which '
+                                    'the search never sees, with fresh seeds.</p><p>Start or stop it on the server: tools/tuner/README.md.</p>'))
+        if not runs:
+            there = (fr.home(ctx.root) / 'runs.sqlite').exists()
+            body += ui.card('No results yet', '<p>' + ('The settings finder\'s results file is there but could not be read: check that the website may read runtime/tuner.'
+                                                       if there else 'The settings finder has not run on this server yet. See tools/tuner/README.md to start it.') + '</p>', 'none')
+            return ctx.page('Settings finder', body, row, active='models')
+        p = fr.progress(ctx.root, runs)
+        facts = [['Runs tested', f'{p["complete"]:,} search' + (f', {p["random"]:,} random' if p['random'] else '') + f', {p["checks"]:,} checks on the newest months'],
+                 ['Stopped early, skipped or failed', f'{p["other"]:,}'], ['Training time', f'{p["hours"]:.1f} hours'],
+                 ['Last run started', ui.escape(str(p['last'] or '—'))], ['Report updated', ui.escape(p['report'].strftime('%Y-%m-%d %H:%M') if p['report'] else '—')]]
+        if p['stopping']:
+            facts.append(['Status', ui.status_tag('Stopping after its current run', 'warn')])
+        if p['older']:
+            facts.append(['Older runs', f'{p["older"]:,} scored under older rules are kept but not compared'])
+        body += ui.card('Progress', ui.table(['Item', 'Value'], facts, 'Settings finder progress'), 'progress')
+        top = fr.best(runs)
+        if top:
+            body += ui.card(f'Best settings so far: {finder_label(top)}',
+                            f'<p><strong>{top["lstm_qualified"]} of 5</strong> forecasts passed with the LSTM in every window · score {top["value"]:.3f} '
+                            f'(1.000 or less means every forecast passes) · extra inputs: {ui.escape(", ".join(indicators.names(top["input_list"])) or "none")}</p>'
+                            + finder_forecasts(top['windows'], 'Best run, each forecast') + finder_use_buttons(top, t)
+                            + f'<p><a href="/admin/models/finder/run?id={top["id"]}">See every setting and window</a></p>', 'best')
+        sort = request.query_params.get('sort', 'best')
+        show = fr.current(runs) if request.query_params.get('all') != '1' else runs
+        ordered = sorted(show, key=fr.closeness) if sort == 'best' else show
+
+        def cell(r):
+            prm = r['params'] or {}
+            lr = prm.get('learning_rate') or (prm.get('form') or {}).get('learning_rate')
+            size = (f'{prm.get("layers", "?")} × {prm.get("hidden", "?")}, lookback {prm.get("lookback", "?")}' + (f', alpha {float(lr):.2g}' if lr else ''))
+            return [f'<a href="/admin/models/finder/run?id={r["id"]}">{ui.escape(finder_label(r))}</a>', ui.escape(str(r['started'] or '')[:16]),
+                    f'{r["value"]:.3f}' if r['status'] == 'complete' and r['value'] is not None else '—',
+                    f'{r["lstm_qualified"]} of 5' if r['status'] == 'complete' else '—', ui.escape(size),
+                    ui.escape(', '.join(indicators.names(r['input_list'])) or 'none'),
+                    ui.status_tag('Done', 'ok') if r['status'] == 'complete' else ui.status_tag(str(r['status'])[:40], 'neutral')]
+        switch = (f'<p class="note">Sorted {"closest to passing first" if sort == "best" else "newest first"}: '
+                  + (f'<a href="?sort=newest">newest first</a>' if sort == 'best' else '<a href="?sort=best">closest first</a>')
+                  + (f' · <a href="?sort={sort}&amp;all=1">include older rules</a>' if p['older'] and request.query_params.get('all') != '1' else '') + '</p>')
+        body += ui.card(f'All runs ({len(show):,})', switch + ui.table(['Run', 'Started', 'Score', 'Passed every window', 'Size', 'Extra inputs', 'Status'],
+                                                                     [cell(r) for r in ordered], 'All finder runs'), 'runs',
+                        note='Score: 1.000 or less means every forecast passes. Passed every window: forecasts the LSTM passed in all three windows. Select a run for every setting and window.')
+        return ctx.page('Settings finder', body, row, active='models')
+
+    @router.get('/admin/models/finder/run')
+    def finder_run_page(request: Request):
+        row = ctx.require(request)
+        t = row['csrf']
+        from marketmirror.admin.pages import finder_results as fr
+        from marketmirror.data import indicators
+        r = fr.find(fr.load(ctx.root), request.query_params.get('id'))
+        if r is None:
+            raise HTTPException(404, 'That finder run was not found.')
+        body = ui.heading(finder_label(r), '<a href="/admin/models/finder">Back to the settings finder</a>')
+        facts = [['Status', ui.escape(str(r['status']))], ['Started', ui.escape(str(r['started']))], ['Took', f'{(r["seconds"] or 0) / 60:.1f} minutes'],
+                 ['Score', f'{r["value"]:.3f} (1.000 or less means every forecast passes)' if r['value'] is not None else '—'],
+                 ['Passed with the LSTM in every window', f'{r["lstm_qualified"]} of 5'], ['Usable in every window (LSTM or baseline)', f'{r["accepted"]} of 5'],
+                 ['Extra inputs', ui.escape(', '.join(indicators.names(r['input_list'])) or 'none (the five market series only)')],
+                 ['Seed', ui.escape(str(r['seed']))], ['Data version', f'<code>{ui.escape(str(r["data_version"]))}</code>'], ['Rules version', f'<code>{ui.escape(str(r["code_version"]))}</code>']]
+        body += ui.card('This run', ui.table(['Item', 'Value'], facts, 'This run') + finder_use_buttons(r, t), 'run')
+        body += ui.card('Each forecast', finder_forecasts(r['windows'], 'Each forecast'), 'forecasts',
+                        note='Every window: the LSTM passed this forecast in all of the test windows. The numbers are from the window where it did worst.')
+        for w in r['windows']:
+            rows = []
+            for k in fr.TARGETS:
+                f = w['forecasts'][k]
+                unit = ' pts' if k == 'stock' else '%'
+                num = lambda v: f'{v:.2f}{unit}' if isinstance(v, (int, float)) else '—'
+                rows.append([ui.escape(fr.NAMES[k]), ui.status_tag('Pass', 'ok') if f.get('lstm_qualified') else ui.status_tag('Miss', 'bad'), num(f.get('lstm_error')),
+                             num(f.get('baseline_error')), num(f.get('limit')),
+                             (f'{num(f.get("downturn_lstm"))} vs {num(f.get("downturn_baseline"))}' if f.get('downturn_lstm') is not None else 'none found') if k.startswith('home') else '—',
+                             ui.escape(str(f.get('reason') or ''))[:220]])
+            months = w.get('test_months') or ['?', '?']
+            title = (f'Window ending {w.get("cut")} months back' if r['stage'] != 'final' else 'The newest months') + f': test months {months[0]} to {months[1]}'
+            body += ui.card(ui.escape(title), ui.table(['Forecast', 'Result', 'LSTM error', 'Baseline', 'Limit', 'Downturn', 'Why'], rows, title), f'window-{w.get("cut")}')
+        body += ui.card('Settings', finder_recipe_rows(r), 'settings', note='Named as on the Train form. Use these settings fills the Train form with them.')
+        return ctx.page(finder_label(r), body, row, active='models')
+
+    @router.get('/admin/models/finder/settings.json')
+    def finder_settings_file(request: Request):
+        import json as _json
+        from fastapi.responses import Response
+        ctx.require(request)
+        from marketmirror.admin.pages import finder_results as fr
+        r = fr.find(fr.load(ctx.root), request.query_params.get('id'))
+        rec = fr.recipe(r) if r else None
+        if rec is None:
+            raise HTTPException(404, 'That finder run has no saved settings.')
+        return Response(_json.dumps(rec, indent=2), media_type='application/json',
+                        headers={'Content-Disposition': f'attachment; filename="finder-{r["stage"]}-run-{r["trial"]}.json"'})
+
+    @router.post('/admin/models/finder/use')
+    async def finder_use(request: Request):
+        _, data = await ctx.protected(request)
+        from marketmirror.admin.pages import finder_results as fr
+        r = fr.find(fr.load(ctx.root), data.get('id'))
+        rec = fr.recipe(r) if r else None
+        if rec is None:
+            raise HTTPException(404, 'That finder run has no saved settings.')
+        try:
+            apply_recipe(request.app.state.repo, rec)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('settings', f'Train settings loaded from the settings finder ({finder_label(r)})')
+        return ctx.back('/admin/models#train')
 
     @router.post('/admin/models/settings/import')
     async def import_settings(request: Request):

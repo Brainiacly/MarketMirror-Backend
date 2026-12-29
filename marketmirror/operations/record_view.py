@@ -176,12 +176,14 @@ def summary(rows, models=None):
     kept = len(models) - states.get('deleted', 0)
     return {'models': kept, 'in_use': states.get('approved', 0), 'new': states.get('candidate', 0), 'used_before': states.get('retired', 0),
             'rejected': states.get('rejected', 0), 'deleted': states.get('deleted', 0), 'tested': sum(1 for m in models if m['tested'] and m['state'] != 'deleted'),
+            'untested': sum(1 for m in models if not m['tested'] and m['state'] != 'deleted'),
             'data_through': latest, 'observations': counts.get('observations', 0), 'forecasts': counts.get('forecasts', 0)}
 
 
 def words(s):
     """The summary as one short line."""
-    parts = [f'{s["models"]} model{"s" if s["models"] != 1 else ""} ({s["in_use"]} in use, {s["tested"]} tested, {s["new"]} new)']
+    untested = s.get('untested', s['models'] - s['tested'])
+    parts = [f'{s["models"]} model{"s" if s["models"] != 1 else ""} ({s["in_use"]} in use, {s["tested"]} tested, {untested} not tested)']
     if s['deleted']:
         parts.append(f'{s["deleted"]} deleted kept on record')
     if s['data_through']:
@@ -195,7 +197,9 @@ def backup_summary(path):
     side = Path(str(path) + '.holds.json')
     try:
         if side.exists() and side.stat().st_mtime >= Path(path).stat().st_mtime:
-            return json.loads(side.read_text(encoding='utf-8'))
+            saved = json.loads(side.read_text(encoding='utf-8'))
+            if 'untested' in saved:
+                return saved
     except (OSError, ValueError):
         pass
     s = summary(from_backup(path))

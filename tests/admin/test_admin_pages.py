@@ -871,7 +871,7 @@ def test_backup_window_shows_the_tables_and_hides_sign_in_secrets(client, monkey
     assert 'What is inside' in page and 'Hidden: sign-in secrets' in page and 'api_key masked' in page and 'Restore backup' in page and 'Delete' in page
     assert 'In plain words' in page and 'Models in this backup (0)' in page and 'The activity log' in page, 'what it holds, in plain words, with a note on each table'
     listing = client.get('/admin/backups').text
-    assert 'What it holds' in listing and '0 models (0 in use, 0 tested, 0 new)' in listing and 'once a day when something changed' in listing
+    assert 'What it holds' in listing and '0 models (0 in use, 0 tested, 0 not tested)' in listing and 'once a day when something changed' in listing
     rows = client.get('/admin/backups/view?backup=one.sql&table=events').text
     assert 'Doubled &#x27; quote' in rows and 'k1' not in rows
     hidden = client.get('/admin/backups/view?backup=one.sql&table=admins').text

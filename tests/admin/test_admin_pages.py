@@ -322,6 +322,7 @@ def test_model_management(repo, client, processes):
     detail = client.get('/admin/models/' + 'b' * 32)
     assert detail.status_code == 200 and 'Accuracy against the test rules' in detail.text and 'Table 10' not in detail.text and 'Total epochs' in detail.text
     assert client.get('/admin/models/' + 'z' * 32).status_code == 404
+    assert 'Use this model' in client.get('/admin/models/' + 'b' * 32).text and '>Test<' in client.get('/admin/models/' + 'c' * 32).text, 'Use or Test from a model page too, like its row in Saved models'
     for done in processes:
         done.returncode = 0
     processes.clear()
@@ -722,7 +723,7 @@ def test_job_bar_follows_training_into_testing():
     log = ('=== Model training (new candidate) started x ===\nTraining started: y\nEpoch 3000/3000: a\nTraining finished: candidate b45a91a2b9\n'
            'Model testing started: b45a91a2b9\nTesting 1/5: s\nTesting 2/5: g\nTesting 3/5: independent\nTesting 3/5: downturn refit epoch 1500 of 3000')
     assert phase_of('Model training (new candidate)', log) == ('Testing model b45a91a2 · step 3 of 5', 'testing')
-    assert progress_of(log) == 0.925
+    assert progress_of(log) == 0.9175
     assert phase_of('Model training (new candidate)', '=== Model training ===\nTraining started\nEpoch 10/1000: x')[1] == 'training'
 
 
@@ -817,7 +818,7 @@ def test_model_files_card_export_delete_and_cleanup(repo, client, processes):
     model(repo, 'a' * 32, 'approved')
     model(repo, 'c' * 32, 'candidate')
     page = client.get('/admin/model-library').text
-    assert '3. Model files' in page and 'Total model storage' in page and 'Import models' in page and 'Automatic cleanup' in page
+    assert 'Model files' in page and '3. Model files' not in page and 'Total model storage' in page and 'Import models' in page and 'Automatic cleanup' in page
     assert 'Kept: in use or previous' in page and 'Files missing' in page
     assert client.post('/admin/models/files/delete', data={'token': token, 'pick_' + 'c' * 32: '1'}).status_code == 422
     assert client.post('/admin/models/files/delete', data={'token': token, 'pick_' + 'a' * 32: '1', 'confirm_delete': '1'}).status_code == 422

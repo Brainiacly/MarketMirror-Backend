@@ -30,6 +30,7 @@ def finder(root):
     tuner.record(runs, 'k1', 'five-of-five', 3, 'search', 0, 'v1', 'rules2', (0, 12), 11, {'hidden': 24, 'layers': 2, 'lookback': 18, 'learning_rate': 1e-4}, good)
     tuner.record(runs, 'k2', 'five-of-five', 4, 'search', 0, 'v1', 'rules2', (0, 12), 12, {'hidden': 8}, weak)
     tuner.record(runs, 'k3', 'five-of-five', 5, 'search', 0, 'v1', 'rules2', (0, 12), 13, {'hidden': 900}, {}, 'failed: too heavy')
+    tuner.record(runs, 'k4', 'five-of-five', 6, 'search', 0, 'v1', 'rules2', (0, 12), 14, {'hidden': 30, 'use_cpi': True, 'use_gas_west': False}, {}, 'stopped early')
     tuner.record(runs, 'k0', 'five-of-five', 1, 'search', 0, 'v1', 'rules1', (0, 12), 10, {'hidden': 8}, good)
     with runs.db() as c:
         c.execute("UPDATE runs SET code_version = 'rules1' WHERE key = 'k0'")
@@ -46,9 +47,13 @@ def test_the_finder_page_shows_progress_the_best_run_and_every_run(client, repo,
     page = client.get('/admin/models/finder').text
     assert '3 search' in page or '2 search' in page
     assert 'Best settings so far: Search run 3' in page and '<strong>2 of 5</strong>' in page, 'rent and stocks passed in both windows; home in only one'
-    assert 'All runs (3)' in page and '1 scored under older rules' in page and 'Search run 5' in page and 'failed: too heavy' in page
+    assert 'All runs (4)' in page and '1 scored under older rules' in page and 'Search run 5' in page and 'failed: too heavy' in page
     assert page.index('Search run 3') < page.index('Search run 4'), 'closest to passing first'
     assert 'Bayesian optimization' in page
+    rows = {r['trial']: r for r in finder_results.load(tmp_path)}
+    assert rows[6]['input_list'] == ['cpi'] and not rows[6].get('inputs_unknown'), 'a stopped run keeps its inputs in the search settings'
+    assert rows[5].get('inputs_unknown'), 'a failed run with no input choice shows a dash, not none'
+    assert 'PST' in page or 'PDT' in page, 'times are shown in Pacific time'
     one = client.get('/admin/models/finder/run?id=11').text
     assert 'Window ending 0 months back' in one and 'Window ending 12 months back' in one and 'Hidden units per layer' in one and 'Use these settings' in one
     assert client.get('/admin/models/finder/run?id=999').status_code == 404 and client.get('/admin/models/finder/run?id=x').status_code == 404

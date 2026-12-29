@@ -234,8 +234,9 @@ def register(router, ctx):
         row = ctx.require(request)
         from marketmirror.data.maintenance import pending_revisions
         held = pending_revisions(request.app.state.repo)
-        body = ui.heading('Held revisions', 'New data waits here for you when it looks wrong: big changes to past values, values that fail a range or jump check, '
-                          'and months that were missing but a later update filled in. '
+        body = ui.heading('Held revisions', 'New data that looks wrong waits here for you. '
+                          + ui.info('What is held', '<p>Big changes to past values, values that fail a range or jump check, and months that were missing but a later update filled in.</p>')
+                          + ' '
                           'Nothing here is used until you select Accept. <a href="/admin/learn#revisions">Learn more</a>')
         if held:
             body += ui.message(f'{len(held)} to review. Training waits until each one is accepted or rejected; the model in use keeps serving visitors meanwhile.', 'warn')

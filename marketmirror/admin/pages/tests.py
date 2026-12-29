@@ -69,7 +69,7 @@ def register(router, ctx):
         log = log if log in LOGS else 'jobs'
         picker = '<div class="segmented" role="group" aria-label="Logs">' + ''.join(
             f'<a href="/admin/tests?log={key}#logs"{" aria-current=\"true\"" if key == log else ""}>{label}</a>' for key, (_, label) in LOGS.items()) + '</div>'
-        clear_log = ui.form('tests/logs/clear', row['csrf'], f'Clear {LOGS[log][1].lower()} log', f'<input type="hidden" name="log" value="{log}">', 'secondary',
+        clear_log = ui.form('tests/logs/clear', row['csrf'], 'Clear log', f'<input type="hidden" name="log" value="{log}">', 'secondary',
                             confirm=(f'Clear the {LOGS[log][1].lower()} log?', 'The log file is emptied. This cannot be undone; copy it first if you need it.', 'Clear log', True))
         body += ui.card('Logs', picker + ui.output('log', ctx.tail(log, 200000), LOGS[log][1]) + ui.actions(clear_log), 'logs')
         return ctx.page('System tests and logs', body, row, active='tests')

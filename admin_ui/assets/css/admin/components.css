@@ -30,7 +30,8 @@
   font-size: 1.2rem;
 }
 
-.card-head h3 {
+.card-head h3,
+.card > h3 {
   font-size: 1.05rem;
   display: flex;
   flex-wrap: wrap;

@@ -39,10 +39,10 @@ def guide(ctx):
                     'guides', note='Step-by-step guides for work done on the server itself.')
     body += ui.card('Contents', f'<details class="review"><summary>All reference topics</summary><ol class="toc">{contents}</ol></details>')
     body += ui.card('What Market Mirror does', (
-        '<p>Market Mirror is an educational simulator. A visitor enters how much cash they have and when they would start, and the site compares two paths month by month: '
+        '<p>Market Mirror is an educational simulator. A visitor enters how much cash they have and when they would start. The site then compares two paths month by month: '
         '<strong>buying a home</strong> (down payment, mortgage, taxes, insurance, upkeep, then selling) and <strong>renting and investing</strong> the money instead (rent, with the rest invested in the stock market).</p>'
-        '<p>The comparison uses real San Diego home values and rents, U.S. mortgage rates, inflation and stock returns. Months before the data are estimated from its trend, months after it are forecast, '
-        'and every month is labeled Historical, Estimated or Forecast so visitors can see how reliable it is. The further a month is from real data, the less reliable it is.</p>'
+        '<p>The comparison uses real San Diego home values and rents, U.S. mortgage rates, inflation and stock returns. Months before the data are estimated from its trend, and months after it are forecast. '
+        'Every month is labeled Historical, Estimated or Forecast so visitors can see how reliable it is. The further a month is from real data, the less reliable it is.</p>'
         '<p>This admin site keeps that data current, trains and tests the forecasting model, and keeps the system safe and backed up.</p>'), 'purpose')
     body += ui.card('What each page is for', ui.table(['Page', 'Use it to'], [
         ['Dashboard', 'See at a glance whether data, the model, tests and backups are healthy.'],
@@ -80,20 +80,21 @@ def guide(ctx):
             ['Forecast trend extension', 'Past the end of the model\'s forecast, values continue its trend, with a widening range.', 'Comparison results']], 'estimates')
         + '<p>A dash (—) in a table means there is no value for that cell yet, usually because that source has not been downloaded or that model has not been tested. Run Update data or Run model tests to fill it.</p>', 'estimates')
     body += ui.card('Held revisions', (
-        f'<p>Sources sometimes change values they published before. Small corrections load normally. A change of more than {REVISION_LIMIT:.0%} of the old value (you can change this on Held revisions) '
-        f'(or {STOCK_REVISION_LIMIT * 100:g} percentage points for stock returns) is <strong>held</strong>: the old verified value stays in use until you decide.</p>'
+        f'<p>Sources sometimes change values they published before. Small corrections load normally. A change of more than {REVISION_LIMIT:.0%} of the old value '
+        f'(or {STOCK_REVISION_LIMIT * 100:g} percentage points for stock returns) is <strong>held</strong>. The old verified value stays in use until you decide. '
+        'You can change this limit on Held revisions.</p>'
         '<p><strong>Accept</strong> when the source genuinely corrected its data. <strong>Reject</strong> when it looks like a mistake; the same value is not held again. '
         'After accepting, run Update data so the change is published. Held values are never estimated: the verified value stays until you accept.</p>'), 'revisions')
     body += ui.card('The forecasting model', (
         '<p>The model is an <strong>LSTM</strong> (long short-term memory network), a kind of neural network built for sequences. It reads the last few years of monthly data '
         '(the <em>lookback</em>) and predicts next month for five series at once: home values in three tiers, rent and stock returns. '
         'Repeating that month after month gives a forecast as far ahead as Settings allows: 10 years past the data by default.</p>'
-        '<p>The data is split by time into three parts: <strong>training</strong> (the model learns from it), <strong>validation</strong> (used while training to pick the best weights) '
-        'and <strong>test</strong> (held back until the end to measure accuracy honestly). The test months are never seen during training.</p>'), 'model')
+        '<p>The data is split by time into three parts. <strong>Training</strong>: the model learns from it. <strong>Validation</strong>: used while training to pick the best weights. '
+        '<strong>Test</strong>: held back until the end to measure accuracy honestly. The test months are never seen during training.</p>'), 'model')
     body += ui.card('Training a model', (
         f'<p>Select <strong>Train model</strong> on the Models page. Training always runs at least {EPOCHS:,} <strong>epochs</strong> (one epoch is one full pass over the training data). '
         f'It keeps going while it is still improving, up to the most epochs ({DEFAULT_MOST:,} by default), and stops after {STALL_RANGES} ranges with no better one.</p>'
-        '<p>Training is split into <strong>ranges</strong> of consecutive epochs. The saved model is not the single best epoch, which could be a lucky guess: it is the middle of the range '
+        '<p>Training is split into <strong>ranges</strong> of consecutive epochs. The saved model is not the single best epoch, which could be a lucky guess. It is the middle of the range '
         'whose <em>average</em> validation loss is lowest, so it was good consistently. Open a model to see <em>Where training did well</em>.</p>'
         '<p><strong>Smart alpha</strong>: at the end of each range, if validation stopped improving, the learning rate doubles to move faster; if it got worse, it is cut. '
         'If a step ever produces an invalid number, training goes back to the last good weights with a smaller learning rate.</p>'
@@ -125,7 +126,7 @@ def guide(ctx):
         'so small errors add up. The lower and upper home tiers move more than the middle tier, so they usually show larger errors.</p>'), 'prepare')
     body += ui.card('Testing and accuracy', (
         '<p>Testing measures each series on the held-back test months and compares the LSTM with a simple <strong>baseline</strong> forecast. '
-        'Beating the baseline is the main test: a series uses the LSTM only if it beats the baseline and is within the 12-month limit; otherwise it uses the baseline if that is within the limit, or it is not forecast. '
+        'Beating the baseline is the main test. A series uses the LSTM only if it beats the baseline and is within the 12-month limit. Otherwise it uses the baseline if that is within the limit, or it is not forecast. '
         'Each series is then checked at 24, 36, 60 and 120 months ahead, and its forecast is supported as far as every horizon up to it passes. '
         'Stock returns are scored on the return of that single month, so their limit does not grow.</p>'
         f'<ul>{limits}</ul>'

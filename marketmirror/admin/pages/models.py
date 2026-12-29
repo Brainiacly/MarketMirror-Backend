@@ -284,11 +284,18 @@ def test_settings_form(repo, t):
 
 
 def register(router, ctx):
-    def manage_buttons(m, t, locked):
-        """Restore (an earlier approved version) and Delete. Every model is trained from the start; none is continued from another."""
+    def manage_buttons(m, t, locked, detail=False):
+        """Restore (an earlier approved version) and Delete; on a model's own page also Use or Test, like its row in Saved models. Every model is trained from the start."""
         version, state = m['id'], m['state']
         ident = ui.hidden(version=version)
         out = []
+        if detail and section_of(m) == 'usable' and state == 'candidate':
+            out.append(ui.form('models/transition', t, 'Use this model', ident + ui.hidden(action='approve'), 'primary',
+                               confirm=('Use this model?', f'{full_name(m)} becomes the model in use for every forecast on the public site.', 'Use this model', False),
+                               disabled_reason=locked or ('This model is being tested.' if ctx.using(version) else None)))
+        if detail and section_of(m) == 'untested':
+            out.append(ui.form('models/test', t, 'Test', ident, 'secondary', land='test-model',
+                               disabled_reason=ctx.model_lock_reason() or ('This model is being tested now.' if ctx.using(version) else None)))
         if state == 'retired':
             out.append(ui.form('models/transition', t, 'Restore model', ident + ui.hidden(action='rollback'), 'secondary',
                                confirm=('Restore this model?', f'{full_name(m)} replaces the approved model for all forecasts, and the data is republished.', 'Restore model', False),
@@ -340,7 +347,7 @@ def register(router, ctx):
                    + '</div>'
                    + f'<p class="hint">Last run: {ui.when(settings["last_run"]) if settings.get("last_run") else "never"}. The model in use and the previous approved model are never removed.</p>'
                    + '<div class="actions"><button class="btn btn-primary">Save cleanup settings</button></div></form>')
-        return ui.card('3. Model files', bulk + orphans + importer + cleanup, 'files',
+        return ui.card('Model files', bulk + orphans + importer + cleanup, 'files',
                        note='How much space each model uses. Export models to a .zip, for example to keep on a USB drive, and import them again later. '
                             'Delete several models at once, remove files no model uses, or turn on the automatic cleanup (off unless you turn it on).',
                        status=(mf.readable(stock['total']), 'neutral'))
@@ -574,7 +581,7 @@ def register(router, ctx):
         first = {'usable': use_button, 'untested': test_button}
 
         def rows_of(key):
-            return [[name_cell(m), kind(m) + qualify(m['metadata_json']), ui.when(m['metadata_json'].get('trained_at')),
+            return [[name_cell(m), kind(m) + ('' if section_of(m) == 'untested' else qualify(m['metadata_json'])), ui.when(m['metadata_json'].get('trained_at')),
                      lined_up(first[key](m) if key in first else '<span class="model-actions-gap" aria-hidden="true"></span>',
                               *[b for b in manage_buttons(m, t, locked) if 'Restore model' not in b])] for m in groups[key]]
         notes = {'untested': 'Trained but not tested yet. Test one to see its scores; it then moves to Can be used or Did not pass.',
@@ -1090,6 +1097,13 @@ def register(router, ctx):
                                   confirm=('Use these settings?', 'The Train form is filled with this run\'s settings and inputs. Your current Train settings are replaced; no model changes.', 'Use these settings', False)),
                           f'<a class="btn btn-secondary" href="/admin/models/finder/settings.json?id={r["id"]}" download>Download</a>')
 
+    def finder_inputs(r, empty='none'):
+        """The run's extra inputs in plain names; — when a stopped run did not keep them."""
+        from marketmirror.data import indicators
+        if r.get('inputs_unknown'):
+            return '—'
+        return ui.escape(', '.join(indicators.names(r['input_list'])) or empty)
+
     def finder_label(r):
         from marketmirror.admin.pages import finder_results as fr
         return f'{fr.STAGES.get(r["stage"], r["stage"])} run {r["trial"]}'
@@ -1116,7 +1130,7 @@ def register(router, ctx):
         p = fr.progress(ctx.root, runs)
         facts = [['Runs tested', f'{p["complete"]:,} search' + (f', {p["random"]:,} random' if p['random'] else '') + f', {p["checks"]:,} checks on the newest months'],
                  ['Stopped early, skipped or failed', f'{p["other"]:,}'], ['Training time', f'{p["hours"]:.1f} hours'],
-                 ['Last run started', ui.escape(str(p['last'] or '—'))], ['Report updated', ui.escape(p['report'].strftime('%Y-%m-%d %H:%M') if p['report'] else '—')]]
+                 ['Last run started', ui.when(p['last']) if p['last'] else '—'], ['Report updated', ui.when(p['report'].isoformat()) if p['report'] else '—']]
         if p['stopping']:
             facts.append(['Status', ui.status_tag('Stopping after its current run', 'warn')])
         if p['older']:
@@ -1126,7 +1140,7 @@ def register(router, ctx):
         if top:
             body += ui.card(f'Best settings so far: {finder_label(top)}',
                             f'<p><strong>{top["lstm_qualified"]} of 5</strong> forecasts passed with the LSTM in every window · score {top["value"]:.3f} '
-                            f'(1.000 or less means every forecast passes) · extra inputs: {ui.escape(", ".join(indicators.names(top["input_list"])) or "none")}</p>'
+                            f'(1.000 or less means every forecast passes) · extra inputs: {finder_inputs(top)}</p>'
                             + finder_forecasts(top['windows'], 'Best run, each forecast') + finder_use_buttons(top, t)
                             + f'<p><a href="/admin/models/finder/run?id={top["id"]}">See every setting and window</a></p>', 'best')
         sort = request.query_params.get('sort', 'best')
@@ -1136,16 +1150,17 @@ def register(router, ctx):
         def cell(r):
             prm = r['params'] or {}
             lr = prm.get('learning_rate') or (prm.get('form') or {}).get('learning_rate')
-            size = (f'{prm.get("layers", "?")} × {prm.get("hidden", "?")}, lookback {prm.get("lookback", "?")}' + (f', alpha {float(lr):.2g}' if lr else ''))
-            return [f'<a href="/admin/models/finder/run?id={r["id"]}">{ui.escape(finder_label(r))}</a>', ui.escape(str(r['started'] or '')[:16]),
+            layers = prm.get('layers', '?')
+            size = (f'{layers} layer{"" if layers == 1 else "s"} × {prm.get("hidden", "?")} units · {prm.get("lookback", "?")} months' + (f' · rate {float(lr):.6f}'.rstrip('0') if lr else ''))
+            return [f'<a href="/admin/models/finder/run?id={r["id"]}">{ui.escape(finder_label(r))}</a>', ui.when(r['started']) if r['started'] else '—',
                     f'{r["value"]:.3f}' if r['status'] == 'complete' and r['value'] is not None else '—',
                     f'{r["lstm_qualified"]} of 5' if r['status'] == 'complete' else '—', ui.escape(size),
-                    ui.escape(', '.join(indicators.names(r['input_list'])) or 'none'),
+                    finder_inputs(r),
                     ui.status_tag('Done', 'ok') if r['status'] == 'complete' else ui.status_tag(str(r['status'])[:40], 'neutral')]
         switch = (f'<p class="note">Sorted {"closest to passing first" if sort == "best" else "newest first"}: '
                   + (f'<a href="?sort=newest">newest first</a>' if sort == 'best' else '<a href="?sort=best">closest first</a>')
                   + (f' · <a href="?sort={sort}&amp;all=1">include older rules</a>' if p['older'] and request.query_params.get('all') != '1' else '') + '</p>')
-        body += ui.card(f'All runs ({len(show):,})', switch + ui.table(['Run', 'Started', 'Score', 'Passed every window', 'Size', 'Extra inputs', 'Status'],
+        body += ui.card(f'All runs ({len(show):,})', switch + ui.table(['Run', 'Started', 'Score', 'Passed every window', 'Size · history · rate', 'Extra inputs', 'Status'],
                                                                      [cell(r) for r in ordered], 'All finder runs'), 'runs',
                         note='Score: 1.000 or less means every forecast passes. Passed every window: forecasts the LSTM passed in all three windows. Select a run for every setting and window.')
         return ctx.page('Settings finder', body, row, active='models')
@@ -1156,14 +1171,14 @@ def register(router, ctx):
         t = row['csrf']
         from marketmirror.admin.pages import finder_results as fr
         from marketmirror.data import indicators
-        r = fr.find(fr.load(ctx.root), request.query_params.get('id'))
+        r = fr.one(ctx.root, request.query_params.get('id'))
         if r is None:
             raise HTTPException(404, 'That finder run was not found.')
         body = ui.heading(finder_label(r), '<a href="/admin/models/finder">Back to the settings finder</a>')
-        facts = [['Status', ui.escape(str(r['status']))], ['Started', ui.escape(str(r['started']))], ['Took', f'{(r["seconds"] or 0) / 60:.1f} minutes'],
+        facts = [['Status', ui.escape(str(r['status']))], ['Started', ui.when(r['started']) if r['started'] else '—'], ['Took', f'{(r["seconds"] or 0) / 60:.1f} minutes'],
                  ['Score', f'{r["value"]:.3f} (1.000 or less means every forecast passes)' if r['value'] is not None else '—'],
                  ['Passed with the LSTM in every window', f'{r["lstm_qualified"]} of 5'], ['Usable in every window (LSTM or baseline)', f'{r["accepted"]} of 5'],
-                 ['Extra inputs', ui.escape(', '.join(indicators.names(r['input_list'])) or 'none (the five market series only)')],
+                 ['Extra inputs', finder_inputs(r, 'none (the five market series only)')],
                  ['Seed', ui.escape(str(r['seed']))], ['Data version', f'<code>{ui.escape(str(r["data_version"]))}</code>'], ['Rules version', f'<code>{ui.escape(str(r["code_version"]))}</code>']]
         body += ui.card('This run', ui.table(['Item', 'Value'], facts, 'This run') + finder_use_buttons(r, t), 'run')
         body += ui.card('Each forecast', finder_forecasts(r['windows'], 'Each forecast'), 'forecasts',
@@ -1190,7 +1205,7 @@ def register(router, ctx):
         from fastapi.responses import Response
         ctx.require(request)
         from marketmirror.admin.pages import finder_results as fr
-        r = fr.find(fr.load(ctx.root), request.query_params.get('id'))
+        r = fr.one(ctx.root, request.query_params.get('id'))
         rec = fr.recipe(r) if r else None
         if rec is None:
             raise HTTPException(404, 'That finder run has no saved settings.')
@@ -1201,7 +1216,7 @@ def register(router, ctx):
     async def finder_use(request: Request):
         _, data = await ctx.protected(request)
         from marketmirror.admin.pages import finder_results as fr
-        r = fr.find(fr.load(ctx.root), data.get('id'))
+        r = fr.one(ctx.root, data.get('id'))
         rec = fr.recipe(r) if r else None
         if rec is None:
             raise HTTPException(404, 'That finder run has no saved settings.')
@@ -1285,7 +1300,7 @@ def register(router, ctx):
                             + ui.actions(f'<a class="btn btn-primary" href="/admin/models?clone={ui.escape(m["id"])}#train-model">Clone</a>',
                                          f'<a class="btn btn-secondary" href="/admin/models/{ui.escape(m["id"])}/settings.json" download>Download</a>'),
                             'recipe', note='Copying never overwrites this model; it only fills the Training form so you can adjust and train a new candidate.')
-        body += ui.card('Summary', ui.table(['Item', 'Value'], facts, 'Model summary') + ui.actions(*manage_buttons(dict(m, _repo=repo), row['csrf'], 'Another job is running. Wait for it to finish.' if ctx.busy() else None)), 'summary')
+        body += ui.card('Summary', ui.table(['Item', 'Value'], facts, 'Model summary') + ui.actions(*manage_buttons(dict(m, _repo=repo), row['csrf'], 'Another job is running. Wait for it to finish.' if ctx.busy() else None, detail=True)), 'summary')
         body += ui.card('Accuracy against the test rules', accuracy(meta) if meta.get('protocol') == 'five-v1' else '<p>Older model format.</p>', 'accuracy',
                         note=ui.escape(str(meta.get('reason', ''))))
         ranges = summary.get('ranges') or []
@@ -1331,14 +1346,15 @@ def register(router, ctx):
             def cell(v):
                 if not v or v.get('lstm') is None or v.get('baseline') is None:
                     return '—'
-                return f'{v["lstm"]:.2f} vs {v["baseline"]:.2f} ' + (ui.status_tag('LSTM better', 'ok') if v.get('lstm_better') else ui.status_tag('Baseline better', 'warn'))
+                places = 2 if f'{v["lstm"]:.2f}' != f'{v["baseline"]:.2f}' else 4  # more places when two decimals would show a tie
+                return f'{v["lstm"]:.{places}f} vs {v["baseline"]:.{places}f} ' + (ui.status_tag('LSTM better', 'ok') if v.get('lstm_better') else ui.status_tag('Baseline better', 'warn'))
             rows = [[f'{ui.escape(p["first"])} to {ui.escape(p["last"])}'] + [cell(p['series'].get(k)) for k in keys] for p in past]
             rows.append(['<strong>LSTM better in</strong>'] + [ui.escape(meta['past_periods']['beaten'].get(k, '—')) + ' periods' for k in keys])
             body += ui.card('Earlier test periods', ui.info('About earlier test periods', '<p>Each row is a two-year stretch from the past. The model\'s settings were trained '
                                                              'again using only the data before it, then asked to forecast it. The two numbers are the average miss of the model and of the '
                                                              'simple baseline (lower is better).</p><p>If the model wins in most rows, it really works; if it wins only once, that win may be luck.</p>') + ui.table(['Test period'] + [ui.escape(SERIES.get(k, k)) for k in keys], rows, 'Earlier test periods'), 'past',
-                            note='The same settings were trained again for each earlier period, using only the data before it, and scored the same way as the holdout '
-                                 '(LSTM error vs baseline error; lower is better). One test period can be luck; several show whether the setup really works. '
+                            note='The same settings were trained again for each earlier period, using only the data before it. '
+                                 'Each was scored the same way as the holdout (LSTM error vs baseline error; lower is better). One test period can be luck; several show whether the setup really works. '
                                  'Which method each forecast uses is still decided on the holdout.')
         try:
             folder = model_path(ctx.root, m['artifact']).parent

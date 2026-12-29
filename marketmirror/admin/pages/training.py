@@ -67,7 +67,8 @@ def parse_job_log(text):
             # Testing's live chart: actual held-out values against the model's predictions, one output at a time.
             try:
                 point = json.loads(line[6:])
-                chart[point['series']] = {k: point[k] for k in ('step', 'months', 'actual', 'predicted')}
+                pct = lambda vals: [None if v is None else round(v * 100, 4) for v in vals]  # monthly changes in percent, like the training chart
+                chart[point['series']] = {'step': point['step'], 'months': point['months'], 'actual': pct(point['actual']), 'predicted': pct(point['predicted'])}
             except (ValueError, KeyError, TypeError):
                 pass
             phase = 'testing'
@@ -259,7 +260,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=20"></script>'''
+<script type="module" src="/static/training.mjs?v=21"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -288,7 +289,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=20"></script>'''
+<script type="module" src="/static/training.mjs?v=21"></script>'''
 
 
 def register(router, ctx):

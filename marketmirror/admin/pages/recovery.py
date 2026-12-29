@@ -157,9 +157,11 @@ def register(router, ctx):
         body += ui.card('Storage used', storage_chart(backup_tools.storage()), 'storage',
                         note='The first bar is the whole server disk. The second shows only what Market Mirror stores, on its own scale, so small parts stay visible.')
         body += ui.card('Database backups', listing + ui.actions(ui.form('recovery/backup', t, 'Create backup', style='secondary', disabled_reason=locked)), 'backups',
-                        note='Newest first. What it holds counts the models (deleted ones kept on record too), the verified data and the forecasts. Open shows every model in it '
-                             'with its settings and scores, and every table. Restore replaces the whole database with that copy; to change only the model in use, use Previous approved models below. '
-                             'Check says whether the file is complete. The latest copy is always kept; backups older than 90 days are removed.')
+                        note='Newest first. Open shows what a backup holds; Restore puts the whole database back to that copy. '
+                             + ui.info('About backups', '<p>What it holds counts the models (deleted ones kept on record too), the verified data and the forecasts.</p>'
+                                       '<p>Open shows every model in it with its settings and scores, and every table.</p>'
+                                       '<p>Restore replaces the whole database with that copy. To change only the model in use, use Previous approved models below.</p>'
+                                       '<p>Check says whether the file is complete. The latest copy is always kept; backups older than 90 days are removed.</p>'))
         previous = [m for m in repo_models(request) if m['state'] == 'retired' and m['metadata_json'].get('protocol') == 'five-v1'
                     and m['metadata_json'].get('eligible') and m['metadata_json'].get('baseline_policy') == BASELINE_POLICY]
         models = ''

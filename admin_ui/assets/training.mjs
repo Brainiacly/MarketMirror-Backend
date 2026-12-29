@@ -365,7 +365,8 @@ export function render(doc, data, hover = null) {
     const err = a && (a.method === "statistical" ? a.baseline : a.lstm);
     const allow = a && (a.allowance || a.limit);
     const color = !a || !a.method || a.method === "none" ? COLORS.fail : a.method === "lstm" ? COLORS.pass : COLORS.warn;
-    const label = err !== null && err !== undefined ? `${fmt(err, 2)}${a.unit === "pts" ? " pts" : "%"}${allow ? ` / ${fmt(allow, 2)}` : ""}${a.method === "statistical" ? " baseline" : ""}` : "—";
+    const unit = a && a.unit === "pts" ? " pts" : "%";
+    const label = err !== null && err !== undefined ? `${fmt(err, 2)}${unit}${allow ? ` (limit ${fmt(allow, 2)}${unit})` : ""}${a.method === "statistical" ? " · baseline" : ""}` : "—";
     meter(root, key, err !== null && err !== undefined && allow ? err / allow : 0, label, color);
   }
   if (doc.getElementById("lossChart")) drawLoss(doc.getElementById("lossChart"), data, hover);
@@ -377,7 +378,7 @@ export function render(doc, data, hover = null) {
     drawHoldout(holdout, data.test_chart, chosen);
     const s = (data.test_chart || {})[chosen];
     const gap = s ? s.actual.map((v, i) => Math.abs(v - s.predicted[i])) : [];
-    setText(doc, "holdoutNote", s ? `${SERIES_NAMES[chosen] || chosen}: ${s.months.length} held-out months, ${s.months[0]} to ${s.months.at(-1)}. Largest gap ${fmt(Math.max(...gap), 2)} in ${s.months[gap.indexOf(Math.max(...gap))]}.` : "Solid: actual held-out values. Dashed: the model's one-month predictions. Shaded: the gap between them.");
+    setText(doc, "holdoutNote", s ? `${SERIES_NAMES[chosen] || chosen}: ${s.months.length} held-out months, ${s.months[0]} to ${s.months.at(-1)}. Largest gap ${fmt(Math.max(...gap), 2)} points in ${s.months[gap.indexOf(Math.max(...gap))]}.` : "Solid: actual held-out values. Dashed: the model's one-month predictions. Shaded: the gap between them.");
   }
   // A test that stopped with an error says so at the top, instead of leaving the last saved scores on show as if they were new.
   const problemBox = doc.getElementById("testProblem");

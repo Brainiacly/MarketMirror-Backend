@@ -157,7 +157,7 @@ def test_testing_page_charts_actual_against_predicted_with_the_settings_right_be
            'Chart {"step": 1, "series": "home", "months": ["2024-01", "2024-02"], "actual": [0.4, 0.5], "predicted": [0.3, 0.6]}\n'
            'Chart {"step": 1, "series": "rent", "months": ["2024-01"], "actual": [0.2], "predicted": [0.25]}\nChart {broken\n')
     parsed = parse_job_log(log)
-    assert parsed['test_chart']['home']['predicted'] == [0.3, 0.6] and list(parsed['test_chart']) == ['home', 'rent']
+    assert parsed['test_chart']['home']['predicted'] == [30.0, 60.0], 'shown in percent, like the training chart' and list(parsed['test_chart']) == ['home', 'rent']
     assert not any(m.startswith('Chart {"step"') for m in parsed['test_messages'])
     sign_in(client)
     page = client.get('/admin/testing').text

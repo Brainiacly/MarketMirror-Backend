@@ -304,20 +304,22 @@ function arrangeIn(doc, area, storeKey, storage) {
   } catch { /* keep the page order */ }
   let dragging = null;
   if (blocks().length < 2) return;
+  // The section's own title, as a person reads it, for the move buttons' names.
+  const nameOf = (block) => (block.querySelector('h2, h3, summary')?.textContent || keyOf(block)).replace(/^\d+\.\s*/, '').replace(/\s+/g, ' ').trim();
   for (const block of blocks()) {
     block.classList.add('arrangeable');
     const handle = doc.createElement('button');
     handle.type = 'button';
     handle.className = 'drag-handle';
     handle.title = 'Drag to move this section, or press the up and down arrow keys';
-    handle.setAttribute('aria-label', `Move section: ${keyOf(block)}`);
+    handle.setAttribute('aria-label', `Move section: ${nameOf(block)}`);
     handle.textContent = '⠿';
     // Up and down arrows beside the handle move the section one place; the order is remembered.
     const tools = doc.createElement('div');
     tools.className = 'section-tools';
     const arrow = (label, text, step) => {
       const b = doc.createElement('button');
-      b.type = 'button'; b.className = 'move-btn'; b.textContent = text; b.title = label; b.setAttribute('aria-label', `${label}: ${keyOf(block)}`);
+      b.type = 'button'; b.className = 'move-btn'; b.textContent = text; b.title = label; b.setAttribute('aria-label', `${label}: ${nameOf(block)}`);
       b.addEventListener('click', () => {
         const list = blocks(), i = list.indexOf(block), j = i + step;
         if (j < 0 || j >= list.length) return;

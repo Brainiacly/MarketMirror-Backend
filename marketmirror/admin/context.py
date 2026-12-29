@@ -42,23 +42,34 @@ def phase_of(title, log):
     return title, 'testing' if 'test' in title.lower() and 'train' not in title.lower() else 'training'
 
 
+def testing_part(line):
+    """How far a test has got from one of its lines, 0 to 1: "Testing 3/5" means step 3 has started, and step 3's downturn refit and earlier periods fill it in order, so the bar never moves back."""
+    refit = re.match(r'Testing 3/5: downturn refit epoch (\d+) of (\d+)', line)
+    if refit:
+        return (2 + .5 * min(1.0, int(refit.group(1)) / max(1, int(refit.group(2))))) / 5
+    period = re.match(r'Testing 3/5: past period (\d+) of (\d+)', line)
+    if period:
+        return (2.5 + .5 * (int(period.group(1)) - 1) / max(1, int(period.group(2)))) / 5
+    step = re.match(r'Testing (\d+)/(\d+)', line)
+    if step:
+        return min(1.0, (int(step.group(1)) - 1) / max(1, int(step.group(2))))
+    return None
+
+
 def progress_of(log):
     """How far the running job has got, 0 to 1, from the last numbered line in its log (Epoch 120/1000, Testing 2/5, Step 3 of 7); None when the log has no numbered lines yet."""
+    trained = 'Epoch ' in log.split('Model testing started')[0]
     for line in reversed(log.splitlines()):
-        refit = re.match(r'Testing 3/5: downturn refit epoch (\d+) of (\d+)', line.strip())
-        if refit:
-            part = (2 + min(1.0, int(refit.group(1)) / max(1, int(refit.group(2))))) / 5
-            return round(.85 + part * .15, 4) if 'Epoch ' in log.split('Model testing started')[0] else round(part, 4)
-        m = PROGRESS.match(line.strip())
+        line = line.strip()
+        test = testing_part(line)
+        if test is not None:
+            return round(.85 + test * .15, 4) if trained else round(test, 4)
+        m = PROGRESS.match(line)
         if not m:
             continue
         done, total = int(m.group(2)), max(1, int(m.group(3)))
         part = min(1.0, done / total)
-        if m.group(1) == 'Epoch':
-            return round(part * .85, 4)
-        if m.group(1) == 'Testing':
-            return round(.85 + part * .15, 4) if 'Epoch ' in log else round(part, 4)
-        return round(part, 4)
+        return round(part * .85, 4) if m.group(1) == 'Epoch' else round(part, 4)
     return None
 
 

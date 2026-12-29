@@ -67,7 +67,7 @@ test('render: a running training draws every chart, the meters, events, stages a
   assert.equal(text('testPill'), 'Passed');
   assert.ok(canvas('lossChart').calls.some(([name, t]) => name === 'fillText' && /^Epoch/.test(t)), 'hover box');
   assert.ok(canvas('rangeChart').calls.length && canvas('accuracyChart').calls.length && canvas('downturnChart').calls.length);
-  assert.match(text('holdoutNote'), /Home values \(middle\): 3 held-out months, 2020-01 to 2020-03\. Largest gap 0\.50 in 2020-01\./);
+  assert.match(text('holdoutNote'), /Home values \(middle\): 3 held-out months, 2020-01 to 2020-03\. Largest gap 0\.50 points in 2020-01\./);
   assert.match(text('testProblem'), /The last test stopped early: ValueError: no data/);
   assert.match(text('trainGuessNote'), /guesses at epoch 4 for 3 checking months/);
   assert.match(text('downturnNote'), /^2007-01 to 2011-12/);
@@ -76,8 +76,8 @@ test('render: a running training draws every chart, the meters, events, stages a
   assert.doesNotMatch(document.getElementById('trainEvents').innerHTML, /Testing 1\/5/);
   assert.match(document.getElementById('labEvents').innerHTML, /Tested: can be approved/);
   assert.equal(text('labLog'), 'Epoch 1/10\nEpoch 2/10');
-  assert.equal(document.querySelector('[data-meter="home"] strong').textContent, '2.00% / 6.00');
-  assert.equal(document.querySelector('[data-meter="rent"] strong').textContent, '2.00% / 3.00 baseline');
+  assert.equal(document.querySelector('[data-meter="home"] strong').textContent, '2.00% (limit 6.00%)');
+  assert.equal(document.querySelector('[data-meter="rent"] strong').textContent, '2.00% (limit 3.00%) · baseline');
   assert.equal(document.querySelector('[data-meter="stock"] strong').textContent, '9.00 pts');
   assert.equal(document.querySelector('[data-meter="passing"] strong').textContent, '2 / 4');
   assert.equal(document.querySelector('[data-stop="test"] button').getAttribute('aria-describedby'), 'why-stop-test');

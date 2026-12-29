@@ -71,10 +71,10 @@ def register(router, ctx):
             return ''.join(item(r) for r in chosen) or ui.message(empty, 'ok')
 
         counts = {k: sum(1 for r in reports if r['status'] == k) for k in STATUSES}
-        body = ui.heading('Messages', 'Reports sent with Report a problem on the public site. Mark each one as you work on it; notes are visible only to administrators.')
+        body = ui.heading('Visitor reports', 'Reports sent with Report a problem on the public site. Mark each one as you work on it; notes are visible only to administrators.')
         body += ui.tabs('messageTabs', [('msg-new', f'New ({counts["new"]})', listing('new')), ('msg-progress', f'In progress ({counts["progress"]})', listing('progress')),
                                         ('msg-resolved', f'Resolved ({counts["resolved"]})', listing('resolved')), ('msg-all', f'All ({len(reports)})', listing('all'))], 'Messages')
-        return ctx.page('Messages', body, row, active='messages')
+        return ctx.page('Visitor reports', body, row, active='messages')
 
     @router.post('/admin/messages/update')
     async def messages_update(request: Request):

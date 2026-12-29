@@ -38,7 +38,7 @@ def ctx(tmp_path, monkeypatch):
 
 def test_progress_of_plain_steps_and_tests_without_training():
     assert context.progress_of('Step 3 of 6') == .5
-    assert context.progress_of('Testing 1/5') == .2
+    assert context.progress_of('Testing 1/5') == 0 and context.progress_of('Testing 2/5') == .2, 'a step counts once it has started'
 
 
 def test_require_still_signs_in_when_the_held_count_cannot_be_read(ctx, monkeypatch):
@@ -191,3 +191,11 @@ def test_a_queued_job_waits_with_its_reason_and_shows_in_the_panel(ctx, monkeypa
     panel = ctx.job_panel({'csrf': 'tok'})
     assert 'Waiting #1: Model tests' in panel and 'Remove from queue' in panel
     assert ctx.job_log('train') == running['log'].read_text()[-6000:]
+
+
+def test_the_test_bar_never_moves_back():
+    lines = ['Model testing started: x', 'Testing 1/5: s', 'Testing 2/5: g', 'Testing 3/5: independent downturn evaluation',
+             'Testing 3/5: downturn refit epoch 100 of 3417', 'Testing 3/5: downturn refit epoch 3417 of 3417',
+             'Testing 3/5: past period 1 of 4 (2016-12 to 2018-11)', 'Testing 3/5: past period 4 of 4 (2022-12 to 2024-11)', 'Testing 4/5: current data', 'Testing 5/5: saving']
+    seen = [context.progress_of('\n'.join(lines[:n])) for n in range(2, len(lines) + 1)]
+    assert seen == sorted(seen) and seen[-1] == .8, seen

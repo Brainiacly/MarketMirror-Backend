@@ -191,3 +191,77 @@ def test_model_page_refusals_held_revisions_and_odd_models(repo, client, process
     assert client.post('/admin/models/random-runs', data={'token': token, 'count': '1'}).status_code == 409
     assert client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'hidden': '16'}).status_code == 409
     assert len(processes) == started
+
+
+def test_clone_and_training_forms_send_only_changed_starting_values(repo, client, processes, monkeypatch):
+    """A Clone window shows thousands of starting values; only the changed boxes are sent, so the form stays far below the size limit."""
+    import json
+    import pytest
+    from dataclasses import asdict
+    from marketmirror.database import model_store
+    from marketmirror.forecasting.training_settings import TrainingSettings
+    from marketmirror.forecasting import five_series as fs
+    from marketmirror.admin.pages import start_values
+    token = sign_in(client)
+    jobs = client.app.state.admin.root / 'runtime' / 'jobs'
+
+    def last_job():
+        # Jobs may wait in the queue, so the newest settings file is read rather than the newest started process.
+        newest = max(jobs.glob('settings-*.json'), key=lambda p: p.stat().st_mtime_ns)
+        return json.loads(newest.read_text(encoding='utf-8'))['settings']
+    ident = 'c1' * 16
+    seed = 4_242
+    meta = {'protocol': 'five-v1', 'epochs': 1200, 'features': ['home', 'rent', 'stock', 'home_lower', 'home_upper'],
+            'training_summary': {'settings': asdict(TrainingSettings(hidden=8)), 'seed': seed}}
+    with repo.engine.begin() as c:
+        model_store.add(c, ident, 'candidate', f'runtime/models/{ident}/weights.pt', meta)
+    shown = fs.initial_values(5, TrainingSettings(hidden=8), seed)
+    form = {'token': token, 'epochs': '1200', 'hidden': '8', 'layers': '1', 'lookback': '12', 'same_start': '1', 'then': 'train',
+            'weight_mode': 'set', 'weight_scope': 'each', 'weight_each': '', 'weight_changes': json.dumps({'lstm.weight_ih_l0': [[1, 0.5]]}),
+            'bias_mode': 'set', 'bias_scope': 'each', 'bias_each': '', 'bias_changes': json.dumps({'head.bias': [[4, -0.25]]})}
+    assert len('&'.join(f'{k}={v}' for k, v in form.items())) < 8192
+    sent = client.post(f'/admin/models/{ident}/clone', data=form, follow_redirects=False)
+    assert sent.status_code == 303
+    used = last_job()
+    weights, biases = json.loads(used['weight_each']), json.loads(used['bias_each'])
+    assert weights['lstm.weight_ih_l0'][0][1] == 0.5 and weights['lstm.weight_ih_l0'][0][0] == shown['weight']['lstm.weight_ih_l0'][0][0]
+    assert weights['head.weight'] == shown['weight']['head.weight'] and biases['head.bias'][4] == -0.25 and biases['head.bias'][:4] == shown['bias']['head.bias'][:4]
+    # A changed network size: the shown boxes no longer fit, so the new network starts from fresh values (the changes cannot apply).
+    resized = client.post(f'/admin/models/{ident}/clone', data={**form, 'hidden': '16'}, follow_redirects=False)
+    assert resized.status_code == 303
+    grown = json.loads(last_job()['weight_each'])
+    assert len(grown['lstm.weight_ih_l0']) == 64 and len(grown['head.weight'][0]) == 16, 'four gates of 16 hidden units'
+    # A model with no saved seed, and a seed that cannot rebuild its values: the window showed seed 1's values, so those are used.
+    plain = 'c2' * 16
+    with repo.engine.begin() as c:
+        model_store.add(c, plain, 'candidate', f'runtime/models/{plain}/weights.pt', {**meta, 'training_summary': {'settings': asdict(TrainingSettings(hidden=8))}})
+    assert client.post(f'/admin/models/{plain}/clone', data={**form, 'weight_changes': ''}, follow_redirects=False).status_code == 303
+    first = json.loads(last_job()['weight_each'])
+    assert first == fs.initial_values(5, TrainingSettings(hidden=8), 1)['weight']
+    real = fs.initial_values
+    monkeypatch.setattr(fs, 'initial_values', lambda f, s, seed=None: (_ for _ in ()).throw(RuntimeError('too big')) if seed == 4_242 else real(f, s, seed))
+    assert client.post(f'/admin/models/{ident}/clone', data={**form, 'weight_changes': '', 'same_start': ''}, follow_redirects=False).status_code == 303
+    assert json.loads(last_job()['weight_each']) == first
+    monkeypatch.undo()
+    # Many changed boxes still fit a signed-in form; a form past the web server's cap is refused with a plain reason.
+    many = json.dumps({'lstm.weight_ih_l0': [[i, 0.12345] for i in range(160)]})
+    assert client.post(f'/admin/models/{ident}/clone', data={**form, 'weight_changes': many}, follow_redirects=False).status_code == 303
+    huge = client.post(f'/admin/models/{ident}/clone', data={**form, 'weight_changes': 'x' * 61_000})
+    assert huge.status_code == 400 and 'change fewer at a time' in huge.text
+    bad = client.post(f'/admin/models/{ident}/clone', data={**form, 'weight_changes': '{broken'})
+    assert bad.status_code == 422 and 'could not be read' in bad.text
+    # The Training form: nothing changed sends nothing, and the saved values are rebuilt from the saved settings.
+    saved = client.post('/admin/models/settings', data={'token': token, 'epochs': '1000', 'hidden': '8', 'layers': '1', 'lookback': '12',
+                                                         'weight_mode': 'set', 'weight_scope': 'each', 'weight_each': '', 'weight_changes': ''}, follow_redirects=False)
+    assert saved.status_code == 303, 'a different size from the saved settings starts from fresh values'
+    assert client.post('/admin/models/settings', data={'token': token, 'epochs': '1000', 'weight_mode': 'set', 'weight_scope': 'each', 'weight_changes': '[1'}).status_code == 422
+    # The rebuild itself: positions beyond a table or for unknown parts are ignored, and other choices are left alone.
+    base = {'weight': {'a': [[1.0, 2.0], [3.0, 4.0]], 'b': [5.0, 6.0], 'empty': []}, 'bias': {'c': [7.0]}}
+    data = {'weight_mode': 'set', 'weight_scope': 'each', 'weight_changes': json.dumps({'a': [[3, 9], [99, 1]], 'b': [[1, 8], [5, 1]], 'nope': [[0, 1]], 'empty': [[0, 1]]}),
+            'bias_mode': 'random'}
+    out = start_values.expand(data, lambda: base)
+    assert json.loads(out['weight_each']) == {'a': [[1.0, 2.0], [3.0, 9.0]], 'b': [5.0, 8.0], 'empty': []} and 'bias_each' not in out
+    kept = start_values.expand({'weight_mode': 'set', 'weight_scope': 'each', 'weight_each': '{"x": [1]}'}, lambda: pytest.fail('not needed'))
+    assert kept['weight_each'] == '{"x": [1]}', 'values sent in full (older pages) are used as they are'
+    with pytest.raises(ValueError):
+        start_values.expand({'bias_mode': 'set', 'bias_scope': 'each', 'bias_changes': '{"c": [[0]]}'}, lambda: base)

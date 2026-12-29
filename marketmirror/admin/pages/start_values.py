@@ -35,7 +35,7 @@ def editor(settings, features, ident, exact=None):
                     + f'<div data-when="{ident}-{kind}=node"><p class="hint">One value for each node: every {kind} leading into that node starts at it (all layers and gates of a hidden unit share it).</p>'
                     + f'<div class="fields four">{node_fields}</div></div>'
                     + f'<div data-when="{ident}-{kind}=each"><p class="hint">Every {kind}, one box each. Type a value or use the arrows.</p>'
-                    + f'<input type="hidden" name="{kind}_each" value=""><div class="each-grid" data-each-grid="{kind}"></div>'
+                    + f'<input type="hidden" name="{kind}_each" value=""><input type="hidden" name="{kind}_changes" value=""><div class="each-grid" data-each-grid="{kind}"></div>'
                     + f'<script type="application/json" data-each-values="{kind}">{json.dumps(each).replace("</", "<\\/")}</script></div>')
         body = (f'<div class="seg-row" role="radiogroup" aria-label="{title}">{switch}</div>'
                 + f'<div data-mode="{ident}-{kind}=random">{random_part}</div><div data-mode="{ident}-{kind}=set">{set_part}</div>')
@@ -45,6 +45,44 @@ def editor(settings, features, ident, exact=None):
                  if count else 'This model has no biases (Bias was off when it was trained). Turn Bias on in the settings to give it some.')
         parts += ui.dialog(title, title, body, 'secondary', intro=intro)
     return f'<div class="start-values">{parts}</div>'
+
+
+def shapes(values):
+    return {kind: {name: (len(rows), len(rows[0]) if rows and isinstance(rows[0], list) else 0) for name, rows in part.items()} for kind, part in values.items()}
+
+
+def expand(data, base, fresh=None):
+    """The form sends only the boxes that were changed ({kind}_changes: {name: [[position, value], ...]}), so it stays small for any model.
+    With Set values and Every one chosen, this rebuilds the full values into {kind}_each from base() (the values the form showed) plus those changes.
+    fresh(): values for the network the form now describes; used instead when its size was changed, so the boxes no longer fit."""
+    shown = None
+    for kind in ('weight', 'bias'):
+        if data.get(kind + '_mode') != 'set' or data.get(kind + '_scope') != 'each' or data.get(kind + '_each'):
+            continue
+        if shown is None:
+            shown = base()
+            if fresh is not None:
+                now = fresh()
+                if shapes(now) != shapes(shown):
+                    shown = now
+        values = json.loads(json.dumps(shown[kind]))
+        try:
+            changes = json.loads(data.get(kind + '_changes') or '{}')
+            pairs = [(name, int(i), float(v)) for name, items in changes.items() for i, v in items]
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError(f'The changed starting {kind}s could not be read. Reload the page and try again.') from exc
+        for name, i, v in pairs:
+            rows = values.get(name)
+            if not rows:
+                continue
+            if isinstance(rows[0], list):
+                r, c = divmod(i, len(rows[0]))
+                if 0 <= r < len(rows):
+                    rows[r][c] = v
+            elif 0 <= i < len(rows):
+                rows[i] = v
+        data[kind + '_each'] = json.dumps(values)
+    return data
 
 
 def check(settings, features):

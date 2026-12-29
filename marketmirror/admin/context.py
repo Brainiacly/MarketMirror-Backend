@@ -18,6 +18,8 @@ from marketmirror.admin import ui
 
 # The admin page a button was pressed on; after the action the administrator goes back to that same page (admin.mjs restores the scroll).
 CAME_FROM = ContextVar('came_from', default='')
+# Largest signed-in form, under nginx's client_max_body_size 64k for the admin (docs/nginx-marketmirror-api.conf).
+SIGNED_IN_LIMIT = 60_000
 
 COOKIE = 'mm_admin'
 LOGS = {'jobs': ('admin-jobs.log', 'Administrator jobs'), 'scheduled': ('pipeline.log', 'Scheduled updates'),
@@ -141,15 +143,16 @@ class Context:
         return row
 
     @staticmethod
-    async def fields(request):
+    async def fields(request, limit=8192):
+        # Sign-in forms stay small; signed-in forms may be larger (changed starting values), just under the web server's 64 KB cap.
         raw = await request.body()
-        if len(raw) > 8192:
-            raise HTTPException(400, 'Request too large')
+        if len(raw) > limit:
+            raise HTTPException(400, 'This form is too large to send. If you changed many starting values, change fewer at a time.')
         return {k: v[0] for k, v in parse_qs(raw.decode('utf-8', errors='replace'), keep_blank_values=True).items()}
 
     async def protected(self, request):
         row = self.require(request)
-        data = await self.fields(request)
+        data = await self.fields(request, SIGNED_IN_LIMIT)
         if not secrets.compare_digest(data.get('token', ''), row['csrf']):
             raise HTTPException(403, 'This form has expired. Reload the page and try again.')
         referer, base = request.headers.get('referer', ''), str(request.base_url).rstrip('/')

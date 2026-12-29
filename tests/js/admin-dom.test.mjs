@@ -121,7 +121,7 @@ test('clone windows open from the picker and on arrival; Train sends the setting
   assert.equal(lone.document.querySelectorAll('[data-copied]').length, 0, 'no settings form on the page');
 });
 
-test('starting values: random or set shows its own boxes; each one builds a box per value and packs them on submit', () => {
+test('starting values: random or set shows its own boxes; each one builds a box per value and sends only the changed ones', () => {
   const values = JSON.stringify({ 'lstm.weight_ih_l0': [[0.1, 0.2], [0.3, 0.4]], 'head.bias': [0.5, 0.6] });
   const { window, document } = page(`
     <form id="f"><div class="start-values">
@@ -129,7 +129,7 @@ test('starting values: random or set shows its own boxes; each one builds a box 
       <div data-mode="t-weight=random" id="rand"></div><div data-mode="t-weight=set" id="setp">
         <select name="weight_scope" data-scope="t-weight"><option value="all">All</option><option value="node">Node</option><option value="each">Each</option></select>
         <div data-when="t-weight=all" id="all"></div><div data-when="t-weight=each" id="each">
-          <input type="hidden" name="weight_each"><div data-each-grid="weight"></div><script type="application/json" data-each-values="weight">${values}</script></div></div>
+          <input type="hidden" name="weight_each" value="old"><input type="hidden" name="weight_changes"><div data-each-grid="weight"></div><script type="application/json" data-each-values="weight">${values}</script></div></div>
       <div data-mode="t-bias=random" id="brand"></div><div data-when="t-none=each" id="orphan"></div>
     </div></form><form id="plain"><input name="x"></form>`);
   assert.equal(admin.initStartValues(document), true);
@@ -140,7 +140,8 @@ test('starting values: random or set shows its own boxes; each one builds a box 
   assert.equal(document.getElementById('orphan').hidden, true);
   const scope = document.querySelector('[data-scope]');
   fire(window, document.getElementById('f'), 'submit');
-  assert.equal(document.querySelector('[name="weight_each"]').value, values, 'not opened: the values go back as they came');
+  assert.equal(document.querySelector('[name="weight_each"]').value, '', 'the full values are never sent');
+  assert.equal(document.querySelector('[name="weight_changes"]').value, '', 'not opened: nothing changed, nothing sent');
   scope.value = 'each';
   fire(window, scope, 'change');
   const boxes = document.querySelectorAll('input[data-param]');
@@ -152,9 +153,15 @@ test('starting values: random or set shows its own boxes; each one builds a box 
   fire(window, scope, 'change');
   assert.equal(document.querySelectorAll('input[data-param]').length, 6, 'built once');
   fire(window, document.getElementById('f'), 'submit');
-  assert.deepEqual(JSON.parse(document.querySelector('[name="weight_each"]').value), { 'lstm.weight_ih_l0': [[0.1, 0.2], [0.3, 0.9]], 'head.bias': [0.5, 0.6] });
+  assert.deepEqual(JSON.parse(document.querySelector('[name="weight_changes"]').value), { 'lstm.weight_ih_l0': [[3, 0.9]] }, 'row 2 column 2 of a 2-wide table is position 3');
+  boxes[5].value = '0.7'; boxes[0].value = '';
+  fire(window, document.getElementById('f'), 'submit');
+  assert.deepEqual(JSON.parse(document.querySelector('[name="weight_changes"]').value), { 'lstm.weight_ih_l0': [[3, 0.9]], 'head.bias': [[1, 0.7]] }, 'an emptied box keeps its value');
+  boxes[3].value = '0.4'; boxes[5].value = '0.6';
+  fire(window, document.getElementById('f'), 'submit');
+  assert.equal(document.querySelector('[name="weight_changes"]').value, '', 'changed back: nothing sent');
   const open = page(`<form><input type="radio" data-switch="c-bias" value="set" checked><select data-scope="c-bias"><option value="each" selected>Each</option></select>
-    <div data-each-grid="bias"></div><script data-each-values="bias">{broken</script></form>`);
+    <input type="hidden" name="bias_changes"><div data-each-grid="bias"></div><script data-each-values="bias">{broken</script></form>`);
   admin.initStartValues(open.document);
   assert.equal(open.document.querySelector('[data-each-grid]').dataset.built, undefined, 'not built while its window is closed');
   fire(open.window, open.document.querySelector('form'), 'toggle', { newState: 'closed' });
@@ -162,6 +169,7 @@ test('starting values: random or set shows its own boxes; each one builds a box 
   fire(open.window, open.document.querySelector('form'), 'toggle', { newState: 'open' });
   assert.equal(open.document.querySelector('[data-each-grid]').dataset.built, '1', 'built when the window opens, even from unreadable values');
   fire(open.window, open.document.querySelector('form'), 'submit');
+  assert.equal(open.document.querySelector('[name="bias_changes"]').value, '');
 });
 
 test('job bar: steps through jobs, says how many wait, and slows down when idle', async () => {

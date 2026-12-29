@@ -513,8 +513,16 @@ def register(router, ctx):
         """Save, Save and train, or Train with these settings without saving them."""
         _, data = await ctx.protected(request)
         then = data.get('then', 'save')
-        from marketmirror.forecasting.training_settings import save_from_form, settings_from_form
+        from marketmirror.forecasting.training_settings import save_from_form, settings_from_form, load_saved
+        from marketmirror.forecasting.five_series import initial_values
         from marketmirror.data import indicators
+        try:
+            # The values the Training form showed: the saved settings' start with seed 1, as start_values.editor draws them.
+            features = 5 + sum(1 for k, v in data.items() if k.startswith('input_') and v)
+            start_values.expand(data, lambda: initial_values(5 + len(inputs_fieldset(request.app.state.repo)[1]), load_saved(request.app.state.repo)[0], 1),
+                                lambda: initial_values(features, random_start(data), 1))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         if then == 'train_once':
             import json, secrets as _secrets
             from dataclasses import asdict
@@ -812,13 +820,17 @@ def register(router, ctx):
         """Train (and test) a new model from a clone window's settings, as a one-off job; Train and test lands on Test, Train on Train."""
         _, data = await ctx.protected(request)
         from marketmirror.forecasting.training_settings import settings_from_form
+        from marketmirror.forecasting.five_series import initial_values
         from marketmirror.operations.pipeline import held_message
         from marketmirror.data import indicators
         repo = request.app.state.repo
         found = next((x for x in repo.models() if x['id'] == version), None)
         if found is None:
             raise HTTPException(404, 'That model is not saved.')
+        seed = (found['metadata_json'].get('training_summary') or {}).get('seed')
         try:
+            features = 5 + sum(1 for k, v in data.items() if k.startswith('input_') and v)
+            start_values.expand(data, lambda: clone_start(found, seed), lambda: initial_values(features, random_start(data), 1))
             settings, epochs = settings_from_form(data)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -831,7 +843,6 @@ def register(router, ctx):
         waiting = held_message(repo)
         if waiting:
             raise HTTPException(409, waiting)
-        seed = (found['metadata_json'].get('training_summary') or {}).get('seed')
         test_too = data.get('then') != 'train'
         extra = {'inputs': inputs, 'auto_test': test_too, 'from': version, 'label': f'Clone of {full_name(found)}: training with its settings'}
         if data.get('same_start') == '1' and isinstance(seed, int):
@@ -840,6 +851,25 @@ def register(router, ctx):
         ctx.start_job(f'Model training (clone of {version[:8]})', ['train', f'settings={path}'], stoppable=True, repo=repo)
         repo.event('admin', f'Clone of model {version[:8]} queued' + (' with the same starting weights' if 'seed' in extra else '') + (', then tested' if test_too else ', training only'))
         return RedirectResponse('/admin/testing#test-model' if test_too else '/admin/models#train-model', 303)
+
+    def random_start(data):
+        """The settings the form describes, with random starting values: the network to give fresh values to."""
+        from marketmirror.forecasting.training_settings import settings_from_form
+        return settings_from_form({**data, 'weight_mode': 'random', 'bias_mode': 'random'})[0]
+
+    def clone_start(found, seed):
+        """The starting values a model's Clone window shows: rebuilt from its seed when it has one, as clone_window draws them."""
+        from marketmirror.forecasting.training_settings import TrainingSettings
+        from marketmirror.forecasting.five_series import initial_values
+        recipe = recipe_of(found['metadata_json']) or {'settings': {}, 'inputs': []}
+        settings = TrainingSettings(**{k: v for k, v in recipe['settings'].items() if k in TrainingSettings.__dataclass_fields__})
+        features = 5 + len(recipe['inputs'])
+        if isinstance(seed, int):
+            try:
+                return initial_values(features, settings, seed)
+            except (ValueError, RuntimeError):
+                pass
+        return initial_values(features, settings, 1)
 
     def recipe_of(meta):
         """A model's exact training settings and inputs, in the shape the Training form saves."""

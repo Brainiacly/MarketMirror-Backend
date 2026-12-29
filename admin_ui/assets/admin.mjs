@@ -161,7 +161,7 @@ export function initStartValues(doc) {
       (Array.isArray(rows[0]) ? rows : [rows]).forEach((row, r) => row.forEach((v, c) => {
         const input = doc.createElement('input');
         input.type = 'number'; input.step = '0.00001'; input.min = '-10'; input.max = '10'; input.value = v;
-        input.dataset.param = name; input.dataset.row = r; input.dataset.col = c; input.dataset.flat = Array.isArray(rows[0]) ? '' : '1';
+        input.dataset.param = name; input.dataset.pos = r * row.length + c; input.dataset.was = v;
         input.setAttribute('aria-label', `${partName(name)} ${Array.isArray(rows[0]) ? `row ${r + 1} column ${c + 1}` : `value ${c + 1}`}`);
         list.append(input);
       }));
@@ -169,13 +169,13 @@ export function initStartValues(doc) {
     }
     grid.dataset.built = '1';
   };
-  const pack = (grid) => {
+  const changes = (grid) => {
     const out = {};
     for (const input of grid.querySelectorAll('input[data-param]')) {
-      const name = input.dataset.param, r = Number(input.dataset.row), c = Number(input.dataset.col), v = Number(input.value);
-      if (input.dataset.flat) { (out[name] ??= [])[c] = v; } else { ((out[name] ??= [])[r] ??= [])[c] = v; }
+      if (input.value === '' || Number(input.value) === Number(input.dataset.was)) continue;
+      (out[input.dataset.param] ??= []).push([Number(input.dataset.pos), Number(input.value)]);
     }
-    return JSON.stringify(out);
+    return Object.keys(out).length ? JSON.stringify(out) : '';
   };
   for (const form of doc.querySelectorAll?.('form') || []) {
     if (!form.querySelector('[data-switch]')) continue;
@@ -187,10 +187,14 @@ export function initStartValues(doc) {
       if (e.target.matches('[data-scope]') && e.target.value === 'each') buildShown(e.target.closest('[popover]') || form);
     });
     form.addEventListener('toggle', (e) => { if (e.newState === 'open') buildShown(e.target); }, true);
+    // Only the boxes that were changed are sent; the server rebuilds the rest, so the form stays small for any model.
     form.addEventListener('submit', () => {
       for (const grid of form.querySelectorAll('[data-each-grid]')) {
-        const field = grid.parentElement.querySelector(`input[name="${grid.dataset.eachGrid}_each"]`);
-        if (field) field.value = grid.dataset.built ? pack(grid) : (grid.parentElement.querySelector(`[data-each-values="${grid.dataset.eachGrid}"]`)?.textContent || '');
+        const kind = grid.dataset.eachGrid;
+        const each = grid.parentElement.querySelector(`input[name="${kind}_each"]`);
+        const changed = grid.parentElement.querySelector(`input[name="${kind}_changes"]`);
+        if (each) each.value = '';
+        if (changed) changed.value = grid.dataset.built ? changes(grid) : '';
       }
     });
   }

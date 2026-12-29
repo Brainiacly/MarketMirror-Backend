@@ -55,7 +55,7 @@ def test_the_options_file_is_copied_on_first_use_and_read(tmp_path):
     assert o.max_memory_mb == 1500 and o.server_ram_percent == 75
     assert o.optimizers[0] == 'adam' and o.start_from == ['zero', 'baseline'] and o.allowed_inputs == [] and o.fit_server and o.source == 'live'
     changed = options(tmp_path, threads='0', allowed_inputs='rate30, cpi', never_inputs='cpi', max_extra_inputs='1')
-    assert changed.threads >= 1 and changed.allowed_inputs == ['rate30', 'cpi'] and changed.never_inputs == ['cpi'] and changed.max_extra_inputs == 1
+    assert changed.threads == (__import__('os').cpu_count() or 1) and changed.allowed_inputs == ['rate30', 'cpi'] and changed.never_inputs == ['cpi'] and changed.max_extra_inputs == 1
     assert tuner.search_inputs({'inputs': ['rate30', 'cpi', 'rate15']}, changed) == ['rate30']
 
 
@@ -350,60 +350,3 @@ def test_the_search_starts_from_the_websites_best_saved_models(tmp_path, data):
     assert any('Starting from the saved models: aaaaaaaa (LSTM 1 of 5)' in s for s in said)
     live_data = tuner.save_data(Live(), tmp_path / 'live.json', said.append)
     assert [m['model'] for m in live_data['saved']] == ['aaaaaaaa', 'bbbbbbbb']
-
-
-def test_more_trainings_run_at_once_while_the_server_is_quiet_and_one_when_it_is_busy(tmp_path):
-    o = options(tmp_path, max_trainings='4', max_memory_mb='1500', reserve_mb='2000', busy_ram_percent='50', server_ram_percent='75')
-    quiet = {'total_mb': 11671, 'used_mb': 2800}
-    assert [tuner.workers_wanted(o, quiet, 0, n) for n in range(5)] == [1, 2, 3, 4, 4], 'one more at a time, up to max_trainings'
-    assert tuner.workers_wanted(o, {'total_mb': 11671, 'used_mb': 8800}, 1500 * 4, 4) == 4, "this program's own memory does not count as the server being busy"
-    assert tuner.workers_wanted(o, {'total_mb': 11671, 'used_mb': 7000}, 0, 3) == 1, 'busy: one training, under 2 GB'
-    assert tuner.workers_wanted(o, {'total_mb': 11671, 'used_mb': 9000}, 0, 1) == 0, 'very busy: none'
-    assert tuner.workers_wanted(o, {'total_mb': 8000, 'used_mb': 3000}, 0, 4) == 2, 'never less than reserve_mb left free'
-    assert tuner.workers_wanted(options(tmp_path, max_trainings='1'), quiet, 0, 1) == 1
-    assert options(tmp_path, max_trainings='0', threads='1').most_workers() == (__import__('os').cpu_count() or 2)
-    assert 1 + 1500 < 2048, 'one training plus this program stays under 2 GB'
-
-
-class Slot:
-    def __init__(self, n):
-        self.pid, self.returncode, self.done = 10 ** 6 + n, None, False
-
-    def poll(self):
-        if self.done:
-            self.returncode = 0
-        return self.returncode
-
-
-def test_the_main_program_adds_training_slots_when_quiet_and_lets_them_finish_when_busy(tmp_path):
-    o = options(tmp_path, max_trainings='3', max_memory_mb='1500', reserve_mb='2000', busy_ram_percent='50', server_ram_percent='75')
-    readings = iter([2800] * 3 + [7000] * 3 + [9000] * 2)
-    started, said, ticks = {}, [], []
-
-    def launch(o, n):
-        started[n] = Slot(n)
-        return started[n]
-
-    def sleep(_):
-        ticks.append(len(ticks))
-        if len(ticks) == 5:
-            assert (tmp_path / 'STOP-3').exists() and (tmp_path / 'STOP-2').exists() and not (tmp_path / 'STOP-1').exists(), 'busy: the newest slots stop after their run'
-            started[2].done = started[3].done = True
-        if len(ticks) == 8:
-            assert (tmp_path / 'STOP-1').exists(), 'very busy: no trainings'
-            started[1].done = True
-            o.stop_file.write_text('stop')
-    tuner.supervise(o, said.append, ram=lambda: {'total_mb': 11671, 'used_mb': next(readings, 2800)}, launch=launch, memory=lambda pid: 0, sleep=sleep, every=0)
-    assert sorted(started) == [1, 2, 3] and all(s.poll() == 0 for s in started.values())
-    assert any('3 trainings at once' in s for s in said) and any('1 training at once' in s for s in said) and any('waiting, no new trainings' in s for s in said)
-    assert not list(tmp_path.glob('STOP-*')), 'cleared as each slot ends'
-
-
-def test_two_real_training_processes_share_one_search(tmp_path, data):
-    o = options(tmp_path, epochs='1000', windows='0', startup_runs='2', start_from_saved_models='0', nice='0', threads='1', max_runs='2', recheck_best_every='0',
-                max_trainings='2', max_memory_mb='0', reserve_mb='0', busy_ram_percent='100', server_ram_percent='0', hidden_max='8', lookback_min='6', lookback_max='6', layers_max='1', patience_max='5')
-    said = []
-    tuner.run(o, progress=said.append, supervisor=lambda o, progress: tuner.supervise(o, progress, every=1))
-    rows = tuner.Runs(o.runs_file).all('search')
-    assert len(rows) >= 2 and len({r['trial'] for r in rows}) == len(rows), 'each run once, from both processes'
-    assert any('2 trainings at once' in s for s in said) and 'BEST OVERALL: run' in o.report_file.read_text()

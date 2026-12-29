@@ -106,6 +106,10 @@
   .lab-controls, .lab-top, .lab-stats, .lab-pills { flex-wrap: wrap; }
   .lab select, .lab input { max-width: 100%; min-width: 0; }
   .lab-controls > *, .lab-top > * { min-width: 0; max-width: 100%; }
+  /* Large text on a phone: the Clone picker, buttons and status line shrink to the screen instead of pushing it sideways. */
+  .lab-buttons, .lab .start-row > * { min-width: 0; max-width: 100%; }
+  .start-row .clone-pick, .start-row .clone-pick select { min-width: 0; width: 100%; }
+  .lab-status { min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
 }
 .lab-events li { flex-wrap: wrap; overflow-wrap: anywhere; min-width: 0; }
 .lab-events li > * { min-width: 0; }

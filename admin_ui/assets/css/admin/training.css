@@ -46,7 +46,10 @@
 .meter circle { fill: none; stroke-width: 10; }
 .meter .track { stroke: rgba(148, 163, 184, .15); }
 .meter .value { stroke: #22d3ee; stroke-linecap: round; stroke-dasharray: 314.16; stroke-dashoffset: 314.16; transition: stroke-dashoffset .6s ease; filter: drop-shadow(0 0 6px currentColor); }
-.meter figcaption { display: grid; gap: 2px; margin-top: 6px; }
+.meter figcaption { display: grid; gap: 2px; margin-top: 6px; min-width: 0; }
+/* Large text: long numbers and labels wrap inside their gauge instead of pushing the page sideways. */
+.meter { min-width: 0; }
+.meter span { overflow-wrap: anywhere; }
 .meter strong { color: #f8fafc; font-variant-numeric: tabular-nums; font-size: .95rem; overflow-wrap: anywhere; }
 .meter span { color: var(--lab-muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; }
 

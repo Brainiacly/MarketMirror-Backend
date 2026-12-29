@@ -75,6 +75,9 @@ class Options:
         self.saved_starts = run.getint('start_from_saved_models')
         self.max_memory_mb = run.getint('max_memory_mb')
         self.server_ram_percent = run.getfloat('server_ram_percent')
+        self.max_trainings = run.getint('max_trainings', fallback=1)
+        self.busy_ram_percent = run.getfloat('busy_ram_percent', fallback=50)
+        self.reserve_mb = run.getint('reserve_mb', fallback=2000)
         self.learning_rate = (search.getfloat('learning_rate_min'), search.getfloat('learning_rate_max'))
         self.hidden = (search.getint('hidden_min'), search.getint('hidden_max'))
         self.layers = (search.getint('layers_min'), search.getint('layers_max'))
@@ -96,6 +99,11 @@ class Options:
         self.report_file = self.home / 'report.txt'
         self.finalists_file = self.home / 'finalists.txt'
         self.stop_file = self.home / 'STOP'
+        self.found_file = self.home / 'FOUND'
+
+    def most_workers(self):
+        """The most trainings at once: max_trainings, or (0) as many as the processors allow at threads each."""
+        return self.max_trainings or max(1, (os.cpu_count() or 2) // max(1, self.threads))
 
 
 # ---------- the data ----------
@@ -517,35 +525,48 @@ def confirm(params, trial, data, extras, o, runs, code, trainer, progress=say):
     return results
 
 
-def run(o, trainer=train_and_score, progress=say, live=None, local=None):
-    """Search until a run passes, is confirmed with fresh seeds on months it never saw, and its settings file is written; or until a limit."""
+def prepare(o, progress=say, live=None, local=None, worker=False):
+    """The data, the code version, the search inputs and the optimizer's study. The main program also queues the first runs and says what it will do."""
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    if o.nice and hasattr(os, 'nice'):
-        os.nice(o.nice)  # lower priority, so the website and its own jobs come first
     data = get_data(o, progress, live, local)
-    code = code_version()
-    extras = search_inputs(data, o)
-    rows, months = search_rows(data, o)
-    cuts = o.windows
-    runs = Runs(o.runs_file)
-    o.stop_file.unlink(missing_ok=True)
-    storage = optuna.storages.RDBStorage(f'sqlite:///{o.optuna_file}', engine_kwargs={'connect_args': {'timeout': 60}})
-    sampler = optuna.samplers.TPESampler(n_startup_trials=o.startup_runs, multivariate=True)
+    ctx = {'data': data, 'code': code_version(), 'extras': search_inputs(data, o)}
+    ctx['rows'], ctx['months'] = search_rows(data, o)
+    ctx['storage'] = optuna.storages.RDBStorage(f'sqlite:///{o.optuna_file}', engine_kwargs={'connect_args': {'timeout': 120}})
+    # constant_liar: runs going on at the same time are counted as poor until they finish, so parallel runs do not all try the same settings.
+    sampler = optuna.samplers.TPESampler(n_startup_trials=o.startup_runs, multivariate=True, constant_liar=True)
     pruner = optuna.pruners.MedianPruner(n_startup_trials=max(5, o.startup_runs // 2), n_warmup_steps=0)
-    study = optuna.create_study(study_name=o.study, storage=storage, direction='minimize', sampler=sampler, pruner=pruner, load_if_exists=True)
+    study = ctx['study'] = optuna.create_study(study_name=o.study, storage=ctx['storage'], direction='minimize', sampler=sampler, pruner=pruner, load_if_exists=True)
+    if worker:
+        return ctx
+    o.stop_file.unlink(missing_ok=True)
+    o.found_file.unlink(missing_ok=True)
+    for old in o.home.glob('STOP-*'):
+        old.unlink(missing_ok=True)
     if not study.trials:
         # First the website's best saved models, then a deliberate spread; after that the optimizer chooses.
-        starts = [from_saved(m, extras, months, o) for m in data.get('saved', [])[:o.saved_starts]] + varied_starts(extras, months, o)
+        starts = [from_saved(m, ctx['extras'], ctx['months'], o) for m in data.get('saved', [])[:o.saved_starts]] + varied_starts(ctx['extras'], ctx['months'], o)
         for p in [p for i, p in enumerate(starts) if p not in starts[:i]]:
             study.enqueue_trial(p, skip_if_exists=True)
         if data.get('saved') and o.saved_starts:
             progress('Starting from the saved models: ' + ', '.join(f'{m["model"]} (LSTM {m["lstm"]} of 5)' for m in data['saved'][:o.saved_starts]))
+    progress(f'Study "{o.study}": data {data["version"]}, code {ctx["code"]}, {o.epochs} epochs, extra inputs to try: {", ".join(ctx["extras"]) or "none"}; '
+             f'search windows {list(o.windows)} months back; newest {o.hold_months} months kept for the checks; need {o.required} of 5 LSTM forecasts. '
+             f'Limits: {o.max_hours or "no"} hours, {o.max_runs or "no"} runs, {o.max_memory_mb or "no"} MB memory per training; up to {o.most_workers()} trainings at once '
+             f'while the rest of the server uses under {o.busy_ram_percent:g}% of its memory, one when it is busier, none above {o.server_ram_percent:g}%. '
+             f'To stop: python tools/tuner/tuner.py stop')
+    return ctx
+
+
+def search(o, ctx, trainer=train_and_score, progress=say, worker=None):
+    """Runs one search run after another until a run is confirmed, a limit is reached or a stop is asked for. worker: this program's number when
+    the main program runs several at once (it then decides when to wait); None when this is the only search."""
+    import optuna
+    data, code, extras, rows, months, study = ctx['data'], ctx['code'], ctx['extras'], ctx['rows'], ctx['months'], ctx['study']
+    runs = Runs(o.runs_file)
+    cuts = o.windows
+    own_stop = o.home / f'STOP-{worker}' if worker is not None else None
     state = {'found': None, 'checked': set(), 'since_recheck': 0, 'started': time.time(), 'params': {}}
-    progress(f'Study "{o.study}": data {data["version"]}, code {code}, {o.epochs} epochs, extra inputs to try: {", ".join(extras) or "none"}; '
-             f'search windows {list(cuts)} months back; newest {o.hold_months} months kept for the checks; need {o.required} of 5 LSTM forecasts. '
-             f'Limits: {o.max_hours or "no"} hours, {o.max_runs or "no"} runs, {o.max_memory_mb or "no"} MB memory; waits while the server is over '
-             f'{o.server_ram_percent:g}% memory. To stop: python tools/tuner/tuner.py stop')
 
     def objective(trial):
         params = space(trial, extras, months, o)
@@ -553,6 +574,7 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
         if why:
             raise optuna.TrialPruned(why)
         state['params'][trial.number] = params
+        trial.set_user_attr('params', params)
         seed = o.seed_base + trial.number
         key = Runs.key(params, seed, data['version'], code, cuts, o.epochs, 'search')
         seen = runs.find(key)
@@ -560,7 +582,8 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
             progress(f'Run {trial.number}: same settings, seed, data and code as an earlier run; reusing its score {seen["value"]:.3f}')
             trial.set_user_attr('lstm_qualified', seen['lstm_qualified'])
             return seen['value']
-        wait_for_room(o, progress)
+        if worker is None:
+            wait_for_room(o, progress)
         began = time.time()
 
         def report(step, value):
@@ -578,6 +601,7 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
             raise
         except ValueError as exc:
             record(runs, key + '-failed', o.study, trial.number, 'search', began, data['version'], code, cuts, seed, params, {}, 'failed: ' + str(exc)[:200])
+            progress(f'Run {trial.number} failed: {str(exc)[:200]}')
             raise optuna.TrialPruned(str(exc))
         record(runs, key, o.study, trial.number, 'search', began, data['version'], code, cuts, seed, params, result)
         lstm, accepted = counts(result['windows'])
@@ -595,34 +619,166 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
         finals = confirm(params, number, data, extras, o, runs, code, trainer, progress)
         if len(finals) == o.confirm_seeds and all(f['lstm'] >= o.required for f in finals):
             state['found'] = number
+            o.found_file.write_text(f'{number}\n', encoding='utf-8')
 
     def after(study, trial):
-        done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE and t.number in state['params']]
-        state['since_recheck'] += trial.state == optuna.trial.TrialState.COMPLETE
-        if o.recheck_every and state['since_recheck'] >= o.recheck_every and done and state['found'] is None:
+        complete = optuna.trial.TrialState.COMPLETE
+        done = [t for t in study.get_trials(deepcopy=False, states=(complete,)) if 'params' in t.user_attrs]
+        state['since_recheck'] += trial.state == complete
+        if o.recheck_every and state['since_recheck'] >= o.recheck_every and done and found(o, state) is None:
             state['since_recheck'] = 0
             best = min(done, key=lambda t: t.value)
-            if best.number not in state['checked']:
+            checked = state['checked'] | {r['trial'] for r in runs.all('final')}
+            if best.number not in checked:
                 progress(f'Checking the best run so far ({best.number}) on the newest months, to show how close it is...')
-                check(state['params'][best.number], best.number)
+                check(best.user_attrs['params'], best.number)
         write_report(o, runs, data, code, state)
         if state['found'] is not None:
             out = export(runs, o, trial_number=state['found'])
             progress(f'Found: run {state["found"]} qualified on {o.required} of 5 forecasts in every search window and on the newest months with '
                      f'{o.confirm_seeds} fresh seeds. Settings file: {out}')
+            o.stop_file.write_text('found\n', encoding='utf-8')
             study.stop()
-        elif o.stop_file.exists():
+        elif o.stop_file.exists() or o.found_file.exists():
             progress('Stop requested: stopping after this run.')
+            study.stop()
+        elif own_stop is not None and own_stop.exists():
+            progress('The server is busier: this training slot stops after this run.')
+            study.stop()
+        elif o.max_runs and worker is not None and len(study.get_trials(deepcopy=False, states=(complete, optuna.trial.TrialState.PRUNED))) >= o.max_runs:
+            progress(f'The {o.max_runs} run limit is reached: stopping after the current runs.')
+            o.stop_file.write_text('max_runs\n', encoding='utf-8')
             study.stop()
 
     try:
-        study.optimize(objective, n_trials=o.max_runs or None, timeout=o.max_hours * 3600 if o.max_hours else None, callbacks=[after], catch=(RuntimeError,))
+        while True:
+            try:
+                study.optimize(objective, n_trials=(o.max_runs or None) if worker is None else None,
+                               timeout=o.max_hours * 3600 if o.max_hours and worker is None else None, callbacks=[after], catch=(RuntimeError,))
+                break
+            except ValueError as exc:
+                if 'Cannot tell' not in str(exc):
+                    raise
+                # Two training slots that start together can both take the same queued run; the second one's result is dropped and it goes on.
+                progress('Another training slot finished the same run first; going on with the next run.')
     finally:
-        storage.engine.dispose()  # close the optimizer's database file
-    write_report(o, runs, data, code, state)
-    if state['found'] is None:
+        ctx['storage'].engine.dispose()  # close the optimizer's database file
+    return state
+
+
+def found(o, state=None):
+    """The run that was confirmed, by this program or by another training slot; None until then."""
+    if state and state.get('found') is not None:
+        return state['found']
+    try:
+        return int(o.found_file.read_text(encoding='utf-8').strip())
+    except (OSError, ValueError):
+        return None
+
+
+def workers_wanted(o, ram, tuner_mb, active):
+    """How many trainings to run at once now. The rest of the server comes first: its memory is the server's use minus this program's own.
+    Over server_ram_percent: none (the running ones finish). Over busy_ram_percent: one. Otherwise one more at a time, up to the most allowed,
+    while every training counted at its full max_memory_mb still leaves reserve_mb free."""
+    total = ram['total_mb'] or 1
+    others = max(0, ram['used_mb'] - tuner_mb)
+    others_percent = 100 * others / total
+    if o.server_ram_percent and others_percent > o.server_ram_percent:
+        return 0
+    if others_percent > o.busy_ram_percent:
+        return 1
+    each = o.max_memory_mb or BASE_MB * 2
+    room = lambda n: total - others - n * each
+    n = min(active, o.most_workers())
+    if n < o.most_workers() and room(n + 1) >= o.reserve_mb:
+        return n + 1
+    while n > 1 and room(n) < o.reserve_mb:
+        n -= 1
+    return max(n, 1)
+
+
+def process_memory_mb(pid):
+    try:
+        for line in Path(f'/proc/{pid}/status').read_text().splitlines():
+            if line.startswith('VmRSS:'):
+                return int(line.split()[1]) / 1024
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
+def start_worker(o, number):
+    """A training slot: this program again, as a separate process, so each training has its own memory and its own share of the processors."""
+    import subprocess
+    return subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--options', str(o.path), '--home', str(o.home), 'worker', '--number', str(number)], cwd=str(ROOT))
+
+
+def supervise(o, progress=say, ram=None, launch=start_worker, memory=process_memory_mb, sleep=time.sleep, every=30):
+    """Starts and stops training slots as the server's memory allows, until a run is confirmed, a limit is reached or a stop is asked for."""
+    if ram is None:
+        from marketmirror.operations import resources
+        ram = resources.ram
+    slots, stopping, number, said = {}, set(), 0, None
+    deadline = time.time() + o.max_hours * 3600 if o.max_hours else None
+    while True:
+        for n, p in list(slots.items()):
+            if p.poll() is not None:
+                del slots[n]
+                stopping.discard(n)
+                (o.home / f'STOP-{n}').unlink(missing_ok=True)
+                if p.returncode:
+                    progress(f'Training slot {n} ended with an error (code {p.returncode}); the next check starts another.')
+        if deadline and time.time() >= deadline and not o.stop_file.exists():
+            progress(f'The {o.max_hours:g} hour limit is reached: stopping after the current runs.')
+            o.stop_file.write_text('max_hours\n', encoding='utf-8')
+        if o.stop_file.exists() or o.found_file.exists():
+            if not slots:
+                return
+            sleep(every)
+            continue
+        busy = [n for n in slots if n not in stopping]
+        tuner_mb = memory(os.getpid()) + sum(memory(p.pid) for p in slots.values())
+        reading = ram()
+        wanted = workers_wanted(o, reading, tuner_mb, len(busy))
+        if wanted != said:
+            others = 100 * max(0, reading['used_mb'] - tuner_mb) / (reading['total_mb'] or 1)
+            progress(f'The rest of the server is using {others:.0f}% of its memory: ' + ('waiting, no new trainings' if wanted == 0 else
+                     f'{wanted} training{"s" if wanted > 1 else ""} at once'))
+            said = wanted
+        while len(busy) < wanted:
+            number += 1
+            slots[number] = launch(o, number)
+            busy.append(number)
+        for n in sorted(busy, reverse=True)[:max(0, len(busy) - wanted)]:
+            (o.home / f'STOP-{n}').write_text('busy\n', encoding='utf-8')
+            stopping.add(n)
+        sleep(every)
+
+
+def run(o, trainer=train_and_score, progress=say, live=None, local=None, supervisor=supervise):
+    """Search until a run passes, is confirmed with fresh seeds on months it never saw, and its settings file is written; or until a limit.
+    With max_trainings above 1, several trainings run at once as separate processes while the server's memory allows."""
+    if o.nice and hasattr(os, 'nice'):
+        os.nice(o.nice)  # lower priority, so the website and its own jobs come first; the training slots inherit it
+    ctx = prepare(o, progress, live, local)
+    runs = Runs(o.runs_file)
+    if o.most_workers() > 1 and trainer is train_and_score:
+        ctx['storage'].engine.dispose()
+        supervisor(o, progress)
+        state = {'found': found(o)}
+    else:
+        state = search(o, ctx, trainer, progress)
+    write_report(o, runs, ctx['data'], ctx['code'], state)
+    if found(o, state) is None:
         progress(f'Stopped without a confirmed {o.required} of 5. See {o.report_file} for which forecasts missed and by how much.')
     return state
+
+
+def worker(o, number, trainer=train_and_score):
+    """One training slot started by the main program."""
+    progress = lambda text: say(f'[slot {number}] {text}')
+    ctx = prepare(o, progress, worker=True)
+    return search(o, ctx, trainer, progress, worker=number)
 
 
 # ---------- reports and export ----------
@@ -671,8 +827,20 @@ def forecast_line(k, f):
     return text + ('; LSTM qualified' if f['lstm_qualified'] else '; ' + miss_reason(k, f))
 
 
+def write_whole(path, text):
+    """Written to a temporary file and then swapped in, so a reader never sees half a report while another training slot writes it."""
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}')
+    tmp.write_text(text, encoding='utf-8')
+    os.replace(tmp, path)
+
+
+def closeness(r):
+    """Most LSTM forecasts qualified in every window first, then the lowest score, then the lowest total distance across the five forecasts."""
+    return (-(r['lstm_qualified'] or 0), r['value'], sum(json.loads(r['forecasts']).values()))
+
+
 def write_report(o, runs, data, code, state=None):
-    """report.txt keeps only the best settings so far: the best run overall and the best run for each of the five forecasts.
+    """report.txt keeps only the run closest to meeting every requirement so far: most forecasts qualified in every window, then the lowest score.
     finalists.txt keeps only the best check on the newest months so far. Both are rewritten after every run."""
     state = state or {}
     rows = runs.all()
@@ -684,26 +852,24 @@ def write_report(o, runs, data, code, state=None):
              f'{len(done)} runs finished, {sum(r["status"] != "complete" for r in rows)} stopped early, skipped or failed, {len(finals)} checks on the newest months'
              + (f'; {hours:.1f} hours this session.' if hours is not None else '.'),
              'A forecast passes when its LSTM error is under both its baseline and its limit (and, for home values, under the baseline in the downturn test).']
-    if state.get('found') is not None:
-        lines += ['', f'FOUND: run {state["found"]} passed every search window and the newest months with fresh seeds. Its settings file is in {o.home}.']
+    if found(o, state) is not None:
+        lines += ['', f'FOUND: run {found(o, state)} passed every search window and the newest months with fresh seeds. Its settings file is in {o.home}.']
     if not done:
         lines += ['', 'No finished runs yet.']
     else:
-        best = min(done, key=lambda r: (-(r['lstm_qualified'] or 0), r['value']))
-        windows = json.loads(best['detail'])
-        weakest = min(windows, key=lambda w: sum(w['forecasts'][k]['lstm_qualified'] for k in TARGETS))
+        best = min(done, key=closeness)
         lines += ['', f'BEST OVERALL: run {best["trial"]} - LSTM qualified {best["lstm_qualified"]} of 5 in every window, accepted {best["accepted"]} of 5, score {best["value"]:.3f} (1.0 or less = all pass)',
-                  settings_line(best), f'    Its weakest window (test months {weakest["test_months"][0]} to {weakest["test_months"][1]}):']
-        lines += ['    ' + line for line in miss_lines(weakest['forecasts'])]
-        lines += ['', 'BEST FOR EACH FORECAST (its worst window decides):']
+                  settings_line(best),
+                  '    How close each forecast is (its worst window decides):']
+        windows = json.loads(best['detail'])
         for k in TARGETS:
-            top = min(done, key=lambda r: (json.loads(r['forecasts']).get(k, MISSING), r['value']))
-            worst = max(json.loads(top['detail']), key=lambda w: w['forecasts'][k]['score'])
+            worst = max(windows, key=lambda w: w['forecasts'][k]['score'])
             score = worst['forecasts'][k]['score']
-            lines += ['', f'  {NAMES[k]}: run {top["trial"]}, score {score:.2f} ({"passes" if score <= 1 else f"{(score - 1) * 100:.0f}% from passing"})',
-                      f'    {forecast_line(k, worst["forecasts"][k])}', settings_line(top)]
+            lines += [f'      {NAMES[k]}: {"passes" if score <= 1 else f"{(score - 1) * 100:.0f}% from passing"} '
+                      f'(test months {worst["test_months"][0]} to {worst["test_months"][1]})',
+                      f'        {forecast_line(k, worst["forecasts"][k])}']
     o.report_file.parent.mkdir(parents=True, exist_ok=True)
-    o.report_file.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    write_whole(o.report_file, '\n'.join(lines) + '\n')
     flines = [f'Best check on the newest months so far (fresh seed, all the data, tested as the website tests) - {datetime.now().strftime("%Y-%m-%d %H:%M")}']
     if finals:
         r = min(finals, key=lambda r: (-(r['lstm_qualified'] or 0), r['value']))
@@ -713,7 +879,7 @@ def write_report(o, runs, data, code, state=None):
         flines += miss_lines(window['forecasts'])
     else:
         flines += ['', 'No checks yet.']
-    o.finalists_file.write_text('\n'.join(flines) + '\n', encoding='utf-8')
+    write_whole(o.finalists_file, '\n'.join(flines) + '\n')
     return o.report_file
 
 
@@ -762,6 +928,7 @@ def write_rows(runs, out):
 def main(argv=None, trainer=train_and_score):
     parser = argparse.ArgumentParser(description='Market Mirror settings finder: searches training settings until five forecasts qualify (never changes the live model).')
     parser.add_argument('--options', help='the options file (default runtime/tuner/tuner.ini)')
+    parser.add_argument('--home', help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('run', help='search until a confirmed 5 of 5 is found or a limit in tuner.ini is reached')
     d = sub.add_parser('data', help='make data.json again: copy the website data read-only (live) or download everything (download)')
@@ -771,10 +938,14 @@ def main(argv=None, trainer=train_and_score):
     e.add_argument('--run', type=int, default=None)
     sub.add_parser('rows', help='write every run to runs.csv')
     sub.add_parser('stop', help='ask a running search to stop after its current run')
+    w = sub.add_parser('worker', help=argparse.SUPPRESS)
+    w.add_argument('--number', type=int, required=True)
     args = parser.parse_args(argv)
-    o = Options(args.options)
+    o = Options(args.options, args.home)
     if args.command == 'run':
         return run(o, trainer)
+    if args.command == 'worker':
+        return worker(o, args.number, trainer)
     if args.command == 'data':
         o.data_file.unlink(missing_ok=True)
         o.source = args.source or o.source
@@ -782,7 +953,7 @@ def main(argv=None, trainer=train_and_score):
     if args.command == 'stop':
         o.stop_file.parent.mkdir(parents=True, exist_ok=True)
         o.stop_file.write_text('stop\n', encoding='utf-8')
-        say(f'Asked the search to stop after its current run ({o.stop_file}).')
+        say(f'Asked the search to stop after its current runs ({o.stop_file}).')
         return o.stop_file
     runs = Runs(o.runs_file)
     if args.command == 'report':

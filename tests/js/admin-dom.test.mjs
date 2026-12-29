@@ -341,7 +341,7 @@ test('page intro: closes and opens again, remembered per page', () => {
 });
 
 test('links to a section scroll to it on this page and flash it', () => {
-  const { window, document } = page('<a id="here" href="/admin/models#train-model">Here</a><a id="away" href="/admin/data#job">Away</a><a id="gone" href="/admin/models#nothing">Gone</a><a id="top" href="/admin/models#">Top</a><section id="train-model"></section>', { url: 'https://admin.test/admin/models#train-model' });
+  const { window, document } = page('<a id="here" href="/admin/models#train-model">Here</a><a id="away" href="/admin/data#job">Away</a><a id="gone" href="/admin/models#nothing">Gone</a><a id="top" href="/admin/models#">Top</a><a id="other" href="/admin/models?clone=abc#train-model">Clone</a><section id="train-model"></section>', { url: 'https://admin.test/admin/models#train-model' });
   const frames = [];
   globalThis.requestAnimationFrame = (fn) => frames.push(fn);
   globalThis.history = window.history;
@@ -353,6 +353,7 @@ test('links to a section scroll to it on this page and flash it', () => {
     assert.equal(fire(window, document.getElementById('away'), 'click').defaultPrevented, false);
     assert.equal(fire(window, document.getElementById('gone'), 'click').defaultPrevented, false);
     assert.equal(fire(window, document.getElementById('top'), 'click').defaultPrevented, false);
+    assert.equal(fire(window, document.getElementById('other'), 'click').defaultPrevented, false, 'another ?query is another page: it loads');
     // Shown inside the Pages admin page, the address cannot change; the section is still shown.
     globalThis.history = { replaceState: () => { throw new Error('SecurityError'); } };
     assert.equal(fire(window, document.getElementById('here'), 'click').defaultPrevented, true);

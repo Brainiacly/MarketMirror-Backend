@@ -414,7 +414,8 @@ export function initAnchors(doc, loc = here()) {
     const link = event.target.closest?.('a[href*="#"]');
     if (!link || !loc) return;
     const url = new URL(link.href, loc.href);
-    if (url.origin !== loc.origin || url.pathname !== loc.pathname || !url.hash) return;
+    // Only the page already open: a different ?query (such as ?clone=…) is another page, so the browser or the admin shell loads it.
+    if (url.origin !== loc.origin || url.pathname !== loc.pathname || url.search !== (loc.search || '') || !url.hash) return;
     if (go(url.hash.slice(1), true)) { event.preventDefault(); try { history.replaceState(null, '', url.hash); } catch { /* the Pages admin page keeps its own address */ } }
   });
   return true;

@@ -156,8 +156,8 @@ def message(text, kind='info'):
 def output(ident, text, label='Output'):
     """Selectable diagnostic output with a Copy output button (UI design: Alerts and Operational Logs)."""
     return (f'<details class="output"><summary class="output-head"><strong>{escape(label)}</strong><span class="hint">Show or hide the full output</span></summary>'
-            f'<span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="{ident}">Copy {escape(label.lower())}</button>'
-            f'<button class="btn btn-secondary" type="button" data-clear="{ident}" title="Clears this view; the saved log is not changed">Clear this view</button></span>'
+            f'<span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="{ident}" aria-label="Copy {escape(label.lower())}">Copy</button>'
+            f'<button class="btn btn-secondary" type="button" data-clear="{ident}" title="Clears this view; the saved log is not changed" aria-label="Clear this view of {escape(label.lower())}">Clear</button></span>'
             f'<pre id="{ident}" class="log" tabindex="0" aria-label="{escape(label)} (scrolls inside this box)">{escape(text)}</pre></details>')
 
 

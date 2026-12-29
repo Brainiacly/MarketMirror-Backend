@@ -74,7 +74,7 @@ test('render: a running training draws every chart, the meters, events, stages a
   assert.match(document.getElementById('architecture').innerHTML, /2 layers × 32 units/);
   assert.match(document.getElementById('trainEvents').innerHTML, /a &lt;b&gt; note/);
   assert.doesNotMatch(document.getElementById('trainEvents').innerHTML, /Testing 1\/5/);
-  assert.match(document.getElementById('labEvents').innerHTML, /Passed: ready to approve/);
+  assert.match(document.getElementById('labEvents').innerHTML, /Tested: can be approved/);
   assert.equal(text('labLog'), 'Epoch 1/10\nEpoch 2/10');
   assert.equal(document.querySelector('[data-meter="home"] strong').textContent, '2.00% / 6.00');
   assert.equal(document.querySelector('[data-meter="rent"] strong').textContent, '2.00% / 3.00 baseline');
@@ -107,11 +107,11 @@ test('render: testing after training, a saved model, an idle lab and empty chart
   training.render(cleared.document, { epochs: [], test_messages: ['old', 'new', 'newest'] });
   assert.equal(cleared.text('testLog'), 'newest', 'after Clear only newer messages show');
   training.render(document, { epochs: [], latest_model: 'd'.repeat(32), accuracy: [], test_messages: ['other'] });
-  assert.equal(text('testJob'), 'Newest model dddddddd');
+  assert.equal(text('testJob'), 'No test running. Last test: model dddddddd');
   assert.equal(text('labLog'), 'Waiting…');
   assert.ok(canvas('lossChart').calls.some(([name, t]) => name === 'fillText' && /No training recorded yet/.test(t)));
   training.render(document, { epochs: [{ epoch: 5, training_loss: 0.5, validation_loss: 0.5, alpha: 0.001 }], tested: false, accuracy: [{ key: 'home', lstm: 1, method: 'lstm' }] });
-  assert.equal(text('testJob'), 'No test is running.');
+  assert.equal(text('testJob'), 'No test has run yet. Pick a model on New models and press Test.');
   assert.equal(document.querySelector('[data-meter="home"] strong').textContent, '1.00%');
   training.render(page('').document, FULL);
 });
@@ -339,4 +339,13 @@ test('the rarer ways through each chart, meter, message list and live update', a
     restoreB();
   }
   assert.deepEqual(waits, [10000], 'only the newer request schedules the next look');
+});
+
+
+test('render: many test stage lines do not push the alpha changes out of What happened', () => {
+  const { document } = lab();
+  const stages = Array.from({ length: 120 }, (_, n) => ({ kind: 'stage', epoch: null, text: `Testing 3/5: downturn refit epoch ${n}` }));
+  training.render(document, { ...FULL, events: [{ kind: 'alpha', epoch: 164, text: 'alpha 0.0003 → 0.00021' }, ...stages] }, 120);
+  assert.match(document.getElementById('trainEvents').innerHTML, /alpha 0.0003/);
+  assert.doesNotMatch(document.getElementById('trainEvents').innerHTML, /downturn refit/);
 });

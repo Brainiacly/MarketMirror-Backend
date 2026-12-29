@@ -1,6 +1,6 @@
 # /tests/admin/test_stop_buttons_and_random.py
-"""Stop training and Stop testing work only while that kind of job runs and stop the right job, including the test a training starts.
-Random training is gone: settings are found with the separate settings finder (tools/tuner) and loaded with Import settings."""
+"""Stop training and Stop testing work only while that kind of job runs and stop the right job, including the test a training starts; Random settings (Beta)."""
+import random
 import pytest
 from fastapi.testclient import TestClient
 from marketmirror.admin import context
@@ -78,15 +78,57 @@ def test_the_page_and_live_data_show_the_stop_state(client, tmp_path):
     assert 'data-stop="test"' in page and 'why-stop-test' not in page
 
 
-def test_there_is_no_random_training(client):
+def test_random_settings_stay_inside_every_range_and_a_trainable_size():
+    draws = [ts.random_settings(300, 10, random.Random(seed)) for seed in range(60)]
+    for values in draws:
+        settings, epochs = ts.settings_from_form(values)
+        assert ts.MIN_EPOCHS <= epochs <= ts.MAX_EPOCHS and (settings.max_epochs == 0 or epochs <= settings.max_epochs)
+        for name, _, lo, hi, _ in ts.FIELDS + ts.EXPERT:
+            assert lo <= float(values[name]) <= hi, name  # every setting between its own lowest and highest value
+        for name, _, kind, extra, *rest in ts.ADVANCED:
+            if kind == 'choice':
+                assert values[name] in extra
+            elif kind == 'yesno':
+                assert values[name] in ('true', 'false')
+            else:
+                assert kind <= float(values[name]) <= extra
+        assert -10 <= float(values['weight_min']) <= float(values['weight_max']) <= 10 and -10 <= float(values['bias_min']) <= float(values['bias_max']) <= 10
+        assert values['optimizer_preset'] == 'custom' and int(values['lookback']) <= 150
+        assert not ts.size_estimate(int(values['hidden']), int(values['layers']), int(values['lookback']), 5, 300, max(epochs, int(values['max_epochs'])))['heavy']
+    # Nothing is left at a default: each setting takes many values, and every choice and every yes or no comes up.
+    for name in ('hidden', 'layers', 'lookback', 'patience', 'learning_rate', 'adam_beta1', 'weight_decay', 'recovery_factor'):
+        assert len({v[name] for v in draws}) > 3, name
+    for name, options in (('start_from', ts.START_FROM), ('optimizer', ts.OPTIMIZERS), ('output_head', ts.OUTPUT_HEADS), ('automatic', ('true', 'false')), ('bias', ('true', 'false'))):
+        assert {v[name] for v in draws} == set(options), name
+    assert ts.random_settings(300, 10, random.Random(9)) == draws[9], 'the same seed makes the same settings'
+    assert 'own seed' in ts.RANDOM_POLICY and '50% coin flip' in ts.RANDOM_POLICY
+
+
+def test_random_settings_button_also_picks_inputs_from_those_with_data(client, repo, monkeypatch):
     sign_in(client)
     page = client.get('/admin/models').text
+    assert 'Train models with random settings' in page and 'name="count"' in page and 'Random settings (Beta)' not in page
     token = page.split('name="token" value="')[1].split('"')[0]
-    assert 'Train models with random settings' not in page and 'name="count"' not in page and 'value="random"' not in page.replace('name="weight_mode" value="random"', '').replace('name="bias_mode" value="random"', '')
-    assert 'Random trains several models' not in page
-    for path in ('/admin/models/random-runs', '/admin/models/settings/random'):
-        assert client.post(path, data={'token': token, 'count': '2'}).status_code in (404, 405)
-    assert not hasattr(ts, 'random_settings') and not hasattr(ts, 'RANDOM_POLICY')
+    monkeypatch.setattr(indicators, 'choices', lambda r: {'cpi': 1, 'yield10': 1})
+    seen = set()
+    for _ in range(12):
+        r = client.post('/admin/models/settings/random', data={'token': token}, follow_redirects=False)
+        assert r.status_code in (303, 302) and r.headers['location'].endswith('/admin/models#train')
+        saved = automation.load(repo, ts.KEY)
+        assert saved and ts.MIN_EPOCHS <= saved['epochs'] <= ts.MAX_EPOCHS
+        chosen = tuple(indicators.chosen(repo))
+        assert set(chosen) <= {'cpi', 'yield10'}
+        seen.add(chosen)
+    assert len(seen) > 1, 'different runs pick different inputs'
+    assert automation.load(repo, 'next_training_seed')['from'].startswith('random seed '), 'the next training uses the same seed that picked the settings'
+    monkeypatch.setattr(indicators, 'choices', lambda r: {})
+    assert client.post('/admin/models/settings/random', data={'token': token}, follow_redirects=False).status_code == 303
+    assert tuple(indicators.chosen(repo)) == ()
+
+
+def test_random_settings_report_when_nothing_fits():
+    with pytest.raises(ValueError):
+        ts.random_settings(300, 10, random.Random(1), tries=0)
 
 
 def test_a_long_automatic_test_is_still_recognised_after_its_first_line_scrolls_away(client, tmp_path):
@@ -143,3 +185,15 @@ def test_the_pause_routes_and_buttons(client, tmp_path, monkeypatch):
     assert client.post('/admin/job/pause', data={'token': t, 'job': 'kind:train'}, follow_redirects=False).status_code == 303
     assert client.post('/admin/job/continue', data={'token': t, 'job': 'kind:train'}, follow_redirects=False).status_code == 303
     assert client.post('/admin/job/continue', data={'token': t, 'job': 'kind:train'}).status_code == 409
+
+
+def test_each_input_is_on_or_off_with_a_fifty_percent_chance():
+    have = ['cape', 'cpi', 'dividend_yield', 'gas_west', 'rate30', 'treasury_long', 'unemployment_sd', 'yield10']
+    rng = random.Random(7)
+    picks = [ts.coin_inputs(have, rng) for _ in range(4000)]
+    for k in have:
+        share = sum(k in p for p in picks) / len(picks)
+        assert 0.46 < share < 0.54, (k, share)
+    sizes = [len(p) for p in picks]
+    assert 0 in sizes and len(have) in sizes and 3.8 < sum(sizes) / len(sizes) < 4.2, 'none, all and everything between; four of eight on average'
+    assert ts.coin_inputs([], rng) == [] and all(p == sorted(p) for p in picks[:50])

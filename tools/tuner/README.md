@@ -68,6 +68,15 @@ choose the file, and press Train and test. The server trains and tests it as usu
 
 Other commands: `tuner.py report` (write and show the report now), `tuner.py export --run N` (a settings file for any run), `tuner.py rows` (every run as runs.csv).
 
+Model test log: after every run the finder rewrites `runtime/tuner/model_tests.csv`, every model test it has run (one row per run, test window and
+forecast, failed and skipped runs included), with `model_tests_README.txt` describing each column. `tuner.py log` writes them now.
+
+Random models (beta): `tuner.py random --models 50` trains and tests random models made the way the website's Random makes them: every setting
+between its own lowest and highest value, every on or off setting (each extra input too) a 50% coin flip, each run with its own seed (the seed
+column in the log), so the seed remakes it. They are logged with stage `random` and stay out of the search report. To run them in the background:
+
+    sudo systemd-run --unit=mm-random --uid=ubuntu --gid=ubuntu --working-directory=/opt/market -p MemoryMax=2G -p CPUWeight=20 /opt/market/.venv/bin/python tools/tuner/tuner.py random --models 50
+
 ## On your own computer
 
 From the backend folder: `pip install -r tools/tuner/requirements.txt`, set `source = download` in `runtime/tuner/tuner.ini`, then `python tools/tuner/tuner.py run`.

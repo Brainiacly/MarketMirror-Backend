@@ -31,8 +31,25 @@ def parse_job_log(text):
     if 'test' in title.lower() and 'train' not in title.lower():
         phase = 'testing'
     chart, train_chart, progress_points = {}, None, []
+    live_accuracy, live_downturn, live_period = None, None, None
     for line in section.splitlines():
         line = line.strip()
+        if line.startswith(('TestScores ', 'TestDownturn ')):
+            # A running test's results as soon as each step has them: the scores after step 1 (again after the downturn test), the downturn after step 3.
+            try:
+                point = json.loads(line.split(' ', 1)[1])
+                if line.startswith('TestScores '):
+                    live_accuracy = [{'key': k, 'name': SERIES.get(k, k), 'lstm': _finite(r.get('lstm_error')), 'baseline': _finite(r.get('baseline_error')),
+                                      'limit': _finite(r.get('error_limit')), 'allowance': _finite(r.get('error_allowance')), 'method': r.get('method'),
+                                      'unit': 'pts' if k == 'stock' else '%'} for k in ('home_lower', 'home', 'home_upper', 'rent', 'stock') if isinstance(r := point.get(k), dict)]
+                else:
+                    live_downturn = [{'key': k, 'name': SERIES.get(k, k), 'lstm': _finite(v.get('lstm')), 'baseline': _finite(v.get('statistical')),
+                                      'covered': bool(v.get('coverage_passed'))} for k, v in (point.get('series') or {}).items() if k.startswith('home')]
+                    live_period = [point.get('first'), point.get('last')]
+            except (ValueError, TypeError, AttributeError):
+                pass
+            phase = 'testing'
+            continue
         if line.startswith('TrainChart '):
             # Training's checking months: real values against the model's guesses, and how far off it is on average for each output.
             try:
@@ -79,7 +96,16 @@ def parse_job_log(text):
         if e['alpha'] is None:
             e['alpha'] = first_alpha
     return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:], 'test_messages': test_messages[-40:], 'test_chart': chart,
-            'train_chart': train_chart, 'train_errors': progress_points[-200:]}
+            'train_chart': train_chart, 'train_errors': progress_points[-200:], 'live_accuracy': live_accuracy, 'live_downturn': live_downturn, 'live_period': live_period}
+
+
+def _finite(value):
+    """A number from a log line, or None for a missing or not-a-number value."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and abs(number) != float('inf') else None
 
 
 def ranges_from(epochs, window):
@@ -199,7 +225,7 @@ def _saved_options(repo, most=30):
 
 
 def training_dashboard(ctx, request, row, start=None):
-    """Train page, step 2: where every training starts (current, default or cloned settings), and the live graph of the training picked in the dropdown."""
+    """Train page, step 2: where every training starts (current, default, cloned or random settings), and the live graph of the training picked in the dropdown."""
     from marketmirror.operations.pipeline import held_message
     waiting = held_message(request.app.state.repo)
     locked = waiting or ctx.model_lock_reason()
@@ -233,7 +259,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=18"></script>'''
+<script type="module" src="/static/training.mjs?v=20"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -262,7 +288,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=18"></script>'''
+<script type="module" src="/static/training.mjs?v=20"></script>'''
 
 
 def register(router, ctx):
@@ -306,23 +332,32 @@ def register(router, ctx):
             if matching:
                 parsed=parse_job_log(ctx.read_log(matching[-1],LOG_BYTES))
                 view.update(stage=parsed['stage'],test_messages=parsed['test_messages'],test_chart=parsed['test_chart'])
+                if parsed['live_accuracy'] is not None:
+                    view.update(accuracy=parsed['live_accuracy'])
+                if parsed['live_downturn'] is not None:
+                    view.update(downturn=parsed['live_downturn'], downturn_period=parsed['live_period'])
             return JSONResponse({'mode': 'model', 'live': selected_live, **view}, headers={'Cache-Control': 'no-store'})
         from marketmirror.forecasting.training_settings import load_saved
         settings, fewest = load_saved(repo)
         parsed = parse_job_log(ctx.read_log(shown, LOG_BYTES) if shown else ctx.job_log('train', LOG_BYTES))
+        live_scores = {}
         if testing:
             tested = parse_job_log(ctx.read_log(testing, LOG_BYTES))
+            live_scores = {k: tested[k] for k in ('live_accuracy', 'live_downturn', 'live_period') if tested[k] is not None}
             parsed = dict(parsed, stage=tested['stage'], test_messages=tested['test_messages'], test_chart=tested['test_chart'], events=parsed['events'] + [e for e in tested['events'] if e['kind'] == 'stage'])
         window = settings.patience
         ranges = ranges_from(parsed['epochs'], window)
         best = min(ranges, key=lambda r: r['average']) if ranges else None
-        latest = max(repo.models(), key=lambda m: (m.get('metadata_json') or {}).get('trained_at', ''), default=None)
-        view = model_view(latest) if latest and not job else None
+        # With no test running, the Test page shows the last test that finished, whatever else (a training) is running.
+        tested = [m for m in repo.models() if (m.get('metadata_json') or {}).get('admin_tested')]
+        latest = max(tested, key=lambda m: (m.get('metadata_json') or {}).get('tested_at', ''), default=None)
+        view = model_view(latest) if latest and not testing else None
         return JSONResponse({'mode': 'live', 'live': live, **parsed, 'ranges': ranges, 'window': window, 'minimum': fewest,
                              'maximum': parsed['maximum'] or max(fewest, settings.max_epochs or fewest),
                              'best_epoch': (best['first'] + best['last']) // 2 if best else None,
-                             'accuracy': view['accuracy'] if view else [], 'downturn': view['downturn'] if view else [],
-                             'downturn_period': view['downturn_period'] if view else [None, None],
+                             'accuracy': live_scores.get('live_accuracy') or (view['accuracy'] if view else []),
+                             'downturn': live_scores.get('live_downturn') or (view['downturn'] if view else []),
+                             'downturn_period': live_scores.get('live_period') or (view['downturn_period'] if view else [None, None]),
                              'tested': view['tested'] if view else False, 'eligible': view['eligible'] if view else False, 'reason': view['reason'] if view else None,
                              'architecture': {'lookback': settings.lookback, 'hidden': settings.hidden, 'layers': settings.layers, 'dense': settings.output_head,
                                               'optimizer': settings.optimizer, 'features': None},

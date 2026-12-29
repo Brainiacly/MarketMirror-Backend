@@ -1,5 +1,6 @@
 # /tests/forecasting/test_training_settings_checks.py
-"""Every training setting is checked: each wrong value gets its own plain message."""
+"""Every training setting is checked: each wrong value gets its own plain message; random settings skip sizes the server cannot train."""
+import random
 import pytest
 from marketmirror.forecasting import training_settings as ts
 from marketmirror.forecasting.training_settings import TrainingSettings
@@ -28,6 +29,24 @@ def test_the_form_refuses_an_unknown_bias_choice_and_a_model_too_big_for_the_ser
         TrainingSettings.from_form({'bias': 'maybe'}, 1000)
     with pytest.raises(ValueError, match='MB of memory'):
         ts.settings_from_form({'epochs': '1000', 'hidden': str(ts.MOST_HIDDEN), 'layers': str(ts.MOST_LAYERS), 'lookback': '600'})
+
+
+def test_random_settings_skip_heavy_and_refused_sizes_and_give_up_when_nothing_fits(monkeypatch):
+    sizes = iter([{'heavy': True, 'too_big': False}] + [{'heavy': False, 'too_big': False}] * 10)
+    monkeypatch.setattr(ts, 'size_estimate', lambda *a, **k: next(sizes))
+    real = ts.settings_from_form
+    calls = []
+
+    def once_refused(values):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError('refused')
+        return real(values)
+    monkeypatch.setattr(ts, 'settings_from_form', once_refused)
+    assert ts.random_settings(240, 10, rng=random.Random(4))['hidden']
+    monkeypatch.setattr(ts, 'size_estimate', lambda *a, **k: {'heavy': True, 'too_big': True})
+    with pytest.raises(ValueError, match='No random settings fit'):
+        ts.random_settings(240, 10, rng=random.Random(4), tries=3)
 
 
 def test_the_baseline_rule_its_words_and_loading_old_or_broken_test_settings(monkeypatch):

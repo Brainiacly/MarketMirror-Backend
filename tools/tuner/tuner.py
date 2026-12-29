@@ -62,6 +62,7 @@ class Options:
         self.epochs = run.getint('epochs')
         self.max_hours = run.getfloat('max_hours')
         self.max_runs = run.getint('max_runs')
+        self.random_models = run.getint('random_models', fallback=50)
         self.threads = run.getint('threads') or max(1, os.cpu_count() or 1)
         self.nice = run.getint('nice')
         self.hold_months = run.getint('hold_months')
@@ -200,7 +201,17 @@ def code_version():
     """A fingerprint of the training and scoring code and of RULES, so runs made or scored differently are never compared."""
     digest = hashlib.sha256(f'rules {RULES}'.encode())
     for name in ('five_series.py', 'training_settings.py', 'test_settings.py'):
-        digest.update((ROOT / 'marketmirror' / 'forecasting' / name).read_bytes())
+        # Left out: lines marked "display only (not hashed)", which only print results for the website's live charts, and the random
+        # models (beta) section, which only picks settings for new models. Neither changes how a model is trained or scored.
+        lines, skip = [], False
+        for line in (ROOT / 'marketmirror' / 'forecasting' / name).read_bytes().split(b'\n'):
+            if line.startswith(b'# BEGIN random models (beta)'):
+                skip = True
+            elif line.startswith(b'# END random models (beta)'):
+                skip = False
+            elif not skip and not line.rstrip().endswith(b'# display only (not hashed)'):
+                lines.append(line)
+        digest.update(b'\n'.join(lines))
     return digest.hexdigest()[:16]
 
 
@@ -256,8 +267,11 @@ def wait_for_room(o, progress=say, ram=None, sleep=time.sleep, tries=None):
 # ---------- one run ----------
 
 def settings_of(params, epochs):
-    """Training settings from search parameters, checked by the same form rules the website uses."""
+    """Training settings from search parameters, checked by the same form rules the website uses. A random model carries its whole form."""
     from marketmirror.forecasting.training_settings import settings_from_form
+    if params.get('form'):
+        settings, epochs = settings_from_form(dict(params['form']))
+        return replace(settings, bias_init=0.), epochs
     values = {'epochs': epochs, 'max_epochs': 0, 'learning_rate': f'{params["learning_rate"]:.6g}', 'hidden': params['hidden'], 'layers': params['layers'],
               'lookback': params['lookback'], 'patience': params['patience'], 'optimizer': params['optimizer'], 'output_head': params['output_head'],
               'automatic': 'true' if params['automatic'] else 'false', 'recovery_factor': round(params['recovery_factor'], 2),
@@ -292,7 +306,7 @@ def judge(methods, downturn, factor, tested=True):
             dt = (downturn or {}).get('series', {}).get(key) or {'lstm': None, 'statistical': None}
         out[key] = {'lstm_error': record.get('lstm_error'), 'baseline_error': record.get('baseline_error'), 'limit': record.get('error_limit'),
                     'method': record.get('method', 'none'), 'lstm_qualified': record.get('method') == 'lstm', 'accepted': record.get('method', 'none') != 'none',
-                    'downturn_lstm': (dt or {}).get('lstm'), 'downturn_baseline': (dt or {}).get('statistical'), 'reason': record.get('reason', ''),
+                    'downturn_lstm': (dt or {}).get('lstm'), 'downturn_baseline': (dt or {}).get('statistical'), 'downturn_factor': factor, 'reason': record.get('reason', ''),
                     'score': forecast_score(record, dt, factor)}
     return out
 
@@ -478,13 +492,13 @@ def varied_starts(extras, months, o):
     return unique
 
 
-def allowed(params, extras, o):
-    """Settings outside the limits in tuner.ini are never trained: too many inputs, or too heavy for the server."""
+def allowed(params, extras, o, any_inputs=False, epochs=None):
+    """Settings outside the limits in tuner.ini are never trained: too many inputs (not in random mode), or too heavy for the server."""
     from marketmirror.forecasting.training_settings import size_estimate
     chosen = sum(1 for k in extras if params.get('use_' + k))
-    if chosen > o.max_extra_inputs:
+    if chosen > o.max_extra_inputs and not any_inputs:
         return f'more than {o.max_extra_inputs} extra inputs'
-    size = size_estimate(params['hidden'], params['layers'], params['lookback'], inputs=5 + chosen, epochs=o.epochs)
+    size = size_estimate(params['hidden'], params['layers'], params['lookback'], inputs=5 + chosen, epochs=epochs or o.epochs)
     if o.fit_server and (size['heavy'] or size['too_big']):
         return 'too heavy for the server'
     if o.max_memory_mb and BASE_MB + size['memory_mb'] > o.max_memory_mb:
@@ -532,8 +546,10 @@ def confirm(params, trial, data, extras, o, runs, code, trainer, progress=say):
     return results
 
 
-def run(o, trainer=train_and_score, progress=say, live=None, local=None):
-    """Search until a run passes, is confirmed with fresh seeds on months it never saw, and its settings file is written; or until a limit."""
+def run(o, trainer=train_and_score, progress=say, live=None, local=None, random_models=0):
+    """Search until a run passes, is confirmed with fresh seeds on months it never saw, and its settings file is written; or until a limit.
+    With random_models (beta): that many runs with every setting picked at random in its range and each extra input on or off by its own coin
+    flip (a 50% chance each, with no limit on how many); no optimizer, no early stopping; tested and logged the same way, as stage "random"."""
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     if o.nice and hasattr(os, 'nice'):
@@ -553,10 +569,16 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
     runs = Runs(o.runs_file)
     o.stop_file.unlink(missing_ok=True)
     storage = optuna.storages.RDBStorage(f'sqlite:///{o.optuna_file}', engine_kwargs={'connect_args': {'timeout': 60}})
-    sampler = optuna.samplers.TPESampler(n_startup_trials=o.startup_runs, multivariate=True)
-    pruner = optuna.pruners.MedianPruner(n_startup_trials=max(5, o.startup_runs // 2), n_warmup_steps=0)
-    study = optuna.create_study(study_name=f'{o.study}-{code}', storage=storage, direction='minimize', sampler=sampler, pruner=pruner, load_if_exists=True)
-    if not study.trials:
+    stage = 'random' if random_models else 'search'
+    if random_models:
+        # No optimizer: each run's own seed picks everything (random_params); the study only numbers the runs.
+        sampler, pruner = optuna.samplers.RandomSampler(), optuna.pruners.NopPruner()
+        study = optuna.create_study(study_name=f'{o.study}-random-{code}', storage=storage, direction='minimize', sampler=sampler, pruner=pruner, load_if_exists=True)
+    else:
+        sampler = optuna.samplers.TPESampler(n_startup_trials=o.startup_runs, multivariate=True)
+        pruner = optuna.pruners.MedianPruner(n_startup_trials=max(5, o.startup_runs // 2), n_warmup_steps=0)
+        study = optuna.create_study(study_name=f'{o.study}-{code}', storage=storage, direction='minimize', sampler=sampler, pruner=pruner, load_if_exists=True)
+    if not study.trials and not random_models:
         # First the website's best saved models, then a deliberate spread; after that the optimizer chooses.
         starts = [from_saved(m, extras, months, o) for m in data.get('saved', [])[:o.saved_starts]] + varied_starts(extras, months, o)
         for p in [p for i, p in enumerate(starts) if p not in starts[:i]]:
@@ -564,19 +586,32 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
         if data.get('saved') and o.saved_starts:
             progress('Starting from the saved models: ' + ', '.join(f'{m["model"]} (LSTM {m["lstm"]} of 5)' for m in data['saved'][:o.saved_starts]))
     state = {'found': None, 'checked': set(), 'since_recheck': 0, 'started': time.time(), 'params': {}}
+    if random_models:
+        progress(f'Random models (beta): {random_models} runs, made as the website\'s Random makes them: every setting random between its lowest and highest '
+                 f'value, every on or off a 50% coin flip (each extra input too), each run with its own seed.')
     progress(f'Study "{o.study}": data {data["version"]}, code {code}, {o.epochs} epochs, extra inputs to try: {", ".join(extras) or "none"}; '
              f'search windows {list(cuts)} months back; newest {o.hold_months} months kept for the checks; need {o.required} of 5 LSTM forecasts. '
              f'Limits: {o.max_hours or "no"} hours, {o.max_runs or "no"} runs, {o.max_memory_mb or "no"} MB memory; waits while the server is over '
              f'{o.server_ram_percent:g}% memory. To stop: python tools/tuner/tuner.py stop')
 
+    def random_params(seed):
+        """A random model, exactly as the website's Random makes one: its seed decides each input's coin flip and every setting in its full range."""
+        import random as _random
+        from marketmirror.forecasting.training_settings import coin_inputs, random_settings
+        rng = _random.Random(seed)
+        chosen = coin_inputs(extras, rng)
+        form = random_settings(months, 2 * (5 + len(chosen)), rng)
+        return {'form': form, 'hidden': int(form['hidden']), 'layers': int(form['layers']), 'lookback': int(form['lookback']),
+                **{'use_' + k: k in chosen for k in extras}}
+
     def objective(trial):
-        params = space(trial, extras, months, o)
-        why = allowed(params, extras, o)
+        params = random_params(o.seed_base + 900000 + trial.number) if random_models else space(trial, extras, months, o)
+        why = allowed(params, extras, o, any_inputs=bool(random_models), epochs=int(params['form']['epochs']) if random_models else None)
         if why:
             raise optuna.TrialPruned(why)
         state['params'][trial.number] = params
-        seed = o.seed_base + trial.number
-        key = Runs.key(params, seed, data['version'], code, cuts, o.epochs, 'search')
+        seed = o.seed_base + trial.number + (900000 if random_models else 0)  # a random run's seed also picked its settings
+        key = Runs.key(params, seed, data['version'], code, cuts, o.epochs, stage)
         seen = runs.find(key)
         if seen:
             progress(f'Run {trial.number}: same settings, seed, data and code as an earlier run; reusing its score {seen["value"]:.3f}')
@@ -592,23 +627,23 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
         try:
             result = evaluate(rows, extras, params, o.epochs, seed, cuts, report, trainer, o.threads, memory_guard(o.max_memory_mb))
         except OverMemory as exc:
-            record(runs, key + '-memory', o.study, trial.number, 'search', began, data['version'], code, cuts, seed, params, {}, f'failed: {exc}')
+            record(runs, key + '-memory', o.study, trial.number, stage, began, data['version'], code, cuts, seed, params, {}, f'failed: {exc}')
             progress(f'Run {trial.number} stopped: {exc}')
             raise optuna.TrialPruned(str(exc))
         except optuna.TrialPruned:
-            record(runs, key + '-stopped', o.study, trial.number, 'search', began, data['version'], code, cuts, seed, params, {}, 'stopped early')
+            record(runs, key + '-stopped', o.study, trial.number, stage, began, data['version'], code, cuts, seed, params, {}, 'stopped early')
             raise
         except ValueError as exc:
-            record(runs, key + '-failed', o.study, trial.number, 'search', began, data['version'], code, cuts, seed, params, {}, 'failed: ' + str(exc)[:200])
+            record(runs, key + '-failed', o.study, trial.number, stage, began, data['version'], code, cuts, seed, params, {}, 'failed: ' + str(exc)[:200])
             progress(f'Run {trial.number} failed: {str(exc)[:200]}')
             raise optuna.TrialPruned(str(exc))
-        record(runs, key, o.study, trial.number, 'search', began, data['version'], code, cuts, seed, params, result)
+        record(runs, key, o.study, trial.number, stage, began, data['version'], code, cuts, seed, params, result)
         lstm, accepted = counts(result['windows'])
         trial.set_user_attr('lstm_qualified', lstm)
         worst = max(TARGETS, key=lambda k: max(w['forecasts'][k]['score'] for w in result['windows']))
-        progress(f'Run {trial.number}: score {result["value"]:.3f} (1.0 or less = all pass), LSTM qualified {lstm} of 5, accepted {accepted} of 5; '
+        progress(f'{"Random run" if random_models else "Run"} {trial.number}: score {result["value"]:.3f} (1.0 or less = all pass), LSTM qualified {lstm} of 5, accepted {accepted} of 5; '
                  f'furthest from passing: {NAMES[worst]}; inputs: {", ".join(result["inputs"]) or "none"}; {time.time() - began:.0f} s')
-        if lstm >= o.required:
+        if lstm >= o.required and not random_models:
             progress(f'Run {trial.number} passed every search window. Checking it on the newest months with fresh seeds...')
             check(params, trial.number)
         return result['value']
@@ -622,7 +657,7 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
     def after(study, trial):
         done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE and t.number in state['params']]
         state['since_recheck'] += trial.state == optuna.trial.TrialState.COMPLETE
-        if o.recheck_every and state['since_recheck'] >= o.recheck_every and done and state['found'] is None:
+        if o.recheck_every and state['since_recheck'] >= o.recheck_every and done and state['found'] is None and not random_models:
             state['since_recheck'] = 0
             best = min(done, key=lambda t: t.value)
             if best.number not in state['checked']:
@@ -639,10 +674,16 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
             study.stop()
 
     try:
-        study.optimize(objective, n_trials=o.max_runs or None, timeout=o.max_hours * 3600 if o.max_hours else None, callbacks=[after], catch=(RuntimeError,))
+        study.optimize(objective, n_trials=random_models or o.max_runs or None, timeout=o.max_hours * 3600 if o.max_hours else None, callbacks=[after], catch=(RuntimeError,))
     finally:
         storage.engine.dispose()  # close the optimizer's database file
     write_report(o, runs, data, code, state)
+    if random_models:
+        mine = recount([r for r in runs.all() if r['stage'] == 'random' and r['code_version'] == code and r['status'] == 'complete'])
+        best = min(mine, key=closeness, default=None)
+        progress(f'Random models done: {len(mine)} finished so far' + (f'; the closest is random run {best["trial"]} (LSTM qualified {best["lstm_qualified"]} of 5 '
+                 f'in every window, score {best["value"]:.3f}). Every run is in {o.home / "model_tests.csv"}.' if best else '.'))
+        return state
     if state['found'] is None:
         progress(f'Stopped without a confirmed {o.required} of 5. See {o.report_file} for which forecasts missed and by how much.')
     return state
@@ -731,6 +772,10 @@ def write_report(o, runs, data, code, state=None):
                       f'(test months {worst["test_months"][0]} to {worst["test_months"][1]})',
                       f'        {forecast_line(k, worst["forecasts"][k])}']
     o.report_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        write_log(runs, o.home / 'model_tests.csv')
+    except (OSError, ValueError, KeyError) as exc:  # the test log never stops the search
+        say(f'Could not write model_tests.csv: {exc}')
     o.report_file.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     flines = [f'Best check on the newest months so far (fresh seed, all the data, tested as the website tests) - {datetime.now().strftime("%Y-%m-%d %H:%M")}']
     if finals:
@@ -766,6 +811,128 @@ def export(runs, o, trial_number=None, out=None):
     return path
 
 
+LOG_SETTINGS = ('learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'optimizer', 'optimizer_preset', 'output_head', 'start_from', 'automatic',
+                'recovery_factor', 'bias', 'weight_range', 'bias_range')
+LOG_FIELDS = (['record', 'model_type', 'run', 'study', 'stage', 'status', 'started', 'seconds', 'rules_and_code_version', 'data_version', 'seed', 'epochs', 'extra_inputs']
+              + list(LOG_SETTINGS) + ['other_settings', 'window_months_back', 'test_first_month', 'test_last_month', 'downturn_test_run', 'forecast', 'unit',
+                                      'lstm_error', 'baseline_error', 'limit', 'lstm_beats_baseline', 'lstm_within_limit', 'downturn_lstm_error', 'downturn_baseline_error',
+                                      'downturn_allowance_factor', 'downturn_result', 'method_used', 'lstm_qualified', 'accepted', 'forecast_score', 'reason',
+                                      'run_score', 'run_lstm_qualified_every_window', 'run_accepted_every_window'])
+LOG_README = """Market Mirror settings finder - model test log (model_tests.csv)
+
+Every model test the settings finder has run, kept for checking and peer review. The finder rewrites this file from runtime/tuner/runs.sqlite
+after each run, so it always holds every run, including runs that failed, were skipped or were stopped early, and runs scored under older rules.
+
+One row per run, per test window, per forecast. A run tested on 3 windows has 15 rows (3 windows x 5 forecasts). A run with no results
+(failed, skipped or stopped early) has one row with its status and settings and empty result columns.
+
+How a forecast is tested (the same test the website uses, in marketmirror/forecasting/five_series.py):
+  1. Holdout: the model forecasts 12 months ahead on months it never saw. Home values and rent use MAPE (average miss in percent);
+     stock returns use MAE (average miss in percentage points). The simple baseline is a trend forecast.
+  2. The LSTM qualifies only when its error is below the baseline's AND within the limit.
+  3. Home values must also pass the housing downturn test: the model is refit on the months before an earlier housing decline and must
+     forecast through it with an error no more than the baseline's times the downturn allowance factor. No earlier decline in the window
+     means home values cannot pass (missing evidence is not a pass).
+  4. A forecast that does not qualify uses the baseline if the baseline is within the limit ("accepted"); a baseline is not an LSTM win.
+
+Stages: random = a beta run made like the website's Random: every setting random between its lowest and highest value, every on or off
+setting (each extra input too) a 50% coin flip, all decided by the run's seed (the seed column), so the seed remakes it; same windows and test;
+search = the three search windows (0, 12 and 24 months back from the newest months kept aside); final = a check on the newest
+months the search never saw, with a fresh seed. rules_and_code_version changes when the website's training or test code or the finder's
+scoring rules change; compare runs only within one version.
+
+Columns:
+  record                        row number in this file
+  model_type                    LSTM (a column so other model types can be logged the same way later)
+  run, study, stage, status     the finder's run number (numbers restart with each rules version), study name, search or final, complete/failed/stopped
+  started, seconds              when the run started (server time) and how long it took
+  rules_and_code_version        fingerprint of the training, test and scoring rules
+  data_version                  fingerprint of the verified data copied from the website database
+  seed, epochs                  the random seed and the fewest epochs per round
+  extra_inputs                  extra indicators the model used, separated by ";" (empty: only the five market series)
+  learning_rate ... bias_range  the training settings, named as in the finder (see the website Train form for the same settings)
+  other_settings                any other settings, as JSON
+  window_months_back            how many months back from the search end this window ends (0, 12, 24); empty for final checks
+  test_first_month, test_last_month   the months the forecast was tested on
+  downturn_test_run             yes if the housing downturn test ran in this window
+  forecast, unit                home, home_lower, home_upper, rent or stock; % or points
+  lstm_error, baseline_error, limit   the holdout errors and the allowed error
+  lstm_beats_baseline, lstm_within_limit   yes/no
+  downturn_lstm_error, downturn_baseline_error, downturn_allowance_factor, downturn_result   home values only: passed, failed,
+                                no downturn found, not enough data or not run
+  method_used                   lstm, statistical (the baseline) or none
+  lstm_qualified, accepted      yes/no, as decided by the website's rules
+  forecast_score                the finder's distance from passing: 1.0 or less passes; it is a search aid, not part of the website's test
+  reason                        the website's own explanation
+  run_score, run_lstm_qualified_every_window, run_accepted_every_window   the whole run: its score and how many forecasts passed in every window
+"""
+
+
+def downturn_result(key, f, tested):
+    """A home value forecast's downturn test result, in words."""
+    if not key.startswith('home'):
+        return ''
+    if not tested:
+        return 'not run'
+    reason = f.get('reason') or ''
+    if 'no qualifying independent' in reason:
+        return 'no downturn found'
+    if 'insufficient downturn coverage' in reason:
+        return 'not enough data'
+    lstm, base = f.get('downturn_lstm'), f.get('downturn_baseline')
+    if lstm is None or base is None:
+        return 'not run'
+    return 'passed' if lstm <= base * (f.get('downturn_factor') or 1.0) else 'failed'
+
+
+def write_log(runs, out):
+    """Every model test as one row per run, window and forecast (model_tests.csv), with a README describing the columns."""
+    yes = lambda v: '' if v is None else ('yes' if v else 'no')
+    rows = recount(runs.all())
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + '.tmp')
+    number = 0
+    with tmp.open('w', newline='', encoding='utf-8') as f:
+        w = csv.DictWriter(f, fieldnames=LOG_FIELDS, extrasaction='ignore')
+        w.writeheader()
+        for r in rows:
+            params = (json.loads(r['settings'] or '{}') or {}).get('params') or {}
+            base = {'model_type': 'LSTM', 'run': r['trial'], 'study': r['study'], 'stage': r['stage'], 'status': r['status'], 'started': r['started'],
+                    'seconds': r['seconds'], 'rules_and_code_version': r['code_version'], 'data_version': r['data_version'], 'seed': r['seed'], 'epochs': r['epochs'],
+                    'extra_inputs': ';'.join(json.loads(r['inputs'] or '[]')), 'run_score': r['value'],
+                    'run_lstm_qualified_every_window': r['lstm_qualified'], 'run_accepted_every_window': r['accepted']}
+            form = params.get('form') or {}
+            base.update({k: params.get(k, form.get(k)) for k in LOG_SETTINGS})
+            if form:
+                base.update(weight_range=f'{form.get("weight_min")} to {form.get("weight_max")}', bias_range=f'{form.get("bias_min")} to {form.get("bias_max")}')
+            other = {k: v for k, v in (form or params).items() if k not in LOG_SETTINGS and not k.startswith('use_') and k not in ('hidden', 'layers', 'lookback')}
+            base['other_settings'] = json.dumps(other, sort_keys=True) if other else ''
+            windows = json.loads(r['detail'] or '[]')
+            if not windows:
+                number += 1
+                w.writerow(dict(base, record=number))
+                continue
+            for window in windows:
+                months = window.get('test_months') or [None, None]
+                for k in TARGETS:
+                    fc = window['forecasts'][k]
+                    lstm, baseline, limit = fc.get('lstm_error'), fc.get('baseline_error'), fc.get('limit')
+                    number += 1
+                    w.writerow(dict(base, record=number, window_months_back=window.get('cut') if r['stage'] != 'final' else '', test_first_month=months[0],
+                                    test_last_month=months[1], downturn_test_run=yes(window.get('downturn_tested')), forecast=k, unit='points' if k == 'stock' else '%',
+                                    lstm_error=lstm, baseline_error=baseline, limit=limit,
+                                    lstm_beats_baseline=yes(None if lstm is None or baseline is None else lstm < baseline),
+                                    lstm_within_limit=yes(None if lstm is None or limit is None else lstm <= limit),
+                                    downturn_lstm_error=fc.get('downturn_lstm'), downturn_baseline_error=fc.get('downturn_baseline'),
+                                    downturn_allowance_factor=fc.get('downturn_factor') if k.startswith('home') else '',
+                                    downturn_result=downturn_result(k, fc, window.get('downturn_tested')), method_used=fc.get('method'),
+                                    lstm_qualified=yes(fc.get('lstm_qualified')), accepted=yes(fc.get('accepted')), forecast_score=fc.get('score'), reason=fc.get('reason', '')))
+    os.replace(tmp, out)
+    out.with_name('model_tests_README.txt').write_text(LOG_README, encoding='utf-8')
+    return out
+
+
 def write_rows(runs, out):
     """Every run as a spreadsheet: one row per run, each forecast's errors in its own columns (from the run's weakest window)."""
     fields = ['study', 'trial', 'stage', 'status', 'started', 'seconds', 'seed', 'epochs', 'data_version', 'code_version', 'windows', 'inputs', 'value', 'lstm_qualified', 'accepted']
@@ -799,11 +966,19 @@ def main(argv=None, trainer=train_and_score):
     e = sub.add_parser('export', help='write a settings file for Admin > Import settings')
     e.add_argument('--run', type=int, default=None)
     sub.add_parser('rows', help='write every run to runs.csv')
+    rnd = sub.add_parser('random', help='beta: train and test random models (every setting random, each extra input a 50%% coin flip)')
+    rnd.add_argument('--models', type=int, help='how many (default: random_models in tuner.ini)')
+    sub.add_parser('log', help='write every model test to model_tests.csv (one row per run, window and forecast) with model_tests_README.txt')
     sub.add_parser('stop', help='ask a running search to stop after its current run')
     args = parser.parse_args(argv)
     o = Options(args.options)
     if args.command == 'run':
         return run(o, trainer, live=live_repository)
+    if args.command == 'random':
+        count = args.models if args.models is not None else o.random_models
+        if not 1 <= count <= 10000:
+            raise SystemExit('Choose 1 to 10000 random models.')
+        return run(o, trainer, live=live_repository, random_models=count)
     if args.command == 'data':
         o.data_file.unlink(missing_ok=True)
         o.source = args.source or o.source
@@ -822,6 +997,10 @@ def main(argv=None, trainer=train_and_score):
     if args.command == 'export':
         path = export(runs, o, args.run)
         say(f'Wrote {path}. Load it on the website: Admin > Models > Train > Import settings, then Train and test.')
+        return path
+    if args.command == 'log':
+        path = write_log(runs, o.home / 'model_tests.csv')
+        say(f'Wrote {path} and {path.with_name("model_tests_README.txt")}')
         return path
     path = write_rows(runs, o.home / 'runs.csv')
     say(f'Wrote {path}')

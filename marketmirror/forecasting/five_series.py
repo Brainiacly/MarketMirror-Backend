@@ -601,6 +601,7 @@ def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,t
     """The five official testing steps (Table 10, NFR-MOD-03) on one exact set of frozen weights."""
     stage('Testing 1/5: scoring verified holdout observations and baselines')
     methods,base=score(net,a,settings,mean,sd,tr,va,series,legacy=meta.get('diagnostic_version',0)<3,test=test)
+    progress('TestScores '+json.dumps({k:{f:methods[k].get(f) for f in ('lstm_error','baseline_error','error_limit','error_allowance','method')} for k in methods},default=str))  # display only (not hashed)
     chart_lines(net,a,settings,mean,sd,va,months,progress)
     stage('Testing 2/5: generating and reproducing frozen forecasts')
     expected=all_forecasts(net,months,a,series,settings,mean,sd,methods,base,version)
@@ -611,6 +612,8 @@ def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,t
     reproduced=bool(expected) and len(expected)==len(actual) and all((r['series'],r['month'],r['method']) in actual and all(math.isclose(r[k],actual[(r['series'],r['month'],r['method'])][k],rel_tol=1e-6,abs_tol=1e-7) for k in ('value','low','high')) for r in expected)
     stage('Testing 3/5: independent downturn evaluation')
     downturn=downturn_test(a,series,months,settings,epochs,progress,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test);qualify(methods,downturn,test)
+    progress('TestDownturn '+json.dumps({'first':(downturn or {}).get('first'),'last':(downturn or {}).get('last'),'series':{k:{f:v.get(f) for f in ('lstm','statistical','coverage_passed')} for k,v in ((downturn or {}).get('series') or {}).items()}},default=str))  # display only (not hashed)
+    progress('TestScores '+json.dumps({k:{f:methods[k].get(f) for f in ('lstm_error','baseline_error','error_limit','error_allowance','method')} for k in methods},default=str))  # display only (not hashed)
     periods=past_periods(a,months,settings,epochs,progress,va,seed=(meta.get('past_periods') or {}).get('seed'),test=test)
     for k in TARGETS:
         if methods[k].get('reason'):methods[k]['reason']+=f"; earlier periods: LSTM beat the baseline in {periods['beaten'][k]}"

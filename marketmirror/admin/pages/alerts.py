@@ -9,9 +9,9 @@ EMAIL = {'queued': 'waiting to send', 'sent': 'sent', 'failed': 'could not be se
 KINDS = {'problem': 'Problem report', 'failed': 'Failure', 'review': 'Data review', 'test': 'Email test', 'security': 'Security', 'candidate': 'Candidate to review',
          'restart': 'Server restart', 'backup_failed': 'Backup'}
 # Where each kind of alert is handled, and what to do there.
-NEXT = {'failed': ('/admin/data', 'Open Data updates and try the update again'), 'review': ('/admin/held', 'Review the held revisions'),
-        'candidate': ('/admin/testing', 'Review the candidate on Testing'), 'security': ('/admin/accounts', 'Check the accounts'),
-        'restart': ('/admin/tests', 'Check that the startup tests passed'), 'backup_failed': ('/admin/backups', 'Check the backups')}
+NEXT = {'failed': ('/admin/data', 'Retry update'), 'review': ('/admin/held', 'Review data'),
+        'candidate': ('/admin/testing', 'Review model'), 'security': ('/admin/accounts', 'Check accounts'),
+        'restart': ('/admin/tests', 'Check tests'), 'backup_failed': ('/admin/backups', 'Check backups')}
 SHOW = {'open': 'Open', 'cleared': 'Cleared', 'all': 'All'}
 EVENT_KINDS = {'all': 'All events', 'loaded': 'Data loaded', 'unchanged': 'No new data', 'failed': 'Failures', 'admin': 'Admin actions', 'settings': 'Settings',
                'security': 'Sign-in and security', 'backup': 'Backups', 'tests': 'Tests'}
@@ -63,8 +63,8 @@ def register(router, ctx):
                      else f'{handle(n)}<span class="hint">Cleared {ui.when(n["cleared_at"])}</span>'] for n in shown]
             content = ui.table(['Time', 'Type', 'Alert (select for details)', 'Next step'], rows, 'Alerts')
             if show == 'open':
-                content += ('<details class="review"><summary>Clear every open alert</summary>'
-                            + ui.form('alerts/clear', t, 'Clear all alerts', style='secondary',
+                content += ('<details class="review"><summary>Clear all</summary>'
+                            + ui.form('alerts/clear', t, 'Clear all', style='secondary',
                                       confirm=('Clear all alerts?', f'{len(shown)} alerts will be removed from the open list. The event records are kept.', 'Clear all alerts', True)) + '</details>')
         else:
             content = ui.message({'open': 'No open alerts. Anything that needs action will appear here and on the Dashboard.', 'cleared': 'No cleared alerts yet.',

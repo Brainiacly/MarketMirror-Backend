@@ -205,9 +205,9 @@ def register(router, ctx):
                              '<a href="/admin/held">Held revisions</a>. ' + ui.escape(fred_usage.summary()))
         market = ui.card('Market data sources', ui.table(['Series', 'Where it comes from', 'Last attempted', 'Last successful download', 'Latest month of data', 'Latest check', 'Estimated months', 'Held revisions'], rows, 'Market data sources'),
                         note='Last attempted is the newest try and its outcome; last successful download is when the file in use was fetched; latest month is the newest observation it holds. Select a series for its details.')
-        market += ('<details class="review"><summary>Real and estimated months for each series</summary>' + coverage_chart(verified, estimates)
+        market += ('<details class="review"><summary>Real and estimated months</summary>' + coverage_chart(verified, estimates)
                    + '<p class="note">Green months are real published numbers; amber months are filled in (estimated).</p></details>')
-        body += ui.card('Details for each source', '<details class="review"><summary>Where each source comes from, when it was last checked, and estimated months</summary>'
+        body += ui.card('Details for each source', '<details class="review"><summary>Source details</summary><p class="note">Where each source comes from, when it was last checked, and which months are estimated.</p>'
                         + ui.tabs('dataTabs', [('tab-market', 'Market data', market), ('tab-indicators', 'Economic indicators', indicators_tab(repo, t, everything, sources, locked))], 'Data')
                         + '</details>', 'have')
         from marketmirror.admin.pages.settings import schedule_form, gaps_form

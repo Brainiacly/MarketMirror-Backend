@@ -23,7 +23,7 @@ def test_clone_download_and_load_settings(repo, client):
     trained(repo, ident, hidden=64, layers=2, lookback=36, learning_rate=.0003, weight_decay=.01)
     page = client.get(f'/admin/models/{ident}').text
     assert 'Exact settings and inputs' in page and f'href="/admin/models?clone={ident}#train-model">Clone</a>' in page and 'Keep weights small' in page and 'Train to target' not in page
-    table = page[page.index('Exact settings and inputs'):page.index('Download these settings')]
+    table = page[page.index('Exact settings and inputs'):page.index('/settings.json" download>Download</a>')]
     for label, value in (('Hidden units per layer', '64'), ('LSTM layers', '2'), ('Months of history per forecast (lookback)', '36'), ('Learning rate (alpha)', '0.0003'),
                          ('Weight update method (optimizer)', 'Adam (recommended)'), ('Weight decay (0 = off)', '0.01'), ('Starting weights', 'Random between -0.18 and 0.18')):
         assert f'<td>{label}</td><td>{value}</td>' in table.replace('&#x27;', "'"), label
@@ -66,6 +66,14 @@ def test_clone_opens_the_whole_recipe_in_train_new_model_and_trains_from_it(repo
     assert 'data-each-values="weight"' in window and 'data-each-values="bias"' in window and 'name="weight_mode" value="set" checked' in window
     assert f'data-popover="clone-{ident[:12]}"' in page, 'the Clone picker opens the same window'
     plain = client.get('/admin/models').text
+    assert '<optgroup label="New models on Test (' in plain and 'Saved models (' not in plain, 'untested models are grouped as on the Test page'
+    from marketmirror.database import model_store
+    trained(repo, 'f' * 32)
+    with repo.engine.begin() as c:
+        meta = next(m for m in model_store.load(c) if m['id'] == 'f' * 32)['metadata_json']
+        model_store.set_meta(c, 'f' * 32, dict(meta, admin_tested=True, eligible=True))
+    grouped = client.get('/admin/models').text
+    assert '<optgroup label="Saved models (1)"><option value="clone:' + 'f' * 32 in grouped, 'a model that can be approved is listed with Saved models, as on that page'
     assert f'id="clone-{ident[:12]}"' not in plain and f'data-href="/admin/models?clone={ident}#train-model"' in plain, 'a window is built only when it is opened'
     form = {k: v for k, v in {**{f: str(getattr(TrainingSettings(hidden=48), f)) for f in ('learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'max_epochs')}}.items()}
     test_too = client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'same_start': '1', 'then': 'train_test', **form, 'hidden': '64'}, follow_redirects=False)
@@ -78,7 +86,7 @@ def test_clone_opens_the_whole_recipe_in_train_new_model_and_trains_from_it(repo
     assert client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '5'}).status_code == 422
 
 
-def test_train_new_model_uses_the_form_the_saved_or_the_default_settings(repo, client, processes):
+def test_train_new_model_uses_the_form_or_random_settings(repo, client, processes):
     import json
     token = sign_in(client)
     page = client.get('/admin/models').text
@@ -92,8 +100,14 @@ def test_train_new_model_uses_the_form_the_saved_or_the_default_settings(repo, c
     assert client.post('/admin/models/start', data={'token': token, 'from': 'default'}, follow_redirects=False).status_code == 303
     assert client.post('/admin/models/start', data={'token': token, 'from': 'clone:' + 'a' * 32}, follow_redirects=False).headers['location'].startswith('/admin/models?clone=aaaa')
     before = len(processes)
-    assert client.post('/admin/models/start', data={'token': token, 'from': 'random', 'count': '3'}).status_code == 422, 'random training is gone'
-    assert len(processes) == before, 'nothing started'
+    many = client.post('/admin/models/start', data={'token': token, 'from': 'random', 'count': '3', 'then': 'train'}, follow_redirects=False)
+    assert many.status_code == 303 and len(processes) >= before, 'three random models start or wait in the queue for slots and memory'
+    import json as _json
+    files = sorted((client.app.state.admin.root / 'runtime' / 'jobs').glob('settings-*.json'), key=lambda f: f.stat().st_mtime)[-3:]
+    jobs = [_json.loads(f.read_text(encoding='utf-8')) for f in files]
+    assert len({j['seed'] for j in jobs}) == 3 and all(j['from'] == f"random seed {j['seed']}" and f"(seed {j['seed']})" in j['label'] for j in jobs), 'each random model has its own seed'
+    assert client.post('/admin/models/start', data={'token': token, 'from': 'random', 'count': '50'}).status_code == 422
+    assert client.post('/admin/models/start', data={'token': token, 'from': 'random', 'count': 'x'}).status_code == 422
     assert client.post('/admin/models/start', data={'token': token, 'from': 'current', 'from_form': '1', 'epochs': '5'}).status_code == 422
 
 
@@ -184,14 +198,16 @@ def test_model_page_refusals_held_revisions_and_odd_models(repo, client, process
     # Wrong starting values are refused before anything starts.
     form = {'token': token, 'epochs': '1200', 'hidden': '16', 'weight_mode': 'set', 'weight_scope': 'node', 'weight_nodes': '[1]'}
     assert client.post(f'/admin/models/{ident}/clone', data=form).status_code == 422
-    # A preset the checks refuse.
+    # A preset the checks refuse, and random settings that cannot be used.
     monkeypatch.setattr(training_settings, 'settings_from_form', lambda values: (_ for _ in ()).throw(ValueError('Too big for this server')))
     assert client.post('/admin/models/settings/preset', data={'token': token, 'preset': 'default'}).status_code == 422
+    assert 'No random settings fit' in client.post('/admin/models/random-runs', data={'token': token, 'count': '2'}).text
     monkeypatch.undo()
     # Held revisions stop every way of starting.
     monkeypatch.setattr(pipeline, 'held_message', lambda repo: '2 data revisions are held for review.')
     started = len(processes)
     assert client.post('/admin/models/start', data={'token': token, 'from': 'current'}).status_code == 409
+    assert client.post('/admin/models/random-runs', data={'token': token, 'count': '1'}).status_code == 409
     assert client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'hidden': '16'}).status_code == 409
     assert len(processes) == started
 

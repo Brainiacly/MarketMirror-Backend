@@ -271,7 +271,7 @@ def test_model_management(repo, client, processes):
     model(repo, 'e' * 32, 'retired', admin_tested=True, eligible=True)
     model(repo, 'f' * 32, 'rejected', protocol='legacy', reason='old')
     page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
-    for text in ('In use', 'Passed: ready to approve', 'Not tested yet', 'Did not pass', 'See the scores', '>Approve<', '>Reject<', '>Test<', '>Test again<',
+    for text in ('In use', 'Tested: can be approved', 'Not tested yet', 'Tested: cannot be approved', 'See the scores', '>Approve<', '>Reject<', '>Test<', '>Test again<',
                  'A model can be approved after it passes its test.', '1. Settings', 'Save settings', 'Train and test</button>', 'action="/admin/models/start"',
                  'Start from a preset', 'Default (recommended)', '2. Train new model and watch', 'Models you can use', 'Use this model', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
         assert text in page, text
@@ -525,7 +525,7 @@ def test_calculation_settings_and_gap_methods(repo, client):
     from marketmirror.data import estimates, gap_policy
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', 'Loan rules set by the government', 'Get national numbers', 'name="terms" value="5, 10, 15, 20, 25, 30, 35, 40, 45, 50"', 'every 5 years'):
+    for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', '<summary>Loan rules</summary>', 'Get national numbers', 'name="terms" value="5, 10, 15, 20, 25, 30, 35, 40, 45, 50"', 'every 5 years'):
         assert text in page, text
     # FR-ADM-07: the refresh date and weekly tests are on Settings; the gap limit and hold limits are with the data, on Data updates > Sources and rules.
     sched = page[page.index('id="tab-schedule"'):page.index('id="tab-site"')]
@@ -1025,7 +1025,7 @@ def test_test_buttons_show_testing_now_and_land_on_the_test_charts(repo, client,
     with patch.object(Context, 'using', lambda self, v: v == 'b' * 32):
         assert 'Testing now…' in client.get('/admin/testing').text and 'Testing now…' in client.get('/admin/model-library').text
     train = client.get('/admin/models').text
-    assert 'class="start-train"' in train and 'Train models with random settings' not in train and 'id="trainView"' in train and 'Guesses vs real' in train and 'Miss by output' in train
+    assert 'class="start-train"' in train and 'Train models with random settings' in train and 'id="trainView"' in train and 'Guesses vs real' in train and 'Miss by output' in train
 
 
 
@@ -1067,7 +1067,8 @@ def test_tested_models_show_two_scores(repo, client):
     assert two_scores({'methods': meta['methods']}) == '', 'untested models show no scores'
     # Home values must also pass the downturn test: the count shows why a forecast that beat the baseline may still not qualify.
     down = dict(meta, downturn_evaluation={'series': {'home': {'lstm': 4.0, 'statistical': 5.0, 'coverage_passed': True}, 'home_lower': {'lstm': 6.0, 'statistical': 5.0, 'coverage_passed': True},
-                                                      'home_upper': {'lstm': 5.2, 'statistical': 5.0, 'coverage_passed': True}}}, test_settings={'downturn_allowance': 5})
+                                                      'home_upper': {'lstm': 5.2, 'statistical': 5.0, 'coverage_passed': True},
+                                                      'rent': {'lstm': 1.0, 'statistical': 5.0, 'coverage_passed': True}}}, test_settings={'downturn_allowance': 5})
     assert 'Passed the downturn test: <strong>2 of 3</strong>' in two_scores(down), 'home within the allowance passes; 6.0 vs 5.0 fails'
     assert 'Passed the downturn test: <strong>0 of 3</strong>' in two_scores(meta), 'tested with no earlier downturn: missing evidence is not a pass'
     assert 'also passed the housing downturn test' in html
@@ -1221,7 +1222,7 @@ def test_alerts_filters_links_and_message_refusals(repo, client):
                                    dict(created_at=now, category='failed', message='Download failed', email_status='off', report_id=None, cleared_at=None),
                                    dict(created_at=now, category='odd_kind', message='Something else', email_status='off', report_id=None, cleared_at=now)])
     open_page = client.get('/admin/alerts').text
-    assert f'/admin/messages#report-{report}' in open_page and 'Open Data updates and try the update again' in open_page
+    assert f'/admin/messages#report-{report}' in open_page and 'Retry update' in open_page
     assert 'Cleared' in client.get('/admin/alerts?show=cleared').text and 'Odd kind' in client.get('/admin/alerts?show=all&kind=odd_kind').text
     assert 'Recent events' in client.get('/admin/alerts?events=failed').text
     assert client.post('/admin/messages/update', data={'token': t, 'id': str(report), 'status': 'new', 'note': 'x' * 2001}).status_code == 422
@@ -1308,3 +1309,19 @@ def test_starting_biases_window_says_when_a_model_has_none():
     from marketmirror.forecasting.training_settings import TrainingSettings
     html = start_values.editor(TrainingSettings(hidden=8, bias=False), 5, 'c', exact={'weight': {'head.weight': [[0.1] * 8] * 5}, 'bias': {}})
     assert 'This model has no biases' in html and '40 weights for 8 hidden units' in html and 'biass' not in html
+
+
+def test_a_running_test_shows_its_scores_and_downturn_result_as_soon_as_each_step_has_them():
+    """Testing prints its scores after step 1 and the downturn result after step 3; the Test page shows them before the test finishes."""
+    import json
+    from marketmirror.admin.pages import training
+    scores = {k: {'lstm_error': 5.0, 'baseline_error': 4.0, 'error_limit': 5.0, 'error_allowance': 5.0, 'method': 'statistical'} for k in ('home', 'home_lower', 'home_upper', 'rent')}
+    scores['stock'] = {'lstm_error': float('nan'), 'baseline_error': 1.9, 'error_limit': 4.0, 'method': 'none'}
+    log = ('=== Model testing started x ===\nTesting 1/5: scoring\nTestScores ' + json.dumps(scores) + '\nTesting 3/5: downturn\n'
+           'TestDownturn ' + json.dumps({'first': '2022-07', 'last': '2023-06', 'series': {'home': {'lstm': 6.0, 'statistical': 5.0, 'coverage_passed': True},
+                                                                                       'rent': {'lstm': 1.0, 'statistical': 2.0, 'coverage_passed': True}}}) + '\nTestScores not json\n')
+    parsed = training.parse_job_log(log)
+    assert [a['key'] for a in parsed['live_accuracy']] == ['home_lower', 'home', 'home_upper', 'rent', 'stock'] and parsed['live_accuracy'][4]['lstm'] is None
+    assert parsed['live_downturn'] == [{'key': 'home', 'name': training.SERIES['home'], 'lstm': 6.0, 'baseline': 5.0, 'covered': True}]
+    assert parsed['live_period'] == ['2022-07', '2023-06'] and not any('TestScores' in m for m in parsed['test_messages']), 'data lines stay out of the messages'
+    assert training.parse_job_log('nothing')['live_accuracy'] is None

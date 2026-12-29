@@ -77,7 +77,7 @@ def test_browser_confirmation_message(browser_sites):
         page.fill('input[name=code]',fresh_code());page.click('button:has-text("Verify")');page.wait_for_url('**/admin')
         from marketmirror.operations.notify import notify
         notify(browser_sites[2],'problem','Fixture alert')
-        page.goto(browser_sites[1]+'/admin/alerts');page.click('summary:has-text("Clear every open alert")');page.click('button:has-text("Clear all alerts")')
+        page.goto(browser_sites[1]+'/admin/alerts');page.click('summary:has-text("Clear all")');page.click('button:has-text("Clear all")')
         assert page.locator('#confirmDialog').is_visible() and 'will be removed' in page.locator('#confirmText').inner_text()
         page.click('#confirmCancel');assert 'Fixture alert' in page.content()
-        page.click('button:has-text("Clear all alerts")');page.click('#confirmOk');page.get_by_text('No open alerts.').wait_for()
+        page.click('button:has-text("Clear all")');page.click('#confirmOk');page.get_by_text('No open alerts.').wait_for()

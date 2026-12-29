@@ -141,7 +141,7 @@ def calculations_card(repo, t):
     everyday = ''.join(group(title, names) for title, names in EVERYDAY)
     rules = ''.join(group(title, names) for title, names in LOAN_RULES)
     form = settings_form('settings/calculations', t, 'Save', everyday
-                         + f'<details class="review"><summary>Loan rules set by the government (change only when a rule changes)</summary>{rules}</details>')
+                         + f'<details class="review"><summary>Loan rules</summary><p class="note">Set by the government. Change them only when a rule changes.</p>{rules}</details>')
     presets = ''.join(f'<option value="{k}"{" selected" if k == current else ""}>{ui.escape(v[0])}</option>' for k, v in calc_settings.PRESETS.items())
     status = ui.status_tag(calc_settings.PRESETS[current][0], 'ok' if current == 'report' else 'neutral') if current else ui.status_tag('Your own numbers', 'warn')
     top = ('<div class="calc-top"><p>Now using: ' + status + '</p>'
@@ -156,7 +156,7 @@ def calculations_card(repo, t):
                 f'<p>Property tax and renters insurance can follow national numbers for any year. Last downloaded: {got}. '
                 f'Numbers set to "newest year" update by themselves after each monthly data update.{census}</p>'
                 + ui.form('settings/calculations/national', t, 'Get national numbers', style='secondary')
-                + '<details class="review"><summary>Where the national numbers come from</summary><ul>'
+                + '<details class="review"><summary>National data sources</summary><ul>'
                 + ''.join(f'<li><strong>{ui.escape(PLAIN[n][0])}:</strong> {ui.escape(text)}</li>' for n, text in national_values.SOURCES.items())
                 + f'<li>Everything else: {ui.escape(national_values.NO_SOURCE)}</li></ul></details>')
     offered = ', '.join(str(x) for x in loan_terms.offered(repo))
@@ -209,7 +209,7 @@ def providers_card():
     rows = [[ui.escape(name), ui.status_tag('All set', 'ok') if ready else (ui.status_tag('Not set up (optional)', 'neutral') if 'optional' in name else ui.status_tag('Needs setup', 'warn')), ui.escape(what),
              ui.dialog("Replace key" if ready and ("FRED" in name or "Census" in name) else "Set up" if not ready else "Details", name, f'<p>{how}</p>', 'primary' if not ready and 'optional' not in name else 'secondary')] for name, ready, what, how in providers]
     return ui.card('Data sources and keys', f'<details class="review"{" open" if missing else ""}><summary>'
-                              + ('All set: every data provider is ready' if not missing else 'Needs setup: ' + ui.escape(', '.join(missing))) + '</summary>'
+                              + ('All providers ready' if not missing else 'Needs setup: ' + ui.escape(', '.join(missing))) + '</summary>'
                               + ui.table(['Provider', 'Status', 'What it supplies', 'Edit or replace'], rows, 'Data providers')
                               + '<p class="hint">Keys are kept only in the server\'s settings file, never in the database or on any page. No key or part of a key is ever shown here.</p></details>',
                               'fred', note='Where each kind of data comes from. The rules for missing months and held revisions are below.',
@@ -269,7 +269,7 @@ def gaps_form(repo, t):
     gp = gap_policy.load(repo)
     return ('<p class="hint">Filled months are labeled Estimated and are never used to train or test the model. '
             'Longer gaps stay missing. Steady growth usually fits prices and rents better than a straight line. Run Update data to apply a change.</p>'
-            + ui.form('settings/gaps', t, 'Save missing data settings', '<div class="fields two">'
+            + ui.form('settings/gaps', t, 'Save', '<div class="fields two">'
                       + ui.field('Longest gap filled (months, 0–12)', ui.number('consecutive', 0, gap_policy.MAXIMUM, gp.consecutive))
                       + ui.field('How gaps are filled', '<select name="method">' + ''.join(f'<option value="{k}"{" selected" if gp.method == k else ""}>{ui.escape(v)}</option>' for k, v in gap_policy.METHODS.items()) + '</select>')
                       + '</div>', 'secondary'))
@@ -371,8 +371,8 @@ def register(router, ctx):
                  f'plus {plan["model_folders"]:,} model folders and job output. Settings go back to their defaults. Backup files are kept.</p>'
                  '<p><strong>What visitors see afterward:</strong> the public site has no market data and no forecasts, so comparisons cannot run until you update data on '
                  'Data updates, then train, test and approve a model.</p>'
-                 f'<details class="review"><summary>See every table and what happens to it</summary>{scope}</details>'
-                 + ui.form('settings/advanced/purge-database', t, 'Purge the application database',
+                 f'<details class="review"><summary>Tables affected</summary>{scope}</details>'
+                 + ui.form('settings/advanced/purge-database', t, 'Purge database',
                            ui.check('confirm', 'I understand every table except sign-in is emptied, including the model in use and all market data', False)
                            + ui.field('Type PURGE to confirm', '<input name="word" autocomplete="off" required pattern="PURGE">') + ui.security_fields(), 'danger',
                            confirm=('Purge the application database?', 'A backup is made and checked first. Then every table except administrator sign-in is emptied, model files are deleted '

@@ -321,7 +321,7 @@ function stageList(data, testing) {
     const mark = state === "done" ? "✓" : state === "now" ? "●" : "○";
     const note = state === "now" ? "running now" : state === "done" ? "done" : "waiting";
     return `<li class="stage-${state}"><span class="ev-epoch">${mark} Step ${n} of 5</span><span>${esc(name)} <em>(${note})</em></span></li>`;
-  }).join("") + (finished ? `<li class="stage-result ${data.eligible ? "ok" : "bad"}"><span class="ev-epoch">Result</span><span>${esc(data.eligible ? "Passed: ready to approve on Testing, step 3." : (data.reason || "Not eligible."))}</span></li>` : "");
+  }).join("") + (finished ? `<li class="stage-result ${data.eligible ? "ok" : "bad"}"><span class="ev-epoch">Result</span><span>${esc(data.eligible ? "Tested: can be approved on Test, New models." : (data.reason || "Not eligible."))}</span></li>` : "");
 }
 
 function setText(doc, id, text) { const el = doc.getElementById(id); if (el) el.textContent = text; }
@@ -342,7 +342,7 @@ export function render(doc, data, hover = null) {
   setText(doc, "labJob", saved ? `${saved}${data.stop_reason ? ` · ${data.stop_reason}` : ""}` : trainingNow ? data.live.label : "No training is running.");
   const tpill = doc.getElementById("testPill");
   if (tpill) { tpill.textContent = testing ? "Testing" : data.tested ? (data.eligible ? "Passed" : "Not eligible") : saved ? "Not tested" : "Idle"; tpill.dataset.state = testing ? "running" : data.tested && !data.eligible ? "bad" : "idle"; }
-  setText(doc, "testJob", testing ? (data.live.test_label || data.live.label) : saved || (data.latest_model ? `Newest model ${data.latest_model.slice(0, 8)}` : "No test is running."));
+  setText(doc, "testJob", testing ? (data.live.test_label || data.live.label) : saved || (data.latest_model ? `No test running. Last test: model ${data.latest_model.slice(0, 8)}` : "No test has run yet. Pick a model on New models and press Test."));
   syncStop(doc, data.live);
   const maximum = data.maximum || last.epoch || 0;
   meter(root, "progress", maximum ? (last.epoch || 0) / maximum : 0, last.epoch ? `${last.epoch.toLocaleString()} / ${maximum.toLocaleString()}` : "—", COLORS.training);
@@ -401,9 +401,10 @@ export function render(doc, data, hover = null) {
   const note = doc.getElementById("downturnNote");
   if (note && data.downturn_period && data.downturn_period[0]) note.textContent = `${data.downturn_period[0]} to ${data.downturn_period[1]}: a real housing decline the model never saw. The LSTM must not miss by much more than the baseline.`;
   const arch = doc.getElementById("architecture"); if (arch) arch.innerHTML = architecture(data.architecture || {});
-  const events = (data.events || []).slice(-80).reverse();
   const isTest = (e) => e.kind === "stage" || (e.kind === "note" && TEST_NOTE.test(e.text));
-  const trainList = doc.getElementById("trainEvents"); if (trainList) trainList.innerHTML = eventList(events.filter((e) => !isTest(e)).slice(0, 60));
+  // Training events first, then the newest 60: a long test sends many stage lines that must not push the alpha changes out.
+  const trained = (data.events || []).filter((e) => !isTest(e)).slice(-60).reverse();
+  const trainList = doc.getElementById("trainEvents"); if (trainList) trainList.innerHTML = eventList(trained);
   const testList = doc.getElementById("labEvents"); if (testList) testList.innerHTML = stageList(data, testing);
   setLog(doc, "labLog", data.messages || [], saved ? `Saved model. ${data.reason || ""}` : "Waiting…");
   setLog(doc, "testLog", data.test_messages || [], saved ? (data.tested ? `Tested. ${data.reason || ""}` : "This model has not been tested yet. Select Test selected model.") : "Waiting…");

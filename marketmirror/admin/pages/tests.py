@@ -59,7 +59,7 @@ def register(router, ctx):
         chart = (f'<div class="pass-bar" role="img" aria-label="{passed} passed, {failed} failed of the last {len(runs)} runs">'
                  f'<span class="ok" style="flex:{passed}">{passed} passed</span><span class="bad" style="flex:{failed}">{failed} failed</span></div>') if passed or failed else ''
         body += ui.card('Previous runs', chart + picker_runs + (ui.table(['Run', 'Started', 'Finished', 'Result', 'Failing tests'], rows, 'Previous test runs') if rows else '<p>No test runs match.</p>') + ui.actions(clear_runs),
-                        'previous', note='Select a run for its details. The bar shows how many of the last runs passed. Clear previous runs deletes the saved history; Clear this view on an output box only hides it.')
+                        'previous', note='Select a run for its details. The bar shows how many of the last runs passed. Clear previous runs deletes the saved history; Clear on an output box only hides it.')
         body = body.replace('<!--latest-results-->', ui.card('Latest results', top, 'latest', note='The critical tests run at every server start; the full suite runs weekly or when you select Run all tests. Every run is kept under Previous runs.'
                                      + ui.info('About system tests', '<p>Critical tests: a short set that must pass before the server starts, so a broken update never goes live.</p>'
                                                '<p>Full suite: every test, including pages in a real browser. It takes several minutes and the site stays up while it runs.</p>'

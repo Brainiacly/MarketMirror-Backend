@@ -394,3 +394,45 @@ def test_a_forecast_counts_only_when_it_passes_in_every_window(tmp_path, data):
     with runs.db() as c:
         c.execute('UPDATE runs SET lstm_qualified = 2')
     assert runs.all()[0]['lstm_qualified'] == 2 and [(r['lstm_qualified'], r['accepted']) for r in tuner.recount(runs.all())] == [(0, 1)]
+
+
+def test_every_model_test_is_kept_in_one_log_for_review(tmp_path, data):
+    import csv as _csv
+    o = options(tmp_path, windows='0, 12', startup_runs='3', nice='0', threads='1', max_runs='3', recheck_best_every='0')
+    tuner.run(o, stand_in(lambda s, extras, seed, cut: 1.5 if s.hidden > 60 else 3.0), lambda _: None)
+    runs = tuner.Runs(o.runs_file)
+    tuner.record(runs, 'failed-one', o.study, 99, 'search', 0, 'test1', tuner.code_version(), (0, 12), 7, {'hidden': 8}, {}, 'failed: too heavy')
+    path = tuner.write_log(runs, tmp_path / 'model_tests.csv')
+    rows = list(_csv.DictReader(path.open(encoding='utf-8')))
+    complete = [r for r in runs.all() if r['status'] == 'complete']
+    assert len(rows) == sum(len(json.loads(r['detail'])) * 5 for r in complete) + 1, 'one row per run, window and forecast; one row for a run with no results'
+    assert [int(r['record']) for r in rows] == list(range(1, len(rows) + 1)) and set(rows[0]) == set(tuner.LOG_FIELDS)
+    home = next(r for r in rows if r['forecast'] == 'home' and r['status'] == 'complete')
+    assert home['model_type'] == 'LSTM' and home['unit'] == '%' and home['downturn_test_run'] == 'yes' and home['downturn_result'] in ('passed', 'failed')
+    assert home['lstm_beats_baseline'] in ('yes', 'no') and home['window_months_back'] in ('0', '12') and home['test_first_month'] == '2016-01'
+    assert next(r for r in rows if r['forecast'] == 'stock')['unit'] == 'points' and next(r for r in rows if r['forecast'] == 'rent')['downturn_result'] == ''
+    failed = next(r for r in rows if r['run'] == '99')
+    assert failed['status'] == 'failed: too heavy' and failed['forecast'] == '' and failed['hidden'] == '8'
+    assert 'One row per run, per test window, per forecast' in (tmp_path / 'model_tests_README.txt').read_text(encoding='utf-8')
+    assert (tmp_path / 'model_tests.csv').exists(), 'the finder rewrites the log with its report'
+    assert tuner.downturn_result('home', {'reason': 'no qualifying independent 12-month housing downturn in verified history'}, True) == 'no downturn found'
+    assert tuner.downturn_result('home', {}, False) == 'not run' and tuner.downturn_result('home', {'downturn_lstm': 5.2, 'downturn_baseline': 5.0, 'downturn_factor': 1.05}, True) == 'passed'
+
+
+def test_random_models_beta_flips_a_coin_for_each_input_and_logs_every_run(tmp_path, data):
+    import csv as _csv
+    o = options(tmp_path, windows='0', nice='0', threads='1', recheck_best_every='0', max_extra_inputs='1')
+    said = []
+    tuner.run(o, stand_in(lambda s, extras, seed, cut: 3.0), said.append, random_models=40)
+    assert len({r['seed'] for r in tuner.Runs(o.runs_file).all()}) == len(tuner.Runs(o.runs_file).all()), 'each random model has its own seed'
+    rows = [r for r in tuner.Runs(o.runs_file).all() if r['stage'] == 'random']
+    assert len(rows) >= 30 and not [r for r in tuner.Runs(o.runs_file).all() if r['stage'] == 'search'], 'random runs only'
+    picks = [json.loads(r['inputs']) for r in rows if r['status'] == 'complete']
+    share = sum(len(p) for p in picks) / (len(picks) * 3)
+    assert 0.3 < share < 0.7 and any(len(p) > 1 for p in picks), 'each of the three inputs about half the time; no limit of one input in random mode'
+    assert any('Random models (beta): 40 runs' in s for s in said) and any(s.startswith('Random models done:') for s in said)
+    log = list(_csv.DictReader((tmp_path / 'model_tests.csv').open(encoding='utf-8')))
+    assert log and all(r['stage'] == 'random' for r in log) and log[0]['window_months_back'] == '0'
+    assert 'BEST OVERALL' not in o.report_file.read_text(encoding='utf-8'), 'random runs stay out of the search report'
+    with pytest.raises(SystemExit, match='1 to 10000'):
+        tuner.main(['--options', str(o.path), 'random', '--models', '0'])

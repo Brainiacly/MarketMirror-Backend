@@ -221,7 +221,7 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         except Exception:
             auto_test = True
         if settings_file and isinstance(once.get('auto_test'), bool):
-            auto_test = once['auto_test']  # Clone and the start buttons choose Train and test, or Train only, for their own runs
+            auto_test = once['auto_test']  # Clone and Random models choose Train and test, or Train only, for their own runs
         if not auto_test:
             progress('Automatic testing is off (Train settings). Test this model on the Test page.')
             return version

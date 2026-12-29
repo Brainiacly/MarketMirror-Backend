@@ -48,8 +48,16 @@ def tick(repo, ready_at, progress):
 
 
 def background(repo, progress):
-    """Runs the model cleanup when it is turned on and due."""
+    """Runs the daily backup (only when something changed) and the model cleanup when it is turned on and due."""
     from marketmirror.forecasting import model_files
+    from marketmirror.operations import backup_tools
+    try:
+        made = backup_tools.daily_backup()
+        if made:
+            progress(f'Daily backup {made.name} made: the database changed since the last backup')
+    except Exception as exc:  # the cleanup still runs; the next check is in a day
+        progress(f'Daily backup failed: {type(exc).__name__}: {exc}')
+        repo.event('backup_failed', f'Daily backup failed: {type(exc).__name__}')
     try:
         removed = model_files.run_cleanup(repo)
     except ValueError as exc:

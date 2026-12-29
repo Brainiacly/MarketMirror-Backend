@@ -364,8 +364,10 @@ def register(router, ctx):
                                       note=f'Saved models now: {ui.escape(summary)}. Use this to start over, for example after changing the model inputs. Downloaded data and settings are kept. '
                                            'To remove one model instead, use Delete on <a href="/admin/model-library">Models</a>.')
         plan = advanced.purge_plan(repo)
-        scope = ui.table(['Table', 'Rows now', 'After the purge'], [[ui.escape(name), f'{n:,}', ui.status_tag('Kept (sign-in)', 'ok') if keep else ui.status_tag('Emptied', 'bad')]
-                                                                    for name, n, keep in plan['tables']], 'What the purge changes')
+        from marketmirror.operations.record_view import note as table_note
+        scope = ui.table(['Table', 'What it holds', 'Rows now', 'After the purge'], [[ui.escape(name), ui.escape(table_note(name)), f'{n:,}',
+                                                                                     ui.status_tag('Kept (sign-in)', 'ok') if keep else ui.status_tag('Emptied', 'bad')]
+                                                                                    for name, n, keep in plan['tables']], 'What the purge changes')
         purge = ('<div class="danger-zone"><h3>Purge the application database</h3>'
                  f'<p>Every table is emptied except administrator sign-in (accounts, authenticators, recovery codes and sessions): {plan["emptied"]:,} rows in all, '
                  f'plus {plan["model_folders"]:,} model folders and job output. Settings go back to their defaults. Backup files are kept.</p>'

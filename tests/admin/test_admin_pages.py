@@ -273,14 +273,17 @@ def test_model_management(repo, client, processes):
     page = client.get('/admin/models').text + client.get('/admin/testing').text + client.get('/admin/model-library').text
     for text in ('In use', 'Tested: can be approved', 'Not tested yet', 'Tested: cannot be approved', 'See the scores', '>Approve<', '>Reject<', '>Test<', '>Test again<',
                  'A model can be approved after it passes its test.', '1. Settings', 'Save settings', 'Train and test</button>', 'action="/admin/models/start"',
-                 'Start from a preset', 'Default (recommended)', '2. Train new model and watch', 'Models you can use', 'Use this model', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
+                 'Start from a preset', 'Default (recommended)', '2. Train new model and watch', 'Can be used (', 'Use this model', '3.10%', 'LSTM', 'Baseline', 'Unavailable'):
         assert text in page, text
     testing = client.get('/admin/testing').text
     for version in ('b', 'c', 'd'):
         assert testing.count(f'href="/admin/models/{version * 32}"') == 1, 'each new model is listed once, on Test'
     library = client.get('/admin/model-library').text
     library = library[:library.index('files-box')]
-    assert 'c' * 32 not in library and 'a' * 32 in library and 'e' * 32 in library, 'Saved models lists the model in use and earlier ones, not new ones'
+    assert all(v * 32 in library for v in 'abcde'), 'Saved models lists every model, untested ones too'
+    for section in ('In use now', 'Can be used (2)', 'Not tested yet (1)</summary>', 'Did not pass (1)</summary>', 'Rejected (1)</summary>'):
+        assert section in library, section
+    assert library.index('a' * 32) < library.index('b' * 32) < library.index('c' * 32) < library.index('d' * 32), 'in use, can be used, not tested yet, did not pass'
     assert 'Older model format' not in page
     assert client.post('/admin/models/test', data={'token': token, 'version': 'bad'}).status_code == 422
     response = client.post('/admin/models/test', data={'token': token, 'version': 'c' * 32}, follow_redirects=False)
@@ -701,7 +704,7 @@ def test_models_page_lists_every_model(repo, client):
     model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
     model(repo, 'b' * 32, 'retired', admin_tested=True, eligible=True)
     page = client.get('/admin/model-library').text
-    assert 'In use now' in page and 'Models you can use' in page and 'Use this model' in page and '<h1 class="top-title">Saved models</h1>' in page
+    assert 'In use now' in page and 'Can be used (' in page and 'Use this model' in page and '<h1 class="top-title">Saved models</h1>' in page
     assert 'Earlier and rejected models' not in client.get('/admin/models').text and 'Model in use' not in client.get('/admin/testing').text
 
 
@@ -866,6 +869,9 @@ def test_backup_window_shows_the_tables_and_hides_sign_in_secrets(client, monkey
     sign_in(client)
     page = client.get('/admin/backups/view?backup=one.sql').text
     assert 'What is inside' in page and 'Hidden: sign-in secrets' in page and 'api_key masked' in page and 'Restore backup' in page and 'Delete' in page
+    assert 'In plain words' in page and 'Models in this backup (0)' in page and 'The activity log' in page, 'what it holds, in plain words, with a note on each table'
+    listing = client.get('/admin/backups').text
+    assert 'What it holds' in listing and '0 models (0 in use, 0 tested, 0 new)' in listing and 'once a day when something changed' in listing
     rows = client.get('/admin/backups/view?backup=one.sql&table=events').text
     assert 'Doubled &#x27; quote' in rows and 'k1' not in rows
     hidden = client.get('/admin/backups/view?backup=one.sql&table=admins').text
@@ -1174,7 +1180,7 @@ def test_tests_page_shows_the_last_server_start_and_the_latest_full_suite_apart(
 
 def test_saved_models_are_one_line_each_with_aligned_buttons(repo, client):
     sign_in(client)
-    model(repo, 'c' * 32, 'retired')
+    model(repo, 'c' * 32, 'retired', admin_tested=True, eligible=True)
     page = client.get('/admin/model-library').text
     assert 'class="row-more"><summary>All scores</summary>' in page and '<div class="model-actions">' in page and 'Forecasts that qualify' in page
 
@@ -1325,3 +1331,15 @@ def test_a_running_test_shows_its_scores_and_downturn_result_as_soon_as_each_ste
     assert parsed['live_downturn'] == [{'key': 'home', 'name': training.SERIES['home'], 'lstm': 6.0, 'baseline': 5.0, 'covered': True}]
     assert parsed['live_period'] == ['2022-07', '2023-06'] and not any('TestScores' in m for m in parsed['test_messages']), 'data lines stay out of the messages'
     assert training.parse_job_log('nothing')['live_accuracy'] is None
+
+
+def test_saved_models_list_deleted_models_kept_on_record(repo, client):
+    from marketmirror.database import model_store
+    sign_in(client)
+    model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
+    model(repo, 'b' * 32, 'candidate')
+    with repo.engine.begin() as c:
+        model_store.mark_deleted(c, 'b' * 32)
+    page = client.get('/admin/model-library').text
+    deleted = page[page.index('Deleted, kept on record (1)'):page.index('files-box')]
+    assert 'b' * 8 in deleted and 'Files deleted: record only' in deleted and 'a' * 8 not in deleted

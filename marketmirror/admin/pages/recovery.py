@@ -66,6 +66,38 @@ def restore_form(t, name, locked, compact=False):
     return ui.dialog('Restore', f'Restore {name}', form, intro='Every table is replaced with this backup. A backup of the current database is made first.') if compact else form
 
 
+def models_table(models, label):
+    """Models on record (from the database or a backup): what each was, its size settings and inputs, its last test's errors, and whether its files are still here."""
+    from marketmirror.operations.record_view import STATE_WORDS, FORECASTS
+    from marketmirror.data import indicators
+    from marketmirror.admin.pages.data import SERIES
+    if not models:
+        return '<p>No models on record.</p>'
+
+    def errors(m):
+        shown = []
+        for k in FORECASTS:
+            e = m['errors'].get(k) or {}
+            if e.get('lstm') is not None:
+                unit = ' pts' if k == 'stock' else '%'
+                beat = e.get('baseline') is not None and e['lstm'] < e['baseline']
+                shown.append(f'<li>{ui.escape(SERIES.get(k, k))}: LSTM {e["lstm"]:.2f}{unit}'
+                             + (f' vs baseline {e["baseline"]:.2f}{unit} ' + (ui.status_tag('beat', 'ok') if beat else ui.status_tag('missed', 'bad')) if e.get('baseline') is not None else '') + '</li>')
+        return f'<details class="row-more"><summary>Test errors</summary><ul class="plain">{"".join(shown)}</ul></details>' if shown else '<span class="hint">Not tested</span>'
+
+    def settings(m):
+        lr = f'{float(m["learning_rate"]):.3g}' if m.get('learning_rate') not in (None, '') else '?'
+        return ui.escape(f'{m["layers"]} × {m["hidden"]} units, lookback {m["lookback"]}, alpha {lr}, seed {m["seed"]}')
+
+    def where(m):
+        if m['state'] != 'deleted' and m['files_on_server']:
+            return f'<a href="/admin/models/{ui.escape(m["id"])}">Open model</a>'
+        return ui.status_tag('Files deleted: record only', 'neutral') if m['state'] == 'deleted' else ui.status_tag('Not on the server now', 'warn')
+    rows = [[ui.escape(m['name']), ui.status_tag(STATE_WORDS.get(m['state'], m['state']), 'ok' if m['state'] == 'approved' else 'bad' if m['state'] in ('rejected', 'deleted') else 'neutral'),
+             ui.escape(m['made'][:16]), settings(m), ui.escape(', '.join(indicators.names(m['inputs'])) or 'none'), errors(m), where(m)] for m in models]
+    return ui.table(['Model', 'State', 'Made', 'Size settings', 'Extra inputs', 'Last test', 'Now'], rows, label)
+
+
 def register(router, ctx):
     @router.get('/admin/backups')
     def recovery_page(request: Request):
@@ -74,10 +106,20 @@ def register(router, ctx):
         from marketmirror.operations import backup_tools
         from marketmirror.forecasting.five_series import BASELINE_POLICY
         backups = backup_tools.available_backups()[:30]
+        from marketmirror.operations import record_view
+
+        def holds(b):
+            try:
+                return ui.escape(record_view.words(record_view.backup_summary(b)))
+            except Exception:  # an unreadable file still lists; Check says why
+                return '<span class="hint">Could not be read</span>'
+
         why = backup_tools.reasons()
         good = next((b for b in backups if backup_tools.complete(b)), None)
         locked = 'Another job is running. Wait for it to finish.' if ctx.busy() else None
-        body = ui.heading('Backup and restore', 'The database is backed up before every data load and kept for 90 days.')
+        body = ui.heading('Backup and restore', 'The database is backed up once a day when something changed, before every data load and before every restore, '
+                          'and kept for 90 days. A backup holds the database: every model\'s record, settings and test scores, the data and the forecasts. '
+                          'Model weight files are not in it; export a model on Saved models to keep its files.')
         if good:
             body += ui.card('Latest verified restore point', f'<p class="big-number">{created(good)}</p><p>{ui.escape(why.get(good.name, "Reason not recorded").capitalize())} · {mb(good.stat().st_size)} · {backup_check(good)}</p>'
                             + ui.actions(f'<a class="btn btn-secondary" href="/admin/backups/view?backup={quote(good.name)}">Open and check</a>', restore_form(t, good.name, locked, compact=True)),
@@ -92,7 +134,7 @@ def register(router, ctx):
                 kept = i == 0 or b == good
                 rows.append([pick, f'<a href="/admin/backups/view?backup={quote(b.name)}">{created(b)}</a>' + (' ' + ui.status_tag('Latest', 'ok') if i == 0 else '')
                              + (' ' + ui.status_tag('Latest verified', 'ok') if b == good and i != 0 else ''),
-                             ui.escape(why.get(b.name, 'Not recorded').capitalize()), backup_check(b), mb(b.stat().st_size), f'<small>{ui.escape(b.name)}</small>',
+                             ui.escape(why.get(b.name, 'Not recorded').capitalize()), holds(b), backup_check(b), mb(b.stat().st_size), f'<small>{ui.escape(b.name)}</small>',
                              ui.actions(f'<a class="btn btn-secondary" href="/admin/backups/view?backup={quote(b.name)}">Open</a>', restore_form(t, b.name, locked, compact=True),
                                         delete_form(t, b.name, kept, locked))])
             restore = (f'<details class="bulk-restore" id="backupRestore"><summary class="btn btn-secondary" aria-disabled="true">Restore selected</summary>'
@@ -108,16 +150,16 @@ def register(router, ctx):
             listing = (bar + f'<form method="post" action="/admin/recovery/delete-many" id="backupDelete" data-confirm-title="Delete the selected backups?" '
                        f'data-confirm="The selected backup files are removed from the server. This cannot be undone. The latest copy is always kept." '
                        f'data-confirm-action="Delete backups" data-danger>{token}</form>'
-                       + ui.table(['Select', 'Created', 'Why it was made', 'Check', 'Size', 'File', 'Actions'], rows, 'Database backups')
+                       + ui.table(['Select', 'Created', 'Why it was made', 'What it holds', 'Check', 'Size', 'File', 'Actions'], rows, 'Database backups')
                        + '<script type="module" src="/static/backups.mjs?v=2"></script>')
         else:
             listing = '<p>No backups yet.</p>'
         body += ui.card('Storage used', storage_chart(backup_tools.storage()), 'storage',
                         note='The first bar is the whole server disk. The second shows only what Market Mirror stores, on its own scale, so small parts stay visible.')
         body += ui.card('Database backups', listing + ui.actions(ui.form('recovery/backup', t, 'Create backup', style='secondary', disabled_reason=locked)), 'backups',
-                        note='Newest first. Each row has Open, Restore and Delete. Tick boxes to act on several at once: the buttons appear above the list. Open shows what is inside a backup. Restore replaces the whole database, every table, with that copy; it is not the same as restoring a model '
-                             '(use Previous approved models below for that). A backup is made before every data load and before every restore. Check says whether the file is complete. '
-                             'The latest copy is always kept; backups older than 90 days are removed automatically.')
+                        note='Newest first. What it holds counts the models (deleted ones kept on record too), the verified data and the forecasts. Open shows every model in it '
+                             'with its settings and scores, and every table. Restore replaces the whole database with that copy; to change only the model in use, use Previous approved models below. '
+                             'Check says whether the file is complete. The latest copy is always kept; backups older than 90 days are removed.')
         previous = [m for m in repo_models(request) if m['state'] == 'retired' and m['metadata_json'].get('protocol') == 'five-v1'
                     and m['metadata_json'].get('eligible') and m['metadata_json'].get('baseline_policy') == BASELINE_POLICY]
         models = ''
@@ -151,9 +193,17 @@ def register(router, ctx):
         body += ui.card('This backup', ui.table(['Item', 'Value'], facts, 'Backup details')
                         + ui.actions(restore_form(t, path.name, locked), delete_form(t, path.name, newest, locked)), 'actions',
                         note='Restore replaces every table in the database with this copy; a backup of the current database is made first. Delete removes the file from the server.')
-        overview = [[f'<a href="?backup={quote(path.name)}&amp;table={quote(x["name"])}#rows">{ui.escape(x["name"])}</a>', f'{x["count"]:,}', f'{len(x["columns"]):,}',
+        from marketmirror.operations import record_view
+        from marketmirror.core.config import ROOT
+        held = record_view.from_backup(path)
+        on_record = record_view.models_on_record(held, files_root=ROOT)
+        body += ui.card('In plain words', f'<p>{ui.escape(record_view.words(record_view.summary(held, on_record)))}.</p>', 'holds',
+                        note='Deleted models keep their record, settings and scores; their files are gone. "Open model" means the model is still on the server now.')
+        body += ui.card(f'Models in this backup ({len(on_record)})', models_table(on_record, 'Models in this backup'), 'models',
+                        note='Every model the database knew about when this backup was made, newest first, with its size settings, extra inputs and the errors from its last test.')
+        overview = [[f'<a href="?backup={quote(path.name)}&amp;table={quote(x["name"])}#rows">{ui.escape(x["name"])}</a>', ui.escape(record_view.note(x['name'])), f'{x["count"]:,}', f'{len(x["columns"]):,}',
                      ui.status_tag('Hidden: sign-in secrets', 'neutral') if x['hidden'] else (ui.escape(', '.join(x['masked'])) + ' masked' if x['masked'] else '—')] for x in tables]
-        body += ui.card('What is inside', ui.table(['Table', 'Rows', 'Columns', 'Privacy'], overview, 'Tables in this backup'), 'tables',
+        body += ui.card('What is inside', ui.table(['Table', 'What it holds', 'Rows', 'Columns', 'Privacy'], overview, 'Tables in this backup'), 'tables',
                         note='Select a table to see its rows. Passwords, authenticator secrets, recovery codes and sign-in sessions are never shown here.')
         chosen = next((x for x in tables if x['name'] == table), None)
         if chosen:

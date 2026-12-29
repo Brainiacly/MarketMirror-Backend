@@ -59,7 +59,7 @@ def test_folders_with_no_model_record_and_cleanup_settings(site):
     stray.mkdir(parents=True); (stray / 'weights.pt').write_bytes(b'x')
     page = client.get('/admin/model-library').text
     assert 'Files with no model record' in page and stray.name in page
-    assert f'value="{version}"' not in page, "a model's own details folder is never offered as a leftover to delete"
+    assert f'value="{version}"' not in page[page.index('Files with no model record'):], "a model's own details folder is never offered as a leftover to delete"
     assert post(client, '/admin/models/files/orphans', token, orphan_0=stray.name).status_code == 303 and not stray.exists()
     assert 'Files with no model record' not in client.get('/admin/model-library').text
     assert post(client, '/admin/models/files/cleanup', token, enabled='on', keep='x').status_code == 422

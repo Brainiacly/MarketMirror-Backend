@@ -98,6 +98,8 @@ def test_tick_waits_for_held_revisions_and_the_cleanup_runs_after(repo,monkeypat
     said=[]
     assert worker.tick(repo,NOW,said.append) is True and said==['Scheduled training waits: 1 data revision is held for review.']
     from marketmirror.forecasting import model_files
+    from marketmirror.operations import backup_tools
+    monkeypatch.setattr(backup_tools,'daily_backup',lambda:None)
     monkeypatch.setattr(model_files,'run_cleanup',lambda repo:['a'*32,'b'*32]);said.clear()
     worker.background(repo,said.append);assert said==['Model cleanup deleted 2 model(s)']
     monkeypatch.setattr(model_files,'run_cleanup',lambda repo:[]);said.clear()
@@ -191,3 +193,15 @@ def test_pipeline_command_runs_indicators_and_publish_and_starts_as_a_program(mo
     monkeypatch.setattr(sys,'argv',['pipeline_cli','publish'])
     with pytest.raises(SystemExit):
         runpy.run_module('marketmirror.operations.pipeline_cli',run_name='__main__')
+
+
+def test_the_background_check_makes_the_daily_backup_and_reports_a_failure(repo,monkeypatch,tmp_path):
+    from marketmirror.forecasting import model_files
+    from marketmirror.operations import backup_tools
+    monkeypatch.setattr(model_files,'run_cleanup',lambda repo:[])
+    monkeypatch.setattr(backup_tools,'daily_backup',lambda:tmp_path/'20261230T010000000000.sql')
+    said=[];worker.background(repo,said.append)
+    assert said==['Daily backup 20261230T010000000000.sql made: the database changed since the last backup']
+    monkeypatch.setattr(backup_tools,'daily_backup',lambda:(_ for _ in ()).throw(OSError('disk full')))
+    said.clear();worker.background(repo,said.append)
+    assert said==['Daily backup failed: OSError: disk full']

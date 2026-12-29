@@ -66,14 +66,15 @@ def test_clone_opens_the_whole_recipe_in_train_new_model_and_trains_from_it(repo
     assert 'data-each-values="weight"' in window and 'data-each-values="bias"' in window and 'name="weight_mode" value="set" checked' in window
     assert f'data-popover="clone-{ident[:12]}"' in page, 'the Clone picker opens the same window'
     plain = client.get('/admin/models').text
-    assert '<optgroup label="New models on Test (' in plain and 'Saved models (' not in plain, 'untested models are grouped as on the Test page'
+    assert '<optgroup label="Not tested yet (' in plain and 'Can be used (' not in plain, 'the same groups and names as Saved models'
     from marketmirror.database import model_store
     trained(repo, 'f' * 32)
     with repo.engine.begin() as c:
         meta = next(m for m in model_store.load(c) if m['id'] == 'f' * 32)['metadata_json']
         model_store.set_meta(c, 'f' * 32, dict(meta, admin_tested=True, eligible=True))
     grouped = client.get('/admin/models').text
-    assert '<optgroup label="Saved models (1)"><option value="clone:' + 'f' * 32 in grouped, 'a model that can be approved is listed with Saved models, as on that page'
+    assert '<optgroup label="Can be used (1)"><option value="clone:' + 'f' * 32 in grouped, 'a tested model that can be approved is under Can be used, as on Saved models'
+    assert grouped.index('<optgroup label="Can be used') < grouped.index('<optgroup label="Not tested yet'), 'in the same order as Saved models'
     assert f'id="clone-{ident[:12]}"' not in plain and f'data-href="/admin/models?clone={ident}#train-model"' in plain, 'a window is built only when it is opened'
     form = {k: v for k, v in {**{f: str(getattr(TrainingSettings(hidden=48), f)) for f in ('learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'max_epochs')}}.items()}
     test_too = client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'same_start': '1', 'then': 'train_test', **form, 'hidden': '64'}, follow_redirects=False)

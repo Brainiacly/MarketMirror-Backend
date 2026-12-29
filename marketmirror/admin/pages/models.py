@@ -41,6 +41,24 @@ def accuracy(meta, label=''):
     return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
 
 
+# Every model belongs to one of these, everywhere it is listed (Saved models, the Clone list): what it can do now.
+SECTIONS = (('approved', 'In use'), ('usable', 'Can be used'), ('untested', 'Not tested yet'), ('failed', 'Did not pass'), ('rejected', 'Rejected'))
+
+
+def section_of(m):
+    """Which of SECTIONS a model is in."""
+    meta, state = m['metadata_json'], m['state']
+    if state in ('approved', 'rejected'):
+        return state
+    if state == 'retired':
+        return 'usable'  # used before: it passed, and can be put back in use
+    if meta.get('protocol') != 'five-v1':
+        return 'failed'  # an old format that can no longer be tested
+    if not meta.get('admin_tested'):
+        return 'untested'
+    return 'usable' if meta.get('eligible') else 'failed'
+
+
 def downturn_results(meta):
     """Each home value forecast's downturn test result, by the rule the test used (NFR-MOD-03): True passed, False failed; no test saved: empty."""
     down = meta.get('downturn_evaluation') or {}
@@ -509,12 +527,9 @@ def register(router, ctx):
             watch = ui.card('Watch a test', testing_dashboard(ctx, request, row), 'test-model')
             body += ui.tabs('testTabs', [('test-new', f'New models ({len(rows)})', new), ('test-watch', 'Watch a test', watch), ('test-rules', 'Test rules', rules)], 'Testing')
             return ctx.page('Test', body, row, active='testing')
-        approved = [m for m in models if m['state'] == 'approved']
-        # Models that can be put in use: new models that passed their test, and models that were in use before.
-        usable = [m for m in models if (m['state'] == 'candidate' and m['metadata_json'].get('eligible')) or m['state'] == 'retired']
-        others = [m for m in models if m['state'] == 'rejected' or (m['state'] == 'candidate' and m['metadata_json'].get('admin_tested') and not m['metadata_json'].get('eligible'))]
+        groups = {key: [m for m in models if section_of(m) == key] for key, _ in SECTIONS}
         in_use = ''
-        for m in approved:
+        for m in groups['approved']:
             meta = m['metadata_json']
             in_use += (f'<p><strong><a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(full_name(m))}</a></strong> {ui.status_tag("In use", "ok")}'
                        f'{(" " + ui.status_tag("Testing now…", "warn")) if ctx.using(m["id"]) else ""}<br>'
@@ -527,34 +542,59 @@ def register(router, ctx):
                            confirm=('Use this model?', f'{full_name(m)} becomes the model in use for every forecast on the public site.', 'Use this model', False),
                            disabled_reason=locked or ('This model is being tested.' if ctx.using(m['id']) else None))
 
+        def test_button(m):
+            return ui.form('models/test', t, 'Test', ui.hidden(version=m['id']), 'secondary', land='test-model',
+                           disabled_reason=ctx.model_lock_reason() or ('This model is being tested now.' if ctx.using(m['id']) else None))
+
         def kind(m):
             if ctx.using(m['id']):
                 return ui.status_tag('Testing now…', 'warn')
-            return ui.status_tag('Tested', 'ok') if m['state'] == 'candidate' else ui.status_tag('Used before', 'neutral')
+            return {'usable': ui.status_tag('Tested', 'ok') if m['state'] == 'candidate' else ui.status_tag('Used before', 'neutral'),
+                    'untested': ui.status_tag('Not tested yet', 'warn'), 'rejected': ui.status_tag('Rejected', 'bad'),
+                    'failed': ui.status_tag('Did not pass', 'bad') if m['metadata_json'].get('protocol') == 'five-v1' else ui.status_tag('Old format', 'bad')}[section_of(m)]
+
         def qualify(meta):
             methods = [v for v in (meta.get('methods') or {}).values() if isinstance(v, dict)]
+            if not methods:
+                return ''
             k = sum(1 for v in methods if v.get('method') == 'lstm')
-            return f'<span class="score-chip {"ok" if methods and k == len(methods) else "warn" if k else "bad"}">Forecasts that qualify: <strong>{k} of {len(methods) or 5}</strong></span>'
+            return f'<span class="score-chip {"ok" if k == len(methods) else "warn" if k else "bad"}">Forecasts that qualify: <strong>{k} of {len(methods)}</strong></span>'
 
         def name_cell(m):
             # The name, with the full scores one click away so each row stays one line (team review: expandable rows).
+            scores = two_scores(m['metadata_json'])
             return (f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>'
-                    f'<details class="row-more"><summary>All scores</summary>{two_scores(m["metadata_json"])}</details>')
+                    + (f'<details class="row-more"><summary>All scores</summary>{scores}</details>' if scores else ''))
 
         def lined_up(*buttons):
             return '<div class="model-actions">' + ''.join(buttons) + '</div>'
-        rows = [[name_cell(m), kind(m) + qualify(m['metadata_json']), ui.when(m['metadata_json'].get('trained_at')),
-                 lined_up(use_button(m), *[b for b in manage_buttons(m, t, locked) if 'Restore model' not in b])] for m in usable]
-        failed = [[name_cell(m), (ui.status_tag('Rejected', 'bad') if m['state'] == 'rejected' else ui.status_tag('Did not pass', 'bad')) + qualify(m['metadata_json']),
-                   ui.when(m['metadata_json'].get('trained_at')), lined_up('<span class="model-actions-gap" aria-hidden="true"></span>', *manage_buttons(m, t, locked))] for m in others]
-        body = ui.heading('Saved models', 'The model in use, and every tested model you can switch to.')
+        first = {'usable': use_button, 'untested': test_button}
+
+        def rows_of(key):
+            return [[name_cell(m), kind(m) + qualify(m['metadata_json']), ui.when(m['metadata_json'].get('trained_at')),
+                     lined_up(first[key](m) if key in first else '<span class="model-actions-gap" aria-hidden="true"></span>',
+                              *[b for b in manage_buttons(m, t, locked) if 'Restore model' not in b])] for m in groups[key]]
+        notes = {'untested': 'Trained but not tested yet. Test one to see its scores; it then moves to Can be used or Did not pass.',
+                 'failed': 'Tested, but it cannot be used: see its scores for why. Its settings can still be cloned.',
+                 'rejected': 'Rejected on the Test tab. It is never used; its settings can still be cloned.'}
+        total = sum(len(v) for v in groups.values())
+        body = ui.heading('Saved models', f'Every model ({total}), grouped by what it can do now.')
         body += ui.card('In use now', in_use or '<p>No model is in use yet. Train one, test it, then select Use this model.</p>', 'approved')
-        body += ui.card('Models you can use', ui.table(['Model', 'Result', 'Trained', 'Actions'], rows, 'Models you can use') if rows
+        body += ui.card(f'Can be used ({len(groups["usable"])})', ui.table(['Model', 'Result', 'Trained', 'Actions'], rows_of('usable'), 'Can be used') if groups['usable']
                         else '<p>None yet. Models show here once they pass their test.</p>', 'history',
                         note='Use this model puts it in use for every forecast. You can switch back at any time.')
-        if failed:
-            body += ('<details class="review"><summary>Models that did not pass or were rejected (' + str(len(failed)) + ')</summary>'
-                     + ui.table(['Model', 'Result', 'Trained', 'Actions'], failed, 'Models that did not pass') + '</details>')
+        for key, label in SECTIONS[2:]:
+            if groups[key]:
+                body += (f'<details class="review model-section" id="section-{key}"><summary>{label} ({len(groups[key])})</summary><p class="note">{notes[key]}</p>'
+                         + ui.table(['Model', 'Result', 'Trained', 'Actions'], rows_of(key), label) + '</details>')
+        from marketmirror.operations import record_view
+        from marketmirror.admin.pages.recovery import models_table
+        from marketmirror.core.config import ROOT
+        gone = [m for m in record_view.models_on_record(record_view.from_database(repo), files_root=ROOT) if m['state'] == 'deleted']
+        if gone:
+            body += (f'<details class="review model-section" id="section-deleted"><summary>Deleted, kept on record ({len(gone)})</summary>'
+                     '<p class="note">Their files were deleted, so they cannot be used again, but their record, size settings and test errors are kept. '
+                     'An exported copy can bring one back: Model files, Import.</p>' + models_table(gone, 'Deleted models kept on record') + '</details>')
         body += '<details class="review files-box"><summary>Model files</summary><p class="note">Export, import and clean up model files.</p>' + files_card(repo, t, locked) + '</details>'
         return ctx.page('Saved models', body, row, active='library')
 
@@ -840,13 +880,11 @@ def register(router, ctx):
         if clones:
             def option(m):
                 return (f'<option value="clone:{ui.escape(m["id"])}" data-popover="clone-{ui.escape(m["id"][:12])}" data-href="/admin/models?clone={ui.escape(m["id"])}#train-model">'
-                        f'{ui.escape(full_name(m))}{" (in use)" if m["state"] == "approved" else ""}</option>')
-            # The same groups as the pages that list them: Saved models, and New models on Test (not tested yet, or did not pass).
-            saved = [m for m, _ in clones if m['state'] in ('approved', 'retired') or (m['state'] == 'candidate' and m['metadata_json'].get('eligible'))]
-            new = [m for m, _ in clones if m not in saved]
+                        f'{ui.escape(full_name(m))}</option>')
+            # The same groups, in the same order and with the same names, as Saved models.
             options = '<option value="">Clone…</option>' + ''.join(
                 f'<optgroup label="{label} ({len(group)})">' + ''.join(option(m) for m in group) + '</optgroup>'
-                for label, group in (('Saved models', saved), ('New models on Test', new)) if group)
+                for key, label in SECTIONS if (group := [m for m, _ in clones if section_of(m) == key]))
             clone = (f'<form method="post" action="/admin/models/start" class="clone-pick">{ui.hidden(token=t)}'
                      f'<select name="from" data-open-choice aria-label="Clone a saved model">{options}</select>'
                      '<noscript><button class="btn btn-secondary">Open</button></noscript></form>')

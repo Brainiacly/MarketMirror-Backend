@@ -124,3 +124,26 @@ def test_deleting_keeps_a_verified_copy_and_storage_survives_a_disk_error(home, 
     bt.delete_backup('d.sql')
     monkeypatch.setattr(bt.shutil, 'disk_usage', lambda p: (_ for _ in ()).throw(OSError('gone')))
     assert bt.storage()['free'] is None
+
+
+def test_a_daily_backup_is_made_only_when_the_database_changed(home, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    root, url, dumps = home
+    folder = root / 'runtime' / 'backups'
+    now = datetime.now(timezone.utc)
+    first = bt.daily_backup(now)
+    assert first is not None and first.exists() and len(dumps) == 1, 'no backup yet: one is made'
+    assert bt.daily_backup(now) is None and len(dumps) == 1, 'checked today already'
+    later = now + timedelta(days=1, minutes=1)
+    for f in (first, folder / '.daily-checked'):
+        os.utime(f, (now.timestamp(), now.timestamp()))
+    assert bt.daily_backup(later) is None and len(dumps) == 2 and len(bt.available_backups()) == 1, 'a day later, same data: the copy is not kept'
+    os.utime(folder / '.daily-checked', (now.timestamp(), now.timestamp()))
+
+    def changed(cmd, env=None, stdout=None, check=None, timeout=None, **kw):
+        dumps.append(cmd)
+        stdout.write(b'CREATE TABLE t (a int);\nINSERT INTO t VALUES (1);\n-- Dump completed on 2026-12-30\n')
+    monkeypatch.setattr(bt.subprocess, 'run', changed)
+    made = bt.daily_backup(later)
+    assert made is not None and len(bt.available_backups()) == 2 and bt.reasons()[made.name].startswith('daily: the database changed')
+    assert bt.content_digest(first) != bt.content_digest(made)

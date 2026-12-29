@@ -1160,10 +1160,71 @@ def register(router, ctx):
         switch = (f'<p class="note">Sorted {"closest to passing first" if sort == "best" else "newest first"}: '
                   + (f'<a href="?sort=newest">newest first</a>' if sort == 'best' else '<a href="?sort=best">closest first</a>')
                   + (f' · <a href="?sort={sort}&amp;all=1">include older rules</a>' if p['older'] and request.query_params.get('all') != '1' else '') + '</p>')
+        switch += '<p class="note"><a href="/admin/models/finder/log">Every test, one row per window and forecast</a></p>'
         body += ui.card(f'All runs ({len(show):,})', switch + ui.table(['Run', 'Started', 'Score', 'Passed every window', 'Size · history · rate', 'Extra inputs', 'Status'],
                                                                      [cell(r) for r in ordered], 'All finder runs'), 'runs',
                         note='Score: 1.000 or less means every forecast passes. Passed every window: forecasts the LSTM passed in all three windows. Select a run for every setting and window.')
         return ctx.page('Settings finder', body, row, active='models')
+
+    @router.get('/admin/models/finder/log')
+    def finder_log_page(request: Request):
+        """The finder's model test log (model_tests.csv) on screen: one row per run, window and forecast, filtered and in pages."""
+        row = ctx.require(request)
+        import csv as csvlib
+        from marketmirror.admin.pages import finder_results as fr
+        path = fr.home(ctx.root) / 'model_tests.csv'
+        body = ui.heading('Finder test log', '<a href="/admin/models/finder">Back to the settings finder</a> · Every test the finder ran: one row per run, test window and forecast.')
+        if not path.exists():
+            body += ui.card('No log yet', '<p>The settings finder writes this log after each run.</p>', 'none')
+            return ctx.page('Finder test log', body, row, active='models')
+        q = request.query_params
+        run, forecast, status = q.get('run', '').strip(), q.get('forecast', ''), q.get('status', '')
+        try:
+            page_no = max(1, int(q.get('page', '1')))
+        except ValueError:
+            page_no = 1
+        with path.open(encoding='utf8', newline='') as f:
+            all_rows = list(csvlib.DictReader(f))
+        from marketmirror.forecasting.evidence import NAMES as FORECAST_NAMES
+        forecasts = [k for k in FORECAST_NAMES if any(r.get('forecast') == k for r in all_rows)]
+        rows = [r for r in all_rows if (not run or r.get('run') == run) and (not forecast or r.get('forecast') == forecast) and (not status or r.get('status') == status)]
+        size = 100
+        pages = max(1, (len(rows) + size - 1) // size)
+        page_no = min(page_no, pages)
+        shown = rows[(page_no - 1) * size:page_no * size]
+        options = lambda items, chosen: ''.join(f'<option value="{ui.escape(v)}"{" selected" if v == chosen else ""}>{ui.escape(label)}</option>' for v, label in items)
+        filters = (f'<form method="get" action="/admin/models/finder/log" class="fields three">'
+                   f'<label class="field"><span class="field-label">Run</span><input type="text" name="run" value="{ui.escape(run)}" placeholder="All" inputmode="numeric"></label>'
+                   f'<label class="field"><span class="field-label">Forecast</span><select name="forecast">{options([("", "All")] + [(x, FORECAST_NAMES[x]) for x in forecasts], forecast)}</select></label>'
+                   f'<label class="field"><span class="field-label">Status</span><select name="status">{options([("", "All"), ("complete", "Done"), ("stopped early", "Stopped early")], status)}</select></label>'
+                   f'{ui.actions("<button class=\"btn btn-primary\" type=\"submit\">Show</button>", "<a class=\"btn btn-secondary\" href=\"/admin/models/finder/log\">Clear</a>")}</form>')
+        def cell(r):
+            unit = ' pts' if r.get('unit') == 'points' else ('%' if r.get('unit') else '')
+            num = lambda k: f'{float(r[k]):.4f}{unit}' if r.get(k) not in (None, '') else '—'
+            return [ui.escape(r.get('run', '')), ui.escape(r.get('stage', '')), ui.escape(r.get('window_months_back', '')), ui.escape(f'{r.get("test_first_month", "")} to {r.get("test_last_month", "")}'.strip(' to') or '—'),
+                    ui.escape(FORECAST_NAMES.get(r.get('forecast', ''), r.get('forecast', '')) or '—'), num('lstm_error'), num('baseline_error'), num('limit'),
+                    (f'{float(r["downturn_lstm_error"]):.2f}% vs {float(r["downturn_baseline_error"]):.2f}%' if r.get('downturn_lstm_error') and r.get('downturn_baseline_error') else '—'),
+                    ui.escape({'lstm': 'LSTM', 'statistical': 'Baseline', 'none': 'Not forecast'}.get(r.get('method_used', ''), r.get('method_used', '')) or r.get('status', '')), ui.status_tag('Pass', 'ok') if r.get('lstm_qualified') in ('yes', 'True') else (ui.status_tag('Miss', 'neutral') if r.get('forecast') else '—')]
+        def link(n):
+            params = '&amp;'.join(f'{k}={ui.escape(v)}' for k, v in (('run', run), ('forecast', forecast), ('status', status)) if v)
+            return f'<a href="/admin/models/finder/log?{params}{"&amp;" if params else ""}page={n}">{"Previous" if n < page_no else "Next"}</a>'
+        nav = ' · '.join(([link(page_no - 1)] if page_no > 1 else []) + [f'Page {page_no} of {pages}'] + ([link(page_no + 1)] if page_no < pages else []))
+        body += ui.card(f'Rows ({len(rows):,} of {len(all_rows):,})', filters + f'<p class="note">{nav}</p>'
+                        + ui.table(['Run', 'Stage', 'Months back', 'Test months', 'Forecast', 'LSTM error', 'Baseline', 'Limit', 'Downturn (LSTM vs baseline)', 'Used', 'LSTM'],
+                                   [cell(r) for r in shown], 'Finder test log') + f'<p class="note">{nav}</p>'
+                        + ui.actions('<a class="btn btn-secondary" href="/admin/models/finder/log.csv">Download</a>'), 'log',
+                        note='Errors are averages over each window\'s 12-month forecasts. Home values and rent in percent, stock returns in points.')
+        return ctx.page('Finder test log', body, row, active='models')
+
+    @router.get('/admin/models/finder/log.csv')
+    def finder_log_file(request: Request):
+        ctx.require(request)
+        from fastapi.responses import FileResponse
+        from marketmirror.admin.pages import finder_results as fr
+        path = fr.home(ctx.root) / 'model_tests.csv'
+        if not path.exists():
+            raise HTTPException(404, 'The finder has not written its log yet.')
+        return FileResponse(path, media_type='text/csv', filename='model_tests.csv', headers={'Cache-Control': 'no-store'})
 
     @router.get('/admin/models/finder/run')
     def finder_run_page(request: Request):
@@ -1282,7 +1343,8 @@ def register(router, ctx):
                  ['Inputs', ui.escape(', '.join(__import__('marketmirror.data.indicators', fromlist=['names']).names((meta.get('features') or [])[5:])) or 'The five market series only')],
                  ['Learning rate (alpha)', f'{meta["learning_rate"]:.6g}' if isinstance(meta.get('learning_rate'), (int, float)) else '—'], ['Hidden units, layers, lookback', f'{meta.get("hidden", "—")}, {meta.get("layers", "—")}, {meta.get("lookback", "—")} months'],
                  ['Training time', f'{summary["duration_seconds"] / 60:.1f} minutes' if isinstance(summary.get('duration_seconds'), (int, float)) else '—']]
-        body = ui.heading(ui.escape(name_of(m)), '<a href="/admin/model-library">Back to Models</a> · <a href="/admin/models">Training</a> · <a href="/admin/testing">Testing</a>')
+        body = ui.heading(ui.escape(name_of(m)), '<a href="/admin/model-library">Back to Models</a> · <a href="/admin/models">Training</a> · <a href="/admin/testing">Testing</a>'
+                          + (f' · <a href="/admin/models/{ui.escape(m["id"])}/evidence">Check the scores</a>' if meta.get('admin_tested') else ''))
         rename = ui.form('models/rename', row['csrf'], 'Save name',
                          ui.hidden(version=m['id']) + ui.field('Model name', f'<input type="text" name="name" maxlength="60" value="{ui.escape(meta.get("display_name") or "")}" '
                                                                  f'placeholder="Model {ui.escape(m["id"][:8])}" autocomplete="off">',

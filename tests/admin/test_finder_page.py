@@ -54,6 +54,13 @@ def test_the_finder_page_shows_progress_the_best_run_and_every_run(client, repo,
     assert rows[6]['input_list'] == ['cpi'] and not rows[6].get('inputs_unknown'), 'a stopped run keeps its inputs in the search settings'
     assert rows[5].get('inputs_unknown'), 'a failed run with no input choice shows a dash, not none'
     assert 'PST' in page or 'PDT' in page, 'times are shown in Pacific time'
+    assert 'No log yet' in client.get('/admin/models/finder/log').text
+    tuner.write_log(tuner.Runs(tmp_path / 'runtime' / 'tuner' / 'runs.sqlite'), tmp_path / 'runtime' / 'tuner' / 'model_tests.csv')
+    log = client.get('/admin/models/finder/log').text
+    assert 'Finder test log' in log and 'Rows (' in log and 'Home values (middle)' in log and 'Page 1 of 1' in log and 'Pass' in log
+    only = client.get('/admin/models/finder/log?run=3&forecast=rent').text
+    assert 'Rows (2 of' in only, 'run 3 was tested on two windows'
+    assert client.get('/admin/models/finder/log.csv').text.startswith('record,')
     one = client.get('/admin/models/finder/run?id=11').text
     assert 'Window ending 0 months back' in one and 'Window ending 12 months back' in one and 'Hidden units per layer' in one and 'Use these settings' in one
     assert client.get('/admin/models/finder/run?id=999').status_code == 404 and client.get('/admin/models/finder/run?id=x').status_code == 404

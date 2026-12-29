@@ -91,9 +91,6 @@ def test_training_settings_save_train_once_presets_and_random(site, monkeypatch)
     assert post(client, '/admin/models/settings/preset', token, preset='nonsense').status_code == 422
     preset = re.search(r'<select name="preset"><option value="([^"]+)"', client.get('/admin/models').text).group(1)
     assert post(client, '/admin/models/settings/preset', token, preset=preset).status_code == 303
-    from marketmirror.forecasting import training_settings
-    monkeypatch.setattr(training_settings, 'random_settings', lambda *a, **k: (_ for _ in ()).throw(ValueError('No random settings fit the server; try again.')))
-    assert post(client, '/admin/models/settings/random', token).status_code == 422
 
 
 def test_copying_loading_and_downloading_model_settings(site, monkeypatch):

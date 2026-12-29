@@ -583,7 +583,7 @@ def register(router, ctx):
 
     @router.post('/admin/models/start')
     async def start_from(request: Request):
-        """Train new model: current, default or random settings start here; a clone choice without the script opens its window."""
+        """Train new model: current or default settings start here; a clone choice without the script opens its window."""
         _, data = await ctx.protected(request)
         from marketmirror.forecasting.training_settings import load_saved, admin_defaults, EPOCHS
         from marketmirror.operations.pipeline import held_message
@@ -592,8 +592,8 @@ def register(router, ctx):
         choice = str(data.get('from', 'current'))
         if choice.startswith('clone:'):
             return RedirectResponse(f'/admin/models?clone={choice[6:][:32]}#train-model', 303)
-        if choice == 'random':
-            return await random_runs(request, data)
+        if choice not in ('current', 'default'):
+            raise HTTPException(422, 'Choose the current settings, the default settings or a saved model to clone.')
         waiting = held_message(repo)
         if waiting:
             raise HTTPException(409, waiting)
@@ -618,65 +618,6 @@ def register(router, ctx):
         path = one_off(settings, epochs, inputs=inputs, auto_test=test_too, label=f'Training with the {name}')
         ctx.start_job(f'Model training ({name})', ['train', f'settings={path}'], stoppable=True, repo=repo)
         return RedirectResponse('/admin/testing#test-model' if test_too else '/admin/models#train-model', 303)
-
-    @router.post('/admin/models/random-runs')
-    async def random_runs(request: Request, data=None):
-        """Random models: train (and test) a number of models, each with its own random settings and inputs, queued by job slots and memory."""
-        if data is None:
-            _, data = await ctx.protected(request)
-        import random as _random
-        from marketmirror.forecasting.training_settings import random_settings, settings_from_form
-        from marketmirror.data import indicators
-        from marketmirror.operations.pipeline import held_message
-        repo = request.app.state.repo
-        try:
-            count = int(data.get('count', ''))
-        except ValueError:
-            raise HTTPException(422, 'Enter how many models, 1 to 20.') from None
-        if not 1 <= count <= 20:
-            raise HTTPException(422, 'Enter how many models, 1 to 20.')
-        waiting = held_message(repo)
-        if waiting:
-            raise HTTPException(409, waiting)
-        rng = _random.SystemRandom()
-        have = [k for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if k in indicators.choices(repo)]
-        months, _ = preset_inputs(repo)
-        test_too = data.get('then', 'train_test') != 'train'
-        queued = 0
-        for n in range(1, count + 1):
-            inputs = sorted(rng.sample(have, rng.randint(0, len(have)))) if have else []
-            try:
-                settings, epochs = settings_from_form(random_settings(months, 2 * (5 + len(inputs)), rng))
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
-            path = one_off(settings, epochs, inputs=inputs, auto_test=test_too, label=f'Random model {n} of {count}: training with random settings')
-            ctx.start_job(f'Model training (random {n} of {count})', ['train', f'settings={path}'], stoppable=True, repo=repo)
-            queued += 1
-        repo.event('admin', f'{queued} random model{"s" if queued != 1 else ""} queued' + (', each tested after training' if test_too else ', training only'))
-        return RedirectResponse('/admin/testing#test-model' if test_too else '/admin/models#train-model', 303)
-
-    @router.post('/admin/models/settings/random')
-    async def random_training_settings(request: Request):
-        """Beta: every training setting and the model inputs picked at random inside their allowed ranges (inputs only from those with
-        downloaded data), kept to a network this server can train."""
-        _, _ = await ctx.protected(request)
-        import random as _random
-        from marketmirror.forecasting.training_settings import random_settings, settings_from_form, form_value, SAVED, KEY
-        from marketmirror.data import indicators
-        repo = request.app.state.repo
-        rng = _random.SystemRandom()
-        have = [k for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if k in indicators.choices(repo)]
-        inputs = sorted(rng.sample(have, rng.randint(0, len(have)))) if have else []
-        months, _ = preset_inputs(repo)
-        try:
-            checked, fewest = settings_from_form(random_settings(months, 2 * (5 + len(inputs)), rng))
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        from marketmirror.operations import automation
-        automation.save(repo, KEY, {'epochs': fewest, **{k: form_value(checked, k) for k in SAVED}})
-        indicators.save_chosen(repo, inputs)
-        repo.event('settings', 'Training settings and model inputs filled at random (Beta); inputs: ' + (', '.join(indicators.names(inputs)) or 'the five market series only'))
-        return ctx.back('/admin/models#train')
 
     @router.post('/admin/models/test-settings')
     async def save_test_settings(request: Request):
@@ -750,8 +691,7 @@ def register(router, ctx):
         return ctx.back(f'/admin/models/{version}#name')
 
     def start_panel(repo, models, t, open_clone=''):
-        """The one place training starts: which settings (current, default, a clone of a saved model, or random), then Train and test or Train."""
-        from marketmirror.forecasting.training_settings import RANDOM_POLICY
+        """The one place training starts: which settings (current, default or a clone of a saved model), then Train and test or Train."""
         from marketmirror.operations.pipeline import held_message
         locked = held_message(repo) or ctx.model_lock_reason()
         clones = []
@@ -777,14 +717,9 @@ def register(router, ctx):
             clone = (f'<form method="post" action="/admin/models/start" class="clone-pick">{ui.hidden(token=t)}'
                      f'<select name="from" data-open-choice aria-label="Clone a saved model">{options}</select>'
                      '<noscript><button class="btn btn-secondary">Open</button></noscript></form>')
-        runs = ('<div class="fields two">' + ui.field('How many models', ui.number('count', 1, 20, 3, 1), '1 to 20. They wait in the queue for a free job slot and memory.') + '</div>'
-                + ui.hidden(**{'from': 'random'}) + '<div class="settings-actions"><button class="btn btn-primary" name="then" value="train_test">Train and test</button>'
-                '<button class="btn btn-secondary" name="then" value="train">Train</button></div>')
-        random_box = ui.dialog('Random', 'Train models with random settings', f'<form method="post" action="/admin/models/start">{ui.hidden(token=t)}{runs}</form>',
-                               intro=f'Each model gets its own random training settings and model inputs. {RANDOM_POLICY} Your saved settings are not changed.')
         help_text = ui.info('How training starts', '<p>Train and test, and Train, use the settings above as they are now, saved or not. Reset to defaults there to train with the defaults.</p>'
-                            '<p>Clone opens a saved model\'s whole recipe to change and train. Random trains several models with random settings; they wait for a free slot and memory.</p>')
-        form = f'<div class="start-row">{form}{clone}{random_box}{help_text}</div>'
+                            '<p>Clone opens a saved model\'s whole recipe to change and train.</p>')
+        form = f'<div class="start-row">{form}{clone}{help_text}</div>'
         return form + dialogs
 
     def clone_dialog(m, recipe, t, opened=False):

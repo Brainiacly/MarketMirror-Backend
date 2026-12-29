@@ -286,38 +286,3 @@ def size_presets(training_months, inputs, outputs=5):
     }
 
 
-# Beta random settings draw from ranges people really train with (not every legal value): alpha on a log scale from 0.00001 to 0.003,
-# 8 to 128 hidden units, 1 to 3 layers, lookback 6 months to 5 years, 1,000 to 3,000 epochs (most at most 2x the fewest), small starting weights.
-RANDOM_POLICY = ('Alpha 0.00001 to 0.003 (log scale); 8 to 128 hidden units; 1 to 3 layers; lookback 6 to 60 months; 1,000 to 3,000 fewest epochs, '
-                 'most up to twice that; starting weights and biases within plus or minus 0.05 to 0.3; a standard optimizer preset. Sizes too slow for this server are skipped.')
-
-
-def random_settings(months, inputs, rng=None, tries=500):
-    """Beta: training settings picked at random from sensible ranges (RANDOM_POLICY), kept to a network the server can train.
-    Returns the form values (strings) ready for settings_from_form; the model inputs are not touched."""
-    import math
-    import random
-    rng = rng or random.SystemRandom()
-    log = lambda lo, hi: math.exp(rng.uniform(math.log(lo), math.log(hi)))
-    rows = max(24, months)
-    for _ in range(tries):
-        hidden, layers = round(log(8, 128)), rng.randint(1, 3)
-        lookback = rng.randint(6, max(6, min(60, rows // 4)))
-        epochs = rng.randint(MIN_EPOCHS, 3000)
-        most = rng.randint(epochs, min(2 * epochs, 20000))
-        size = size_estimate(hidden, layers, lookback, inputs=inputs // 2 or 5, rows=rows, epochs=most)
-        if size['heavy'] or size['too_big']:
-            continue
-        w, b = round(rng.uniform(.05, .3), 3), round(rng.uniform(.05, .3), 3)
-        values = {'epochs': epochs, 'max_epochs': most, 'learning_rate': f'{log(1e-5, 3e-3):.6g}', 'hidden': hidden, 'layers': layers,
-                  'lookback': lookback, 'patience': rng.randint(5, 100), 'optimizer': rng.choice(list(OPTIMIZERS)),
-                  'output_head': rng.choice(list(OUTPUT_HEADS)), 'automatic': rng.choice(('true', 'false')), 'recovery_factor': round(rng.uniform(.3, .8), 2),
-                  'bias': rng.choice(('true', 'false')), 'weight_min': -w, 'weight_max': w, 'bias_min': -b, 'bias_max': b,
-                  'optimizer_preset': rng.choice(list(OPTIMIZER_PRESETS))}
-        values = {k: str(v) for k, v in values.items()}
-        try:
-            settings_from_form(values)
-        except ValueError:
-            continue
-        return values
-    raise ValueError('No random settings fit the server; try again.')

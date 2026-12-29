@@ -598,7 +598,7 @@ def chart_lines(net,a,settings,mean,sd,va,months,progress):
 
 
 def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,tr,va,epochs,weights,meta,stored,first_test,test,stage,progress):
-    """The five official testing steps (Table 10, NFR-MOD-03) on one exact set of frozen weights. Used by Testing and by the best settings scan, so both judge a model the same way."""
+    """The five official testing steps (Table 10, NFR-MOD-03) on one exact set of frozen weights."""
     stage('Testing 1/5: scoring verified holdout observations and baselines')
     methods,base=score(net,a,settings,mean,sd,tr,va,series,legacy=meta.get('diagnostic_version',0)<3,test=test)
     chart_lines(net,a,settings,mean,sd,va,months,progress)

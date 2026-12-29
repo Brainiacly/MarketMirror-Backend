@@ -1025,7 +1025,7 @@ def test_test_buttons_show_testing_now_and_land_on_the_test_charts(repo, client,
     with patch.object(Context, 'using', lambda self, v: v == 'b' * 32):
         assert 'Testing now…' in client.get('/admin/testing').text and 'Testing now…' in client.get('/admin/model-library').text
     train = client.get('/admin/models').text
-    assert 'class="start-train"' in train and 'Train models with random settings' in train and 'id="trainView"' in train and 'Guesses vs real' in train and 'Miss by output' in train
+    assert 'class="start-train"' in train and 'Train models with random settings' not in train and 'id="trainView"' in train and 'Guesses vs real' in train and 'Miss by output' in train
 
 
 

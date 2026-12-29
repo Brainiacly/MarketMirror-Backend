@@ -199,7 +199,7 @@ def _saved_options(repo, most=30):
 
 
 def training_dashboard(ctx, request, row, start=None):
-    """Train page, step 2: where every training starts (current, default, cloned or random settings), and the live graph of the training picked in the dropdown."""
+    """Train page, step 2: where every training starts (current, default or cloned settings), and the live graph of the training picked in the dropdown."""
     from marketmirror.operations.pipeline import held_message
     waiting = held_message(request.app.state.repo)
     locked = waiting or ctx.model_lock_reason()

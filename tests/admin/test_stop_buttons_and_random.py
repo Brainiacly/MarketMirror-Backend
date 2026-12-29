@@ -1,6 +1,6 @@
 # /tests/admin/test_stop_buttons_and_random.py
-"""Stop training and Stop testing work only while that kind of job runs and stop the right job, including the test a training starts; Random settings (Beta)."""
-import random
+"""Stop training and Stop testing work only while that kind of job runs and stop the right job, including the test a training starts.
+Random training is gone: settings are found with the separate settings finder (tools/tuner) and loaded with Import settings."""
 import pytest
 from fastapi.testclient import TestClient
 from marketmirror.admin import context
@@ -78,45 +78,15 @@ def test_the_page_and_live_data_show_the_stop_state(client, tmp_path):
     assert 'data-stop="test"' in page and 'why-stop-test' not in page
 
 
-def test_random_settings_stay_inside_every_range_and_a_trainable_size():
-    for seed in range(40):
-        values = ts.random_settings(300, 10, random.Random(seed))
-        settings, epochs = ts.settings_from_form(values)
-        assert ts.MIN_EPOCHS <= epochs <= ts.MAX_EPOCHS and epochs <= settings.max_epochs
-        for name, _, lo, hi, _ in ts.FIELDS[1:]:
-            assert lo <= float(values[name]) <= hi, name
-        assert 1e-5 <= float(values['learning_rate']) <= 3e-3 and 8 <= int(values['hidden']) <= 128 and 1 <= int(values['layers']) <= 3
-        assert int(values['max_epochs']) <= 2 * epochs and epochs <= 3000 and float(values['weight_max']) <= .3 and float(values['weight_min']) == -float(values['weight_max'])
-        assert float(values['weight_min']) <= float(values['weight_max']) and float(values['bias_min']) <= float(values['bias_max'])
-        assert not ts.size_estimate(int(values['hidden']), int(values['layers']), int(values['lookback']), 5, 300, int(values['max_epochs']))['heavy']
-    assert len({ts.random_settings(300, 10, random.Random(s))['hidden'] for s in range(40)}) > 5
-    assert 'log scale' in ts.RANDOM_POLICY
-
-
-def test_random_settings_button_also_picks_inputs_from_those_with_data(client, repo, monkeypatch):
+def test_there_is_no_random_training(client):
     sign_in(client)
     page = client.get('/admin/models').text
-    assert 'Train models with random settings' in page and 'name="count"' in page and 'Random settings (Beta)' not in page
     token = page.split('name="token" value="')[1].split('"')[0]
-    monkeypatch.setattr(indicators, 'choices', lambda r: {'cpi': 1, 'yield10': 1})
-    seen = set()
-    for _ in range(12):
-        r = client.post('/admin/models/settings/random', data={'token': token}, follow_redirects=False)
-        assert r.status_code in (303, 302) and r.headers['location'].endswith('/admin/models#train')
-        saved = automation.load(repo, ts.KEY)
-        assert saved and ts.MIN_EPOCHS <= saved['epochs'] <= ts.MAX_EPOCHS
-        chosen = tuple(indicators.chosen(repo))
-        assert set(chosen) <= {'cpi', 'yield10'}
-        seen.add(chosen)
-    assert len(seen) > 1, 'different runs pick different inputs'
-    monkeypatch.setattr(indicators, 'choices', lambda r: {})
-    assert client.post('/admin/models/settings/random', data={'token': token}, follow_redirects=False).status_code == 303
-    assert tuple(indicators.chosen(repo)) == ()
-
-
-def test_random_settings_report_when_nothing_fits():
-    with pytest.raises(ValueError):
-        ts.random_settings(300, 10, random.Random(1), tries=0)
+    assert 'Train models with random settings' not in page and 'name="count"' not in page and 'value="random"' not in page.replace('name="weight_mode" value="random"', '').replace('name="bias_mode" value="random"', '')
+    assert 'Random trains several models' not in page
+    for path in ('/admin/models/random-runs', '/admin/models/settings/random'):
+        assert client.post(path, data={'token': token, 'count': '2'}).status_code in (404, 405)
+    assert not hasattr(ts, 'random_settings') and not hasattr(ts, 'RANDOM_POLICY')
 
 
 def test_a_long_automatic_test_is_still_recognised_after_its_first_line_scrolls_away(client, tmp_path):

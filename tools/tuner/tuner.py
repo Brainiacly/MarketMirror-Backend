@@ -20,6 +20,7 @@ import shutil
 import sqlite3
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
@@ -71,6 +72,9 @@ class Options:
         self.confirm_seeds = run.getint('confirm_seeds')
         self.recheck_every = run.getint('recheck_best_every')
         self.seed_base = run.getint('seed_base')
+        self.saved_starts = run.getint('start_from_saved_models')
+        self.max_memory_mb = run.getint('max_memory_mb')
+        self.server_ram_percent = run.getfloat('server_ram_percent')
         self.learning_rate = (search.getfloat('learning_rate_min'), search.getfloat('learning_rate_max'))
         self.hidden = (search.getint('hidden_min'), search.getint('hidden_max'))
         self.layers = (search.getint('layers_min'), search.getint('layers_max'))
@@ -140,6 +144,21 @@ def usable_inputs(sources):
     return [k for k in dict.fromkeys(keys) if k in sources and k not in TARGETS]
 
 
+def saved_models(repo, top=10):
+    """The website's best saved models (read-only): their training settings and inputs, best first by LSTM forecasts qualified."""
+    out = []
+    for m in (repo.models() if hasattr(repo, 'models') else []):
+        meta = m.get('metadata_json') or {}
+        settings = (meta.get('training_summary') or {}).get('settings')
+        if m.get('state') == 'deleted' or not settings:
+            continue
+        methods = meta.get('methods') or {}
+        out.append({'model': m['id'][:8], 'tested': bool(meta.get('admin_tested')), 'lstm': sum(1 for v in methods.values() if v.get('method') == 'lstm'),
+                    'accepted': sum(1 for v in methods.values() if v.get('method', 'none') != 'none'), 'settings': settings, 'inputs': list((meta.get('features') or [])[5:])})
+    out.sort(key=lambda r: (-r['tested'], -r['lstm'], -r['accepted']))
+    return out[:top]
+
+
 def save_data(repo, path, progress=say):
     """Write the verified data to data.json with a fingerprint, so runs on different data are never compared."""
     _, observations = repo.snapshot()
@@ -150,7 +169,7 @@ def save_data(repo, path, progress=say):
         raise SystemExit('No data for ' + ', '.join(missing) + '. Check the download messages above (a FRED API key is needed in .env).')
     canonical = sorted((r['source'], r['month'], round(r['value'], 10)) for r in rows)
     version = hashlib.sha256(json.dumps(canonical).encode()).hexdigest()[:16]
-    data = {'version': version, 'made': datetime.now().isoformat(timespec='seconds'), 'inputs': usable_inputs(have), 'rows': rows}
+    data = {'version': version, 'made': datetime.now().isoformat(timespec='seconds'), 'inputs': usable_inputs(have), 'rows': rows, 'saved': saved_models(repo)}
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(data), encoding='utf-8')
     months = {}
@@ -181,6 +200,55 @@ def code_version():
     for name in ('five_series.py', 'training_settings.py', 'test_settings.py'):
         digest.update((ROOT / 'marketmirror' / 'forecasting' / name).read_bytes())
     return digest.hexdigest()[:16]
+
+
+# ---------- memory ----------
+
+BASE_MB = 600  # Python, PyTorch, the optimizer and the data, before any network is built
+
+
+class OverMemory(Exception):
+    """A training used more memory than max_memory_mb in tuner.ini."""
+
+
+def own_memory_mb():
+    """This program's memory in use now, in MB (0 where it cannot be read)."""
+    try:
+        import psutil
+        return psutil.Process().memory_info().rss / 2**20
+    except ImportError:
+        pass
+    try:
+        for line in Path('/proc/self/status').read_text().splitlines():
+            if line.startswith('VmRSS:'):
+                return int(line.split()[1]) / 1024
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
+def memory_guard(cap_mb, reader=own_memory_mb):
+    """A training progress callback that stops the training as soon as it goes over the cap."""
+    def check(_message):
+        if cap_mb and reader() > cap_mb:
+            raise OverMemory(f'over the {cap_mb} MB memory cap')
+    return check
+
+
+def wait_for_room(o, progress=say, ram=None, sleep=time.sleep, tries=None):
+    """Before each run: wait while the whole server's memory use is above server_ram_percent, so the website and its own jobs come first."""
+    from marketmirror.operations import resources
+    ram = ram or resources.ram
+    told, n = False, 0
+    while o.server_ram_percent and (used := ram()['percent']) > o.server_ram_percent:
+        if not told:
+            progress(f'Server memory is {used}% used, above {o.server_ram_percent:g}%: waiting before the next run...')
+            told = True
+        n += 1
+        if tries is not None and n >= tries:
+            return False
+        sleep(60)
+    return True
 
 
 # ---------- one run ----------
@@ -251,13 +319,13 @@ def train_and_score(rows, extras, settings, epochs, seed, cut, with_downturn, th
     return {'methods': methods, 'downturn': downturn, 'factor': test.downturn_factor, 'test_months': [months[va], months[-1]], 'with_downturn': with_downturn}
 
 
-def evaluate(rows, extras, params, epochs, seed, cuts, report=None, trainer=train_and_score, threads=1, downturn_windows=1):
-    """Run every window in turn; report(step, value) may stop a clearly losing run early (raises to prune)."""
+def evaluate(rows, extras, params, epochs, seed, cuts, report=None, trainer=train_and_score, threads=1, downturn_windows=1, guard=None):
+    """Run every window in turn; report(step, value) may stop a clearly losing run early (raises to prune); guard stops one over the memory cap."""
     settings, epochs = settings_of(params, epochs)
     chosen = [k for k in extras if params.get('use_' + k)]
     windows, losses = [], []
     for step, cut in enumerate(cuts):
-        result = trainer(rows, chosen, settings, epochs, seed, cut, step < downturn_windows, threads)
+        result = trainer(rows, chosen, settings, epochs, seed, cut, step < downturn_windows, threads, guard or (lambda _: None))
         judged = judge(result['methods'], result['downturn'], result['factor'], result['with_downturn'])
         losses.append(window_loss(judged))
         windows.append({'cut': cut, 'test_months': result['test_months'], 'downturn_tested': result['with_downturn'], 'forecasts': judged})
@@ -287,8 +355,15 @@ class Runs:
             c.execute('CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, ' + ', '.join(f'{k} {self.NUMBERS.get(k, "TEXT")}' for k in self.COLUMNS) + ')')
             c.execute('CREATE INDEX IF NOT EXISTS runs_key ON runs (key)')
 
+    @contextmanager
     def db(self):
-        return sqlite3.connect(self.path, timeout=60)
+        """One connection per use, committed and always closed."""
+        connection = sqlite3.connect(self.path, timeout=60)
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     @staticmethod
     def key(params, seed, data_version, code_version, cuts, epochs, stage):
@@ -341,6 +416,28 @@ def space(trial, extras, months, o):
     return params
 
 
+def from_saved(saved, extras, months, o):
+    """A saved model's recipe as search parameters, fitted into the ranges in tuner.ini, so the search starts where the best models already are."""
+    from marketmirror.forecasting.training_settings import TrainingSettings, preset_of
+    st = saved['settings']
+    clamp = lambda lo_hi, v: max(lo_hi[0], min(lo_hi[1], v))
+    pick = lambda value, choices: value if value in choices else choices[0]
+    try:
+        preset = preset_of(TrainingSettings(**{k: v for k, v in st.items() if k in TrainingSettings.__dataclass_fields__}))
+    except (TypeError, ValueError):
+        preset = o.presets[0]
+    params = {'learning_rate': clamp(o.learning_rate, float(st.get('learning_rate', 1e-4))), 'hidden': clamp(o.hidden, int(st.get('hidden', 32))),
+              'layers': clamp(o.layers, int(st.get('layers', 1))), 'lookback': clamp((o.lookback[0], top_lookback(months, o)), int(st.get('lookback', 24))),
+              'patience': clamp(o.patience, int(st.get('patience', 20))), 'optimizer': pick(st.get('optimizer'), o.optimizers),
+              'output_head': pick(st.get('output_head'), o.output_heads), 'automatic': bool(st.get('automatic', True)),
+              'recovery_factor': clamp((.3, .8), float(st.get('recovery_factor', .5))), 'bias': bool(st.get('bias', True)),
+              'weight_range': clamp(o.init_range, abs(float(st.get('weight_max', .18)))), 'bias_range': clamp(o.init_range, abs(float(st.get('bias_max', .18)))),
+              'optimizer_preset': pick(preset, o.presets), 'start_from': pick(st.get('start_from'), o.start_from)}
+    for k in extras:
+        params['use_' + k] = k in saved['inputs']
+    return params
+
+
 def varied_starts(extras, months, o):
     """The first runs: deliberately different shapes, so the optimizer starts from a spread instead of luck."""
     look = (o.lookback[0], top_lookback(months, o))
@@ -372,10 +469,11 @@ def allowed(params, extras, o):
     chosen = sum(1 for k in extras if params.get('use_' + k))
     if chosen > o.max_extra_inputs:
         return f'more than {o.max_extra_inputs} extra inputs'
-    if o.fit_server:
-        size = size_estimate(params['hidden'], params['layers'], params['lookback'], inputs=5 + chosen, epochs=o.epochs)
-        if size['heavy'] or size['too_big']:
-            return 'too heavy for the server'
+    size = size_estimate(params['hidden'], params['layers'], params['lookback'], inputs=5 + chosen, epochs=o.epochs)
+    if o.fit_server and (size['heavy'] or size['too_big']):
+        return 'too heavy for the server'
+    if o.max_memory_mb and BASE_MB + size['memory_mb'] > o.max_memory_mb:
+        return f'needs about {BASE_MB + size["memory_mb"]:,.0f} MB, over the {o.max_memory_mb} MB cap'
     return None
 
 
@@ -403,7 +501,13 @@ def confirm(params, trial, data, extras, o, runs, code, trainer, progress=say):
         if seen:
             result = {'value': seen['value'], 'windows': json.loads(seen['detail'])}
         else:
-            result = evaluate(data['rows'], extras, params, o.epochs, seed, (0,), None, trainer, o.threads, 1)
+            try:
+                result = evaluate(data['rows'], extras, params, o.epochs, seed, (0,), None, trainer, o.threads, 1, memory_guard(o.max_memory_mb))
+            except OverMemory as exc:
+                record(runs, key + '-memory', o.study, trial, 'final', began, data['version'], code, (0,), seed, params, {}, f'failed: {exc}')
+                progress(f'  Check of run {trial} with seed {seed} stopped: {exc}')
+                results.append({'trial': trial, 'seed': seed, 'value': None, 'lstm': 0, 'accepted': 0})
+                break
             record(runs, key, o.study, trial, 'final', began, data['version'], code, (0,), seed, params, result)
         lstm, accepted = counts(result['windows'])
         results.append({'trial': trial, 'seed': seed, 'value': result['value'], 'lstm': lstm, 'accepted': accepted})
@@ -431,12 +535,17 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
     pruner = optuna.pruners.MedianPruner(n_startup_trials=max(5, o.startup_runs // 2), n_warmup_steps=0)
     study = optuna.create_study(study_name=o.study, storage=storage, direction='minimize', sampler=sampler, pruner=pruner, load_if_exists=True)
     if not study.trials:
-        for p in varied_starts(extras, months, o):
+        # First the website's best saved models, then a deliberate spread; after that the optimizer chooses.
+        starts = [from_saved(m, extras, months, o) for m in data.get('saved', [])[:o.saved_starts]] + varied_starts(extras, months, o)
+        for p in [p for i, p in enumerate(starts) if p not in starts[:i]]:
             study.enqueue_trial(p, skip_if_exists=True)
+        if data.get('saved') and o.saved_starts:
+            progress('Starting from the saved models: ' + ', '.join(f'{m["model"]} (LSTM {m["lstm"]} of 5)' for m in data['saved'][:o.saved_starts]))
     state = {'found': None, 'checked': set(), 'since_recheck': 0, 'started': time.time(), 'params': {}}
     progress(f'Study "{o.study}": data {data["version"]}, code {code}, {o.epochs} epochs, extra inputs to try: {", ".join(extras) or "none"}; '
              f'search windows {list(cuts)} months back; newest {o.hold_months} months kept for the checks; need {o.required} of 5 LSTM forecasts. '
-             f'Limits: {o.max_hours or "no"} hours, {o.max_runs or "no"} runs. To stop: python tools/tuner/tuner.py stop')
+             f'Limits: {o.max_hours or "no"} hours, {o.max_runs or "no"} runs, {o.max_memory_mb or "no"} MB memory; waits while the server is over '
+             f'{o.server_ram_percent:g}% memory. To stop: python tools/tuner/tuner.py stop')
 
     def objective(trial):
         params = space(trial, extras, months, o)
@@ -451,6 +560,7 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
             progress(f'Run {trial.number}: same settings, seed, data and code as an earlier run; reusing its score {seen["value"]:.3f}')
             trial.set_user_attr('lstm_qualified', seen['lstm_qualified'])
             return seen['value']
+        wait_for_room(o, progress)
         began = time.time()
 
         def report(step, value):
@@ -458,7 +568,11 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
             if trial.should_prune():
                 raise optuna.TrialPruned(f'stopped after window {step + 1}: {value:.3f} is behind most runs')
         try:
-            result = evaluate(rows, extras, params, o.epochs, seed, cuts, report, trainer, o.threads, o.downturn_windows)
+            result = evaluate(rows, extras, params, o.epochs, seed, cuts, report, trainer, o.threads, o.downturn_windows, memory_guard(o.max_memory_mb))
+        except OverMemory as exc:
+            record(runs, key + '-memory', o.study, trial.number, 'search', began, data['version'], code, cuts, seed, params, {}, f'failed: {exc}')
+            progress(f'Run {trial.number} stopped: {exc}')
+            raise optuna.TrialPruned(str(exc))
         except optuna.TrialPruned:
             record(runs, key + '-stopped', o.study, trial.number, 'search', began, data['version'], code, cuts, seed, params, {}, 'stopped early')
             raise
@@ -501,7 +615,10 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
             progress('Stop requested: stopping after this run.')
             study.stop()
 
-    study.optimize(objective, n_trials=o.max_runs or None, timeout=o.max_hours * 3600 if o.max_hours else None, callbacks=[after], catch=(RuntimeError,))
+    try:
+        study.optimize(objective, n_trials=o.max_runs or None, timeout=o.max_hours * 3600 if o.max_hours else None, callbacks=[after], catch=(RuntimeError,))
+    finally:
+        storage.engine.dispose()  # close the optimizer's database file
     write_report(o, runs, data, code, state)
     if state['found'] is None:
         progress(f'Stopped without a confirmed {o.required} of 5. See {o.report_file} for which forecasts missed and by how much.')
@@ -510,66 +627,91 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
 
 # ---------- reports and export ----------
 
+def miss_reason(k, f):
+    """Why one forecast did not qualify, with the amounts; the rules are never relaxed."""
+    unit = ' points' if k == 'stock' else '%'
+    if f['lstm_error'] is None:
+        return 'could not be scored (not enough data)'
+    why = []
+    if f['baseline_error'] is not None and f['lstm_error'] > f['baseline_error']:
+        why.append(f'missed the baseline by {f["lstm_error"] - f["baseline_error"]:.2f}{unit} ({f["lstm_error"]:.2f} vs {f["baseline_error"]:.2f})')
+    if f['limit'] and f['lstm_error'] > f['limit']:
+        why.append(f'over the {f["limit"]:g}{unit} limit by {f["lstm_error"] - f["limit"]:.2f}{unit}')
+    if k.startswith('home') and f['downturn_lstm'] is not None and f['downturn_baseline'] is not None and f['downturn_lstm'] > f['downturn_baseline']:
+        why.append(f'downturn test: LSTM {f["downturn_lstm"]:.2f}% vs baseline {f["downturn_baseline"]:.2f}%')
+    return '; '.join(why) or 'see the run detail in runs.csv'
+
+
 def miss_lines(forecasts):
-    """Which forecasts missed and by how much; the rules are never relaxed."""
+    """Each forecast: qualified, or which way it missed and by how much."""
     lines = []
     for k in TARGETS:
         f = forecasts[k]
         unit = ' points' if k == 'stock' else '%'
         if f['lstm_qualified']:
             lines.append(f'  {NAMES[k]}: LSTM qualified (error {f["lstm_error"]:.2f}{unit}, baseline {f["baseline_error"]:.2f}{unit}, limit {f["limit"]:g}{unit})')
-            continue
-        why = []
-        if f['lstm_error'] is None:
-            why.append('could not be scored (not enough data)')
         else:
-            if f['baseline_error'] is not None and f['lstm_error'] > f['baseline_error']:
-                why.append(f'missed the baseline by {f["lstm_error"] - f["baseline_error"]:.2f}{unit} ({f["lstm_error"]:.2f} vs {f["baseline_error"]:.2f})')
-            if f['limit'] and f['lstm_error'] > f['limit']:
-                why.append(f'over the {f["limit"]:g}{unit} limit by {f["lstm_error"] - f["limit"]:.2f}{unit}')
-            if k.startswith('home') and f['downturn_lstm'] is not None and f['downturn_baseline'] is not None and f['downturn_lstm'] > f['downturn_baseline']:
-                why.append(f'downturn test: LSTM {f["downturn_lstm"]:.2f}% vs baseline {f["downturn_baseline"]:.2f}%')
-        lines.append(f'  {NAMES[k]}: LSTM did not qualify - ' + ('; '.join(why) or 'see the run detail in runs.csv') + (' (baseline in use)' if f['accepted'] else ''))
+            lines.append(f'  {NAMES[k]}: LSTM did not qualify - {miss_reason(k, f)}' + (' (baseline in use)' if f['accepted'] else ''))
     return lines
 
 
+def settings_line(run):
+    params = json.loads(run['settings'])['params']
+    return ('    Inputs: ' + (', '.join(json.loads(run['inputs'])) or 'none') + '\n    Settings: '
+            + ', '.join(f'{k}={v}' for k, v in sorted(params.items()) if not k.startswith('use_')))
+
+
+def forecast_line(k, f):
+    unit = ' points' if k == 'stock' else '%'
+    if f['lstm_error'] is None:
+        return 'could not be scored (not enough data)'
+    text = f'LSTM error {f["lstm_error"]:.2f}{unit}, baseline {f["baseline_error"]:.2f}{unit}, limit {f["limit"]:g}{unit}'
+    if k.startswith('home') and f['downturn_lstm'] is not None and f['downturn_baseline'] is not None:
+        text += f'; downturn LSTM {f["downturn_lstm"]:.2f}% vs baseline {f["downturn_baseline"]:.2f}%'
+    return text + ('; LSTM qualified' if f['lstm_qualified'] else '; ' + miss_reason(k, f))
+
+
 def write_report(o, runs, data, code, state=None):
-    """report.txt, rewritten after every run, and finalists.txt with every check on the newest months."""
+    """report.txt keeps only the best settings so far: the best run overall and the best run for each of the five forecasts.
+    finalists.txt keeps only the best check on the newest months so far. Both are rewritten after every run."""
     state = state or {}
     rows = runs.all()
     done = [r for r in rows if r['status'] == 'complete' and r['stage'] == 'search']
     finals = [r for r in rows if r['status'] == 'complete' and r['stage'] == 'final']
     hours = (time.time() - state['started']) / 3600 if state.get('started') else None
-    lines = [f'Market Mirror settings finder - {datetime.now().strftime("%Y-%m-%d %H:%M")}',
+    lines = [f'Market Mirror settings finder - best settings so far - {datetime.now().strftime("%Y-%m-%d %H:%M")}',
              f'Study {o.study}; data version {data["version"]}; code {code}; {o.epochs} epochs; need {o.required} of 5 LSTM forecasts.',
-             f'Runs: {len(done)} finished, {sum(r["status"] != "complete" for r in rows)} stopped early or failed, {len(finals)} checks on the newest months'
-             + (f'; {hours:.1f} hours this session.' if hours is not None else '.')]
+             f'{len(done)} runs finished, {sum(r["status"] != "complete" for r in rows)} stopped early, skipped or failed, {len(finals)} checks on the newest months'
+             + (f'; {hours:.1f} hours this session.' if hours is not None else '.'),
+             'A forecast passes when its LSTM error is under both its baseline and its limit (and, for home values, under the baseline in the downturn test).']
     if state.get('found') is not None:
-        lines.append(f'FOUND: run {state["found"]} passed every search window and the newest months with fresh seeds. Its settings file is in {o.home}.')
-    if done:
-        ranked = sorted(done, key=lambda r: (-(r['lstm_qualified'] or 0), r['value']))
-        best = ranked[0]
+        lines += ['', f'FOUND: run {state["found"]} passed every search window and the newest months with fresh seeds. Its settings file is in {o.home}.']
+    if not done:
+        lines += ['', 'No finished runs yet.']
+    else:
+        best = min(done, key=lambda r: (-(r['lstm_qualified'] or 0), r['value']))
         windows = json.loads(best['detail'])
         weakest = min(windows, key=lambda w: sum(w['forecasts'][k]['lstm_qualified'] for k in TARGETS))
-        params = json.loads(best['settings'])['params']
-        lines += ['', f'Best search run: {best["trial"]} - LSTM qualified {best["lstm_qualified"]} of 5 in every window, accepted {best["accepted"]} of 5, score {best["value"]:.3f}',
-                  f'  Inputs: {", ".join(json.loads(best["inputs"])) or "none"}; settings: ' + ', '.join(f'{k}={v}' for k, v in sorted(params.items()) if not k.startswith('use_')),
-                  f'  Its weakest window (test months {weakest["test_months"][0]} to {weakest["test_months"][1]}):'] + miss_lines(weakest['forecasts'])
-        lines += ['', 'Top 10 search runs (score: 1.0 or less = every forecast passes; per forecast, its worst score across the windows):']
-        for r in ranked[:10]:
-            worst = json.loads(r['forecasts'] or '{}')
-            lines.append(f'  run {r["trial"]:>4}: LSTM {r["lstm_qualified"]}/5, accepted {r["accepted"]}/5, score {r["value"]:.3f} | ' + ', '.join(f'{k} {v:.2f}' for k, v in worst.items())
-                         + f' | inputs {", ".join(json.loads(r["inputs"])) or "none"}')
-    else:
-        lines += ['', 'No finished runs yet.']
+        lines += ['', f'BEST OVERALL: run {best["trial"]} - LSTM qualified {best["lstm_qualified"]} of 5 in every window, accepted {best["accepted"]} of 5, score {best["value"]:.3f} (1.0 or less = all pass)',
+                  settings_line(best), f'    Its weakest window (test months {weakest["test_months"][0]} to {weakest["test_months"][1]}):']
+        lines += ['    ' + line for line in miss_lines(weakest['forecasts'])]
+        lines += ['', 'BEST FOR EACH FORECAST (its worst window decides):']
+        for k in TARGETS:
+            top = min(done, key=lambda r: (json.loads(r['forecasts']).get(k, MISSING), r['value']))
+            worst = max(json.loads(top['detail']), key=lambda w: w['forecasts'][k]['score'])
+            score = worst['forecasts'][k]['score']
+            lines += ['', f'  {NAMES[k]}: run {top["trial"]}, score {score:.2f} ({"passes" if score <= 1 else f"{(score - 1) * 100:.0f}% from passing"})',
+                      f'    {forecast_line(k, worst["forecasts"][k])}', settings_line(top)]
     o.report_file.parent.mkdir(parents=True, exist_ok=True)
     o.report_file.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-    flines = [f'Checks on the newest months (fresh seeds, all the data, tested as the website tests) - {datetime.now().strftime("%Y-%m-%d %H:%M")}']
-    for r in finals:
-        windows = json.loads(r['detail'])
-        flines += ['', f'Run {r["trial"]}, seed {r["seed"]}: LSTM qualified {r["lstm_qualified"]} of 5, accepted {r["accepted"]} of 5 (test months {windows[0]["test_months"][0]} to {windows[0]["test_months"][1]})']
-        flines += miss_lines(windows[0]['forecasts'])
-    if not finals:
+    flines = [f'Best check on the newest months so far (fresh seed, all the data, tested as the website tests) - {datetime.now().strftime("%Y-%m-%d %H:%M")}']
+    if finals:
+        r = min(finals, key=lambda r: (-(r['lstm_qualified'] or 0), r['value']))
+        window = json.loads(r['detail'])[0]
+        flines += ['', f'Run {r["trial"]}, seed {r["seed"]}: LSTM qualified {r["lstm_qualified"]} of 5, accepted {r["accepted"]} of 5 '
+                   f'(test months {window["test_months"][0]} to {window["test_months"][1]}; {len(finals)} checks so far)', settings_line(r)]
+        flines += miss_lines(window['forecasts'])
+    else:
         flines += ['', 'No checks yet.']
     o.finalists_file.write_text('\n'.join(flines) + '\n', encoding='utf-8')
     return o.report_file

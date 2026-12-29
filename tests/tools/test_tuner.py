@@ -22,7 +22,7 @@ def method(err, base, limit=5.0, used='lstm'):
 
 def stand_in(quality):
     """A stand-in for training: errors scale with quality(settings, inputs, seed, cut), so the optimizer has something to learn."""
-    def train(rows, extras, settings, epochs, seed, cut, with_downturn, threads=1):
+    def train(rows, extras, settings, epochs, seed, cut, with_downturn, threads=1, progress=None):
         q = quality(settings, extras, seed, cut)
         methods = {k: method(q, 2.0, 6.0 if k == 'rent' else (4.0 if k == 'stock' else 5.0), 'lstm' if q < 2.0 else 'statistical') for k in tuner.TARGETS}
         downturn = {'series': {k: {'lstm': q, 'statistical': 2.0} for k in tuner.TARGETS}} if with_downturn else None
@@ -52,6 +52,7 @@ def data(tmp_path):
 def test_the_options_file_is_copied_on_first_use_and_read(tmp_path):
     o = tuner.Options(home=tmp_path)
     assert (tmp_path / 'tuner.ini').exists() and o.epochs == 2000 and o.windows == (0, 12, 24) and o.required == 5 and o.max_hours == 0
+    assert o.max_memory_mb == 1500 and o.server_ram_percent == 75
     assert o.optimizers[0] == 'adam' and o.start_from == ['zero', 'baseline'] and o.allowed_inputs == [] and o.fit_server and o.source == 'live'
     changed = options(tmp_path, threads='0', allowed_inputs='rate30, cpi', never_inputs='cpi', max_extra_inputs='1')
     assert changed.threads >= 1 and changed.allowed_inputs == ['rate30', 'cpi'] and changed.never_inputs == ['cpi'] and changed.max_extra_inputs == 1
@@ -96,7 +97,7 @@ def test_settings_follow_the_websites_form_rules_and_the_limits(tmp_path):
     assert tuner.allowed(PARAMS, ['rate30', 'cpi'], o) is None
     assert tuner.allowed(dict(PARAMS, use_cpi=True), ['rate30', 'cpi'], o) == 'more than 1 extra inputs'
     assert tuner.allowed(dict(PARAMS, hidden=1024, layers=8, lookback=600), [], o) == 'too heavy for the server'
-    assert tuner.allowed(dict(PARAMS, hidden=1024, layers=8, lookback=600), [], options(tmp_path, fit_server='false')) is None
+    assert tuner.allowed(dict(PARAMS, hidden=1024, layers=8, lookback=600), [], options(tmp_path, fit_server='false', max_memory_mb='0')) is None
     starts = tuner.varied_starts(['rate30'], 200, o)
     assert len(starts) == len({json.dumps(s, sort_keys=True) for s in starts}) and all(s['lookback'] <= 40 for s in starts)
     assert any(s['use_rate30'] and s['start_from'] == 'baseline' for s in starts)
@@ -170,14 +171,16 @@ def test_one_real_short_training_is_scored_by_the_websites_rules(data):
 
 
 def test_it_runs_until_a_run_passes_and_is_confirmed_then_writes_the_settings_file(tmp_path, data):
-    pytest.importorskip('optuna')
     o = options(tmp_path, windows='0, 12', startup_runs='4', confirm_seeds='2', recheck_best_every='3', nice='0', threads='1', max_runs='60')
     trainer = stand_in(lambda s, extras, seed, cut: 0.5 if s.start_from == 'baseline' and not extras else 3.0)
     said = []
     state = tuner.run(o, trainer, said.append)
     assert state['found'] is not None and any(s.startswith('Found: run') for s in said)
     report = o.report_file.read_text()
-    assert 'FOUND: run' in report and 'Best search run' in report and 'Top 10 search runs' in report
+    assert 'FOUND: run' in report and 'BEST OVERALL: run' in report and 'BEST FOR EACH FORECAST' in report and 'Top 10' not in report
+    for name in tuner.NAMES.values():
+        assert f'  {name}: run ' in report, name
+    assert 'passes)' in report and 'Settings: ' in report
     assert 'LSTM qualified (error 0.50%' in o.finalists_file.read_text()
     exported = json.loads(next(tmp_path.glob('settings-run-*.json')).read_text())
     assert exported['format'] == 'market-mirror-training-settings' and exported['settings']['start_from'] == 'baseline' and exported['inputs'] == []
@@ -189,7 +192,6 @@ def test_it_runs_until_a_run_passes_and_is_confirmed_then_writes_the_settings_fi
 
 
 def test_a_run_that_fails_on_the_newest_months_is_not_accepted_and_the_report_says_why(tmp_path, data):
-    pytest.importorskip('optuna')
     o = options(tmp_path, windows='0, 12', startup_runs='3', confirm_seeds='2', recheck_best_every='2', nice='0', threads='1', max_runs='8', max_extra_inputs='0')
     # It passes the search windows but not the check on the newest months (the checks use fresh seeds well above the search seeds).
     trainer = stand_in(lambda s, extras, seed, cut: 0.5 if s.start_from == 'baseline' and seed < o.seed_base + 500000 else 3.0)
@@ -197,14 +199,15 @@ def test_a_run_that_fails_on_the_newest_months_is_not_accepted_and_the_report_sa
     state = tuner.run(o, trainer, said.append)
     assert state['found'] is None and any('Stopped without a confirmed 5 of 5' in s for s in said)
     finals = o.finalists_file.read_text()
-    assert 'missed the baseline by 1.00% (3.00 vs 2.00)' in finals and 'over the 5% limit' not in finals
+    assert 'missed the baseline by 1.00% (3.00 vs 2.00)' in finals and 'over the 5% limit' not in finals and finals.count('\nRun ') == 1, 'only the best check'
+    assert '50% from passing' in o.report_file.read_text() or 'passes' in o.report_file.read_text()
     sheet = tuner.write_rows(tuner.Runs(o.runs_file), tmp_path / 'runs.csv')
     table = list(csv.DictReader(sheet.open()))
     assert table and 'stock_lstm_error' in table[0] and {'search', 'final'} <= {r['stage'] for r in table}
 
 
 def test_runs_are_reused_failures_recorded_and_a_stop_request_is_obeyed(tmp_path, data):
-    optuna = pytest.importorskip('optuna')
+    import optuna
     common = dict(windows='0', nice='0', threads='1', recheck_best_every='0')
     trainer = stand_in(lambda s, extras, seed, cut: 3.0)
     o = options(tmp_path, startup_runs='3', max_runs='3', **common)
@@ -227,11 +230,10 @@ def test_runs_are_reused_failures_recorded_and_a_stop_request_is_obeyed(tmp_path
 
 
 def test_settings_outside_the_limits_are_never_trained_and_losing_runs_stop_early(tmp_path, data):
-    pytest.importorskip('optuna')
     o = options(tmp_path, windows='0, 12, 24', startup_runs='2', nice='0', threads='1', max_runs='20', max_extra_inputs='0', recheck_best_every='0')
     trained = []
 
-    def trainer(rows, extras, settings, epochs, seed, cut, with_downturn, threads=1):
+    def trainer(rows, extras, settings, epochs, seed, cut, with_downturn, threads=1, progress=None):
         trained.append(extras)
         return stand_in(lambda s, e, sd, c: 0.5 if s.hidden <= 16 else 9.0)(rows, extras, settings, epochs, seed, cut, with_downturn, threads)
     tuner.run(o, trainer, lambda _: None)
@@ -252,7 +254,6 @@ def test_the_report_says_which_forecasts_missed_and_by_how_much():
 
 
 def test_the_command_line(tmp_path, data, monkeypatch, capsys):
-    pytest.importorskip('optuna')
     ini = tmp_path / 'tuner.ini'
     ini.write_text(tuner.DEFAULTS.read_text(encoding='utf-8').replace('windows = 0, 12, 24', 'windows = 0').replace('max_runs = 0', 'max_runs = 2')
                    .replace('nice = 15', 'nice = 0').replace('startup_runs = 30', 'startup_runs = 2'), encoding='utf-8')
@@ -260,7 +261,7 @@ def test_the_command_line(tmp_path, data, monkeypatch, capsys):
     monkeypatch.setattr(tuner.Options.__init__, '__defaults__', (None, tmp_path))
     args = ['--options', str(ini)]
     tuner.main(args + ['run'], trainer=stand_in(lambda s, extras, seed, cut: 3.0))
-    assert 'Best search run' in tuner.main(args + ['report']).read_text() and 'Best search run' in capsys.readouterr().out
+    assert 'BEST OVERALL' in tuner.main(args + ['report']).read_text() and 'BEST OVERALL' in capsys.readouterr().out
     assert json.loads(tuner.main(args + ['export']).read_text())['format'] == 'market-mirror-training-settings'
     with pytest.raises(SystemExit, match='No finished run'):
         tuner.main(args + ['export', '--run', '999'])
@@ -270,3 +271,81 @@ def test_the_command_line(tmp_path, data, monkeypatch, capsys):
     assert tuner.main(args + ['data', '--source', 'live'])['version'] != 'test1', 'made again from the website data'
     (tmp_path / 'data.json').unlink()
     assert 'data version none' in tuner.main(args + ['report']).read_text()
+
+
+def test_memory_is_capped_three_ways(tmp_path, data):
+    import optuna
+    o = options(tmp_path, max_memory_mb='700')
+    assert o.max_memory_mb == 700 and o.server_ram_percent == 75
+    assert tuner.allowed(dict(PARAMS, hidden=128, layers=3, lookback=40, use_rate30=False), ['rate30'], o).startswith('needs about')
+    assert tuner.allowed(dict(PARAMS, hidden=8, lookback=6, use_rate30=False), ['rate30'], o) is None
+    assert tuner.allowed(dict(PARAMS, hidden=128, layers=3, lookback=40, use_rate30=False), ['rate30'], options(tmp_path, max_memory_mb='0')) is None
+    # A training that goes over the cap is stopped at its next epoch.
+    guard = tuner.memory_guard(100, reader=lambda: 150)
+    with pytest.raises(tuner.OverMemory, match='over the 100 MB memory cap'):
+        guard('Epoch 3/2000: training loss 0.1')
+    tuner.memory_guard(0, reader=lambda: 10 ** 9)('no cap')
+    tuner.memory_guard(100, reader=lambda: 50)('under the cap')
+    assert tuner.own_memory_mb() > 0
+    # The whole server: wait while it is busy, then go on.
+    readings = iter([90, 90, 60])
+    said, slept = [], []
+    assert tuner.wait_for_room(o, said.append, ram=lambda: {'percent': next(readings)}, sleep=slept.append)
+    assert slept == [60, 60] and 'above 75%: waiting' in said[0] and len(said) == 1, 'said once, checked every minute'
+    assert not tuner.wait_for_room(o, said.append, ram=lambda: {'percent': 99}, sleep=slept.append, tries=2)
+    assert tuner.wait_for_room(options(tmp_path, server_ram_percent='0'), said.append, ram=lambda: {'percent': 99})
+    # A run and a check that go over the cap are recorded and the search goes on.
+    o2 = options(tmp_path, windows='0', startup_runs='2', nice='0', threads='1', max_runs='3', recheck_best_every='1', study='memory', server_ram_percent='0')
+
+    def heavy(rows, extras, settings, epochs, seed, cut, with_downturn, threads=1, progress=None):
+        if seed >= o2.seed_base + 500000 or seed == o2.seed_base:
+            progress('Epoch 1/2000')
+        return stand_in(lambda s, e, sd, c: 3.0)(rows, extras, settings, epochs, seed, cut, with_downturn, threads)
+    o2.max_memory_mb = 50
+    tuner.BASE_MB, base = 0, tuner.BASE_MB
+    try:
+        said.clear()
+        state = tuner.run(o2, heavy, said.append)
+    finally:
+        tuner.BASE_MB = base
+    statuses = [r['status'] for r in tuner.Runs(o2.runs_file).all() if r['study'] == 'memory']
+    assert any('memory cap' in s for s in statuses) and state['found'] is None
+    assert any('stopped: over the 50 MB memory cap' in s for s in said)
+
+
+def test_the_search_starts_from_the_websites_best_saved_models(tmp_path, data):
+    from dataclasses import asdict
+    from marketmirror.forecasting.training_settings import TrainingSettings
+
+    class Live:
+        def snapshot(self):
+            return [], data['rows']
+
+        def models(self):
+            best = asdict(TrainingSettings(hidden=46, learning_rate=4e-4, start_from='baseline', weight_decay=.01))
+            return [{'id': 'a' * 32, 'state': 'candidate', 'metadata_json': {'admin_tested': True, 'features': ['home', 'rent', 'stock', 'home_lower', 'home_upper', 'rate30'],
+                     'methods': {'home': {'method': 'lstm'}, 'rent': {'method': 'statistical'}}, 'training_summary': {'settings': best}}},
+                    {'id': 'b' * 32, 'state': 'candidate', 'metadata_json': {'admin_tested': False, 'training_summary': {'settings': asdict(TrainingSettings(hidden=500, lookback=400))}}},
+                    {'id': 'c' * 32, 'state': 'deleted', 'metadata_json': {'training_summary': {'settings': asdict(TrainingSettings())}}},
+                    {'id': 'd' * 32, 'state': 'candidate', 'metadata_json': {}}]
+    saved = tuner.saved_models(Live())
+    assert [m['model'] for m in saved] == ['aaaaaaaa', 'bbbbbbbb'] and saved[0]['lstm'] == 1 and saved[0]['accepted'] == 2 and saved[0]['inputs'] == ['rate30']
+    o = options(tmp_path, windows='0', startup_runs='2', nice='0', threads='1', max_runs='1', recheck_best_every='0', server_ram_percent='0', study='warm')
+    params = tuner.from_saved(saved[0], ['rate30', 'cpi'], 216, o)
+    assert params['hidden'] == 46 and params['start_from'] == 'baseline' and params['optimizer_preset'] == 'regularized' and params['use_rate30'] and not params['use_cpi']
+    clamped = tuner.from_saved(saved[1], ['rate30'], 216, o)
+    assert clamped['hidden'] == 128 and clamped['lookback'] == 43, 'fitted into the ranges in tuner.ini'
+    broken = tuner.from_saved({'settings': {'optimizer': 'unknown', 'weight_min': 5, 'weight_max': 1}, 'inputs': []}, [], 216, o)
+    assert broken['optimizer'] == 'adam' and broken['optimizer_preset'] == 'recommended', 'an unreadable recipe falls back to the first choices'
+    payload = dict(data, saved=saved)
+    o.data_file.write_text(json.dumps(payload), encoding='utf-8')
+    said, trained = [], []
+
+    def trainer(rows, extras, settings, epochs, seed, cut, with_downturn, threads=1, progress=None):
+        trained.append((settings.hidden, settings.start_from, tuple(extras)))
+        return stand_in(lambda s, e, sd, c: 3.0)(rows, extras, settings, epochs, seed, cut, with_downturn, threads)
+    tuner.run(o, trainer, said.append)
+    assert trained[0] == (46, 'baseline', ('rate30',)), 'the first run is the best saved model'
+    assert any('Starting from the saved models: aaaaaaaa (LSTM 1 of 5)' in s for s in said)
+    live_data = tuner.save_data(Live(), tmp_path / 'live.json', said.append)
+    assert [m['model'] for m in live_data['saved']] == ['aaaaaaaa', 'bbbbbbbb']

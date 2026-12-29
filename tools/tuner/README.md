@@ -20,21 +20,34 @@ First time only, in the SSH window:
 
     cd /opt/market && .venv/bin/pip install -r tools/tuner/requirements.txt
 
-Start it in the background (it keeps running after you close SSH, at low priority so the website comes first):
+Start it in the background, with a hard memory ceiling. It keeps running after you close SSH, gets a small share of the processor next to the
+website, and Linux stops it if it ever goes past 2 GB (the program's own cap in tuner.ini is lower, so this is only a safety net):
 
-    cd /opt/market && mkdir -p runtime/tuner && nohup .venv/bin/python tools/tuner/tuner.py run >> runtime/tuner/run.log 2>&1 &
+    sudo systemd-run --unit=mm-tuner --uid=ubuntu --gid=ubuntu --working-directory=/opt/market -p MemoryMax=2G -p CPUWeight=20 /opt/market/.venv/bin/python tools/tuner/tuner.py run
 
 Check on it any time:
 
-    cat /opt/market/runtime/tuner/report.txt         # best runs and which forecasts missed, by how much
-    cat /opt/market/runtime/tuner/finalists.txt      # every check on the newest months
-    tail -n 20 /opt/market/runtime/tuner/run.log     # what it is doing now
+    cat /opt/market/runtime/tuner/report.txt         # the best settings so far, overall and for each forecast, and how far each is from passing
+    cat /opt/market/runtime/tuner/finalists.txt      # the best check on the newest months so far
+    journalctl -u mm-tuner -n 20 --no-pager          # what it is doing now
+    systemctl status mm-tuner --no-pager             # running or not, and its memory use
 
-Stop it after the current run:
+Stop it after the current run (or at once with: sudo systemctl stop mm-tuner):
 
     cd /opt/market && .venv/bin/python tools/tuner/tuner.py stop
 
 Start it again the same way; it continues the same search (same study name) and reuses every finished run.
+
+## Memory
+
+The server has about 11.7 GB. The program trains one model at a time and typically uses 0.5 to 1 GB. Three limits keep it there:
+`max_memory_mb` in tuner.ini (1500 by default) skips settings predicted to need more and stops a run that goes over; `server_ram_percent` (75 by default)
+makes it wait before a run while the whole server is busy; and `MemoryMax=2G` above is the hard ceiling.
+
+## Where it starts
+
+The first runs are the website's 5 best saved models (read-only), fitted into the ranges in tuner.ini; then a deliberately varied spread; then the
+optimizer chooses. Set `start_from_saved_models = 0` to start from the spread only.
 
 ## Options and limits
 

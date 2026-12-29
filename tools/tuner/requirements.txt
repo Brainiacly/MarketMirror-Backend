@@ -1,2 +1,3 @@
 # /tools/tuner/requirements.txt
-optuna>=4.0
+# The backend's requirements.txt already lists everything; this is for a computer that only runs the settings finder.
+optuna==5.1.0

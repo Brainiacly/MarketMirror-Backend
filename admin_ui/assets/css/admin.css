@@ -1,7 +1,7 @@
 /* /admin_ui/assets/css/admin.css — administrator site styles, shared with the Week 1 prototype. */
-@import url("base/variables.css?v=60");
-@import url("admin/base.css?v=60");
-@import url("admin/layout.css?v=60");
-@import url("admin/components.css?v=60");
-@import url("admin/training.css?v=60");
-@import url("admin/responsive.css?v=60");
+@import url("base/variables.css?v=61");
+@import url("admin/base.css?v=61");
+@import url("admin/layout.css?v=61");
+@import url("admin/components.css?v=61");
+@import url("admin/training.css?v=61");
+@import url("admin/responsive.css?v=61");

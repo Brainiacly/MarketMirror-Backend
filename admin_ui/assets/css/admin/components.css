@@ -230,16 +230,20 @@ textarea {
 .tag {
   display: inline-flex;
   align-items: center;
-  height: 24px;
-  padding: 0 10px;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 2px 10px;
   font-size: .78rem;
   font-weight: 700;
+  line-height: 1.2;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--surface-grey);
   color: var(--text);
   white-space: nowrap;
 }
+/* A long tag, or large text on a narrow screen, wraps inside the tag instead of pushing the page sideways. */
+@media (max-width: 600px) { .tag { white-space: normal; } }
 
 .tag.ok {
   color: var(--text-green);
@@ -719,7 +723,7 @@ details.output[open] > .output-buttons { margin: 8px 0; }
 }
 
 /* Data updates: pick sources in two columns, one for each kind of data. */
-.pick-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 10px; }
+.pick-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; margin-bottom: 10px; }
 .pick-column { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 10px; margin: 0; }
 .pick-column legend { font-weight: 800; padding: 0 6px; }
 .pick-column .check { display: flex; margin: 4px 0; }
@@ -929,7 +933,7 @@ td .actions > .btn, td .actions > form { width: auto; }
   .start-row { display: flex; flex-wrap: wrap; gap: 8px; }
   .start-row .settings-actions, .start-row .start-train { display: contents; }
   .start-row > .clone-pick, .start-row .settings-actions > .btn, .start-row > .dialog-open { flex: 1 1 40%; min-width: 0; }
-  .start-row .btn, .start-row select { width: 100%; min-width: 0; white-space: nowrap; padding-inline: 8px; }
+  .start-row .btn, .start-row select { width: 100%; min-width: 0; white-space: normal; line-height: 1.2; padding-inline: 8px; }
   .pick-row > select { flex: 1; min-width: 0; }
 }
 

@@ -7,6 +7,16 @@ from marketmirror.operations.notices import upcoming
 
 
 
+def public_rules(saved):
+    """The test rules as the public model card shows them: the saved settings plus each forecast's 12-month limit (never looser than the report)."""
+    from dataclasses import fields
+    from marketmirror.forecasting.test_settings import QUALIFYING_HORIZON, TestSettings
+    names = {f.name for f in fields(TestSettings)}
+    settings = TestSettings(**{k: v for k, v in (saved or {}).items() if k in names})
+    return dict(saved or {}, limit_home=settings.effective_limit('home'), limit_rent=settings.effective_limit('rent'), limit_stock=settings.effective_limit('stock'),
+                horizon_home=QUALIFYING_HORIZON, horizon_rent=QUALIFYING_HORIZON, horizon_stock=QUALIFYING_HORIZON)
+
+
 def method_label(record):
     """Plain names for how a series is forecast: the LSTM, the baseline, or no forecast."""
     method = record.get('method')
@@ -87,7 +97,7 @@ def model_details(row):
                      'weight_decay': st.get('weight_decay'), 'range_size': ts.get('stable_window'), 'best_validation_loss': ts.get('best_validation_loss'),
                      'ranges': [[r.get('first'), r.get('last'), r.get('average'), r.get('alpha')] for r in ranges][-400:]},
         'testing': {'months': len(months), 'first': months[0] if months else None, 'last': months[-1] if months else None,
-                    'rules': meta.get('test_settings') or asdict(DEFAULTS),
+                    'rules': public_rules(meta.get('test_settings') or asdict(DEFAULTS)),
                     'series': [{'name': MODEL_NAMES.get(k, k), 'key': k, 'method': v.get('method'), 'label': method_label(v), 'lstm': v.get('lstm_error'), 'baseline': v.get('baseline_error'),
                                 'limit': v.get('error_limit'), 'allowance': v.get('error_allowance'), 'months_ahead': v.get('horizon_months'),
                                 'unit': 'pts' if k == 'stock' else '%'} for k, v in methods.items()],

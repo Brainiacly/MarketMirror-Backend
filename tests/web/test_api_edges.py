@@ -118,3 +118,14 @@ def test_status_with_the_database_down_months_behind_and_the_code_version(tmp_pa
     sources = public_api.status(repo)['sources']
     assert sources[0]['latest'] == '2020-02' and sources[1]['latest'] == '2020-01'
     repo.engine.dispose()
+
+
+def test_public_model_card_gets_each_forecasts_limit_and_horizon():
+    from dataclasses import asdict
+    from marketmirror.forecasting.test_settings import DEFAULTS
+    from marketmirror.web.public_api import public_rules
+    rules = public_rules(asdict(DEFAULTS))
+    assert (rules['limit_home'], rules['limit_rent'], rules['limit_stock']) == (5.0, 6.0, 4.0), 'Table 10 limits'
+    assert rules['horizon_home'] == rules['horizon_rent'] == rules['horizon_stock'] == 12
+    assert public_rules({'limit_home_12': 9, 'unknown': 1})['limit_home'] == 5.0, 'never looser than the report'
+    assert public_rules({})['limit_rent'] == 6.0

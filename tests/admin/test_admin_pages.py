@@ -1065,6 +1065,12 @@ def test_tested_models_show_two_scores(repo, client):
     assert 'Within the allowed error: <strong>2 of 5</strong>' in html and 'Beat the simple baseline: <strong>2 of 5</strong>' in html
     assert html.index('Forecasts that qualify: <strong>1 of 5</strong>') < html.index('Within the allowed error') and 'About these scores' in html
     assert two_scores({'methods': meta['methods']}) == '', 'untested models show no scores'
+    # Home values must also pass the downturn test: the count shows why a forecast that beat the baseline may still not qualify.
+    down = dict(meta, downturn_evaluation={'series': {'home': {'lstm': 4.0, 'statistical': 5.0, 'coverage_passed': True}, 'home_lower': {'lstm': 6.0, 'statistical': 5.0, 'coverage_passed': True},
+                                                      'home_upper': {'lstm': 5.2, 'statistical': 5.0, 'coverage_passed': True}}}, test_settings={'downturn_allowance': 5})
+    assert 'Passed the downturn test: <strong>2 of 3</strong>' in two_scores(down), 'home within the allowance passes; 6.0 vs 5.0 fails'
+    assert 'Passed the downturn test: <strong>0 of 3</strong>' in two_scores(meta), 'tested with no earlier downturn: missing evidence is not a pass'
+    assert 'also passed the housing downturn test' in html
     sign_in(client)
     model(repo, 'b' * 32, 'candidate', admin_tested=True, eligible=True)
     assert 'Beat the simple baseline: <strong>1 of ' in client.get('/admin/testing').text

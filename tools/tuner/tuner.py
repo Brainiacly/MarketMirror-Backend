@@ -337,9 +337,22 @@ def evaluate(rows, extras, params, epochs, seed, cuts, report=None, trainer=trai
 
 
 def counts(windows):
-    """Forecasts where the LSTM qualified, and forecasts accepted at all, in the weakest window: a run only counts what it passes every time."""
-    return (min(sum(w['forecasts'][k]['lstm_qualified'] for k in TARGETS) for w in windows),
-            min(sum(w['forecasts'][k]['accepted'] for k in TARGETS) for w in windows))
+    """Forecasts where the LSTM qualified in every window, and forecasts accepted in every window: the same forecast has to pass each time,
+    so a run that passes rent in one window and stocks in another counts neither."""
+    return (sum(all(w['forecasts'][k]['lstm_qualified'] for w in windows) for k in TARGETS) if windows else 0,
+            sum(all(w['forecasts'][k]['accepted'] for w in windows) for k in TARGETS) if windows else 0)
+
+
+def recount(rows):
+    """Runs saved before the count above was fixed stored the old count; it is worked out again from each run's saved windows."""
+    for r in rows:
+        try:
+            windows = json.loads(r.get('detail') or '[]')
+        except ValueError:
+            continue
+        if windows:
+            r['lstm_qualified'], r['accepted'] = counts(windows)
+    return rows
 
 
 # ---------- the saved runs ----------
@@ -693,7 +706,7 @@ def write_report(o, runs, data, code, state=None):
     """report.txt keeps only the run closest to meeting every requirement so far: most forecasts qualified in every window, then the lowest score.
     finalists.txt keeps only the best check on the newest months so far. Both are rewritten after every run."""
     state = state or {}
-    rows = [r for r in runs.all() if r['code_version'] == code]  # runs scored by older rules are kept in runs.sqlite but never compared
+    rows = recount([r for r in runs.all() if r['code_version'] == code])  # runs scored by older rules are kept in runs.sqlite but never compared
     done = [r for r in rows if r['status'] == 'complete' and r['stage'] == 'search']
     finals = [r for r in rows if r['status'] == 'complete' and r['stage'] == 'final']
     hours = (time.time() - state['started']) / 3600 if state.get('started') else None
@@ -736,7 +749,7 @@ def export(runs, o, trial_number=None, out=None):
     """A settings file for Admin > Train > Import settings (the same format as Download settings)."""
     from marketmirror.forecasting.training_settings import SAVED
     code = code_version()
-    pool = [r for r in runs.all() if r['status'] == 'complete' and r['code_version'] == code]  # run numbers start again with each rules version
+    pool = recount([r for r in runs.all() if r['status'] == 'complete' and r['code_version'] == code])  # run numbers start again with each rules version
     if trial_number is not None:
         pool = [r for r in pool if r['trial'] == trial_number]
     if not pool:

@@ -379,3 +379,18 @@ def test_runs_scored_by_older_rules_are_not_reused_reported_or_exported(tmp_path
     with pytest.raises(SystemExit, match='No finished run'):
         tuner.export(runs, o)
     assert tuner.code_version() != 'older-rules' and len(tuner.code_version()) == 16
+
+
+def test_a_forecast_counts_only_when_it_passes_in_every_window(tmp_path, data):
+    def window(passing, accepted=()):
+        return {'forecasts': {k: {'lstm_qualified': k in passing, 'accepted': k in passing or k in accepted, 'score': 0.5 if k in passing else 2.0} for k in tuner.TARGETS}}
+    mixed = [window({'rent', 'stock'}), window({'home', 'home_upper'}, accepted={'rent'})]
+    assert tuner.counts(mixed) == (0, 1), 'two forecasts in each window, but never the same two: none passed every time; rent was usable both times'
+    assert tuner.counts([window({'rent', 'stock'}), window({'rent', 'home'})]) == (1, 1)
+    assert tuner.counts([window(set(tuner.TARGETS))] * 3) == (5, 5) and tuner.counts([]) == (0, 0)
+    # A run saved with the old count is reported with the right one.
+    runs = tuner.Runs(tmp_path / 'runs.sqlite')
+    tuner.record(runs, 'k1', 's', 7, 'search', 0, 'v', tuner.code_version(), (0, 12), 1, {}, {'windows': mixed, 'value': 1.5, 'inputs': [], 'settings': {}, 'epochs': 2000})
+    with runs.db() as c:
+        c.execute('UPDATE runs SET lstm_qualified = 2')
+    assert runs.all()[0]['lstm_qualified'] == 2 and [(r['lstm_qualified'], r['accepted']) for r in tuner.recount(runs.all())] == [(0, 1)]

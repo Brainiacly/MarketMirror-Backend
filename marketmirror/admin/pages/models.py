@@ -41,6 +41,19 @@ def accuracy(meta, label=''):
     return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
 
 
+def downturn_results(meta):
+    """Each home value forecast's downturn test result, by the rule the test used (NFR-MOD-03): True passed, False failed; no test saved: empty."""
+    down = meta.get('downturn_evaluation') or {}
+    allowance = ((meta.get('test_settings') or {}).get('downturn_allowance') or 0)
+    out = {}
+    for key, v in (down.get('series') or {}).items():
+        lstm, base = v.get('lstm'), v.get('statistical')
+        out[key] = bool(v.get('coverage_passed') and isinstance(lstm, (int, float)) and isinstance(base, (int, float)) and lstm <= base * (1 + allowance / 100))
+    if meta.get('admin_tested') and not down:
+        out = {k: False for k in (meta.get('methods') or {}) if k.startswith('home')}  # no earlier downturn to test: missing evidence is not a pass
+    return out
+
+
 def two_scores(meta):
     """The two plain scores for a tested model: forecasts within the allowed error, and forecasts that beat the simple baseline (each out of 5)."""
     methods = [m for k, m in (meta.get('methods') or {}).items() if k in SERIES and isinstance(m, dict)]
@@ -51,10 +64,14 @@ def two_scores(meta):
     beat = sum(1 for m in methods if num(m.get('lstm_error')) and num(m.get('baseline_error')) and m['lstm_error'] < m['baseline_error'])
     qualify = sum(1 for m in methods if m.get('method') == 'lstm')
     n = len(methods)
-    chip = lambda label, k: f'<span class="score-chip {"ok" if k == n else "warn" if k else "bad"}">{label}: <strong>{k} of {n}</strong></span>'
-    about = ui.info('About these scores', '<p>Forecasts that qualify: the model is used for that forecast because it was within the allowed error and beat the simple baseline.</p>'
-                    '<p>Within the allowed error and Beat the simple baseline count each test on its own. A forecast that does not qualify uses the baseline when the baseline is accurate enough.</p>')
-    return f'<div class="score-chips">{chip("Forecasts that qualify", qualify)}{chip("Within the allowed error", within)}{chip("Beat the simple baseline", beat)}{about}</div>'
+    down = downturn_results(meta)
+    chip = lambda label, k, of=n: f'<span class="score-chip {"ok" if k == of else "warn" if k else "bad"}">{label}: <strong>{k} of {of}</strong></span>'
+    about = ui.info('About these scores', '<p>Forecasts that qualify: the model is used for that forecast. It was within the allowed error and beat the simple baseline '
+                    'on the held-out months, and for the three home value forecasts it also passed the housing downturn test.</p>'
+                    '<p>The other scores count each test on its own, so a home value forecast can be within the allowed error and beat the baseline '
+                    'but still not qualify because it failed the downturn test. A forecast that does not qualify uses the baseline when the baseline is accurate enough.</p>')
+    turned = chip('Passed the downturn test', sum(down.values()), len(down)) if down else ''
+    return f'<div class="score-chips">{chip("Forecasts that qualify", qualify)}{chip("Within the allowed error", within)}{chip("Beat the simple baseline", beat)}{turned}{about}</div>'
 
 
 def inputs_fieldset(repo):
@@ -1017,9 +1034,12 @@ def register(router, ctx):
                                  'The error change is holdout error with the input hidden minus with it: positive means the input helps. To use different inputs, train a new model.')
         down = meta.get('downturn_evaluation') or {}
         if down:
-            rows = [[ui.escape(SERIES.get(k, k)), f'{v["lstm"]:.2f}' if isinstance(v.get('lstm'), (int, float)) else '—', f'{v["statistical"]:.2f}' if isinstance(v.get('statistical'), (int, float)) else '—', 'Yes' if v.get('coverage_passed') else 'No'] for k, v in down.get('series', {}).items()]
-            body += ui.card('Housing downturn test', ui.table(['Series', 'LSTM error', 'Baseline error', 'Enough data'], rows, 'Downturn test'), 'downturn',
-                            note=f'{ui.escape(str(down.get("first", "?")))} to {ui.escape(str(down.get("last", "?")))}, with the model refit on earlier data only.')
+            passed = downturn_results(meta)
+            rows = [[ui.escape(SERIES.get(k, k)), f'{v["lstm"]:.2f}' if isinstance(v.get('lstm'), (int, float)) else '—', f'{v["statistical"]:.2f}' if isinstance(v.get('statistical'), (int, float)) else '—', 'Yes' if v.get('coverage_passed') else 'No',
+                     ui.status_tag('Passed', 'ok') if passed.get(k) else ui.status_tag('Failed', 'bad')] for k, v in down.get('series', {}).items()]
+            body += ui.card('Housing downturn test', ui.table(['Series', 'LSTM error', 'Baseline error', 'Enough data', 'Result'], rows, 'Downturn test'), 'downturn',
+                            note=f'{ui.escape(str(down.get("first", "?")))} to {ui.escape(str(down.get("last", "?")))}, with the model refit on earlier data only. '
+                                 'A home value forecast passes when the LSTM error is no more than the baseline error (plus the downturn allowance on Test settings), with enough data.')
         past = (meta.get('past_periods') or {}).get('periods') or []
         if past:
             keys = [k for k in ('home', 'rent', 'stock', 'home_lower', 'home_upper') if any(k in p['series'] for p in past)]

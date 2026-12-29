@@ -2,7 +2,6 @@
 """Score check: every number behind each tested model's scores, shown on screen and recomputed from the model's frozen files."""
 import csv
 import io
-import json
 import re
 
 from fastapi import HTTPException, Request
@@ -12,7 +11,6 @@ from marketmirror.admin import ui
 from marketmirror.core.model_names import name_of
 
 TESTED_STATES = ('approved', 'candidate', 'retired', 'rejected')
-CHECK_VERSION = 1  # a new number recomputes every cached check
 
 
 def number(value, places=2, unit=''):
@@ -33,28 +31,27 @@ def method_name(method):
     return {'lstm': 'LSTM', 'statistical': 'Baseline', 'none': 'Not forecast'}.get(method, method or '—')
 
 
-def cache_path(root, record):
-    folder = root / 'runtime' / 'audit'
-    folder.mkdir(parents=True, exist_ok=True)
-    meta = record['metadata_json']
-    return folder / f'{record["id"]}-{(meta.get("tested_at") or "untested").replace(":", "")}-v{CHECK_VERSION}.json'
-
-
 def checked(root, record):
-    """The recomputed scores for a model, kept on disk until the model is tested again (the frozen files never change)."""
     from marketmirror.forecasting import evidence
-    path = cache_path(root, record)
-    if path.exists():
-        try:
-            return json.loads(path.read_text(encoding='utf8'))
-        except ValueError:
-            pass
-    result = evidence.audit(root, record)
-    try:
-        path.write_text(json.dumps(result, default=str), encoding='utf8')
-    except OSError:
-        pass
-    return result
+    return evidence.cached(root, record)
+
+
+def against_baseline(f):
+    """The LSTM's average miss compared with the baseline's, in plain words."""
+    b = f.get('better_by')
+    if b is None:
+        return '—'
+    return ui.status_tag(f'{b:.1f}% smaller miss', 'ok') if b > 0 else ui.status_tag(f'{-b:.1f}% larger miss', 'neutral') if b < 0 else ui.status_tag('Same miss', 'neutral')
+
+
+def earlier(f):
+    p = f.get('periods') or {}
+    return f'{p["beaten"]} of {p["tested"]}' if p.get('tested') else '—'
+
+
+def downturn_cell(f):
+    d = f.get('downturn_passed')
+    return '—' if d is None else ui.status_tag('Pass', 'ok') if d else ui.status_tag('Miss', 'bad')
 
 
 def summary_table(result):
@@ -64,10 +61,10 @@ def summary_table(result):
         rows.append([ui.escape(f['name']), f'{f["forecasts"]}',
                      f'{number(f["lstm"], 4, unit)}<br><span class="hint">saved {number(f["stored_lstm"], 4, unit)}</span>',
                      f'{number(f["baseline"], 4, unit)}<br><span class="hint">saved {number(f["stored_baseline"], 4, unit)}</span>',
-                     number(f['limit'], 2, unit), f'{f["lstm_closer"]} of {f["forecasts"]}',
+                     number(f['limit'], 2, unit), f'{f["lstm_closer"]} of {f["forecasts"]}', against_baseline(f), earlier(f), downturn_cell(f),
                      f'{method_name(f["method"])}<br><span class="hint">saved {method_name(f["stored_method"])}</span>',
                      tick(f['lstm_matches'] and f['baseline_matches'] and f['method_matches'])])
-    return ui.table(['Forecast', 'Forecasts checked', 'LSTM average miss', 'Baseline average miss', 'Limit', 'LSTM closer', 'Method used', 'Check'], rows, 'Recomputed scores')
+    return ui.table(['Forecast', 'Forecasts checked', 'LSTM average miss', 'Baseline average miss', 'Limit', 'LSTM closer', 'LSTM vs baseline', 'Earlier periods won', 'Downturn', 'Method used', 'Check'], rows, 'Recomputed scores')
 
 
 def data_table(result):
@@ -190,6 +187,15 @@ def register(router, ctx):
             drows = [[ui.escape(f['name']), number(f['downturn_lstm'], 2, '%'), number(f['downturn_baseline'], 2, '%')] for k, f in result['forecasts'].items() if k.startswith('home')]
             body += ui.card('Downturn test (saved numbers)', ui.table(['Forecast', 'LSTM miss', 'Baseline miss'], drows, 'Downturn test'), 'downturn',
                             note=f'{ui.escape(str(down.get("first")))} to {ui.escape(str(down.get("last")))}. This test retrains a copy of the model, so its numbers are shown as saved.')
+        prows = []
+        for k, f in result['forecasts'].items():
+            for p in (f.get('periods') or {}).get('rows', []):
+                unit = ' pts' if f['unit'] == 'points' else '%'
+                prows.append([ui.escape(f['name']), f'{ui.escape(p["first"])} to {ui.escape(p["last"])}', number(p['lstm'], 2, unit), number(p['baseline'], 2, unit),
+                              ui.status_tag('LSTM', 'ok') if p['lstm_better'] else ui.status_tag('Baseline', 'neutral')])
+        if prows:
+            body += ui.card('Earlier periods (saved numbers)', ui.table(['Forecast', 'Test months', 'LSTM average miss', 'Baseline average miss', 'Better'], prows, 'Earlier periods'), 'periods',
+                            note='The same settings retrained on older data for each period and tested the same way. One period can be luck; several show whether the model really helps.')
         return ctx.page('Score check', body, row, active='audit')
 
     @router.get('/admin/models/{version}/evidence.csv')

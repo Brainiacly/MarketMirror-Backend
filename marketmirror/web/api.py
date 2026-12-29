@@ -192,8 +192,11 @@ def create_app(repo=None, admin=True):
         from marketmirror.web.public_api import overview
         return overview(app.state.repo)
     @app.get('/api/public/status')
-    def public_status():
-        from marketmirror.web.public_api import status
+    def public_status(part: str = ''):
+        # part=checks: the Data and checks page (same address, so the proxy allowlist does not change).
+        from marketmirror.web.public_api import status, checks
+        if part == 'checks':
+            return JSONResponse(checks(app.state.repo), headers={'Cache-Control': 'no-store'})
         return JSONResponse(status(app.state.repo), headers={'Cache-Control': 'no-store'})
     @app.get('/api/health')
     def health():

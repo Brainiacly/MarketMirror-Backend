@@ -1365,6 +1365,20 @@ def register(router, ctx):
         body += ui.card('Summary', ui.table(['Item', 'Value'], facts, 'Model summary') + ui.actions(*manage_buttons(dict(m, _repo=repo), row['csrf'], 'Another job is running. Wait for it to finish.' if ctx.busy() else None, detail=True)), 'summary')
         body += ui.card('Accuracy against the test rules', accuracy(meta) if meta.get('protocol') == 'five-v1' else '<p>Older model format.</p>', 'accuracy',
                         note=ui.escape(str(meta.get('reason', ''))))
+        if meta.get('admin_tested') and meta.get('protocol') == 'five-v1':
+            from marketmirror.forecasting import evidence
+            from marketmirror.admin.pages.audit import against_baseline, earlier, downturn_cell
+            rules = meta.get('test_settings') or {}
+            vs = []
+            for key in evidence.TARGETS:
+                v = (meta.get('methods') or {}).get(key) or {}
+                d = ((meta.get('downturn_evaluation') or {}).get('series') or {}).get(key) or {}
+                f = {'better_by': evidence.better_by(v.get('lstm_error'), v.get('baseline_error')), 'periods': evidence.periods_of(meta, key),
+                     'downturn_passed': evidence.downturn_passed(key, d, rules)}
+                vs.append([ui.escape(evidence.NAMES[key]), against_baseline(f), earlier(f), downturn_cell(f)])
+            body += ui.card('LSTM against the baseline', ui.table(['Forecast', 'Test months', 'Earlier periods won', 'Downturn'], vs, 'LSTM against the baseline')
+                            + f'<p><a href="/admin/models/{ui.escape(m["id"])}/evidence">See every forecast behind these numbers</a></p>', 'versus',
+                            note='How much smaller or larger the LSTM\'s average miss is than the simple baseline\'s. Earlier periods: retrained on older data and tested the same way.')
         ranges = summary.get('ranges') or []
         if ranges:
             chosen = summary.get('best_epoch')

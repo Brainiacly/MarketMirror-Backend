@@ -164,3 +164,45 @@ def status(repo):
     return {'checked_at': now.isoformat(), 'server': {'online': True, 'version': _commit(), 'started_at': STARTED.isoformat() if STARTED else None, 'uptime_seconds': uptime},
             'database': database, 'updated': base['updated'], 'maintenance': base['maintenance'], 'model': base['model'], 'sources': base['sources'],
             'charts': base['charts']}
+
+
+def checks(repo, root=None):
+    """Data and checks page: where every series comes from, and every forecast behind the model in use's scores, recomputed from its frozen files."""
+    from marketmirror.core import config
+    from marketmirror.data import indicators
+    from marketmirror.forecasting import evidence
+    prepared = published(repo)
+    verified = prepared.get('verified', {})
+    sources = [{'key': key, 'name': name, 'area': area, 'provider': provider, 'url': url, 'kind': 'Market data',
+                'first': min(verified.get(key) or [None], key=lambda m: m or '9'), 'latest': max(verified.get(key) or [None], key=lambda m: m or ''), 'months': len(verified.get(key) or {})}
+               for key, name, area, provider, url in SERIES]
+    approved = next((m for m in repo.models() if m['state'] == 'approved'), None)
+    used = list((approved['metadata_json'].get('features') or [])[5:]) if approved else []
+    for key in used:
+        item = indicators.BY_KEY.get(key)
+        if item is not None and not any(s['key'] == key for s in sources):
+            sources.append({'key': key, 'name': item.name, 'area': item.area, 'provider': 'Robert Shiller, Yale University' if item.source == 'shiller' else 'Added by an administrator' if item.source == 'csv' else 'FRED, Federal Reserve Bank of St. Louis',
+                            'url': item.page, 'kind': 'Model input', 'first': None, 'latest': None, 'months': None})
+    out = {'sources': sources, 'model': None}
+    if not approved or not approved['metadata_json'].get('admin_tested'):
+        return out
+    result = evidence.cached(root or config.ROOT, approved)
+    meta = approved['metadata_json']
+    for s in sources:
+        d = result['data'].get(s['key'])
+        if d and s['months'] is None:
+            s.update(first=d.get('first'), latest=d.get('last'), months=d.get('months'))
+    forecasts = []
+    for key, f in result['forecasts'].items():
+        forecasts.append({'key': key, 'name': f['name'], 'unit': f['unit'], 'forecasts': f['forecasts'], 'lstm': f['lstm'], 'baseline': f['baseline'],
+                          'saved_lstm': f['stored_lstm'], 'saved_baseline': f['stored_baseline'], 'matches': f['lstm_matches'] and f['baseline_matches'] and f['method_matches'],
+                          'limit': f['limit'], 'method': f['stored_method'], 'better_by': f.get('better_by'), 'periods_won': (f.get('periods') or {}).get('beaten'),
+                          'periods_tested': (f.get('periods') or {}).get('tested'), 'downturn_passed': f.get('downturn_passed'),
+                          'downturn_lstm': f.get('downturn_lstm'), 'downturn_baseline': f.get('downturn_baseline'),
+                          'rows': [{k: r[k] for k in ('forecast_made_after', 'target_month', 'start_value', 'actual_value', 'lstm_value', 'baseline_value', 'lstm_miss', 'baseline_miss')}
+                                   for r in result['rows'].get(key, [])]})
+    down = meta.get('downturn_evaluation') or {}
+    out['model'] = {'version': approved['id'][:8], 'tested_at': meta.get('tested_at'), 'all_match': result.get('all_match'), 'files_unchanged': not result.get('problems'),
+                    'split': result.get('split'), 'downturn': {'first': down.get('first'), 'last': down.get('last')}, 'forecasts': forecasts,
+                    'gaps': {k: len(v.get('gaps') or []) for k, v in result.get('data', {}).items()}}
+    return out

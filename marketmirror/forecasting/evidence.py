@@ -16,6 +16,7 @@ import numpy as np
 TARGETS = ('home', 'rent', 'stock', 'home_lower', 'home_upper')
 NAMES = {'home': 'Home values (middle)', 'home_lower': 'Home values (lower)', 'home_upper': 'Home values (upper)', 'rent': 'Rent', 'stock': 'Stock returns'}
 LEVELS = ('home', 'rent', 'home_lower', 'home_upper')
+VERSION = 2  # a new number recomputes every saved check
 SAME = 1e-9  # relative difference counted as the same number (64-bit floats agree to about 15 digits)
 CSV_FIELDS = ('forecast', 'unit', 'forecast_made_after', 'first_month', 'target_month', 'start_value', 'actual_value', 'lstm_value', 'baseline_value',
               'lstm_miss', 'baseline_miss', 'lstm_closer')
@@ -222,9 +223,52 @@ def audit(root, record):
             'lstm_matches': same(lstm, stored.get('lstm_error'), close), 'baseline_matches': same(base, stored.get('baseline_error'), close),
             'method': after_downturn, 'stored_method': expected, 'method_matches': after_downturn == expected or (expected == 'none' and stored.get('reason', '').startswith('Insufficient')),
             'downturn_lstm': downturn.get('lstm'), 'downturn_baseline': downturn.get('statistical'),
-            'lstm_closer': sum(1 for x in r if x['lstm_closer']),
+            'lstm_closer': sum(1 for x in r if x['lstm_closer']), 'better_by': better_by(lstm, base),
+            'periods': periods_of(meta, key), 'downturn_passed': downturn_passed(key, downturn, rules),
             'largest_lstm_miss': max((x['lstm_miss'] for x in r), default=None), 'largest_baseline_miss': max((x['baseline_miss'] for x in r), default=None)}
     result['all_match'] = not problems and all(f['lstm_matches'] and f['baseline_matches'] and f['method_matches'] for f in result['forecasts'].values() if f['stored_lstm'] is not None or f['lstm'] is not None)
+    return result
+
+
+def better_by(lstm, base):
+    """How much smaller the LSTM's average miss is than the baseline's, as a percent of the baseline's miss (negative: the LSTM missed more)."""
+    if lstm is None or base is None or base <= 0:
+        return None
+    return (base - lstm) / base * 100
+
+
+def periods_of(meta, key):
+    """The earlier test periods (each a separate refit on older data): how many the LSTM beat the baseline in, and each period's numbers."""
+    past = meta.get('past_periods') or {}
+    rows = [{'first': p['first'], 'last': p['last'], 'lstm': (p['series'].get(key) or {}).get('lstm'), 'baseline': (p['series'].get(key) or {}).get('baseline'),
+             'lstm_better': (p['series'].get(key) or {}).get('lstm_better')} for p in past.get('periods') or [] if key in (p.get('series') or {})]
+    tested = [r for r in rows if r['lstm'] is not None and r['baseline'] is not None]
+    return {'beaten': sum(1 for r in tested if r['lstm_better']), 'tested': len(tested), 'rows': rows}
+
+
+def downturn_passed(key, downturn, rules):
+    """Home values only: whether the LSTM missed no more than the baseline (times the allowance) in the downturn test; None when it does not apply."""
+    if not key.startswith('home') or downturn.get('lstm') is None or downturn.get('statistical') is None:
+        return None
+    return downturn['lstm'] <= downturn['statistical'] * (1 + float(rules.get('downturn_allowance', 0) or 0) / 100)
+
+
+def cached(root, record):
+    """audit(), kept on disk until the model is tested again (its frozen files never change)."""
+    folder = root / 'runtime' / 'audit'
+    meta = record['metadata_json']
+    path = folder / f'{record["id"]}-{(meta.get("tested_at") or "untested").replace(":", "")}-v{VERSION}.json'
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding='utf8'))
+        except ValueError:
+            pass
+    result = audit(root, record)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(result, default=str), encoding='utf8')
+    except OSError:
+        pass
     return result
 
 

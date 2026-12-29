@@ -21,7 +21,9 @@ def test_score_check_lists_tested_models_and_shows_every_forecast(client, repo, 
     assert 'Score check' in page and 'Tested models (1)' in page and 'All match' in page and f'/admin/models/{"a" * 32}/evidence' in page
     one = client.get(f'/admin/models/{"a" * 32}/evidence').text
     assert 'Every score was worked out again and matches the saved score.' in one and 'Worked example' in one and 'Home values (upper)' in one and 'Made after' in one
+    assert 'LSTM vs baseline' in one and 'smaller miss' in one and 'Earlier periods won' in one
     assert client.get(f'/admin/models/{"b" * 32}/evidence').status_code == 404 and client.get('/admin/models/zz/evidence').status_code == 404
     file = client.get(f'/admin/models/{"a" * 32}/evidence.csv')
     assert file.status_code == 200 and file.text.startswith('forecast,unit,forecast_made_after') and file.text.count('\n') > 40
-    assert 'Check the scores' in client.get(f'/admin/models/{"a" * 32}').text
+    detail = client.get(f'/admin/models/{"a" * 32}').text
+    assert 'Check the scores' in detail and 'LSTM against the baseline' in detail and 'See every forecast behind these numbers' in detail

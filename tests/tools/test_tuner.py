@@ -182,6 +182,9 @@ def test_it_runs_until_a_run_passes_and_is_confirmed_then_writes_the_settings_fi
     for name in tuner.NAMES.values():
         assert f'      {name}: ' in report, name
     assert 'passes (test months' in report and 'Settings: ' in report
+    runs = tuner.Runs(o.runs_file).all()
+    assert runs and all(w['downturn_tested'] for r in runs if r['status'] == 'complete' for w in json.loads(r['detail'])), 'the downturn test runs in every window, as on the website'
+    assert 'downturn LSTM 0.50% vs baseline 2.00%' in report
     assert 'LSTM qualified (error 0.50%' in o.finalists_file.read_text()
     exported = json.loads(next(tmp_path.glob('settings-run-*.json')).read_text())
     assert exported['format'] == 'market-mirror-training-settings' and exported['settings']['start_from'] == 'baseline' and exported['inputs'] == []
@@ -227,7 +230,7 @@ def test_runs_are_reused_failures_recorded_and_a_stop_request_is_obeyed(tmp_path
     stopper = stand_in(lambda s, extras, seed, cut: (o4.stop_file.write_text('stop'), 3.0)[1])
     tuner.run(o4, stopper, said.append)
     assert any('Stop requested' in s for s in said)
-    assert len(optuna.load_study(study_name='fourth', storage=f'sqlite:///{o4.optuna_file}').trials) < 50
+    assert len(optuna.load_study(study_name=f'fourth-{tuner.code_version()}', storage=f'sqlite:///{o4.optuna_file}').trials) < 50
 
 
 def test_settings_outside_the_limits_are_never_trained_and_losing_runs_stop_early(tmp_path, data):
@@ -261,6 +264,7 @@ def test_the_command_line(tmp_path, data, monkeypatch, capsys):
     monkeypatch.setattr(tuner, 'HOME', tmp_path)
     monkeypatch.setattr(tuner.Options.__init__, '__defaults__', (None, tmp_path))
     args = ['--options', str(ini)]
+    monkeypatch.setattr(tuner, 'live_repository', lambda: type('NoModels', (), {'models': lambda self: []})())  # never the website's real database in a test
     tuner.main(args + ['run'], trainer=stand_in(lambda s, extras, seed, cut: 3.0))
     assert 'BEST OVERALL' in tuner.main(args + ['report']).read_text() and 'BEST OVERALL' in capsys.readouterr().out
     assert json.loads(tuner.main(args + ['export']).read_text())['format'] == 'market-mirror-training-settings'
@@ -350,3 +354,28 @@ def test_the_search_starts_from_the_websites_best_saved_models(tmp_path, data):
     assert any('Starting from the saved models: aaaaaaaa (LSTM 1 of 5)' in s for s in said)
     live_data = tuner.save_data(Live(), tmp_path / 'live.json', said.append)
     assert [m['model'] for m in live_data['saved']] == ['aaaaaaaa', 'bbbbbbbb']
+    # A model deleted on the website after the data was copied is not started from: the list is read again at every start.
+    class Deleted(Live):
+        def models(self):
+            return [dict(m, state='deleted') if m['id'] == 'a' * 32 else m for m in Live.models(self)]
+    said.clear()
+    tuner.run(options(tmp_path, windows='0', startup_runs='2', nice='0', threads='1', max_runs='1', recheck_best_every='0', study='fresh'), trainer, said.append, live=Deleted)
+    assert any('Starting from the saved models: bbbbbbbb' in s for s in said) and not any('aaaaaaaa' in s for s in said)
+    class Down(Live):
+        def models(self):
+            raise OSError('database not reachable')
+    said.clear()
+    tuner.run(options(tmp_path, windows='0', startup_runs='2', nice='0', threads='1', max_runs='1', recheck_best_every='0', study='down'), trainer, said.append, live=Down)
+    assert any('Could not read the saved models from the website (OSError)' in s for s in said)
+
+
+def test_runs_scored_by_older_rules_are_not_reused_reported_or_exported(tmp_path, data):
+    o = options(tmp_path, windows='0', startup_runs='2', nice='0', threads='1', max_runs='2', recheck_best_every='0')
+    tuner.run(o, stand_in(lambda s, extras, seed, cut: 3.0), lambda _: None)
+    runs = tuner.Runs(o.runs_file)
+    with runs.db() as c:
+        c.execute("UPDATE runs SET code_version = 'older-rules', value = 0.01, lstm_qualified = 5")
+    assert 'No finished runs yet.' in tuner.write_report(o, runs, data, tuner.code_version()).read_text()
+    with pytest.raises(SystemExit, match='No finished run'):
+        tuner.export(runs, o)
+    assert tuner.code_version() != 'older-rules' and len(tuner.code_version()) == 16

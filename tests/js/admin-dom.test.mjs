@@ -95,7 +95,7 @@ test('clone windows open from the picker and on arrival; Train sends the setting
       <input type="checkbox" name="automatic" value="true" checked><input type="radio" name="weight_mode" value="random"><input type="radio" name="weight_mode" value="set" checked><button name="then" value="save">Save</button><input value="no name"></form>
     <form class="start-train" id="go"><input type="hidden" name="from" value="current"></form>
     <form class="start-train" id="other"><input type="hidden" name="from" value="default"></form>
-    <select data-open-choice><option value="">Clone…</option><option value="clone:a" data-popover="clone-a">A</option><option value="clone:b" data-popover="gone">B</option></select>
+    <select data-open-choice><option value="">Clone…</option><option value="clone:a" data-popover="clone-a">A</option><option value="clone:b" data-popover="gone">B</option><option value="clone:c" data-popover="clone-c" data-href="/admin/models?clone=c#train-model">C</option></select>
     <div id="clone-a" popover></div><div id="now" data-open-now></div><div id="broken" data-open-now></div>`);
   document.getElementById('broken').showPopover = () => { throw new Error('already open'); };
   assert.equal(admin.initChoiceWindows(document), true);
@@ -108,6 +108,12 @@ test('clone windows open from the picker and on arrival; Train sends the setting
   pick.value = 'clone:b';
   fire(window, pick, 'change');
   assert.equal(pick.value, 'clone:b', 'no window: the choice stays');
+  const opened = [];
+  document.addEventListener('click', (event) => { opened.push(event.target.getAttribute('href')); event.preventDefault(); });
+  pick.value = 'clone:c';
+  fire(window, pick, 'change');
+  assert.deepEqual(opened, ['/admin/models?clone=c#train-model'], 'a window not on the page: the page that carries it opens');
+  assert.equal(pick.value, '');
   const go = document.getElementById('go');
   fire(window, go, 'submit');
   fire(window, go, 'submit');

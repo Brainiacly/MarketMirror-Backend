@@ -7,6 +7,7 @@ It uses the server's own training and scoring code, so its scores match the webs
 
 - Every run trains at the epochs in the options file (2000 by default) and is scored by the website's own Table 10 rules: each forecast must beat its
   simple baseline and stay inside its limit, and home values must also pass the downturn test. A baseline fallback is not an LSTM win.
+  Every search window is tested exactly as the website tests a model, downturn test included.
 - The newest months (24 by default) are never seen by the search. Each run is scored on several earlier windows, so one lucky period cannot win.
 - The first runs are deliberately varied; then a tree-based Bayesian optimizer (Optuna TPE) picks what to try next. Clearly losing runs stop after their first window.
 - A run that passes every search window is trained again with fresh seeds on all the data and tested on the newest months, as the website tests a model.

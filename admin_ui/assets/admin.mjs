@@ -93,13 +93,16 @@ export function initClear(doc) {
   });
 }
 
-// Train new model: picking "Clone of …" opens that model's settings window; a window marked data-open-now (Clone on a model's page) opens on arrival.
+// Train new model: picking "Clone of …" opens that model's settings window (loading the page that carries it when needed); a window marked data-open-now (Clone on a model's page) opens on arrival.
 export function initChoiceWindows(doc) {
   for (const select of doc.querySelectorAll?.('[data-open-choice]') || []) {
     select.addEventListener('change', () => {
-      const id = select.selectedOptions?.[0]?.dataset?.popover;
-      const box = id && doc.getElementById(id);
-      if (box?.showPopover) { box.showPopover(); select.value = ''; }
+      const option = select.selectedOptions?.[0];
+      const box = option?.dataset?.popover && doc.getElementById(option.dataset.popover);
+      if (box?.showPopover) { box.showPopover(); select.value = ''; return; }
+      // Windows are built only when asked for: open the page that carries this one.
+      const href = option?.dataset?.href;
+      if (href) { const link = doc.createElement('a'); link.href = href; doc.body.append(link); link.click(); link.remove(); select.value = ''; }
     });
   }
   for (const box of doc.querySelectorAll?.('[data-open-now]') || []) { try { box.showPopover?.(); } catch { /* already open */ } }

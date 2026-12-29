@@ -94,6 +94,45 @@ def preset_inputs(repo):
     return max(0, months - 48 - 12), 2 * (5 + len(indicators.chosen(repo)))
 
 
+def exact_rows(recipe, preset):
+    """A model's recipe as the Train form names it, in the form's order: the same labels and choice names, so the two can be compared line by line."""
+    from marketmirror.forecasting.training_settings import FIELDS, ADVANCED, EXPERT, HAND_SET, RANGES
+    from marketmirror.data import indicators
+    values = dict(recipe['settings'], epochs=recipe['epochs'])
+
+    def show(v):
+        if isinstance(v, bool):
+            return 'Yes' if v else 'No'
+        if isinstance(v, float):
+            return f'{v:.6g}'
+        return f'{v:,}' if isinstance(v, int) else str(v)
+    rows, used = [], {'epochs'}
+    for name, label, *_ in FIELDS:
+        if name in values:
+            rows.append([ui.escape(label), ui.escape(show(values[name]))])
+            used.add(name)
+    rows.append(['Optimizer preset', ui.escape(preset)])
+    for name, label, kind, *rest in ADVANCED:
+        if name in values:
+            value = rest[0].get(values[name], values[name]) if kind == 'choice' else values[name]
+            rows.append([ui.escape(label), ui.escape(show(value))])
+            used.add(name)
+    for name, label, *_ in EXPERT:
+        if name in values:
+            rows.append([ui.escape(label), ui.escape(show(values[name]))])
+            used.add(name)
+    for kind, title in (('weight', 'Starting weights'), ('bias', 'Starting biases')):
+        if kind == 'bias' and values.get('bias') is False:
+            continue
+        low, high = values.get(f'{kind}_min'), values.get(f'{kind}_max')
+        hand = values.get(f'{kind}_mode') not in (None, 'random')
+        rows.append([title, ui.escape(('Set by hand' if hand else 'Random') + (f' between {show(low)} and {show(high)}' if low is not None and high is not None else ''))])
+    used |= set(HAND_SET) | {r[0] for r in RANGES}
+    rows.append(['Extra inputs', ui.escape(', '.join(indicators.names(recipe['inputs'])) or 'none (the five market series only)')])
+    rows += [[ui.escape(k.replace('_', ' ')), ui.escape(show(v))] for k, v in values.items() if k not in used]
+    return rows
+
+
 def recipe_fields(repo, settings, epochs, inputs, exact=None, ident='clone'):
     """Every training setting of a model, filled in and editable, with its model inputs: the Clone window shows the whole recipe at once."""
     from marketmirror.forecasting.training_settings import FIELDS, ADVANCED, EXPERT, SAVED, form_value
@@ -699,8 +738,10 @@ def register(router, ctx):
             recipe = recipe_of(m['metadata_json']) if m['state'] != 'deleted' else None
             if recipe:
                 clones.append((m, recipe))
+        chosen = [(m, recipe) for m, recipe in clones if m['id'] == open_clone]
         clones = clones[:12]
-        dialogs = ''.join(clone_dialog(dict(m, _repo=repo), recipe, t, opened=(m['id'] == open_clone)) for m, recipe in clones)
+        # Only the window being opened is built: each one carries every starting weight, so building all of them made this page megabytes long.
+        dialogs = ''.join(clone_dialog(dict(m, _repo=repo), recipe, t, opened=True) for m, recipe in chosen)
         if locked:
             go = ('<button class="btn btn-primary" name="then" value="train_test" disabled>Train and test</button>'
                   f'<button class="btn btn-secondary" name="then" value="train" disabled>Train</button><p class="why">{ui.escape(locked)}</p>')
@@ -713,7 +754,8 @@ def register(router, ctx):
         clone = ''
         if clones:
             options = '<option value="">Clone…</option>' + ''.join(
-                f'<option value="clone:{ui.escape(m["id"])}" data-popover="clone-{ui.escape(m["id"][:12])}">{ui.escape(full_name(m))}</option>' for m, _ in clones)
+                f'<option value="clone:{ui.escape(m["id"])}" data-popover="clone-{ui.escape(m["id"][:12])}" data-href="/admin/models?clone={ui.escape(m["id"])}#train-model">'
+                f'{ui.escape(full_name(m))}</option>' for m, _ in clones)
             clone = (f'<form method="post" action="/admin/models/start" class="clone-pick">{ui.hidden(token=t)}'
                      f'<select name="from" data-open-choice aria-label="Clone a saved model">{options}</select>'
                      '<noscript><button class="btn btn-secondary">Open</button></noscript></form>')
@@ -939,9 +981,7 @@ def register(router, ctx):
                 preset = OPTIMIZER_PRESETS.get(preset_of(TrainingSettings(**{k: v for k, v in (meta.get('training_summary') or {}).get('settings', {}).items() if k in TrainingSettings.__dataclass_fields__})), ('Custom',))[0]
             except (TypeError, ValueError):
                 preset = 'Custom'
-            shown = [[ui.escape(k.replace('_', ' ')), ui.escape(f'{v:.6g}' if isinstance(v, float) else str(v))] for k, v in recipe['settings'].items()]
-            body += ui.card('Exact settings and inputs', ui.table(['Setting', 'Value'], [['Fewest epochs', f'{recipe["epochs"]:,}'], ['Optimizer preset', ui.escape(preset)],
-                                                                                    ['Extra inputs', ui.escape(', '.join(recipe['inputs']) or 'none')]] + shown, 'Exact settings')
+            body += ui.card('Exact settings and inputs', ui.table(['Setting', 'Value'], exact_rows(recipe, preset), 'Exact settings')
                             + ui.actions(f'<a class="btn btn-primary" href="/admin/models?clone={ui.escape(m["id"])}#train-model">Clone</a>',
                                          f'<a class="btn btn-secondary" href="/admin/models/{ui.escape(m["id"])}/settings.json" download>Download these settings</a>'),
                             'recipe', note='Copying never overwrites this model; it only fills the Training form so you can adjust and train a new candidate.')

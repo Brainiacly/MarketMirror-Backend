@@ -23,6 +23,11 @@ def test_clone_download_and_load_settings(repo, client):
     trained(repo, ident, hidden=64, layers=2, lookback=36, learning_rate=.0003, weight_decay=.01)
     page = client.get(f'/admin/models/{ident}').text
     assert 'Exact settings and inputs' in page and f'href="/admin/models?clone={ident}#train-model">Clone</a>' in page and 'Keep weights small' in page and 'Train to target' not in page
+    table = page[page.index('Exact settings and inputs'):page.index('Download these settings')]
+    for label, value in (('Hidden units per layer', '64'), ('LSTM layers', '2'), ('Months of history per forecast (lookback)', '36'), ('Learning rate (alpha)', '0.0003'),
+                         ('Weight update method (optimizer)', 'Adam (recommended)'), ('Weight decay (0 = off)', '0.01'), ('Starting weights', 'Random between -0.18 and 0.18')):
+        assert f'<td>{label}</td><td>{value}</td>' in table.replace('&#x27;', "'"), label
+    assert 'weight mode' not in table and 'adam beta1' not in table and '>hidden<' not in table, 'the same names as the Train form'
     before = json.dumps(repo.models()[0]['metadata_json'], sort_keys=True)
     assert client.post('/admin/models/clone', data={'token': token, 'version': ident}, follow_redirects=False).headers['location'].endswith('/admin/models#train')
     settings, epochs = load_saved(repo)
@@ -60,6 +65,8 @@ def test_clone_opens_the_whole_recipe_in_train_new_model_and_trains_from_it(repo
     assert 'show the values this model started from (seed 8123456789012345678)' in window and '>Train and test</button>' in window and '>Cancel</button>' in window
     assert 'data-each-values="weight"' in window and 'data-each-values="bias"' in window and 'name="weight_mode" value="set" checked' in window
     assert f'data-popover="clone-{ident[:12]}"' in page, 'the Clone picker opens the same window'
+    plain = client.get('/admin/models').text
+    assert f'id="clone-{ident[:12]}"' not in plain and f'data-href="/admin/models?clone={ident}#train-model"' in plain, 'a window is built only when it is opened'
     form = {k: v for k, v in {**{f: str(getattr(TrainingSettings(hidden=48), f)) for f in ('learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'max_epochs')}}.items()}
     test_too = client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'same_start': '1', 'then': 'train_test', **form, 'hidden': '64'}, follow_redirects=False)
     assert test_too.status_code == 303 and test_too.headers['location'] == '/admin/testing#test-model'

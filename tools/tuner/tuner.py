@@ -66,7 +66,6 @@ class Options:
         self.nice = run.getint('nice')
         self.hold_months = run.getint('hold_months')
         self.windows = tuple(int(x) for x in words(run.get('windows')))
-        self.downturn_windows = run.getint('downturn_windows')
         self.startup_runs = run.getint('startup_runs')
         self.required = run.getint('required_lstm_forecasts')
         self.confirm_seeds = run.getint('confirm_seeds')
@@ -194,9 +193,12 @@ def get_data(options, progress=say, live=None, local=None):
     return save_data(repo, options.data_file, progress)
 
 
+RULES = 2  # how runs are scored here; 2: the website's downturn test in every window. A new number starts a fresh search.
+
+
 def code_version():
-    """A fingerprint of the training and scoring code, so runs made with different code are never compared."""
-    digest = hashlib.sha256()
+    """A fingerprint of the training and scoring code and of RULES, so runs made or scored differently are never compared."""
+    digest = hashlib.sha256(f'rules {RULES}'.encode())
     for name in ('five_series.py', 'training_settings.py', 'test_settings.py'):
         digest.update((ROOT / 'marketmirror' / 'forecasting' / name).read_bytes())
     return digest.hexdigest()[:16]
@@ -290,7 +292,7 @@ def judge(methods, downturn, factor, tested=True):
             dt = (downturn or {}).get('series', {}).get(key) or {'lstm': None, 'statistical': None}
         out[key] = {'lstm_error': record.get('lstm_error'), 'baseline_error': record.get('baseline_error'), 'limit': record.get('error_limit'),
                     'method': record.get('method', 'none'), 'lstm_qualified': record.get('method') == 'lstm', 'accepted': record.get('method', 'none') != 'none',
-                    'downturn_lstm': (dt or {}).get('lstm'), 'downturn_baseline': (dt or {}).get('statistical'),
+                    'downturn_lstm': (dt or {}).get('lstm'), 'downturn_baseline': (dt or {}).get('statistical'), 'reason': record.get('reason', ''),
                     'score': forecast_score(record, dt, factor)}
     return out
 
@@ -319,13 +321,13 @@ def train_and_score(rows, extras, settings, epochs, seed, cut, with_downturn, th
     return {'methods': methods, 'downturn': downturn, 'factor': test.downturn_factor, 'test_months': [months[va], months[-1]], 'with_downturn': with_downturn}
 
 
-def evaluate(rows, extras, params, epochs, seed, cuts, report=None, trainer=train_and_score, threads=1, downturn_windows=1, guard=None):
-    """Run every window in turn; report(step, value) may stop a clearly losing run early (raises to prune); guard stops one over the memory cap."""
+def evaluate(rows, extras, params, epochs, seed, cuts, report=None, trainer=train_and_score, threads=1, guard=None):
+    """Run every window in turn, each tested as the website tests a model (holdout score, then the downturn test for home values); report(step, value) may stop a clearly losing run early (raises to prune); guard stops one over the memory cap."""
     settings, epochs = settings_of(params, epochs)
     chosen = [k for k in extras if params.get('use_' + k)]
     windows, losses = [], []
     for step, cut in enumerate(cuts):
-        result = trainer(rows, chosen, settings, epochs, seed, cut, step < downturn_windows, threads, guard or (lambda _: None))
+        result = trainer(rows, chosen, settings, epochs, seed, cut, True, threads, guard or (lambda _: None))
         judged = judge(result['methods'], result['downturn'], result['factor'], result['with_downturn'])
         losses.append(window_loss(judged))
         windows.append({'cut': cut, 'test_months': result['test_months'], 'downturn_tested': result['with_downturn'], 'forecasts': judged})
@@ -502,7 +504,7 @@ def confirm(params, trial, data, extras, o, runs, code, trainer, progress=say):
             result = {'value': seen['value'], 'windows': json.loads(seen['detail'])}
         else:
             try:
-                result = evaluate(data['rows'], extras, params, o.epochs, seed, (0,), None, trainer, o.threads, 1, memory_guard(o.max_memory_mb))
+                result = evaluate(data['rows'], extras, params, o.epochs, seed, (0,), None, trainer, o.threads, memory_guard(o.max_memory_mb))
             except OverMemory as exc:
                 record(runs, key + '-memory', o.study, trial, 'final', began, data['version'], code, (0,), seed, params, {}, f'failed: {exc}')
                 progress(f'  Check of run {trial} with seed {seed} stopped: {exc}')
@@ -524,6 +526,13 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
     if o.nice and hasattr(os, 'nice'):
         os.nice(o.nice)  # lower priority, so the website and its own jobs come first
     data = get_data(o, progress, live, local)
+    if live and o.source == 'live':
+        # The starting models are read again at every start, so a model deleted on the website since the data was copied is never used.
+        try:
+            data['saved'] = saved_models(live())
+        except Exception as exc:  # the website database is only read here; if it cannot be reached the search still starts
+            progress(f'Could not read the saved models from the website ({type(exc).__name__}); starting from the varied spread.')
+            data['saved'] = []
     code = code_version()
     extras = search_inputs(data, o)
     rows, months = search_rows(data, o)
@@ -533,7 +542,7 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
     storage = optuna.storages.RDBStorage(f'sqlite:///{o.optuna_file}', engine_kwargs={'connect_args': {'timeout': 60}})
     sampler = optuna.samplers.TPESampler(n_startup_trials=o.startup_runs, multivariate=True)
     pruner = optuna.pruners.MedianPruner(n_startup_trials=max(5, o.startup_runs // 2), n_warmup_steps=0)
-    study = optuna.create_study(study_name=o.study, storage=storage, direction='minimize', sampler=sampler, pruner=pruner, load_if_exists=True)
+    study = optuna.create_study(study_name=f'{o.study}-{code}', storage=storage, direction='minimize', sampler=sampler, pruner=pruner, load_if_exists=True)
     if not study.trials:
         # First the website's best saved models, then a deliberate spread; after that the optimizer chooses.
         starts = [from_saved(m, extras, months, o) for m in data.get('saved', [])[:o.saved_starts]] + varied_starts(extras, months, o)
@@ -568,7 +577,7 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None):
             if trial.should_prune():
                 raise optuna.TrialPruned(f'stopped after window {step + 1}: {value:.3f} is behind most runs')
         try:
-            result = evaluate(rows, extras, params, o.epochs, seed, cuts, report, trainer, o.threads, o.downturn_windows, memory_guard(o.max_memory_mb))
+            result = evaluate(rows, extras, params, o.epochs, seed, cuts, report, trainer, o.threads, memory_guard(o.max_memory_mb))
         except OverMemory as exc:
             record(runs, key + '-memory', o.study, trial.number, 'search', began, data['version'], code, cuts, seed, params, {}, f'failed: {exc}')
             progress(f'Run {trial.number} stopped: {exc}')
@@ -640,6 +649,9 @@ def miss_reason(k, f):
         why.append(f'over the {f["limit"]:g}{unit} limit by {f["lstm_error"] - f["limit"]:.2f}{unit}')
     if k.startswith('home') and f['downturn_lstm'] is not None and f['downturn_baseline'] is not None and f['downturn_lstm'] > f['downturn_baseline']:
         why.append(f'downturn test: LSTM {f["downturn_lstm"]:.2f}% vs baseline {f["downturn_baseline"]:.2f}%')
+    reason = f.get('reason') or ''
+    if not why and 'downturn' in reason:
+        why.append('downturn test: ' + reason.split('; ')[0])
     return '; '.join(why) or 'see the run detail in runs.csv'
 
 
@@ -681,7 +693,7 @@ def write_report(o, runs, data, code, state=None):
     """report.txt keeps only the run closest to meeting every requirement so far: most forecasts qualified in every window, then the lowest score.
     finalists.txt keeps only the best check on the newest months so far. Both are rewritten after every run."""
     state = state or {}
-    rows = runs.all()
+    rows = [r for r in runs.all() if r['code_version'] == code]  # runs scored by older rules are kept in runs.sqlite but never compared
     done = [r for r in rows if r['status'] == 'complete' and r['stage'] == 'search']
     finals = [r for r in rows if r['status'] == 'complete' and r['stage'] == 'final']
     hours = (time.time() - state['started']) / 3600 if state.get('started') else None
@@ -723,7 +735,8 @@ def write_report(o, runs, data, code, state=None):
 def export(runs, o, trial_number=None, out=None):
     """A settings file for Admin > Train > Import settings (the same format as Download settings)."""
     from marketmirror.forecasting.training_settings import SAVED
-    pool = [r for r in runs.all() if r['status'] == 'complete']
+    code = code_version()
+    pool = [r for r in runs.all() if r['status'] == 'complete' and r['code_version'] == code]  # run numbers start again with each rules version
     if trial_number is not None:
         pool = [r for r in pool if r['trial'] == trial_number]
     if not pool:
@@ -777,7 +790,7 @@ def main(argv=None, trainer=train_and_score):
     args = parser.parse_args(argv)
     o = Options(args.options)
     if args.command == 'run':
-        return run(o, trainer)
+        return run(o, trainer, live=live_repository)
     if args.command == 'data':
         o.data_file.unlink(missing_ok=True)
         o.source = args.source or o.source

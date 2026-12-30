@@ -98,7 +98,7 @@ def test_pdf_names_each_forecast_method_and_explains_the_letters():
                {'month': '2026-12', 'market_provenance': {'home': {'classification': 'Forecast', 'method': 'statistical'}, 'rent': {'classification': 'Forecast', 'method': 'lstm'},
                                                           'cpi': {'classification': 'Forecast', 'method': 'Ten-year published CPI average assumption'}}}]
     found = {name: (words, span) for name, words, span in forecast_methods(monthly)}
-    assert found['Home values'] == ('statistical baseline (follows the recent trend; the method that passed testing)', '2026-11 to 2026-12')
+    assert found['Home values'] == ('statistical baseline (keeps the last value, or the long-run average for stock returns; the method that passed testing)', '2026-11 to 2026-12')
     assert found['Rent'][0] == 'LSTM forecast model'
     assert found['Consumer Price Index'] == ('assumption: inflation keeps its ten-year published average', '2026-12')
     assert 'Stock returns' not in found

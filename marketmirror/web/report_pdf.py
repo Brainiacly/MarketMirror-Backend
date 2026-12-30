@@ -18,7 +18,7 @@ NAMES = {'home': 'Home values', 'home_lower': 'Home values (lower)', 'home_upper
 MARKS = {'Historical': 'H', 'Estimated': 'E', 'Forecast': 'F'}
 KEY = ('How to read the letters: H = published (historical), as in the downloaded file. E = estimated, filled in where no value was published. '
        'F = forecast, not real data yet. Yearly values are calculated from these monthly figures.')
-METHOD_NAMES = {'lstm': 'LSTM forecast model', 'statistical': 'statistical baseline (follows the recent trend; the method that passed testing)',
+METHOD_NAMES = {'lstm': 'LSTM forecast model', 'statistical': 'statistical baseline (keeps the last value, or the long-run average for stock returns; the method that passed testing)',
                 'ten-year published cpi average assumption': 'assumption: inflation keeps its ten-year published average',
                 'last published rate assumption': 'assumption: the last published rate is held steady'}
 SERIES = (('home', 'Home values'), ('rent', 'Rent'), ('stock', 'Stock returns'), ('cpi', 'Consumer Price Index'), ('rate', 'Mortgage rate'))

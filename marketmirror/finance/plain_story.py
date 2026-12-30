@@ -16,7 +16,7 @@ METHODS = {'mean rent-to-home-value ratio': 'from home values, using the usual r
            'estimated backward from the average of the first ten years of data': 'from the average of the first ten years of data'}
 # Which method made a forecast, in everyday words. Only an LSTM forecast is "our model"; a baseline or an assumption is named as what it is.
 FORECAST_METHODS = {'lstm': 'from our LSTM forecast model',
-                    'statistical': 'from a simple statistical baseline that follows the recent trend (the method that passed testing for this series)',
+                    'statistical': 'from a simple statistical baseline that keeps the last value, or the long-run average for stock returns (the method that passed testing for this series)',
                     'ten-year published cpi average assumption': 'from an assumption that inflation keeps its ten-year published average',
                     'last published rate assumption': 'from the last published rate, held steady'}
 

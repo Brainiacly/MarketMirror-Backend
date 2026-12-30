@@ -233,3 +233,19 @@ def test_test_copies_start_exactly_like_the_model():
     assert copies_start_like_model({'id': 'y', 'metadata_json': {}})['metadata_json'] == {}
     one, two = FiveOutputNet(7, 16, seed=1234), FiveOutputNet(7, 16, seed=1234)
     assert all(np.array_equal(a.detach().numpy(), b.detach().numpy()) for a, b in zip(one.parameters(), two.parameters())), 'the same seed gives the same starting weights and biases'
+
+
+def test_stop_works_during_the_testing_retrains():
+    """Testing step 3 retrains copies for minutes; Stop is checked every time they report (every 20 epochs)."""
+    import pytest
+    from marketmirror.operations.pipeline import stoppable
+    from marketmirror.forecasting import five_series
+    seen, stop = [], {'now': False}
+    report = stoppable(seen.append, lambda: stop['now'])
+    report('Refit downturn [20, 1000, 1.0, 1.1]')
+    assert seen == ['Refit downturn [20, 1000, 1.0, 1.1]']
+    five_series._REFIT = seen.append
+    stop['now'] = True
+    with pytest.raises(five_series.Canceled, match='Testing canceled'):
+        report('Refit downturn [40, 1000, 0.9, 1.0]')
+    assert five_series._REFIT is None and len(seen) == 1

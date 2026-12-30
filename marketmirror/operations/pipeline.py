@@ -231,9 +231,20 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
             raise Canceled('Training canceled as it finished. The new model was deleted; no candidate was saved and no test will run.')
         row = next(m for m in repo.models() if m['id'] == version)
         progress('Model testing started: ' + version)
-        meta = test_candidate(repo, copies_start_like_model(row), progress, stop_requested)
+        meta = test_candidate(repo, copies_start_like_model(row), stoppable(progress, stop_requested), stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible') + '. ' + str(meta.get('reason', '')))
         return version
+
+
+def stoppable(progress, stop_requested):
+    """Progress for testing that also checks Stop: the downturn and earlier-period retraining report every 20 epochs, so Stop works within seconds."""
+    def report(message):
+        if stop_requested and stop_requested():
+            from marketmirror.forecasting import five_series
+            five_series._REFIT = None
+            raise five_series.Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
+        progress(message)
+    return report
 
 
 def copies_start_like_model(row):
@@ -305,7 +316,7 @@ def test(repo, version, progress=print, stop_requested=None):
         raise ValueError('Choose a saved candidate to test')
     with model_job(f'model-{version}'):
         progress('Model testing started: ' + version)
-        meta = test_candidate(repo, copies_start_like_model(row), progress, stop_requested)
+        meta = test_candidate(repo, copies_start_like_model(row), stoppable(progress, stop_requested), stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible'))
         return meta
 

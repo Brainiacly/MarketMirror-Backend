@@ -78,7 +78,7 @@ def test_clone_opens_the_whole_recipe_in_train_new_model_and_trains_from_it(repo
     assert f'id="clone-{ident[:12]}"' not in plain and f'data-href="/admin/models?clone={ident}#train-model"' in plain, 'a window is built only when it is opened'
     form = {k: v for k, v in {**{f: str(getattr(TrainingSettings(hidden=48), f)) for f in ('learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'max_epochs')}}.items()}
     test_too = client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'same_start': '1', 'then': 'train_test', **form, 'hidden': '64'}, follow_redirects=False)
-    assert test_too.status_code == 303 and test_too.headers['location'] == '/admin/testing#test-model'
+    assert test_too.status_code == 303 and test_too.headers['location'] == '/admin/models#train-model'
     once = json.loads(open(processes[-1].args[0][-1].split('settings=', 1)[1]).read())
     assert once['settings']['hidden'] == 64 and once['seed'] == 8_123_456_789_012_345_678 and once['auto_test'] is True and once['from'] == ident
     only = client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'then': 'train', **form}, follow_redirects=False)
@@ -97,7 +97,7 @@ def test_train_new_model_uses_the_form_or_random_settings(repo, client, processe
     once = json.loads(open(processes[-1].args[0][-1].split('settings=', 1)[1]).read())
     assert once['settings']['hidden'] == 40 and once['auto_test'] is False and load_saved(repo)[0].hidden != 40, 'trains what is on the page without saving it'
     saved = client.post('/admin/models/start', data={'token': token, 'from': 'current', 'then': 'train_test'}, follow_redirects=False)
-    assert saved.headers['location'] == '/admin/testing#test-model'
+    assert saved.headers['location'] == '/admin/models#train-model'
     assert client.post('/admin/models/start', data={'token': token, 'from': 'default'}, follow_redirects=False).status_code == 303
     assert client.post('/admin/models/start', data={'token': token, 'from': 'clone:' + 'a' * 32}, follow_redirects=False).headers['location'].startswith('/admin/models?clone=aaaa')
     before = len(processes)
@@ -298,3 +298,19 @@ def test_most_epochs_is_never_below_the_fewest():
     row = next(f for f in training_fields() if f[0] == 'max_epochs')
     assert row[1] == 'Most epochs per round (at least the fewest)' and row[2] == 1000 and '0 =' not in row[1]
     assert most_shown({'epochs': 2000, 'max_epochs': 0})['max_epochs'] == 2000
+
+
+def test_the_job_bar_is_drawn_showing_while_a_job_runs(tmp_path):
+    """The page does not drop down when its first progress check comes back: a running job's bar is already in the page."""
+    from pathlib import Path
+    from marketmirror.admin import ui
+    root = Path(__file__).resolve().parents[2]
+    row = {'username': 'admin', 'csrf': 'x', 'held': 0}
+    old = ui.job_running
+    try:
+        ui.job_running = lambda: False
+        assert 'id="jobBar" data-url="/admin/job" hidden>' in ui.page(root, 'T', '<p>x</p>', row).body.decode()
+        ui.job_running = lambda: True
+        assert 'id="jobBar" data-url="/admin/job">' in ui.page(root, 'T', '<p>x</p>', row).body.decode()
+    finally:
+        ui.job_running = old

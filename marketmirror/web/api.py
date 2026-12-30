@@ -135,7 +135,7 @@ def create_app(repo=None, admin=True):
         back=referer[len(base):] if referer.startswith(base+'/admin') else '/admin'
         ctx=getattr(request.app.state,'admin',None)
         if ctx is None:
-            body=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not completed | Market Mirror Admin</title><link rel="stylesheet" href="/static/css/admin.css?v=65"></head><body><main><section class="panel error"><h1>Not completed</h1><p>{escape(str(exc.detail))}</p><p><a href="{escape(back)}">Go back</a></p></section></main></body></html>'
+            body=f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Not completed | Market Mirror Admin</title><link rel="stylesheet" href="/static/css/admin.css?v=66"></head><body><main><section class="panel error"><h1>Not completed</h1><p>{escape(str(exc.detail))}</p><p><a href="{escape(back)}">Go back</a></p></section></main></body></html>'
             return HTMLResponse(body,status_code=exc.status_code,headers={'Cache-Control':'no-store'})
         # The same frame as every admin page: top bar, menu when signed in, and the footer.
         from marketmirror.admin import ui as admin_ui

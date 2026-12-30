@@ -81,8 +81,12 @@ export function initPick(doc) {
     const count = bar.querySelector('[data-pick-count]');
     const needs = bar.querySelector('[data-pick-needs]');
     const update = () => {
-      const n = boxes().filter(box => box.checked).length;
+      const open = boxes(), n = open.filter(box => box.checked).length;
       if (count) count.textContent = n ? `${n} selected` : 'None selected';
+      // With nothing that can be ticked (every model here is in use or waiting for a job), Select all and Clear are off too.
+      const all = bar.querySelector('[data-pick-all]'), none = bar.querySelector('[data-pick-none]');
+      if (all) all.disabled = open.length === 0 || n === open.length;
+      if (none) none.disabled = n === 0;
       if (needs) {
         needs.disabled = n === 0;
         const form = needs.form || doc.getElementById(needs.getAttribute('form'));
@@ -582,6 +586,22 @@ export function start(doc, win = globalThis) {
   initSigninPicture(doc);
   if (!doc.querySelector?.('.workflow-tabs')) watchJob(doc);
   watchJob(doc, fetch, setTimeout, 5000, 'tests-run');
+  showWhenReady(doc, win);
+}
+
+// The page is shown only after the steps above have added their buttons and hidden what should be hidden, so it does not jump while it loads.
+export function showWhenReady(doc, win = globalThis) {
+  const root = doc.documentElement;
+  if (!root?.classList) return false;
+  const hash = (here(win)?.hash || '').slice(1);
+  const target = hash && doc.getElementById?.(decodeURIComponent(hash));
+  const frame = win.requestAnimationFrame || (f => f());
+  frame(() => {
+    root.classList.add('mm-ready');
+    // A link to a part of the page lands there once everything above it has its final size.
+    if (target && !target.closest?.('[hidden]')) target.scrollIntoView?.({ block: 'start' });
+  });
+  return true;
 }
 
 if (typeof document !== 'undefined') start(document);

@@ -798,7 +798,7 @@ def register(router, ctx):
             (settings, epochs), inputs, name = load_saved(repo), list(indicators.chosen(repo)), 'current settings'
         path = one_off(settings, epochs, inputs=inputs, auto_test=test_too, label=f'Training with the {name}')
         ctx.start_job(f'Model training ({name})', ['train', f'settings={path}'], stoppable=True, repo=repo)
-        return RedirectResponse('/admin/testing#test-model' if test_too else '/admin/models#train-model', 303)
+        return RedirectResponse('/admin/models#train-model', 303)  # training runs first, so its charts are shown; the test follows on the Test page
 
     @router.post('/admin/models/random-runs')
     async def random_runs(request: Request, data=None):
@@ -839,7 +839,7 @@ def register(router, ctx):
             seeds.append(str(seed))
         repo.event('admin', f'{queued} random model{"s" if queued != 1 else ""} queued' + (', each tested after training' if test_too else ', training only')
                    + f'; seeds {", ".join(seeds)}')
-        return RedirectResponse('/admin/testing#test-model' if test_too else '/admin/models#train-model', 303)
+        return RedirectResponse('/admin/models#train-model', 303)  # training runs first, so its charts are shown; the test follows on the Test page
 
     @router.post('/admin/models/settings/random')
     async def random_training_settings(request: Request):
@@ -1045,7 +1045,7 @@ def register(router, ctx):
         path = one_off(settings, epochs, **extra)
         ctx.start_job(f'Model training (clone of {version[:8]})', ['train', f'settings={path}'], stoppable=True, repo=repo)
         repo.event('admin', f'Clone of model {version[:8]} queued' + (' with the same starting weights' if 'seed' in extra else '') + (', then tested' if test_too else ', training only'))
-        return RedirectResponse('/admin/testing#test-model' if test_too else '/admin/models#train-model', 303)
+        return RedirectResponse('/admin/models#train-model', 303)  # training runs first, so its charts are shown; the test follows on the Test page
 
     def random_start(data):
         """The settings the form describes, with random starting values: the network to give fresh values to."""

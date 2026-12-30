@@ -40,6 +40,11 @@ def public_site():
 HEADERS = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY'}
 
 
+def job_running():
+    """Replaced by the admin context with a check of its running jobs."""
+    return False
+
+
 def page(root, title, body, row=None, status=200, active=None, logo=None):
     template = Template((root / 'admin_ui' / 'templates' / 'shell.html').read_text(encoding='utf-8'))
     if row:
@@ -63,7 +68,8 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
         account = f'<a class="top-link" href="{escape(public_site())}" data-keep-theme title="Open the public site"><span aria-hidden="true">⌂</span>&nbsp;Site</a>'
     home = '/admin' if row else escape(public_site())
     # Every signed-in page shows a progress bar under the top bar while a data, training or test job runs.
-    jobbar = ('<div class="job-bar" id="jobBar" data-url="/admin/job" hidden><div class="job-bar-text"><span class="job-dot" aria-hidden="true"></span>'
+    # Drawn already showing while a job runs, so the page does not drop down when the first progress check comes back.
+    jobbar = (f'<div class="job-bar" id="jobBar" data-url="/admin/job"{"" if job_running() else " hidden"}><div class="job-bar-text"><span class="job-dot" aria-hidden="true"></span>'
               '<strong id="jobBarTitle">Working</strong><span id="jobBarDetail" role="status" aria-live="polite"></span>'
               '<span class="job-bar-step" id="jobBarStep" hidden><button type="button" id="jobBarPrev" aria-label="Previous job">‹</button>'
               '<span id="jobBarCount"></span><button type="button" id="jobBarNext" aria-label="Next job">›</button></span>'

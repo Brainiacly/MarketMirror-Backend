@@ -558,4 +558,19 @@ test('pick tools: Select all ticks every enabled box, Clear unticks them, and th
   assert.equal(del.disabled, true);
   const b = document.getElementById('b'); b.checked = true; b.dispatchEvent(new window.Event('change'));
   assert.equal(count.textContent, '1 selected');
+  const empty = page(`<div class="pick-tools" data-pick-tools="z"><button type="button" data-pick-all>Select all</button><button type="button" data-pick-none>Clear</button></div>
+    <input type="checkbox" data-pick="z" disabled>`).document;
+  admin.initPick(empty);
+  assert.equal(empty.querySelector('[data-pick-all]').disabled, true, 'nothing can be ticked, so Select all is off');
+  assert.equal(empty.querySelector('[data-pick-none]').disabled, true);
+});
+
+test('the page shows once it is set up, then lands on the part its address names', () => {
+  const { document } = page('<main><div class="content"><div style="height:2000px"></div><section id="part">x</section></div></main>');
+  let landed = 0;
+  document.getElementById('part').scrollIntoView = () => { landed += 1; };
+  const win = { mmAdminPage: { pathname: '/admin/models', search: '', hash: '#part' }, requestAnimationFrame: (f) => f() };
+  assert.equal(admin.showWhenReady(document, win), true);
+  assert.ok(document.documentElement.classList.contains('mm-ready'));
+  assert.equal(landed, 1);
 });

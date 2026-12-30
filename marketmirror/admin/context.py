@@ -105,6 +105,7 @@ class Context:
         self.watcher = None
         self.memory = None
         self.closed = False
+        ui.job_running = lambda: bool(self.active())  # the job bar is drawn already showing while a job runs
 
     def close(self):
         """The app is shutting down: forget waiting jobs and let the memory watcher stop, so nothing queued starts afterwards."""

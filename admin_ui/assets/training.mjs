@@ -62,10 +62,17 @@ export function logRange(values) {
   return [Math.pow(10, Math.floor(Math.log10(lo) * 4) / 4), Math.pow(10, Math.ceil(Math.log10(hi) * 4) / 4)];
 }
 
+/** Charts are drawn on a canvas, so each one also carries a written summary for screen readers (NFR-PLT-04). */
+export function describe(canvas, text) {
+  canvas?.setAttribute?.("role", "img");
+  canvas?.setAttribute?.("aria-label", text);
+  return text;
+}
+
 function drawLoss(canvas, data, hover) {
   const { ctx, width, height } = setup(canvas);
   const epochs = data.epochs || [];
-  if (!epochs.length) return empty(ctx, width, height, "No training recorded yet. Press Train new model above.");
+  if (!epochs.length) { describe(canvas, "Loss chart: no training recorded yet."); return empty(ctx, width, height, "No training recorded yet. Press Train new model above."); }
   const pad = { l: 58, r: 62, t: 16, b: 30 };
   const W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const maxEpoch = Math.max(data.maximum || 0, epochs[epochs.length - 1].epoch, 1);
@@ -106,8 +113,12 @@ function drawLoss(canvas, data, hover) {
     ctx.stroke();
   };
   ctx.shadowColor = COLORS.training; ctx.shadowBlur = 6; line("training_loss", COLORS.training, Y);
-  ctx.shadowColor = COLORS.validation; line("validation_loss", COLORS.validation, Y); ctx.shadowBlur = 0;
+  // Checking loss is dashed, so the two lines differ by more than color.
+  ctx.shadowColor = COLORS.validation; ctx.setLineDash([6, 4]); line("validation_loss", COLORS.validation, Y); ctx.setLineDash([]); ctx.shadowBlur = 0;
   line("alpha", COLORS.alpha, A, 1.2);
+  const now = epochs[epochs.length - 1], bestRun = (data.ranges || []).reduce((b, r) => (!b || r.average < b.average ? r : b), null);
+  describe(canvas, `Loss by epoch (log scale): training loss solid, checking loss dashed, alpha thin. Epoch ${now.epoch.toLocaleString("en-US")} of ${maxEpoch.toLocaleString("en-US")}: training loss ${fmt(now.training_loss, 4)}, checking loss ${fmt(now.validation_loss, 4)}.`
+    + (bestRun ? ` Best run of epochs: ${bestRun.first.toLocaleString("en-US")} to ${bestRun.last.toLocaleString("en-US")}.` : ""));
   // Alpha changes: amber markers along the top
   ctx.fillStyle = COLORS.alpha;
   for (const ev of (data.events || []).filter((e) => e.kind === "alpha")) {
@@ -128,7 +139,9 @@ function drawLoss(canvas, data, hover) {
 function drawRanges(canvas, data) {
   const { ctx, width, height } = setup(canvas);
   const ranges = data.ranges || [];
-  if (!ranges.length) return empty(ctx, width, height, "Ranges appear after the first range of epochs.");
+  if (!ranges.length) { describe(canvas, "Ranges chart: no ranges yet."); return empty(ctx, width, height, "Ranges appear after the first range of epochs."); }
+  const lowest = ranges.reduce((b, r) => (r.average < b.average ? r : b));
+  describe(canvas, `Average checking loss for each run of epochs (taller is worse). Lowest: ${fmt(lowest.average, 4)} in epochs ${lowest.first.toLocaleString("en-US")} to ${lowest.last.toLocaleString("en-US")}.`);
   const pad = { l: 50, r: 10, t: 10, b: 26 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const values = ranges.map((r) => r.average), lo = Math.min(...values), hi = Math.max(...values);
   const bw = W / ranges.length;
@@ -143,7 +156,8 @@ function drawRanges(canvas, data) {
 
 function drawBars(canvas, rows, emptyText) {
   const { ctx, width, height } = setup(canvas);
-  if (!rows.length) return empty(ctx, width, height, emptyText);
+  if (!rows.length) { describe(canvas, emptyText); return empty(ctx, width, height, emptyText); }
+  describe(canvas, "Average miss, LSTM (top bar) against baseline (bottom bar). " + rows.map((r) => `${r.name}: LSTM ${fmt(r.lstm, 2)}, baseline ${fmt(r.baseline, 2)}${r.unit ? ` ${r.unit}` : ""}.`).join(" "));
   const pad = { l: 132, r: 110, t: 8, b: 20 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const top = Math.max(...rows.flatMap((r) => [r.lstm, r.baseline, r.allowance || r.limit].filter(Number.isFinite)), 1) * 1.1;
   const X = (v) => pad.l + (v / top) * W, rowH = H / rows.length;
@@ -214,13 +228,17 @@ export function trainGuesses(trainChart) {
 }
 
 const LINE_COLORS = ["#22d3ee", "#f472b6", "#fbbf24", "#a78bfa", "#34d399"];
+// Each output also has its own line pattern, so the lines can be told apart without color.
+const LINE_DASHES = [[], [8, 4], [2, 3], [10, 3, 2, 3], [4, 4]];
 
 /** One line per output: the average miss on the checking months at each charted epoch. Falling lines mean the model is learning. */
 export function drawErrors(canvas, points) {
   const { ctx, width, height } = setup(canvas);
   const list = (points || []).filter((p) => p && p.errors);
-  if (list.length < 2) return empty(ctx, width, height, "The average miss for each output appears here a few epochs into training.");
+  if (list.length < 2) { describe(canvas, "Average miss for each output: appears a few epochs into training."); return empty(ctx, width, height, "The average miss for each output appears here a few epochs into training."); }
   const keys = Object.keys(list[0].errors);
+  describe(canvas, `Average miss on the checking months for each output, epoch ${list[0].epoch.toLocaleString("en-US")} to ${list.at(-1).epoch.toLocaleString("en-US")}. Now: `
+    + keys.map((k) => `${SERIES_NAMES[k] || k} ${fmt(list.at(-1).errors[k], 2)}`).join(", ") + ".");
   const pad = { l: 52, r: 16, t: 14, b: 54 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const values = list.flatMap((p) => keys.map((k) => p.errors[k])).filter(Number.isFinite);
   const hi = Math.max(...values, 0.0001), lo = 0;
@@ -230,12 +248,13 @@ export function drawErrors(canvas, points) {
   for (let k = 0; k <= 4; k += 1) { const v = (hi * k) / 4, y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 2), pad.l - 6, y + 4); }
   ctx.textAlign = "center"; ctx.fillText(`epoch ${first.toLocaleString("en-US")}`, pad.l + 30, height - 36); ctx.fillText(`epoch ${last.toLocaleString("en-US")}`, width - pad.r - 40, height - 36);
   keys.forEach((k, i) => {
-    ctx.strokeStyle = LINE_COLORS[i % LINE_COLORS.length]; ctx.lineWidth = 2; ctx.beginPath();
+    ctx.strokeStyle = LINE_COLORS[i % LINE_COLORS.length]; ctx.lineWidth = 2; ctx.setLineDash(LINE_DASHES[i % LINE_DASHES.length]); ctx.beginPath();
     let started = false;
     for (const p of list) { const v = p.errors[k]; if (!Number.isFinite(v)) continue; started ? ctx.lineTo(X(p.epoch), Y(v)) : ctx.moveTo(X(p.epoch), Y(v)); started = true; }
     ctx.stroke();
     const x = pad.l + (i % 3) * Math.max(120, W / 3), y = height - 16 + Math.floor(i / 3) * 0;
-    ctx.fillStyle = LINE_COLORS[i % LINE_COLORS.length]; ctx.fillRect(x, height - 20 - Math.floor(i / 3) * 0, 12, 4);
+    // The key shows each line's pattern as well as its color.
+    ctx.strokeStyle = LINE_COLORS[i % LINE_COLORS.length]; ctx.beginPath(); ctx.moveTo(x, height - 18); ctx.lineTo(x + 14, height - 18); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = COLORS.muted; ctx.textAlign = "left"; ctx.fillText(SERIES_NAMES[k] || k, x + 16, y - 10 + (i >= 3 ? 14 : 0));
   });
   return true;
@@ -402,7 +421,7 @@ export function render(doc, data, hover = null) {
   const refit = doc.getElementById("refitChart");
   if (refit && !refit.closest("[hidden]")) drawRefit(refit, data.refits || []);
   const current = (data.refits || []).at(-1);
-  if (current) setText(doc, "refitNote", `${current.label}: epoch ${(current.points.at(-1)?.[0] || 0).toLocaleString("en-US")} of ${Number(current.total || 0).toLocaleString("en-US")}. Cyan: training loss; magenta: checking loss (log scale).`);
+  if (current) setText(doc, "refitNote", `${current.label}: epoch ${(current.points.at(-1)?.[0] || 0).toLocaleString("en-US")} of ${Number(current.total || 0).toLocaleString("en-US")}. Solid line: training loss; dashed line: checking loss (log scale).`);
   const periods = doc.getElementById("periodTable");
   if (periods) periods.innerHTML = periodTable(data.periods || []);
   const note = doc.getElementById("downturnNote");
@@ -421,7 +440,9 @@ export function render(doc, data, hover = null) {
 export function drawRefit(canvas, refits) {
   const { ctx, width, height } = setup(canvas);
   const run = refits.at(-1);
-  if (!run || !run.points.length) return empty(ctx, width, height, "The retraining chart appears when testing reaches step 3.");
+  if (!run || !run.points.length) { describe(canvas, "Retraining chart: appears when testing reaches step 3."); return empty(ctx, width, height, "The retraining chart appears when testing reaches step 3."); }
+  const at = run.points.at(-1);
+  describe(canvas, `${run.label}: epoch ${at[0].toLocaleString("en-US")} of ${Math.max(run.total || 1, at[0]).toLocaleString("en-US")}. Training loss ${fmt(at[1], 4)} (solid), checking loss ${fmt(at[2], 4)} (dashed).`);
   const pad = { l: 58, r: 16, t: 14, b: 30 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const [lo, hi] = logRange(run.points.flatMap((p) => [p[1], p[2]]));
   const total = Math.max(run.total || 1, run.points.at(-1)[0]);
@@ -429,11 +450,12 @@ export function drawRefit(canvas, refits) {
   ctx.strokeStyle = COLORS.grid; ctx.fillStyle = COLORS.muted; ctx.textAlign = "right";
   for (let k = 0; k <= 3; k += 1) { const v = 10 ** (Math.log10(lo) + ((Math.log10(hi) - Math.log10(lo)) * k) / 3); const y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 3), pad.l - 6, y + 4); }
   ctx.textAlign = "center"; ctx.fillText(`epoch ${total.toLocaleString("en-US")}`, width - pad.r - 30, height - 10); ctx.fillText("0", pad.l, height - 10);
-  for (const [i, color] of [[1, COLORS.training], [2, COLORS.validation]]) {
-    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+  for (const [i, color, dash] of [[1, COLORS.training, []], [2, COLORS.validation, [6, 4]]]) {
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash); ctx.beginPath();
     run.points.filter((p) => Number.isFinite(p[i]) && p[i] > 0).forEach((p, n) => (n ? ctx.lineTo(X(p[0]), Y(p[i])) : ctx.moveTo(X(p[0]), Y(p[i]))));
     ctx.stroke();
   }
+  ctx.setLineDash([]);
   return true;
 }
 

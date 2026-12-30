@@ -309,8 +309,8 @@ def test_the_job_bar_is_drawn_showing_while_a_job_runs(tmp_path):
     old = ui.job_running
     try:
         ui.job_running = lambda: False
-        assert 'id="jobBar" data-url="/admin/job" hidden>' in ui.page(root, 'T', '<p>x</p>', row).body.decode()
+        assert 'id="jobBar" role="region" aria-label="Job progress" data-url="/admin/job" hidden>' in ui.page(root, 'T', '<p>x</p>', row).body.decode()
         ui.job_running = lambda: True
-        assert 'id="jobBar" data-url="/admin/job">' in ui.page(root, 'T', '<p>x</p>', row).body.decode()
+        assert 'id="jobBar" role="region" aria-label="Job progress" data-url="/admin/job">' in ui.page(root, 'T', '<p>x</p>', row).body.decode()
     finally:
         ui.job_running = old

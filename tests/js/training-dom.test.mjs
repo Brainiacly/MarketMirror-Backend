@@ -380,3 +380,18 @@ test('Stop, Pause and Continue act on the job shown in the Show list', async () 
   t.syncStop(document, { stop: { test: false } });
   assert.deepEqual([...document.querySelectorAll('input[name=job]')].map((i) => i.value), ['kind:test', 'kind:test'], 'with no test shown, the newest test');
 });
+
+test('every admin chart has a written summary and its lines differ by pattern, not color alone (NFR-PLT-04)', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { document } = page('<canvas id="refit" height="200"></canvas><canvas id="errs" height="200"></canvas>');
+  const refit = document.getElementById('refit');
+  t.drawRefit(refit, [{ label: 'Downturn copy', total: 1000, points: [[20, 0.9, 1.1], [40, 0.7, 0.95]] }]);
+  assert.equal(refit.getAttribute('role'), 'img');
+  assert.match(refit.getAttribute('aria-label'), /Downturn copy: epoch 40 of 1,000\. Training loss 0\.7.* \(solid\), checking loss 0\.95.* \(dashed\)/);
+  assert.ok(refit.getContext().calls.some((c) => c[0] === 'setLineDash' && Array.isArray(c[1]) && c[1].length), 'checking loss is dashed');
+  const errs = document.getElementById('errs');
+  t.drawErrors(errs, [{ epoch: 10, errors: { home: 2, rent: 3 } }, { epoch: 20, errors: { home: 1.5, rent: 2.5 } }]);
+  assert.match(errs.getAttribute('aria-label'), /Now: Home values \(middle\) 1\.5.*, Rent 2\.5/);
+  const dashes = errs.getContext().calls.filter((c) => c[0] === 'setLineDash').map((c) => JSON.stringify(c[1]));
+  assert.ok(new Set(dashes).size >= 2, 'each output has its own line pattern');
+});

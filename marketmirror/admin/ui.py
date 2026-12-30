@@ -51,7 +51,7 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
         current = SECTION_OF.get(active, active)
         held = int(row.get('held') or 0) if hasattr(row, 'get') else 0
         links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == current else ""}><span class="icon" aria-hidden="true">{icon}</span>'
-                        f'<span class="label">{label}</span>' + (f'<span class="nav-count" aria-label="{held} held revisions waiting">{held}</span>' if key == 'data' and held else '') + '</a>'
+                        f'<span class="label">{label}</span>' + (f'<span class="nav-count"><span aria-hidden="true">{held}</span><span class="visually-hidden">{held} held revisions waiting</span></span>' if key == 'data' and held else '') + '</a>'
                         for key, href, label, icon in SECTIONS)
         sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
@@ -164,7 +164,7 @@ def output(ident, text, label='Output'):
     return (f'<details class="output"><summary class="output-head"><strong>{escape(label)}</strong><span class="hint">Show or hide the full output</span></summary>'
             f'<span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="{ident}" aria-label="Copy {escape(label.lower())}">Copy</button>'
             f'<button class="btn btn-secondary" type="button" data-clear="{ident}" title="Clears this view; the saved log is not changed" aria-label="Clear this view of {escape(label.lower())}">Clear</button></span>'
-            f'<pre id="{ident}" class="log" tabindex="0" aria-label="{escape(label)} (scrolls inside this box)">{escape(text)}</pre></details>')
+            f'<pre id="{ident}" class="log" role="log" tabindex="0" aria-label="{escape(label)} (scrolls inside this box)">{escape(text)}</pre></details>')
 
 
 def field(label, control, note=''):

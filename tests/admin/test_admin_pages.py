@@ -684,7 +684,7 @@ def test_models_has_unnumbered_tabs_and_data_and_held_are_their_own_pages(client
     from marketmirror.data.maintenance import hold
     hold(repo, [dict(source='home', month='2020-01', old_value=1., new_value=9.)])
     page = client.get('/admin/models').text
-    assert '<span class="label">Data updates</span><span class="nav-count" aria-label="1 held revisions waiting">1</span>' in page
+    assert '<span class="label">Data updates</span><span class="nav-count"><span aria-hidden="true">1</span><span class="visually-hidden">1 held revisions waiting</span></span>' in page
 
 
 def test_fred_key_is_status_only_on_settings(client, monkeypatch, tmp_path):
@@ -936,7 +936,7 @@ def test_dashboard_lists_what_needs_attention_first(repo, client):
     model(repo, 'a' * 32, 'approved', display_name='Spring run')
     page = client.get('/admin').text
     # Messages are not listed on the Dashboard; the Alerts window shows a count and the messages are on its page.
-    assert 'FRED download failed' not in page and '1 new from visitors' in page and 'aria-label="2 to look at"' in page
+    assert 'FRED download failed' not in page and '1 new from visitors' in page and '<span class="visually-hidden">2 to look at</span>' in page
     assert 'Spring run (aaaaaaaa)' in page
 
 def test_every_public_page_gets_the_scheduled_maintenance_with_its_view(client):
@@ -968,7 +968,7 @@ def test_months_filled_in_later_wait_in_held_revisions(repo, client, monkeypatch
     assert held['month'] == '2020-02' and held['old_value'] is None and held['new_value'] == 3.1 and held['id'] < 0
     page = client.get('/admin/held').text
     assert 'Missing (estimated)' in page and 'Filled in' in page and 'months that were missing but a later update filled in' in page
-    assert 'aria-label="1 held revisions waiting"' in page
+    assert '<span class="visually-hidden">1 held revisions waiting</span>' in page
     assert client.post('/admin/revision-decision', data={'token': token, 'id': str(held['id']), 'decision': 'accept'}, follow_redirects=False).status_code == 303
     assert '2020-02' in {r['month'] for r in repo.rows(select(schema.observations))} and maintenance.pending_revisions(repo) == []
     assert client.post('/admin/revision-decision', data={'token': token, 'id': str(held['id']), 'decision': 'reject'}).status_code == 422

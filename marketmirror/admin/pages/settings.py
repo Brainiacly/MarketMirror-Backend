@@ -133,7 +133,9 @@ def calculations_card(repo, t):
                      + ''.join(f'<option value="{k}"{" selected" if k == pick else ""}>{ui.escape(v)}</option>' for k, v in opts) + '</select></label>')
             if not years:
                 extra += '<span class="hint">National numbers appear here after Get national numbers below.</span>'
-        return ui.field(label, box + f'<span class="hint" id="hint-{name}">{ui.escape(hint)} Default {as_text(name, calc_settings.REPORT[name])}.</span>' + extra)
+        # The source menu sits beside the number's label, not inside it: a label holds one control (W3C HTML).
+        return ('<div class="field-with-source">' + ui.field(label, box + f'<span class="hint" id="hint-{name}">{ui.escape(hint)} Default {as_text(name, calc_settings.REPORT[name])}.</span>')
+                + extra + '</div>')
 
     def group(title, names):
         return f'<fieldset class="calc-group"><legend>{ui.escape(title)}</legend><div class="fields three">' + ''.join(one(n) for n in names) + '</div></fieldset>'
@@ -305,7 +307,7 @@ def register(router, ctx):
                    '<div class="pv-controls" role="group" aria-label="Preview options"><label>Page <select data-pv="page">'
                    + ''.join(f'<option value="{v}">{l}</option>' for v, l in (('index.html', 'Home'), ('compare.html', 'Compare'), ('results.html', 'Results'), ('learn.html', 'Help')))
                    + '</select></label><span class="seg" role="group" aria-label="Screen size"><button type="button" data-pv-size="desktop" aria-pressed="true">Computer</button>'
-                   '<button type="button" data-pv-size="phone" aria-pressed="false">Phone</button></span><a class="pv-open" data-pv-open target="_blank" rel="noopener">Open in a new tab</a></div>'
+                   '<button type="button" data-pv-size="phone" aria-pressed="false">Phone</button></span><a class="pv-open" data-pv-open href="' + ui.escape(ui.public_site()) + '" target="_blank" rel="noopener">Open in a new tab</a></div>'
                    '<div class="pv-frame-wrap"><iframe class="pv-frame" title="Preview of the public site" loading="lazy"></iframe></div>'
                    '<p class="hint">Preview only: nothing changes for visitors until you select Save.</p></div>')
         groups['site'] += ui.card('How the public site looks', settings_form('settings/view', t, 'Save', pick) + preview, 'view',

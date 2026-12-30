@@ -50,7 +50,7 @@ def register(router, ctx):
 
         def tile(label, value, kind, href, detail='', badge=0, bad=False):
             # A small number in the corner says this window has something to look at; the details are on its page.
-            mark = (f'<span class="tile-badge{" bad" if bad else ""}" aria-label="{badge} to look at">{badge}</span>' if badge else '')
+            mark = (f'<span class="tile-badge{" bad" if bad else ""}"><span aria-hidden="true">{badge}</span><span class="visually-hidden">{badge} to look at</span></span>' if badge else '')
             return (f'<a class="stat {kind}" href="{href}"><span class="stat-label">{ui.escape(label)} {mark}</span><strong>{value}</strong>'
                     + (f'<span class="stat-detail">{detail}</span>' if detail else '') + '</a>')
 

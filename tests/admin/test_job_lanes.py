@@ -127,7 +127,7 @@ def test_dashboard_shows_counts_and_dismiss_still_clears(repo, client):
     with repo.engine.begin() as c:
         alert = c.execute(insert(schema.alerts).values(category='failed', message='Download failed. Details.', email_status='off', created_at=schema_now())).inserted_primary_key[0]
     page = client.get('/admin').text
-    assert 'Download failed' not in page and 'aria-label="1 to look at"' in page, 'the Dashboard shows a count, not the message'
+    assert 'Download failed' not in page and '<span class="visually-hidden">1 to look at</span>' in page, 'the Dashboard shows a count, not the message'
     assert client.post('/admin/dashboard/dismiss', data={'token': token, 'kind': 'nope', 'id': '1'}).status_code == 422
     assert client.post('/admin/dashboard/dismiss', data={'token': token, 'kind': 'alert', 'id': str(alert)}, follow_redirects=False).status_code == 303
     assert repo.rows(select(schema.alerts.c.cleared_at))[0]['cleared_at'] is not None

@@ -265,8 +265,7 @@ def _test(c):
     p = c.execute(select(d.acceptance_policies).order_by(d.acceptance_policies.c.policy_id.desc()).limit(1)).mappings().first()
     if p is None:
         return {}
-    out = {'tolerance': p['tolerance_pct'], 'downturn_allowance': p['downturn_allowance_pct'], 'beat_baseline': p['must_beat_baseline'],
-           'margin': p['baseline_margin_pct']}
+    out = {'margin': p['baseline_margin_pct']}
     for r in c.execute(select(d.policy_limits).where(d.policy_limits.c.policy_id == p['policy_id'])).mappings():
         if r['measure'] in GROUPS:
             out[f"limit_{r['measure']}_{r['horizon_months']}"] = r['max_error']
@@ -280,9 +279,8 @@ def _save_test(c, v):
     full = dict(asdict(TestSettings()), **(v or {}))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     pid = c.execute(insert(d.acceptance_policies).values(effective_from=now, note='Restored defaults' if not v else 'Saved on Models > Testing',
-                                                         must_beat_baseline=bool(full['beat_baseline']), baseline_margin_pct=float(full['margin']),
-                                                         tolerance_pct=float(full['tolerance']),
-                                                         downturn_allowance_pct=float(full['downturn_allowance']))).inserted_primary_key[0]
+                                                         must_beat_baseline=True, baseline_margin_pct=float(full['margin']),
+                                                         tolerance_pct=0.0, downturn_allowance_pct=0.0)).inserted_primary_key[0]
     c.execute(insert(d.policy_horizons), [dict(policy_id=pid, horizon_months=h) for h in HORIZONS])
     c.execute(insert(d.policy_limits), [dict(policy_id=pid, measure=g, horizon_months=h, max_error=float(full[f'limit_{g}_{h}']))
                                         for g in GROUPS for h in HORIZONS])

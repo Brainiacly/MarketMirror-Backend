@@ -208,14 +208,22 @@ def audit(root, record):
         lstm = float(np.mean([x['lstm_miss'] for x in r])) if r else None
         base = float(np.mean([x['baseline_miss'] for x in r])) if r else None
         limit = stored.get('error_limit')
-        recomputed = decide(lstm, base, limit, rules.get('beat_baseline', True))
+        recomputed = decide(lstm, base, limit, True)
         # Home values may move from LSTM to the baseline after the downturn test; that step uses a separate refit and is checked against its stored numbers.
         expected = stored.get('method', 'none')
         downturn = ((meta.get('downturn_evaluation') or {}).get('series') or {}).get(key) or {}
         after_downturn = recomputed
-        if key.startswith('home') and recomputed == 'lstm' and downturn.get('lstm') is not None and downturn.get('statistical') is not None:
-            factor = 1 + float(rules.get('downturn_allowance', 0) or 0) / 100
-            if downturn['lstm'] > downturn['statistical'] * factor:
+        checks = stored.get('period_checks')
+        if checks is not None:
+            # NFR-MOD-03, every test period: the LSTM must pass each earlier period and the downturn, or the baseline must, or nothing is used.
+            if key.startswith('home') and not any(c.get('downturn') for c in checks):
+                after_downturn = 'none'
+            elif recomputed == 'lstm' and not all(c.get('lstm_passed') for c in checks):
+                after_downturn = 'statistical' if base is not None and limit is not None and base <= limit and all(c.get('baseline_passed') for c in checks) else 'none'
+            elif recomputed == 'statistical' and not all(c.get('baseline_passed') for c in checks):
+                after_downturn = 'none'
+        elif key.startswith('home') and recomputed == 'lstm' and downturn.get('lstm') is not None and downturn.get('statistical') is not None:
+            if downturn['lstm'] > downturn['statistical']:
                 after_downturn = 'statistical' if base is not None and limit is not None and base <= limit else 'none'
         result['forecasts'][key] = {
             'name': NAMES[key], 'unit': 'points' if key == 'stock' else '%', 'forecasts': len(r), 'stored_forecasts': stored.get('test_origins'),
@@ -224,7 +232,8 @@ def audit(root, record):
             'method': after_downturn, 'stored_method': expected, 'method_matches': after_downturn == expected or (expected == 'none' and stored.get('reason', '').startswith('Insufficient')),
             'downturn_lstm': downturn.get('lstm'), 'downturn_baseline': downturn.get('statistical'),
             'lstm_closer': sum(1 for x in r if x['lstm_closer']), 'better_by': better_by(lstm, base),
-            'periods': periods_of(meta, key), 'downturn_passed': downturn_passed(key, downturn, rules),
+            'periods': periods_of(meta, key), 'downturn_passed': downturn_passed(key, downturn, rules, stored),
+            'range_check': stored.get('range_check'),
             'largest_lstm_miss': max((x['lstm_miss'] for x in r), default=None), 'largest_baseline_miss': max((x['baseline_miss'] for x in r), default=None)}
     result['all_match'] = not problems and all(f['lstm_matches'] and f['baseline_matches'] and f['method_matches'] for f in result['forecasts'].values() if f['stored_lstm'] is not None or f['lstm'] is not None)
     return result
@@ -246,11 +255,15 @@ def periods_of(meta, key):
     return {'beaten': sum(1 for r in tested if r['lstm_better']), 'tested': len(tested), 'rows': rows}
 
 
-def downturn_passed(key, downturn, rules):
-    """Home values only: whether the LSTM missed no more than the baseline (times the allowance) in the downturn test; None when it does not apply."""
+def downturn_passed(key, downturn, rules, stored=None):
+    """Home values only: whether the method in use passed the downturn test (within the limit, and for the LSTM below the baseline);
+    None when it does not apply. Models tested before the every-period rule: the LSTM missed no more than the baseline."""
     if not key.startswith('home') or downturn.get('lstm') is None or downturn.get('statistical') is None:
         return None
-    return downturn['lstm'] <= downturn['statistical'] * (1 + float(rules.get('downturn_allowance', 0) or 0) / 100)
+    check = next((c for c in (stored or {}).get('period_checks') or [] if c.get('downturn')), None)
+    if check is not None:
+        return bool(check['baseline_passed'] if (stored or {}).get('method') == 'statistical' else check['lstm_passed'])
+    return downturn['lstm'] <= downturn['statistical']
 
 
 def cached(root, record):

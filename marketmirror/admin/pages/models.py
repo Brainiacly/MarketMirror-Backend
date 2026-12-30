@@ -36,7 +36,7 @@ def accuracy(meta, label=''):
     legend = ('<p class="note"><strong>How to read this.</strong> Each error is how far off the 12-month-ahead forecasts were on months the model never saw. '
               'Home values and rent use <strong>MAPE</strong> (mean absolute percentage error: the average miss, in percent). '
               'Stock returns use <strong>MAE</strong> (mean absolute error: the average miss, in percentage points). Lower is better. '
-              'The <strong>baseline</strong> is a simple trend forecast; the LSTM is used only when it beats the baseline and is within the allowed error. '
+              'The <strong>baseline</strong> carries the last value forward (the long-run average for stock returns); the LSTM is used only when it beats the baseline and is within the allowed error. '
               '<a href="/admin/learn#accuracy">Learn more</a></p>')
     return (ui.table(['Series', 'LSTM error (MAPE or MAE)', 'Baseline error', 'Allowed error', 'Forecast method', 'Why'], rows, 'Evaluation results' + (f', {label}' if label else '')) + legend) if rows else '<p>Not tested yet. Select Run model tests.</p>'
 
@@ -62,7 +62,7 @@ def section_of(m):
 def downturn_results(meta):
     """Each home value forecast's downturn test result, by the rule the test used (NFR-MOD-03): True passed, False failed; no test saved: empty."""
     down = meta.get('downturn_evaluation') or {}
-    allowance = ((meta.get('test_settings') or {}).get('downturn_allowance') or 0)
+    allowance = 0  # Table 10 has no downturn allowance
     out = {}
     for key, v in (down.get('series') or {}).items():
         if not key.startswith('home'):
@@ -283,7 +283,7 @@ def settings_form(repo, t, parts=False):
 
 
 def test_settings_form(repo, t):
-    """Test settings: the pass rules (Table 10 limits at each horizon, the baseline rule and margin, tolerance, downturn allowance), apart from training."""
+    """Test settings: the pass rules (Table 10 limits at each horizon and the optional baseline margin), apart from training."""
     from marketmirror.forecasting import test_settings as tests_config
     current = tests_config.load(repo)
     head = ''.join(f'<th scope="col">{h} months</th>' for h in tests_config.HORIZONS)
@@ -300,9 +300,7 @@ def test_settings_form(repo, t):
             f'even if your setting is looser.</caption><thead><tr><th scope="col">Series</th>{head}</tr></thead><tbody>{body}</tbody></table>')
     others = ''.join(ui.field(label, ui.number(name, low, high, ui.exact(getattr(current, name)), step) + f'<small class="hint">{ui.escape(hint)}</small>')
                      for name, label, hint, low, high, step in tests_config.OTHER_FIELDS)
-    beat = (f'<select name="beat_baseline"><option value="true"{" selected" if current.beat_baseline else ""}>Yes (the standard rule)</option>'
-            f'<option value="false"{"" if current.beat_baseline else " selected"}>No, the limit is enough (below the standard)</option></select>')
-    others += ui.field('LSTM must beat the baseline', beat + '<small class="hint">Beating the baseline is the main test.</small>')
+    others += ui.field('LSTM must beat the baseline', '<p class="hint">Always. Beating the baseline is the main test; the margin above is the only exception allowed.</p>')
     if tests_config.is_default(current):
         tag = ui.status_tag('Default values')
     elif tests_config.meets_report(current):

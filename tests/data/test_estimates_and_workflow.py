@@ -88,8 +88,20 @@ def test_pipeline_steps_use_one_lock(tmp_path, monkeypatch):
     from marketmirror.finance import national_values
     monkeypatch.setattr(secrets, 'fred_key', lambda root=None: 'k')
     monkeypatch.setattr(national_values, 'refresh', lambda repo, progress=None, **_: calls.append('national'))
+    # The BLS rent indexes that fill San Diego rent before Zillow come with every full update.
+    from marketmirror.data import indicators
+    monkeypatch.setattr(indicators, 'download', lambda repo, progress=None, stop_requested=None, force=False, only=None: calls.append('rent indexes ' + ','.join(only)))
     pipeline.update_data(Mock(), calls.append)
-    assert calls[1:] == ['refresh', 'prepare', 'national', 'Data update finished']
+    assert calls[1:] == ['refresh', 'rent indexes rent_cpi_sd,rent_cpi_us', 'prepare', 'national', 'Data update finished']
+    calls.clear()
+    pipeline.update_data(Mock(), calls.append, only=['home'])
+    assert not any(c.startswith('rent indexes') for c in calls), 'a partial update leaves the rent indexes alone'
+    calls.clear()
+    def broken(*a, **kw):
+        raise RuntimeError('offline')
+    monkeypatch.setattr(indicators, 'download', broken)
+    pipeline.update_data(Mock(), calls.append)
+    assert 'Rent indexes not updated: RuntimeError; stored values kept' in calls and 'prepare' in calls
     calls.clear()
     pipeline.update_data(Mock(), calls.append, stop_requested=lambda: True)
     assert calls[-1].startswith('Data update stopped') and 'prepare' not in calls

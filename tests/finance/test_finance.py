@@ -28,10 +28,12 @@ def test_simulation(kind,term):
     assert r['down_payment']==61000
 @pytest.mark.parametrize('cash',[0,5000])
 def test_insufficient_cash(cash):
-    # Too little cash still runs: the buyer starts owing the shortfall, and that debt earns no stock return.
+    # Too little cash still runs in the calculation (the API refuses it first): the buyer starts owing the shortfall, and that debt earns
+    # no stock return; it is charged the month's borrowing rate instead, like any balance below zero.
     r=simulate(rows(),cash)
     assert r['initial_shortfall']>0 and r['underfunded'] and r['initial_buyer_investment']==pytest.approx(-r['initial_shortfall'])
-    assert r['monthly'][0]['buyer_gain']==0
+    first=r['monthly'][0]
+    assert first['buyer_gain']==pytest.approx(first['buyer_opening']*first['borrow_rate']/1200) and first['buyer_gain']<0
 def test_invalid():
     with pytest.raises(ValueError):simulate(rows()[:1],20000)
     with pytest.raises(ValueError):simulate(rows(),50000,closing=1)

@@ -45,18 +45,3 @@ def test_the_fields_are_offered_as_indicators():
     assert indicators.BY_KEY['cape'].page == 'https://shillerdata.com/' and indicators.BY_KEY['yield10'].url.endswith('GS10')
     from marketmirror.forecasting import five_series
     assert {'treasury_long', 'cape', 'dividend_yield'} <= set(five_series.OPTIONAL)
-
-
-def test_early_mortgage_rates_follow_the_treasury_rate_of_the_time():
-    rates = {str(m): 9.0 for m in pd.period_range('1971-04', '1981-03', freq='M')}
-    treasury = {str(m): 6.0 for m in pd.period_range('1971-04', '1981-03', freq='M')}
-    treasury.update({'1955-06': 2.8, '1965-06': 4.2})
-    early = extend.rate_from_treasury(rates, treasury)
-    assert early['1955-06']['value'] == pytest.approx(5.8) and early['1965-06']['value'] == pytest.approx(7.2)
-    assert '+3.00 points' in early['1955-06']['method'] and early['1955-06']['source'] == 'treasury_long'
-    assert extend.rate_from_treasury(rates, {}) == {} and extend.rate_from_treasury({}, treasury) == {}
-    gaps = {'rate': {'1955-06': {'value': 9.0, 'method': 'Estimated backward from the average of the first ten years of data'},
-                     '1965-06': {'value': 9.0, 'method': 'Something else'}}}
-    comparison.early_rates({'rate': rates}, gaps, treasury)
-    assert gaps['rate']['1955-06']['value'] == pytest.approx(5.8) and gaps['rate']['1965-06']['value'] == 9.0
-    assert comparison.treasury_rates(object()) == {}

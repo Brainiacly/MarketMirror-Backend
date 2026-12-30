@@ -205,7 +205,7 @@ def create_app(repo=None, admin=True):
     def data():
         monthly=service.comparison_month_options(app.state.repo)
         from marketmirror.operations.notices import upcoming
-        # data_start, data_end and years drive the Comparison Inputs screen: every starting year from 1950, with estimates before the verified data and forecasts after it (finance/extend.py).
+        # data_start, data_end and years drive the Comparison Inputs screen: starting years from the first month the market data supports to the end of the 10-year forecast (FR-MISS-02).
         span=service.availability(monthly)
         return dict(maintenance=upcoming(app.state.repo),cities=list(service.CITIES),loan_terms=loan_terms.offered(app.state.repo),data_start=span['data_start'],data_end=span['data_end'],years=span['years'],**service.verified_range(app.state.repo),
                     coverage=service.coverage(app.state.repo),comparison_options=service.comparison_options(app.state.repo,monthly),comparison_month_options=monthly,minimum_cash=service.minimum_cash_lookup(app.state.repo),low_cash_margin=__import__('marketmirror.finance.calc_settings',fromlist=['value']).value('low_cash_margin'),

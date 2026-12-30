@@ -368,7 +368,13 @@ test('testing step 3: the retrained copy draws its loss, and each earlier period
   assert.match(one, /1 of 4 periods scored/);
   assert.match(one, /2\.50% vs 6\.36%/);
   assert.match(one, /2\.20 pts vs 2\.17 pts <span class="tag warn">Baseline/);
-  assert.match(one, /LSTM better in<\/strong><\/td><td>1 of 1<\/td><td>0 of 1/);
+  assert.match(one, /LSTM passed in<\/strong><\/td><td>1 of 1<\/td><td>0 of 1 \(must be all\)/);
+  const limited = t.periodTable([{ number: 1, of: 1, first: "2016-12", last: "2018-11", series: [
+    { key: "home", name: "Home values (middle)", lstm: 6.5, baseline: 7.0, better: true, limit: 5.0, unit: "%" },
+    { key: "rent", name: "Rent", lstm: 7.0, baseline: 6.5, better: false, limit: 6.0, unit: "%" }] }]);
+  assert.match(limited, /6\.50% vs 7\.00% \(limit 5\.0%\) <span class="tag bad">Neither passes<\/span>/, "beating the baseline is not enough over the limit");
+  assert.match(limited, /7\.00% vs 6\.50% \(limit 6\.0%\) <span class="tag bad">Neither passes<\/span>/);
+  assert.match(limited, /LSTM passed in<\/strong><\/td><td>0 of 1 \(must be all\)/);
 });
 
 test('Stop, Pause and Continue act on the job shown in the Show list', async () => {

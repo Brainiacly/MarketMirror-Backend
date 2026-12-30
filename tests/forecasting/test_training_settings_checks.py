@@ -52,8 +52,11 @@ def test_random_settings_skip_heavy_and_refused_sizes_and_give_up_when_nothing_f
 def test_the_baseline_rule_its_words_and_loading_old_or_broken_test_settings(monkeypatch):
     from marketmirror.forecasting import test_settings as rules
     from marketmirror.operations import automation
-    off = rules.validate({'beat_baseline': 'off'})
-    assert off.beats(9.0, 1.0) and off.rule_text() == 'the baseline rule is off'
+    # Table 10 fixes these: an old saved switch, tolerance or downturn allowance is ignored, and the LSTM must still beat the baseline.
+    off = rules.validate({'beat_baseline': 'off', 'tolerance': 20, 'downturn_allowance': 50})
+    assert not off.beats(9.0, 1.0) and off.rule_text() == 'lower than the baseline'
+    assert off.tolerance == 0 and off.downturn_allowance == 0 and off.beat_baseline is True and off.tolerance_factor == 1 and off.downturn_factor == 1
+    assert [f[0] for f in rules.OTHER_FIELDS] == ['margin']
     margin = rules.validate({'margin': 10})
     assert margin.beats(1.1, 1.0) and not margin.beats(1.2, 1.0) and 'within 10%' in margin.rule_text()
     assert not rules.DEFAULTS.beats(None, 1.0) and not rules.DEFAULTS.beats(1.0, None) and rules.DEFAULTS.rule_text() == 'lower than the baseline'

@@ -459,7 +459,7 @@ export function drawRefit(canvas, refits) {
   return true;
 }
 
-/** Earlier periods as each is scored: every forecast's LSTM and baseline average miss, and which was better. */
+/** Earlier periods as each is scored: every forecast's LSTM and baseline average miss against the limit, and whether each passed (NFR-MOD-03). */
 export function periodTable(periods) {
   if (!periods.length) return '<p class="lab-note">No earlier periods scored yet. They are scored one at a time in testing step 3.</p>';
   const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -470,10 +470,14 @@ export function periodTable(periods) {
     const s = p.series.find((x) => x.key === k);
     if (!s || s.lstm === null || s.baseline === null) return "<td>—</td>";
     const u = s.unit === "pts" ? " pts" : "%";
-    return `<td>${fmt(s.lstm, 2)}${u} vs ${fmt(s.baseline, 2)}${u} <span class="tag ${s.better ? "ok" : "warn"}">${s.better ? "LSTM" : "Baseline"}</span></td>`;
+    const limit = Number.isFinite(s.limit) ? s.limit : null;
+    const lstmPass = s.better && (limit === null || s.lstm <= limit), basePass = limit === null || s.baseline <= limit;
+    const verdict = lstmPass ? ["ok", "LSTM passes"] : basePass ? ["warn", "Baseline passes"] : ["bad", "Neither passes"];
+    return `<td>${fmt(s.lstm, 2)}${u} vs ${fmt(s.baseline, 2)}${u}${limit === null ? "" : ` (limit ${fmt(limit, 1)}${u})`} <span class="tag ${verdict[0]}">${verdict[1]}</span></td>`;
   }).join("")}</tr>`).join("");
-  const wins = keys.map((k) => periods.filter((p) => p.series.find((x) => x.key === k)?.better).length);
-  const total = `<tr><td><strong>LSTM better in</strong></td>${wins.map((w) => `<td>${w} of ${periods.length}</td>`).join("")}</tr>`;
+  const passes = (s) => s && s.better && (!Number.isFinite(s.limit) || s.lstm <= s.limit);
+  const wins = keys.map((k) => periods.filter((p) => passes(p.series.find((x) => x.key === k))).length);
+  const total = `<tr><td><strong>LSTM passed in</strong></td>${wins.map((w) => `<td>${w} of ${periods.length}${w === periods.length ? "" : " (must be all)"}</td>`).join("")}</tr>`;
   const left = periods[0].of && periods.length < periods[0].of ? `<p class="lab-note">${periods.length} of ${periods[0].of} periods scored; the rest follow.</p>` : "";
   return `${left}<div class="table-wrap" tabindex="0" role="region" aria-label="Earlier periods"><table><thead>${head}</thead><tbody>${rows}${total}</tbody></table></div>`;
 }

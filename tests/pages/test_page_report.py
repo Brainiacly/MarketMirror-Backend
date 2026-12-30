@@ -9,8 +9,9 @@ def test_default_loan_and_market_reference_prices():
         result=response.json()
         assert result['scenario']['loan']=='conventional' and result['scenario']['term']==30
         assert result['defaults']['home']==300000 and result['scenario']['price_override']==270000
-        assert client.post('/api/compare',json=payload|{'year':2006}).json()['coverage_counts']['Estimated']>0
-        assert client.post('/api/compare',json=payload|{'years':3}).json()['coverage_counts']['Forecast']>0
+        # Before the data or past it (with no published forecast) the comparison is refused with the available range (FR-MISS-02).
+        assert client.post('/api/compare',json=payload|{'year':2006}).json()['coverage_limited']
+        assert client.post('/api/compare',json=payload|{'years':3}).json()['coverage_limited']
         assert client.post('/api/compare',json=payload|{'term':15}).status_code==200
         assert client.post('/api/compare',json=payload|{'term':12}).status_code==422
         assert client.post('/api/compare',json=payload|{'cash':500}).status_code in (200,422)
@@ -20,14 +21,14 @@ def test_default_loan_and_market_reference_prices():
 def test_month_based_dates_and_partial_report():
     with TestClient(create_app(FixtureRepo())) as c:
         opts=c.get('/api/data').json()['comparison_month_options']['San Diego, CA']['middle']['30']
-        assert opts['2020-01']==600 and opts['2050-01']==600
+        assert opts['2020-01']==24 and '2050-01' not in opts and min(opts)=='2020-01'
         s=dict(city='San Diego, CA',year=2021,start_month=10,years=1,duration_months=3,cash=80000)
         r=c.post('/api/compare',json=s);assert r.status_code==200,r.text
         data=r.json();assert data['comparison_start']=='2021-10' and data['data_through']=='2022-01'
         assert len(data['monthly'])==3 and data['final']==data['monthly'][-1]
         assert c.post('/api/defaults',json=s).json()['rate_month']=='2021-10'
         assert c.post('/api/report.pdf',json=data['scenario']).status_code==200
-        assert c.post('/api/compare',json=s|{'duration_months':4}).json()['coverage_counts']['Forecast']>0
+        assert c.post('/api/compare',json=s|{'duration_months':4}).json()['coverage_limited']
         assert c.post('/api/compare',json=s|{'start_month':13}).status_code==422
         assert c.post('/api/compare',json=s|{'duration_months':0}).status_code==422
 
@@ -85,9 +86,9 @@ def test_pdf_appendix_marks_each_value_by_its_label():
     assert marked({'value': 1, 'classification': 'Historical'}, money) == '$1 H' and marked({'value': 2, 'classification': 'Estimated'}, money) == '$2 E'
     assert marked({}, money) == '—'
     with TestClient(create_app(FixtureRepo())) as client:
-        result = client.post('/api/compare', json=dict(city='San Diego, CA', year=2020, cash=80000, years=3)).json()
-        forecast = [m for m in result['monthly'] if m['market_provenance']['home']['classification'] == 'Forecast']
-        assert forecast and all(marked(m['market_provenance']['home'], money).endswith('F') for m in forecast)
+        result = client.post('/api/compare', json=dict(city='San Diego, CA', year=2020, cash=80000, years=2)).json()
+        assert all(marked(m['market_provenance']['home'], money).endswith('H') for m in result['monthly'])
+        assert marked({'value': 3, 'classification': 'Forecast'}, money) == '$3 F'
         assert f'Market data used for {len(result["monthly"]) + 1} months (the starting month plus {len(result["monthly"])} months' in result['notice']
 
 

@@ -61,7 +61,8 @@ def chart_series(prepared, key, months=180):
                                                                  if v is not None and (last is None or m <= last)])[-months:]
     future = sorted((m, e) for m, e in forecasts.get(key, {}).items() if not history or m > history[-1][0])[:120]
     return {'key': key, 'history': [[m, v, kind] if kind else [m, v] for m, v, kind in history],
-            'forecast': [[m, e['value'], e.get('low'), e.get('high')] for m, e in future],
+            # Each forecast month: value, likely range, the standard baseline, and whether the month was tested (Table 10, Forecast limit).
+            'forecast': [[m, e['value'], e.get('low'), e.get('high'), e.get('baseline'), bool(e.get('tested'))] for m, e in future],
             'method': future[0][1].get('method') if future else None}
 
 
@@ -100,9 +101,14 @@ def model_details(row):
                     'rules': public_rules(meta.get('test_settings') or asdict(DEFAULTS)),
                     'series': [{'name': MODEL_NAMES.get(k, k), 'key': k, 'method': v.get('method'), 'label': method_label(v), 'lstm': v.get('lstm_error'), 'baseline': v.get('baseline_error'),
                                 'limit': v.get('error_limit'), 'allowance': v.get('error_allowance'), 'months_ahead': v.get('horizon_months'),
+                                'tested_months': v.get('supported_months'),
+                                'periods_passed': sum(1 for c in v.get('period_checks') or [] if c.get('lstm_passed' if v.get('method') == 'lstm' else 'baseline_passed')),
+                                'periods_tested': len(v.get('period_checks') or []) if 'period_checks' in v else None,
+                                'range_inside': (v.get('range_check') or {}).get('share'), 'range_checked': (v.get('range_check') or {}).get('checked'),
                                 'unit': 'pts' if k == 'stock' else '%'} for k, v in methods.items()],
                     'downturn': {'first': down.get('first'), 'last': down.get('last'),
-                                 'series': [{'name': MODEL_NAMES.get(k, k), 'lstm': v.get('lstm'), 'baseline': v.get('statistical')}
+                                 'series': [{'name': MODEL_NAMES.get(k, k), 'lstm': v.get('lstm'), 'baseline': v.get('statistical'),
+                                             'allowance': (methods.get(k) or {}).get('error_limit'), 'unit': 'pts' if k == 'stock' else '%'}
                                             for k, v in (down.get('series') or {}).items() if isinstance(v, dict)]},
                     'forecasts_reproduced': meta.get('artifact_reproduced'), 'current_data_check': meta.get('compatibility_passed'),
                     'passed': meta.get('eligible'), 'summary': meta.get('reason')},

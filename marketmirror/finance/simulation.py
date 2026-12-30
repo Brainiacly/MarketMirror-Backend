@@ -92,8 +92,11 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
             owner_contribution = shared_spending - owner_cost
             renter_contribution = shared_spending - rent_cost
         buyer_opening, renter_opening = buyer, renter
-        buyer_gain = buyer_opening * row['stock'] if buyer_opening > 0 else 0.
-        renter_gain = renter_opening * row['stock'] if renter_opening > 0 else 0.
+        # A balance below zero (a monthly budget that housing went over) is borrowed money: it is charged that month's published
+        # 30-year mortgage rate (the 15-year rate when the 30-year is missing); real borrowing costs may vary.
+        borrow = row.get('borrow_rate', rate)
+        buyer_gain = buyer_opening * row['stock'] if buyer_opening > 0 else buyer_opening * borrow / 1200
+        renter_gain = renter_opening * row['stock'] if renter_opening > 0 else renter_opening * borrow / 1200
         buyer = buyer_opening + buyer_gain + owner_contribution
         renter = renter_opening + renter_gain + renter_contribution
         if not all(isfinite(value) for value in (buyer, renter, balance)):
@@ -104,7 +107,7 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
         home = price * row['home'] / start['home']
         equity = home * (1 - selling) - balance
         snapshot = dict(
-            buyer_opening=buyer_opening, renter_opening=renter_opening,
+            buyer_opening=buyer_opening, renter_opening=renter_opening, borrow_rate=borrow,
             stock_return=row['stock'], buyer_gain=buyer_gain, renter_gain=renter_gain,
             market_provenance=row.get('provenance', {}), month_data_type=row.get('label', 'Historical'),
             year=(month_number + 11) // 12, month=row['month'], buy=equity + buyer, rent=renter,
@@ -140,6 +143,8 @@ def simulate(rows, cash, loan_type='conventional', term=30, closing=.03,
         renter_start=cash, renter_added=added_renter, renter_growth=sum(m['renter_gain'] for m in monthly_rows),
         short_months_buyer=sum(1 for m in monthly_rows if m['owner_contribution'] < 0),
         short_months_renter=sum(1 for m in monthly_rows if m['renter_contribution'] < 0),
+        buyer_interest_charged=-sum(m['buyer_gain'] for m in monthly_rows if m['buyer_opening'] < 0),
+        renter_interest_charged=-sum(m['renter_gain'] for m in monthly_rows if m['renter_opening'] < 0),
     )
     return dict(
         monthly_picture=picture,

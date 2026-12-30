@@ -499,7 +499,7 @@ def test_training_center(repo, client, processes):
     assert testing.status_code == 200 and 'Advanced settings' not in testing.text and 'lossChart' not in testing.text
     both = page.text + testing.text
     assert 'Watch training</h2>' not in client.get('/admin/models').text, 'the card is already called Train and watch'
-    for text in ('lossChart', 'rangeChart', 'accuracyChart', 'downturnChart', 'Train new model',
+    for text in ('lossChart', 'accuracyChart', 'downturnChart', 'Train new model',
                  'data-job-select', 'Advanced settings', 'Default (recommended)', '/static/training.mjs', 'Test rules'):
         assert text in both, text
     from marketmirror.admin.pages import training
@@ -1081,7 +1081,7 @@ def test_tested_models_show_two_scores(repo, client):
     down = dict(meta, downturn_evaluation={'series': {'home': {'lstm': 4.0, 'statistical': 5.0, 'coverage_passed': True}, 'home_lower': {'lstm': 6.0, 'statistical': 5.0, 'coverage_passed': True},
                                                       'home_upper': {'lstm': 5.2, 'statistical': 5.0, 'coverage_passed': True},
                                                       'rent': {'lstm': 1.0, 'statistical': 5.0, 'coverage_passed': True}}}, test_settings={'downturn_allowance': 5})
-    assert 'Passed the downturn test: <strong>2 of 3</strong>' in two_scores(down), 'home within the allowance passes; 6.0 vs 5.0 fails'
+    assert 'Passed the downturn test: <strong>1 of 3</strong>' in two_scores(down), 'no allowance: 4.0 vs 5.0 passes; 6.0 and 5.2 vs 5.0 fail, even with an old saved allowance'
     assert 'Passed the downturn test: <strong>0 of 3</strong>' in two_scores(meta), 'tested with no earlier downturn: missing evidence is not a pass'
     assert 'also passed the housing downturn test' in html
     sign_in(client)

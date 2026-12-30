@@ -3,8 +3,10 @@
 
 It trains with the server's own code at a fixed number of epochs and scores every run with the website's own Table 10 rules: each forecast
 against its baseline and its limit, plus the downturn test for home values. A tree-based Bayesian optimizer (Optuna TPE) chooses what to try
-next. Search runs never see the newest months; a run that passes in every search window is checked again with fresh seeds on all the data,
-tested as the website tests a model, and only then saved as a settings file for Admin > Train > Import settings. Nothing here changes the live
+next. Search runs never see the newest months or the housing downturn the website tests on (NFR-MOD-02: test data stays out of model
+selection), so the search ends before whichever comes first. The first run that passes in every search window gets one final check, with fresh
+seeds on all the data, tested as the website tests a model; the search then stops whatever that check shows, so the held-out months are looked at
+once, not used to pick among many runs. A run that passes is saved as a settings file for Admin > Train > Import settings. Nothing here changes the live
 model, the website or the test rules; when nothing qualifies, report.txt says which forecasts missed and by how much.
 
 Run on the server (or any computer with the backend):  python tools/tuner/tuner.py run
@@ -513,10 +515,26 @@ def search_inputs(data, o):
     return [k for k in pool if k not in o.never_inputs]
 
 
+def downturn_start(rows):
+    """The first month of the housing downturn the website's test uses on this data (its validation ends 24 months before the data does),
+    or None when the data has no qualifying downturn. Found with the shortest lookback, so no lookback a run might pick can reach an earlier one."""
+    from marketmirror.forecasting import five_series as fs
+    try:
+        months, a, _, _ = fs.prepare(rows)
+        i = fs.downturn_window(a, 1, len(a) - 24)
+    except ValueError:
+        return None
+    return months[i] if i is not None else None
+
+
 def search_rows(data, o):
+    """The months the search may use: everything before the newest held-out months and before the website's downturn test period (NFR-MOD-02)."""
     months = sorted({r['month'] for r in data['rows']})
     last = months[-o.hold_months - 1] if o.hold_months else months[-1]
-    return [r for r in data['rows'] if r['month'] <= last], len(months) - o.hold_months
+    start = downturn_start(data['rows'])
+    if start and start <= last:
+        last = max(m for m in months if m < start)
+    return [r for r in data['rows'] if r['month'] <= last], sum(1 for m in months if m <= last)
 
 
 def confirm(params, trial, data, extras, o, runs, code, trainer, progress=say):
@@ -643,8 +661,8 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None, random_
         worst = max(TARGETS, key=lambda k: max(w['forecasts'][k]['score'] for w in result['windows']))
         progress(f'{"Random run" if random_models else "Run"} {trial.number}: score {result["value"]:.3f} (1.0 or less = all pass), LSTM qualified {lstm} of 5, accepted {accepted} of 5; '
                  f'furthest from passing: {NAMES[worst]}; inputs: {", ".join(result["inputs"]) or "none"}; {time.time() - began:.0f} s')
-        if lstm >= o.required and not random_models:
-            progress(f'Run {trial.number} passed every search window. Checking it on the newest months with fresh seeds...')
+        if lstm >= o.required and not random_models and not state['checked']:
+            progress(f'Run {trial.number} passed every search window. Its one final check: the newest months and the downturn, with fresh seeds...')
             check(params, trial.number)
         return result['value']
 
@@ -655,16 +673,14 @@ def run(o, trainer=train_and_score, progress=say, live=None, local=None, random_
             state['found'] = number
 
     def after(study, trial):
-        done = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE and t.number in state['params']]
-        state['since_recheck'] += trial.state == optuna.trial.TrialState.COMPLETE
-        if o.recheck_every and state['since_recheck'] >= o.recheck_every and done and state['found'] is None and not random_models:
-            state['since_recheck'] = 0
-            best = min(done, key=lambda t: t.value)
-            if best.number not in state['checked']:
-                progress(f'Checking the best run so far ({best.number}) on the newest months, to show how close it is...')
-                check(state['params'][best.number], best.number)
         write_report(o, runs, data, code, state)
-        if state['found'] is not None:
+        if state['checked'] and state['found'] is None:
+            # The held-out months are looked at once: after the final check the search stops, pass or fail (NFR-MOD-02).
+            number = next(iter(state['checked']))
+            progress(f'Run {number} did not pass its final check on the newest months. The search stops here, so the held-out months never pick '
+                     f'between runs. Change the search (study name, ranges or inputs) in tuner.ini to try again; see {o.report_file}.')
+            study.stop()
+        elif state['found'] is not None:
             out = export(runs, o, trial_number=state['found'])
             progress(f'Found: run {state["found"]} qualified on {o.required} of 5 forecasts in every search window and on the newest months with '
                      f'{o.confirm_seeds} fresh seeds. Settings file: {out}')

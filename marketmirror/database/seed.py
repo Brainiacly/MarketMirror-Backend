@@ -9,8 +9,8 @@ CITY = ('San Diego', 'CA', 'metro')
 NATION = ('United States', None, 'nation')
 
 MEASURES = (
-    ('home', 'Home value', 'USD', 'MAPE', 'Seasonal naive with trend'),
-    ('rent', 'Rent', 'USD/month', 'MAPE', 'Seasonal naive with trend'),
+    ('home', 'Home value', 'USD', 'MAPE', 'Last value carried forward'),
+    ('rent', 'Rent', 'USD/month', 'MAPE', 'Last value carried forward'),
     ('stock', 'Stock market total return', 'percentage points', 'Absolute error', 'Long-run average return'),
     ('cpi', 'Consumer Price Index', 'index', 'MAPE', 'Ten-year published average'),
     ('rate', 'Mortgage rate', 'percent', 'Absolute error', 'Last published rate held steady'),

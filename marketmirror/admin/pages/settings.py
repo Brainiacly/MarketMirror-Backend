@@ -263,7 +263,7 @@ def forecast_form(repo, t):
     return settings_form('settings/forecast-limit', t, 'Save', '<div class="fields two">' + ui.field(
         'Years past the last data', ui.number('years', LOWEST_YEARS, HIGHEST_YEARS, years),
         f'Any whole number from {LOWEST_YEARS} to {HIGHEST_YEARS}. The report uses {FORECAST_YEARS}. '
-        'Longer forecasts are less certain; past this point a comparison continues the trend.') + '</div>')
+        'Ten years is the most. The first months, up to two years, are tested on held-out data; later months are a predictive estimate shown beside the standard baseline. No comparison runs past this point.') + '</div>')
 
 
 def gaps_form(repo, t):
@@ -360,8 +360,8 @@ def register(router, ctx):
         groups['advanced'] += ui.card('Clear all models', ui.form('settings/advanced/clear-models', t, 'Clear all models',
                                       ui.check('confirm', 'I understand every model is deleted, including the approved one', False) + ui.security_fields(), 'danger',
                                       confirm=('Clear all models?', f'All {total} saved models are deleted, including the approved model, with their forecasts, test results and files. '
-                                               'The database is backed up first, but model files are not in that backup. The public site then shows no model forecasts; comparisons continue '
-                                               'the trend of the last ten years of data until a new model is trained, tested and approved.', 'Clear all models', True),
+                                               'The database is backed up first, but model files are not in that backup. The public site then shows no model forecasts; comparisons '
+                                               'cannot run past the latest data until a new model is trained, tested and approved.', 'Clear all models', True),
                                       disabled_reason=locked or (None if total else 'There are no saved models.')), 'clear-models',
                                       note=f'Saved models now: {ui.escape(summary)}. Use this to start over, for example after changing the model inputs. Downloaded data and settings are kept. '
                                            'To remove one model instead, use Delete on <a href="/admin/model-library">Models</a>.')

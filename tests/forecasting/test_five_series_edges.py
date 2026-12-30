@@ -171,14 +171,32 @@ def downturn(lstm, base, covered=True):
 
 def test_home_values_must_also_pass_the_downturn_test():
     kept = fs.qualify({'home': record('lstm'), 'rent': record('lstm'), 'stock': record('none')}, downturn(2., 3.))
-    assert kept['home']['method'] == 'lstm' and 'downturn test: LSTM' in kept['home']['reason'] and kept['rent']['reason'] == 'held-out result'
+    assert kept['home']['method'] == 'lstm' and 'passed all 1 other test periods' in kept['home']['reason'] and kept['rent']['reason'] == 'held-out result'
+    assert kept['home']['period_checks'][0]['downturn'] and kept['home']['period_checks'][0]['lstm_passed']
     assert fs.qualify({'home': record('statistical')}, downturn(4., 3.))['home']['method'] == 'statistical'
     switched = fs.qualify({'home': record('lstm')}, downturn(4., 3.))['home']
-    assert switched['method'] == 'statistical' and 'using the baseline' in switched['reason']
+    assert switched['method'] == 'statistical' and 'the LSTM failed housing downturn' in switched['reason'] and 'every test period' in switched['reason']
     lost = fs.qualify({'home': record('lstm', baseline_eligible=False)}, downturn(4., 3.))['home']
-    assert lost['method'] == 'none' and 'more than the baseline' in lost['reason']
+    assert lost['method'] == 'none' and 'the LSTM failed housing downturn' in lost['reason'] and 'NFR-MOD-03' in lost['reason']
+    over = fs.qualify({'home': record('statistical')}, downturn(2., 6.))['home']
+    assert over['method'] == 'none' and 'the baseline failed housing downturn' in over['reason'], 'the baseline must meet the limit in the downturn too'
+    over_limit = fs.qualify({'home': record('lstm')}, downturn(5.5, 6.))['home']
+    assert over_limit['method'] == 'none', 'beating the baseline is not enough when both miss the limit'
     assert 'insufficient downturn coverage' in fs.qualify({'home': record('lstm')}, downturn(1., 2., covered=False))['home']['reason']
     assert 'no qualifying independent' in fs.qualify({'home': record('lstm')}, None)['home']['reason']
+
+
+def test_every_earlier_test_period_must_pass_too():
+    periods = {'periods': [{'first': '2018-01', 'last': '2019-12', 'series': {'rent': {'origins': 13, 'lstm': 2.0, 'baseline': 3.0}}},
+                           {'first': '2016-01', 'last': '2017-12', 'series': {'rent': {'origins': 13, 'lstm': 4.0, 'baseline': 3.0}}},
+                           {'first': '2014-01', 'last': '2015-12', 'series': {'rent': {'origins': 0}}}]}
+    rent = fs.qualify({'rent': record('lstm')}, None, periods=periods)['rent']
+    assert rent['method'] == 'statistical' and 'earlier period 2016-01 to 2017-12' in rent['reason'], 'one lost period sends the LSTM to the baseline'
+    assert len(rent['period_checks']) == 2, 'a period without data for the series is not counted'
+    both = fs.qualify({'rent': record('lstm')}, None, periods={'periods': [{'first': '2018-01', 'last': '2019-12', 'series': {'rent': {'origins': 13, 'lstm': 7.0, 'baseline': 6.0}}}]})['rent']
+    assert both['method'] == 'none' and 'the baseline failed' in both['reason']
+    clean = fs.qualify({'rent': record('lstm')}, None, periods={'periods': [periods['periods'][0]]})['rent']
+    assert clean['method'] == 'lstm' and fs.period_passed('lstm', None, 1.0, 5.0, fs.TestSettings()) is False and fs.period_passed('statistical', 1.0, 2.0, None, fs.TestSettings()) is False
 
 
 def test_compatibility_reports_missing_inputs_and_skips_missing_series(trained):
@@ -316,7 +334,7 @@ def test_past_periods_use_only_earlier_data_and_skip_what_history_cannot_cover()
     assert 1 <= len(out['periods']) < 20 and out['seed'] == 4 and said[0].startswith('Testing 3/5: past period 1 of')
     gap = a.copy(); gap[:, 1] = np.nan
     none = fs.past_periods(gap, months, SMALL, 2, lambda _: None, va, seed=4, count=1)
-    assert none['periods'][0]['series']['rent'] == {'horizon_months': 12, 'origins': 0, 'lstm': None, 'baseline': None, 'lstm_better': False}
+    assert none['periods'][0]['series']['rent'] == {'horizon_months': 12, 'origins': 0, 'lstm': None, 'baseline': None, 'lstm_better': False, 'limit': 6.0}
     assert none['beaten']['rent'] == '0 of 0'
 
 
@@ -338,3 +356,16 @@ def test_starting_from_the_baseline_means_an_untrained_network_forecasts_the_bas
     with pytest.raises(ValueError, match='starting point'):
         TrainingSettings(start_from='middle')
     assert 'start_from' not in replace(TrainingSettings(), start_from='baseline').train_kwargs(1000)
+
+
+def test_the_published_range_is_checked_against_the_held_out_months(trained):
+    net, mean, sd, months, a, series, features, tr, va = trained
+    base = fs.baseline(a, tr)
+    for key in ('home', 'stock'):
+        wide = fs.range_coverage(net, a, SMALL, mean, sd, base, va, key, {'method': 'statistical', 'baseline_residual_quantile': 1000.0})
+        assert wide['share'] == 1 and wide['checked'] == wide['inside'] > 0 and wide['target'] == .9
+        narrow = fs.range_coverage(net, a, SMALL, mean, sd, base, va, key, {'method': 'lstm', 'lstm_residual_quantile': 1e-9})
+        assert narrow['share'] < .5, 'a range too narrow to hold the real values shows a low share'
+    assert fs.range_coverage(net, a, SMALL, mean, sd, base, va, 'home', {'method': 'none'}) is None
+    assert fs.range_coverage(net, a, SMALL, mean, sd, base, va, 'home', {'method': 'lstm', 'lstm_residual_quantile': float('nan')}) is None
+    assert fs.range_coverage(net, a, SMALL, mean, sd, base, len(a) + 5, 'home', {'method': 'lstm', 'lstm_residual_quantile': 1.0}) is None

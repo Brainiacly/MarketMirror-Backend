@@ -58,8 +58,7 @@ INDICATORS = (
               'A household cost that rises and falls with the economy; already part of inflation, so its own effect on housing may be small.'),
     Indicator('treasury_long', 'Long-term Treasury rate (since 1871)', '', 'U.S.', 'percent',
               "The 10-year U.S. Treasury rate in Robert Shiller's stock market data, monthly back to 1871 (Federal Reserve figures from 1953).",
-              'Comparisons that start before 1971, when Freddie Mac mortgage rates begin, use it to estimate the mortgage rate of the time. '
-              'As a training input it covers the same ground as the 10-year Treasury yield.', source='shiller', field='gs10'),
+              'A possible training input; it covers the same ground as the 10-year Treasury yield, over a much longer history.', source='shiller', field='gs10'),
     Indicator('cape', 'Stock valuation (CAPE)', '', 'U.S. (S&P 500)', 'ratio',
               "Shiller's cyclically adjusted price-to-earnings ratio: the S&P 500 price over the average of ten years of inflation-adjusted earnings.",
               'Starting valuation is the best-studied signal for stock returns over five to ten years; it may help the long stock forecasts. Its signal is weak and has varied over time.',
@@ -69,8 +68,14 @@ INDICATORS = (
               'Another long-range valuation signal for stock returns, measured differently from CAPE.', source='shiller', field='dividend_yield'),
     Indicator('rent_cpi_sd', 'Rent index (San Diego, BLS)', 'CUUSA424SEHA', 'San Diego-Carlsbad metro', 'index',
               "The Bureau of Labor Statistics' consumer price index for the rent of a primary residence in San Diego, once a year.",
-              'Used only to cross-check Zillow rents on Sources and rules. It is yearly, so it is not offered as a monthly model input.', check_only=True),
+              'Sets San Diego rent before Zillow rent data begins (2015), back to 1984, and cross-checks Zillow rents on Sources and rules. '
+              'It is yearly, so it is not offered as a monthly model input.', check_only=True),
+    Indicator('rent_cpi_us', 'Rent index (U.S., BLS)', 'CUUR0000SEHA', 'U.S.', 'index',
+              "The Bureau of Labor Statistics' consumer price index for the rent of a primary residence in U.S. cities, every month since 1914.",
+              'Gives the month-to-month shape of San Diego rent before 2015, and the rent level before the San Diego index begins in 1984. '
+              'It is national, so the rents it fills are labeled estimated.', check_only=True),
 )
+RENT_INDEXES = ('rent_cpi_sd', 'rent_cpi_us')  # downloaded with every market data update (Table 15, Rent before Zillow)
 BUILT_IN = INDICATORS
 BY_KEY = {i.key: i for i in INDICATORS}
 KEYS = tuple(BY_KEY)

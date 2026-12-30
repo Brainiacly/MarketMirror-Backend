@@ -40,6 +40,7 @@ def test_publication_reused_and_actual_priority(tmp_path,monkeypatch):
     pub['model_id']='example';pub['estimates']['rent']['2019-01']={'value':99999,'source':'rent','method':'fixture'}
     from marketmirror.database import market_store
     with repo.engine.begin() as c:market_store.save(c,pub)
+    service._CACHE.clear()  # the fixture rewrote the publication in place; a real publication gets a new version and a new cache key
     def never(*a,**kw):raise AssertionError('Public comparison executed model')
     monkeypatch.setattr(pm,'recursive',never);monkeypatch.setattr(ge,'reconstruct',never)
     a=service.compare(repo,Scenario(city=ge.CITY,year=2019,years=2,cash=100000));b=service.compare(repo,Scenario(city=ge.CITY,year=2019,years=2,cash=200000))
@@ -48,12 +49,12 @@ def test_publication_reused_and_actual_priority(tmp_path,monkeypatch):
     assert all(r['rent']==pytest.approx(r['renter_opening']+r['renter_gain']+r['renter_contribution']) for r in a['monthly'])
     assert a['defaults']['rent']==data['rent']['2019-01'] and not a['estimates']
     assert a['monthly'][-1]['month_data_type']=='Forecast' and repo.snapshot()==original
-    # The published LSTM forecast reaches 2029-12; comparisons continue its trend to 2100 (finance/extend.py).
-    extended=service.approved_forecasts(repo,ge.CITY)[1]
-    assert max(extended)=='2100-12' and 'trend' in extended['2100-12']['home_info']['method']
+    # Comparisons read only the published months: nothing is extended past the forecast or guessed before the data (FR-MISS-02).
+    published_months=service.approved_forecasts(repo,ge.CITY)[1]
+    assert max(published_months)==dates[-1] and not any('trend' in str(r.get('home_info',{}).get('method','')) for r in published_months.values())
     # Use real publication routing with an in-memory DB on the same thread via service.
     options=service.comparison_month_options(repo)[ge.CITY]['middle']['30']
-    assert options['2021-01']==600 and options['1950-01']==600
+    assert min(options)=='2000-01' and options['2000-01']==600 and options['2021-01']==min(600,pd.Period(dates[-1],'M').ordinal-pd.Period('2021-01','M').ordinal)
     future=service.compare(repo,Scenario(city=ge.CITY,year=2021,start_month=1,years=1,duration_months=11,cash=100000))
     assert future['comparison_months']==11 and future['data_through']=='2021-12'
     assert future['final']==future['monthly'][-1] and future['coverage_counts']['Forecast']==12
@@ -67,14 +68,13 @@ def test_publication_reused_and_actual_priority(tmp_path,monkeypatch):
     assert mixed['data_through']=='2020-04'
     late=service.compare(repo,Scenario(city=ge.CITY,year=2029,start_month=1,years=1,duration_months=12,cash=100000))
     assert late['coverage_counts']['Forecast']==13
-    # Table 10 and FR-MISS-02: each result says where the supported forecast ends and how many months only continue a trend.
-    # This publication has no approved model, so every month after the data only continues the data's trend.
+    # Table 10, Forecast limit: each result says where the tested forecast ends and how many months are a predictive estimate.
+    # These fixture forecasts carry no test result, so every forecast month counts as a predictive estimate.
 
     assert late['beyond_supported_months']==13 and late['supported_years']==0 and late['supported_through']<'2029-01'
     inside=service.compare(repo,Scenario(city=ge.CITY,year=2018,years=1,cash=100000))
     assert inside['beyond_supported_months']==0 and inside['supported_through']==inside['data_through']
-    early=service.compare(repo,Scenario(city=ge.CITY,year=1990,years=2,cash=100000))
-    assert early['coverage_counts']['Estimated']==25 and early['estimates'][0]['method'].startswith('Estimated backward')
+    with pytest.raises(ValueError,match='supports at most 0 months'):service.compare(repo,Scenario(city=ge.CITY,year=1990,years=2,cash=100000))
     assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))['monthly'])==600
     repo.engine.dispose()
 
@@ -106,15 +106,20 @@ def test_full_ten_year_projection_from_frozen_model(tmp_path,monkeypatch):
     assert result['forecasts']['stock']['2021-12']['value']==pytest.approx(.005)
     assert pm.published(repo)['version']==result['version'];assert len(repo.models())==1
     stored=pm.published(repo);assert stored['forecasts']==result['forecasts'] and stored['estimates']==result['estimates'] and stored['verified']==result['verified'] and stored['report']==result['report']
-    fifty=service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))
-    assert len(fifty['monthly'])==600
-    # The supported period ends with the published forecast (10 years past the data); the rest of the 50 years only continues its trend.
-    assert fifty['supported_through']==end and fifty['beyond_supported_months']>0 and fifty['supported_years']==(pd.Period(end,'M').ordinal-pd.Period('2019-01','M').ordinal)//12
+    ten=service.compare(repo,Scenario(city=ge.CITY,year=2019,years=10,cash=100000))
+    assert len(ten['monthly'])==120 and max(service.comparison_month_options(repo)[ge.CITY]['middle']['30'])<=end
+    # Nothing runs past the published forecast (10 years past the data): a longer period is refused (FR-MISS-02).
+    with pytest.raises(ValueError,match='supports at most'):service.compare(repo,Scenario(city=ge.CITY,year=2019,years=50,cash=100000))
+    # These fixture methods carry no tested horizon, so every forecast month is a predictive estimate shown with the standard baseline.
+    month=min(result['forecasts']['home'])
+    assert result['forecasts']['home'][month]['tested'] is False and result['forecasts']['home'][month]['baseline']==pytest.approx(1000.)
+    assert result['forecasts']['stock'][month]['baseline']==pytest.approx(.005) and ten['beyond_supported_months']>0
     assert len(service.compare(repo,Scenario(city=ge.CITY,year=2019,years=2,cash=100000))['monthly'])==24
-    pm.save_forecast_years(repo,25)
-    assert pm.forecast_years(repo)==25
-    longer=pm.prepare(repo,progress=lambda _:None)
-    assert max(longer['forecasts']['home'])==str(pd.Period(last,'M')+25*12) and '25 years past' in longer['report']['forecast']['notice']
+    pm.save_forecast_years(repo,5)
+    assert pm.forecast_years(repo)==5
+    shorter=pm.prepare(repo,progress=lambda _:None)
+    assert max(shorter['forecasts']['home'])==str(pd.Period(last,'M')+5*12) and '5 years past' in shorter['report']['forecast']['notice']
+    with pytest.raises(ValueError):pm.save_forecast_years(repo,11)
     with pytest.raises(ValueError):pm.save_forecast_years(repo,0)
     with pytest.raises(ValueError):pm.save_forecast_years(repo,'ten')
     repo.engine.dispose()

@@ -345,6 +345,37 @@ def input_tests(net,a,months,features,settings,mean,sd,tr,va,published):
     return {'inputs':rows,'passed':passed,'holdout_error_with_all_inputs':full,
             'note':'Positive numbers mean the holdout error gets worse when the input is hidden, so the input helps. An input fails when it has no data in the holdout months or is not in the current data.'}
 
+def range_coverage(net,a,settings,mean,sd,base,start,key,record,horizon=12):
+    """FR-RES-09 / Table 10, Forecast range: how often the real value landed inside the published likely range on the held-out months.
+    The range is the chosen method's 90th-percentile one-month miss, widened with the square root of the months ahead (as published), so
+    about 90% of real values should fall inside it. Every origin in the held-out months and every step up to the acceptance horizon is counted."""
+    method=record.get('method');q=record.get('lstm_residual_quantile' if method=='lstm' else 'baseline_residual_quantile')
+    if method not in ('lstm','statistical') or q is None or not math.isfinite(q):return None
+    j=TARGETS.index(key);inside=total=0
+    origins=[i for i in range(max(start,settings.lookback),len(a))]
+    if not origins:return None
+    with torch.no_grad():
+        hist=np.stack([a[i-settings.lookback:i] for i in origins]).astype(np.float64);steps=[]
+        for _ in range(horizon):
+            present=np.isfinite(hist);inp=np.concatenate((np.where(present,(hist-mean)/sd,0),present.astype(hist.dtype)),axis=2)
+            step=net(tensor_for(net,inp)).numpy().astype(np.float64)*sd[:5]+mean[:5]
+            step=np.where(np.isfinite(step)&(step>-1),step,np.nan);steps.append(step)
+            hist=np.concatenate((hist[:,1:,:],np.concatenate((step,hist[:,-1,5:]),axis=1)[:,None,:]),axis=1)
+    for n,i in enumerate(origins):
+        pred=1.;actual=1.
+        for h in range(1,horizon+1):
+            if i+h-1>=len(a):break
+            change=steps[h-1][n,j] if method=='lstm' else base[j];real=a[i+h-1,j]
+            if not (np.isfinite(change) and np.isfinite(real)):break
+            width=q/100*(1 if key=='stock' else math.sqrt(h))
+            if key=='stock':ok=abs(real-change)<=width
+            else:
+                pred*=1+change;actual*=1+real;ok=abs(actual/pred-1)<=width
+            inside+=bool(ok);total+=1
+    if not total:return None
+    return {'inside':inside,'checked':total,'share':inside/total,'target':0.9,'horizon_months':horizon,
+            'note':'Share of held-out months whose real value fell inside the published likely range (about 90% is expected).'}
+
 def horizon_results(net,a,settings,mean,sd,base,val_end,key,rules,method):
     """Table 10 Forecast limit row: the qualifying method's held-out error at each tested horizon, and how far its support reaches."""
     from marketmirror.forecasting.test_settings import HORIZONS
@@ -478,7 +509,7 @@ def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test
             horizon,_=test.acceptance(key)
             lstm,stat=recursive_errors(net,a[:c+PERIOD_MONTHS],settings,mean,sd,base,c,c+PERIOD_MONTHS,horizon)[key]
             series[key]={'horizon_months':horizon,'origins':int(len(lstm)),'lstm':float(lstm.mean()) if len(lstm) else None,'baseline':float(stat.mean()) if len(stat) else None,
-                         'lstm_better':bool(len(lstm) and len(stat) and test.beats(float(lstm.mean()),float(stat.mean())))}
+                         'lstm_better':bool(len(lstm) and len(stat) and test.beats(float(lstm.mean()),float(stat.mean()))),'limit':test.effective_limit(key,horizon)}
         out.append({'first':months[c],'last':months[c+PERIOD_MONTHS-1],'fit_through':months[c-PERIOD_MONTHS-1],'series':series})
         progress('TestPeriod '+json.dumps(dict(out[-1],number=n,of=min(count,len(usable)))))  # display only (not hashed)
     return {'seed':seed,'periods':out,'beaten':{k:f"{sum(p['series'][k]['lstm_better'] for p in out)} of {sum(p['series'][k]['origins']>0 for p in out)}" for k in TARGETS}}
@@ -506,26 +537,50 @@ def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,s
         result[key]={'months':count,'fit_months':fit,'validation_months':val,'horizon_months':horizon,'lstm':float(lstm.mean()) if ok else None,'statistical':float(stat.mean()) if ok and len(stat) else None,'coverage_passed':ok}
     progress('Independent downturn test: '+months[i]+' through '+months[i+11]);return {'seed':seed,'first':months[i],'last':months[i+11],'fit_through':months[fit_end-1],'validation_through':months[i-1],'series':result}
 
-def qualify(methods,downturn,test=None):
-    """NFR-MOD-03: home value forecasts must also pass an independent housing downturn. Rent and stock forecasts are qualified on their chronological held-out periods."""
-    factor=(test or TestSettings()).downturn_factor
+def period_passed(name,lstm,base,limit,test):
+    """One test period under Table 10: the LSTM within the limit and better than the baseline (or within the margin when it is on);
+    the baseline within the limit."""
+    if limit is None:return False
+    if name=='lstm':return lstm is not None and base is not None and lstm<=limit and test.beats(lstm,base)
+    return base is not None and base<=limit
+
+def qualify(methods,downturn,test=None,periods=None):
+    """NFR-MOD-03: a forecast method must pass in every test period, not only on average. The method chosen on the newest held-out months
+    must also pass each earlier test period with data for its series and, for home values, the independent housing downturn (missing downturn
+    evidence is not a pass). An LSTM that fails falls back to the baseline only if the baseline passes every period too; otherwise the forecast
+    is unavailable. Each record keeps every period's errors and result."""
+    test=test or TestSettings()
     for key,record in methods.items():
         if record.get('method','none')=='none':continue
-        if not key.startswith('home'):continue
-        reasons=[]
-        if not downturn:reasons.append('no qualifying independent 12-month housing downturn in verified history')
-        else:
-            d=downturn['series'][key];limit=record['error_limit']
-            if not d.get('coverage_passed'):reasons.append(f'insufficient downturn coverage: fit {d.get("fit_months")}, validation {d.get("validation_months")}, test {d["months"]} months')
+        limit=record.get('error_limit');checks=[];missing=None
+        if key.startswith('home'):
+            if not downturn:missing='no qualifying independent 12-month housing downturn in verified history'
             else:
-                # The report requires home values to be tested on a downturn and the result reported (NFR-MOD-03); it sets no separate error limit there.
-                lstm,base=d.get('lstm'),d.get('statistical')
-                if record['method']=='statistical' or (lstm is not None and base is not None and lstm<=base*factor):
-                    record['reason']+=f'; downturn test: {"LSTM" if record["method"]=="lstm" else "baseline"} average miss {(lstm if record["method"]=="lstm" else base):.2f}% (LSTM {lstm:.2f}%, baseline {base:.2f}%)';continue
-                if record.get('baseline_eligible'):
-                    record.update(method='statistical',residual_quantile=record['baseline_residual_quantile'],reason=f'LSTM missed more than the baseline in the downturn test (LSTM {lstm:.2f}%, baseline {base:.2f}%); using the baseline');continue
-                reasons.append(f'in the downturn test the LSTM missed by {lstm:.2f}% on average, more than the baseline ({base:.2f}%)')
-        record.update(method='none',reason='; '.join(reasons))
+                d=downturn['series'][key]
+                if not d.get('coverage_passed'):missing=f'insufficient downturn coverage: fit {d.get("fit_months")}, validation {d.get("validation_months")}, test {d["months"]} months'
+                else:checks.append({'period':f'housing downturn {downturn.get("first","(dates not saved)")} to {downturn.get("last","")}'.strip(),'downturn':True,'lstm':d.get('lstm'),'baseline':d.get('statistical')})
+        for p in (periods or {}).get('periods',[]):
+            s=(p.get('series') or {}).get(key) or {}
+            if s.get('origins'):checks.append({'period':f'earlier period {p["first"]} to {p["last"]}','downturn':False,'lstm':s.get('lstm'),'baseline':s.get('baseline')})
+        for c in checks:
+            c.update(limit=limit,lstm_passed=period_passed('lstm',c['lstm'],c['baseline'],limit,test),baseline_passed=period_passed('statistical',c['lstm'],c['baseline'],limit,test))
+        record['period_checks']=checks
+        if missing:
+            record.update(method='none',reason=missing+'; missing evidence is not a pass');continue
+        unit='points' if key=='stock' else '%'
+        def failed(name):return [c['period'] for c in checks if not c['lstm_passed' if name=='lstm' else 'baseline_passed']]
+        lstm_failed=failed('lstm') if record['method']=='lstm' else None
+        if record['method']=='lstm' and not lstm_failed:
+            record['reason']+=f'; passed all {len(checks)} other test periods' if checks else '';continue
+        base_failed=failed('statistical')
+        if record.get('baseline_eligible') and not base_failed:
+            why=f'the LSTM failed {", ".join(lstm_failed)}' if lstm_failed else 'the baseline was already in use'
+            if record['method']=='lstm':
+                record.update(method='statistical',residual_quantile=record.get('baseline_residual_quantile'),reason=f'Baseline in use: {why}; the baseline met the {limit:g} {unit} limit in every test period')
+            else:record['reason']+=f'; the baseline met the limit in all {len(checks)} other test periods' if checks else ''
+            continue
+        parts=([f'the LSTM failed {", ".join(lstm_failed)}'] if lstm_failed else [])+([f'the baseline failed {", ".join(base_failed)}'] if base_failed else [] if record.get('baseline_eligible') else ['the baseline was not within the limit on the newest months'])
+        record.update(method='none',reason='Unavailable: '+'; '.join(parts)+' (NFR-MOD-03: a method must pass in every test period)')
     return methods
 
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -617,13 +672,18 @@ def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,t
         stored=all_forecasts(replay,months,a,series,settings,mean,sd,methods,base,version)
     actual={(r['series'],r['month'],r['method']):r for r in stored}
     reproduced=bool(expected) and len(expected)==len(actual) and all((r['series'],r['month'],r['method']) in actual and all(math.isclose(r[k],actual[(r['series'],r['month'],r['method'])][k],rel_tol=1e-6,abs_tol=1e-7) for k in ('value','low','high')) for r in expected)
-    stage('Testing 3/5: independent downturn evaluation')
-    downturn=downturn_test(a,series,months,settings,epochs,progress,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test);qualify(methods,downturn,test)
+    stage('Testing 3/5: independent downturn and earlier test periods (each must pass)')
+    downturn=downturn_test(a,series,months,settings,epochs,progress,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test)
     progress('TestDownturn '+json.dumps({'first':(downturn or {}).get('first'),'last':(downturn or {}).get('last'),'series':{k:{f:v.get(f) for f in ('lstm','statistical','coverage_passed')} for k,v in ((downturn or {}).get('series') or {}).items()}},default=str))  # display only (not hashed)
-    progress('TestScores '+json.dumps({k:{f:methods[k].get(f) for f in ('lstm_error','baseline_error','error_limit','error_allowance','method')} for k in methods},default=str))  # display only (not hashed)
     periods=past_periods(a,months,settings,epochs,progress,va,seed=(meta.get('past_periods') or {}).get('seed'),test=test)
+    before={k:v.get('method') for k,v in methods.items()}
+    qualify(methods,downturn,test,periods)
     for k in TARGETS:
-        if methods[k].get('reason'):methods[k]['reason']+=f"; earlier periods: LSTM beat the baseline in {periods['beaten'][k]}"
+        if methods[k]['method']!=before[k] and methods[k]['method']!='none':
+            methods[k]['horizons'],methods[k]['supported_months']=horizon_results(net,a,settings,mean,sd,base,va,k,test,methods[k]['method'])
+        elif methods[k]['method']=='none':methods[k]['supported_months']=0
+        methods[k]['range_check']=range_coverage(net,a,settings,mean,sd,base,va,k,methods[k])
+    progress('TestScores '+json.dumps({k:{f:methods[k].get(f) for f in ('lstm_error','baseline_error','error_limit','error_allowance','method')} for k in methods},default=str))  # display only (not hashed)
     _,published=repo.snapshot()
     stage('Testing 4/5: current data and output compatibility')
     available,compatible,compatibility_details=compatibility_check(series,methods,stored,published)

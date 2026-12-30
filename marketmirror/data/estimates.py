@@ -7,6 +7,7 @@ SERIES = ('home', 'home_lower', 'home_upper', 'rent', 'stock', 'rate30', 'rate15
 CITY = 'San Diego, CA'
 LOCAL = {'home', 'home_lower', 'home_upper', 'rent', 'fhfa'}
 HOMES = ('home', 'home_lower', 'home_upper')
+RENT_INDEXES = ('rent_cpi_sd', 'rent_cpi_us')
 
 
 def observed_maps(rows):
@@ -19,6 +20,13 @@ def observed_maps(rows):
     # FHFA is quarterly; its in-between months are estimates used only for index-to-dollar scaling.
     from marketmirror.data.providers import quarterly_fill
     out['fhfa'] = out['fhfa'] | quarterly_fill(out['fhfa'])
+    # The BLS rent indexes (stored as economic indicators) fill San Diego rent before Zillow's rent data begins.
+    for r in rows:
+        k = r['source']
+        if k in RENT_INDEXES:
+            v = float(r['value'])
+            if math.isfinite(v) and v > 0:
+                out.setdefault(k, {})[r['month']] = v
     return out
 
 
@@ -67,6 +75,46 @@ def rent_backfill(home, rent):
             for m, v in home.items() if m < min(rent) and v > 0}
 
 
+def rent_from_indexes(rent, sd_yearly, us_monthly, first=None):
+    """San Diego rent before Zillow's rent data (Table 15, Rent before Zillow). The national BLS rent index gives the month-to-month shape;
+    the yearly San Diego BLS rent index sets the level each year (the ratio between the two is taken at mid-year and drawn in a straight line
+    between years); the whole line is scaled to Zillow's rent in its first month. Before the San Diego index begins (1984) the ratio of its
+    first year is kept, so earlier months follow national rent. Every value is labeled estimated."""
+    if not rent or not us_monthly:
+        return {}
+    start = min(rent)
+    years = {}
+    for m, v in us_monthly.items():
+        years.setdefault(int(m[:4]), []).append(v)
+    us_year = {y: sum(v) / len(v) for y, v in years.items() if len(v) == 12}
+    sd = {int(m[:4]): v for m, v in sd_yearly.items() if int(m[:4]) in us_year}
+    if not sd:
+        return {}
+    points = sorted((y * 12 + 5.5, v / us_year[y]) for y, v in sd.items())
+
+    def ratio(m):
+        t = int(m[:4]) * 12 + int(m[5:7]) - 1
+        if t <= points[0][0]:
+            return points[0][1]
+        if t >= points[-1][0]:
+            return points[-1][1]
+        for (t0, r0), (t1, r1) in zip(points, points[1:]):
+            if t0 <= t <= t1:
+                return r0 + (r1 - r0) * (t - t0) / (t1 - t0)
+    if start not in us_monthly:
+        return {}
+    scale = rent[start] / (us_monthly[start] * ratio(start))
+    first_sd = min(sd)
+    out = {}
+    for m, v in us_monthly.items():
+        if m >= start or (first and m < first):
+            continue
+        method = ('San Diego rent index (BLS), monthly shape from the U.S. rent index, scaled to Zillow rent' if int(m[:4]) >= first_sd
+                  else f'U.S. rent index (BLS), scaled to the San Diego rent index of {first_sd} and to Zillow rent')
+        out[m] = dict(value=v * ratio(m) * scale, source='rent', method=method, anchor=start)
+    return out
+
+
 def reconstruct(data, policy, progress=print):
     """Return labeled estimates per series and a short report."""
     estimates = {k: {} for k in SERIES}
@@ -87,10 +135,15 @@ def reconstruct(data, policy, progress=print):
                 report.append({'series': key, 'method': 'Index to dollars', 'count': len(found)})
     if data.get('home') and data.get('rent'):
         home = {m: e['value'] for m, e in estimates['home'].items()} | data['home']
-        found = rent_backfill(home, data['rent'])
+        # Real rent history first (the BLS rent indexes); the rent-to-home-value ratio only where no index reaches.
+        found = rent_from_indexes(data['rent'], data.get('rent_cpi_sd') or {}, data.get('rent_cpi_us') or {}, first=min(home))
         estimates['rent'].update({m: e for m, e in found.items() if m not in estimates['rent']})
         if found:
-            report.append({'series': 'rent', 'method': 'Rent backfill', 'count': len(found)})
+            report.append({'series': 'rent', 'method': 'Rent indexes', 'count': len(found)})
+        rest = rent_backfill({m: v for m, v in home.items() if m not in estimates['rent']}, data['rent'])
+        estimates['rent'].update({m: e for m, e in rest.items() if m not in estimates['rent']})
+        if rest:
+            report.append({'series': 'rent', 'method': 'Rent backfill', 'count': len(rest)})
     for item in report:
         progress(f"Estimated {item['series']}: {item['count']} months by {item['method'].lower()}")
     return estimates, report

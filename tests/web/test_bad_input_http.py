@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from marketmirror.web.api import create_app
 from page_fixture import page_repo
 
-BASE = dict(city='San Diego, CA', year=2016, cash=80000, years=5)
+BASE = dict(city='San Diego, CA', year=2020, cash=80000, years=2)
 EDGES = {'year': (1899, 2101), 'cash': (0, -1), 'years': (0, 51), 'start_month': (0, 13), 'duration_months': (0, 601), 'years_in_home': (0, 51),
          'term': (0, 55), 'closing': (-.01, .21), 'selling': (-.01, .21), 'tax': (-.01, .11), 'maintenance': (-.01, .11), 'insurance': (-1, 100001),
          'renter_insurance': (-1, 100001), 'price_override': (0, 100_000_001), 'rent_override': (0, 100001), 'rate_override': (-.1, 30.1),
@@ -47,6 +47,6 @@ def test_double_submit_gives_the_same_answer_twice(client):
 
 def test_years_in_home_longer_than_the_comparison_uses_the_shorter_period(client):
     # A contradictory pair is not an error: the comparison stops when the buyer sells or at the requested end, whichever comes first.
-    short = client.post('/api/compare', json=dict(BASE, years=5, years_in_home=3)).json()
-    long = client.post('/api/compare', json=dict(BASE, years=3, years_in_home=10)).json()
-    assert short['comparison_months'] == 36 and long['comparison_months'] == 36
+    short = client.post('/api/compare', json=dict(BASE, years=2, years_in_home=1)).json()
+    long = client.post('/api/compare', json=dict(BASE, years=1, years_in_home=3)).json()
+    assert short['comparison_months'] == 12 and long['comparison_months'] == 12

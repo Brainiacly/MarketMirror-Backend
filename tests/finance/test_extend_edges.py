@@ -1,32 +1,23 @@
 # /tests/finance/test_extend_edges.py
-"""Trend extension edges: data already reaching 1950 or 2100, too little Treasury overlap, published ranges continued forward."""
+"""Comparison months: rates for terms between the published 15- and 30-year rates, and no month guessed before the data or after the forecast."""
 import pytest
 from marketmirror.finance import extend
 
 
-def months(start, n, value=1.0, step=0.0):
-    import pandas as pd
-    return {str(p): value * (1 + step) ** i for i, p in enumerate(pd.period_range(start, periods=n, freq='M'))}
+def test_rates_between_and_beyond_the_published_terms():
+    out = extend.term_rate({'2020-01': 3.0}, {'2020-01': 4.0}, 20)
+    assert out['2020-01']['value'] == pytest.approx(3.0 + 1.0 * 5 / 15) and 'from the 15- and 30-year rates' in out['2020-01']['method']
+    assert extend.term_rate({'2020-01': 3.0}, {'2020-01': 4.0}, 40)['2020-01']['value'] == pytest.approx(4.0 + 1.0 * 10 / 30)
+    assert extend.term_rate({'2020-01': 1.0}, {'2020-01': 4.0}, 5)['2020-01']['value'] == .5, 'never below half a percent'
+    assert extend.term_rate({'2020-01': 3.0}, {'2020-02': 4.0}, 20) == {}, 'only months with both published rates'
 
 
-def test_nothing_to_add_when_the_data_already_reaches_the_ends():
-    assert extend.backward('home', {'1950-01': 1.0}) == {}
-    assert extend.forward('home', {'2100-12': 1.0}, '2100-12', {}) == {}
-    assert extend.rate_from_treasury(months('1971-04', 6, 7.0), months('1960-01', 200, 4.0)) == {}, 'under a year of overlap'
+def test_known_values_take_published_data_first():
+    data = {'home': {'2020-01': 100.0}}
+    gaps = {'home': {'2020-01': {'value': 1.0}, '2019-12': {'value': 99.0}}}
+    forecasts = {'2020-02': {'home': 101.0}, '2020-03': {'home': float('nan')}}
+    assert extend._known(data, gaps, forecasts, 'home') == {'2019-12': 99.0, '2020-01': 100.0, '2020-02': 101.0}
 
 
-def test_forward_continues_a_published_range_for_levels_and_stock_returns():
-    values = months('2020-01', 24, 100.0, .002)
-    observed_end = '2020-12'
-    last = max(values)
-    info = {last: {'method': 'lstm', 'model': 'm1', 'low': values[last] * .9, 'high': values[last] * 1.1}}
-    out = extend.forward('home', values, observed_end, info, last='2023-12')
-    first = min(out)
-    assert out[first]['low'] < out[first]['value'] < out[first]['high'] and 'LSTM' in out[first]['method'] and out[first]['model'] == 'm1'
-    assert out['2023-12']['high'] - out['2023-12']['low'] > out[first]['high'] - out[first]['low'], 'the range widens with distance'
-    stock = months('2020-01', 24, .005)
-    out = extend.forward('stock', stock, observed_end, {max(stock): {'method': 'statistical', 'low': -.01, 'high': .02}}, last='2022-06')
-    assert out['2022-06']['low'] >= -.999 and out['2022-06']['high'] > .005 and 'approved forecast' in out['2022-06']['method']
-    zero = dict(values, **{last: 0.0})
-    out = extend.forward('home', zero, observed_end, {last: {'low': 1.0, 'high': 2.0}}, last='2022-06')
-    assert 'low' not in out['2022-06'], 'no range from a value of zero'
+def test_no_trend_extension_or_backward_guess_is_left():
+    assert not hasattr(extend, 'backward') and not hasattr(extend, 'forward') and not hasattr(extend, 'extend')

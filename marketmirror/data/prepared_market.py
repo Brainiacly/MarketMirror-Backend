@@ -19,7 +19,7 @@ from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.forecasting.forecast_policy import publication_policy, operational_endpoint
 
 FORECAST_YEARS=10  # the report's default: forecasts run 10 years past the last verified data; Settings > Schedules and limits can change it
-LOWEST_YEARS,HIGHEST_YEARS=1,100
+LOWEST_YEARS,HIGHEST_YEARS=1,10  # the scope: nothing is forecast more than 10 years past the last data month
 
 
 def forecast_years(repo=None):
@@ -81,7 +81,11 @@ def qualified_methods(meta):
     for k in five.TARGETS:
         r=meta.get('methods',{}).get(k,{});d=(meta.get('downturn_evaluation') or {}).get('series',{}).get(k,{})
         limit=r.get('error_limit');allowed[k]=[]
-        allowance=1+(meta.get('test_settings') or {}).get('downturn_allowance',five.TOLERANCE*100)/100
+        allowance=1.  # Table 10 has no downturn allowance
+        if 'period_checks' in r:
+            # Tested under NFR-MOD-03's every-period rule: the method the test settled on already passed every period.
+            m=r.get('method');out[k]=m if m in ('lstm','statistical') and limit is not None else 'none';allowed[k]=[out[k]] if out[k]!='none' else []
+            continue
         for name,flag in [('lstm','lstm_eligible'),('statistical','baseline_eligible')]:
             # NFR-MOD-03: only home values must also pass the independent housing downturn test.
             worst=d.get('lstm') if name=='lstm' else None
@@ -146,6 +150,10 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None,years=
     switches=[];back={}
     projections={k:{} for k in data};stamp=datetime.now(timezone.utc).isoformat()
     stopped=set()
+    # Table 10: a month is tested when its distance from the last data month is within the horizon its method passed on held-out data
+    # (at most the 24 held-out months); later months are a predictive estimate, shown beside the standard baseline.
+    tested_months={k:int((meta.get('methods',{}).get(k,{}) or {}).get('supported_months') or 0) for k in five.TARGETS}
+    carried={k:context[k][ends[k]] for k in five.TARGETS if k!='stock' and ends[k] in context[k]}
     for m,p in zip(dates,path):
         for j,k in enumerate(five.TARGETS):
             if methods[k]=='none' or k in stopped:continue
@@ -154,11 +162,12 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None,years=
                 v=context[k].get(m,levels[k]*(1+float(p[j])));levels[k]=v
             if m not in data[k] and m>ends[k]:
                 if not math.isfinite(v) or (v<=0 and k!='stock'):
-                    # Stop this series here; comparisons continue its trend (finance/extend.py).
+                    # Stop this series here; comparisons cannot run past it (FR-MISS-02).
                     stopped.add(k);failed[k]=f'Forecast stopped at {m}: invalid value';continue
                 # FR-RES-09 / Table 10: range from held-out residuals, widened with the horizon.
                 q=meta.get('methods',{}).get(k,{}).get('lstm_residual_quantile' if methods[k]=='lstm' else 'baseline_residual_quantile')
                 h=pd.Period(m,'M').ordinal-pd.Period(ends[k],'M').ordinal;entry={'value':v,'method':methods[k],'model':record['id'],'as_of':ends[k],'generated_at':stamp}
+                entry.update(tested=h<=tested_months[k],horizon=h,baseline=float(base[j]) if k=='stock' else carried.get(k))
                 if q is not None and math.isfinite(q) and h>0:
                     width=q/100*(1 if k=='stock' else math.sqrt(h))
                     entry.update(low=max(-.999,v-width) if k=='stock' else max(0.,v*(1-width)),high=v+width if k=='stock' else v*(1+width))

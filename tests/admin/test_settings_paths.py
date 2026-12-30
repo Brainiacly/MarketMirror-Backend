@@ -14,8 +14,9 @@ def events(repo, text):
 def test_forecast_length_national_numbers_and_loan_terms(repo, client, processes, monkeypatch):
     t = sign_in(client)
     assert client.post('/admin/settings/forecast-limit', data={'token': t, 'years': '0'}).status_code == 422
-    assert client.post('/admin/settings/forecast-limit', data={'token': t, 'years': '12'}, follow_redirects=False).status_code == 303
-    assert events(repo, 'Forecasts set to run 12 years') and any('publish' in ' '.join(map(str, p.args[0])) for p in processes)
+    assert client.post('/admin/settings/forecast-limit', data={'token': t, 'years': '11'}).status_code == 422, 'never past 10 years'
+    assert client.post('/admin/settings/forecast-limit', data={'token': t, 'years': '8'}, follow_redirects=False).status_code == 303
+    assert events(repo, 'Forecasts set to run 8 years') and any('publish' in ' '.join(map(str, p.args[0])) for p in processes)
     from marketmirror.finance import national_values
     monkeypatch.setattr(national_values, 'refresh', lambda r: {'note': 'property tax 2024'})
     assert client.post('/admin/settings/calculations/national', data={'token': t}, follow_redirects=False).status_code == 303
@@ -77,7 +78,7 @@ def test_busy_server_bad_places_and_a_broken_schedule(repo, client, processes, m
     # Forecast length saved while a job runs: the forecasts are prepared later, not now.
     monkeypatch.setattr(ctx, 'busy', lambda: True)
     started = len(processes)
-    assert client.post('/admin/settings/forecast-limit', data={'token': t, 'years': '11'}, follow_redirects=False).status_code == 303 and len(processes) == started
+    assert client.post('/admin/settings/forecast-limit', data={'token': t, 'years': '9'}, follow_redirects=False).status_code == 303 and len(processes) == started
     assert client.post('/admin/settings/advanced/reset', data=secure(reset_site='1')).status_code == 409
     assert client.post('/admin/settings/advanced/clear-models', data=secure(confirm='1')).status_code == 409
     assert client.post('/admin/settings/advanced/purge-database', data=secure(confirm='1', word='PURGE')).status_code == 409

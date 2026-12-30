@@ -436,3 +436,21 @@ def test_random_models_beta_flips_a_coin_for_each_input_and_logs_every_run(tmp_p
     assert 'BEST OVERALL' not in o.report_file.read_text(encoding='utf-8'), 'random runs stay out of the search report'
     with pytest.raises(SystemExit, match='1 to 10000'):
         tuner.main(['--options', str(o.path), 'random', '--models', '0'])
+
+
+def test_the_search_never_sees_the_downturn_or_the_newest_months_and_looks_at_them_once(tmp_path, data):
+    """NFR-MOD-02: the search ends before the website's downturn test period and the newest held-out months, and after the first final
+    check the search stops, pass or fail, so the held-out months never pick between runs."""
+    o = options(tmp_path, windows='0, 12', startup_runs='3', confirm_seeds='1', nice='0', threads='1', max_runs='20', max_extra_inputs='0')
+    start = tuner.downturn_start(data['rows'])
+    rows, count = tuner.search_rows(data, o)
+    newest = sorted({r['month'] for r in data['rows']})
+    assert max(r['month'] for r in rows) < min(start or '9999-12', newest[-o.hold_months]) and count == len({r['month'] for r in rows})
+    assert tuner.downturn_start([]) is None
+    trainer = stand_in(lambda s, extras, seed, cut: 0.5 if seed < o.seed_base + 500000 else 3.0)
+    said = []
+    state = tuner.run(o, trainer, said.append)
+    assert state['found'] is None and len(state['checked']) == 1
+    assert any('The search stops here, so the held-out months never pick between runs' in s for s in said)
+    finals = [r for r in tuner.Runs(o.runs_file).all() if r['stage'] == 'final']
+    assert len(finals) == 1, 'one final check, not one per passing run'

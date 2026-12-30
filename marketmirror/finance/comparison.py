@@ -4,6 +4,7 @@ import pandas as pd
 from marketmirror.database import read
 from sqlalchemy import select
 from marketmirror.finance.simulation import simulate
+from marketmirror.finance import extend
 from marketmirror.data.providers import CITIES
 
 TARGETS=('home','rent','stock')
@@ -35,20 +36,6 @@ def _published_context(repo,city,term,price_tier):
     model={'id':p['model_id']} if p.get('model_id') else None
     return data,gaps,forecasts,model,p
 
-def treasury_rates(repo):
-    """The long-term Treasury rate from Shiller's data, when it has been downloaded (Data updates > Economic indicators)."""
-    try:return {r['month']:r['value'] for r in repo.rows(read.series(),dict(key='treasury_long',region='US'))}
-    except Exception:return {}
-
-def early_rates(data,gaps,treasury):
-    """Replace the flat early-rate estimate with one that follows the actual interest rates of the time, where they are known."""
-    from marketmirror.finance import extend
-    published={m:v for m,v in data.get('rate',{}).items() if isinstance(v,(int,float))}
-    better=extend.rate_from_treasury(published,treasury)
-    for m,entry in better.items():
-        if m not in published and str(gaps.get('rate',{}).get(m,{}).get('method','')).startswith('Estimated backward'):
-            gaps['rate'][m]=entry
-
 def data_stamp(repo):
     """(publication version, number of stored values, newest update, sum of values): changes whenever what a comparison reads changes."""
     if not hasattr(repo,'engine'):return None
@@ -63,24 +50,19 @@ def data_stamp(repo):
     return ((active(repo) or {}).get('version'),int(n or 0),newest,round(float(total or 0),6))
 
 def context(repo,city,term,price_tier='middle'):
-    """Market values for every month from 1950 to 2100: verified data, Table 15 estimates, approved forecasts, estimates before the data and forecasts extended past the published forecast (extend.py)."""
+    """Market values from the first month the data supports to the end of the published forecast (10 years past the last data month):
+    verified data, Table 15 estimates and approved forecasts. Nothing is guessed before the data or after the forecast (FR-MISS-02)."""
     from marketmirror.finance import extend
-    from marketmirror.data.prepared_market import published
     term=int(term)
     # NFR-PA-01 and NFR-PA-06: the cache key is a quick look at the publication and the stored data, so a repeat comparison skips reading
     # every observation again; a new publication, load or accepted revision changes the key.
     stamp=data_stamp(repo)
     key=(stamp,city,term,price_tier)
     if stamp and stamp[0] and key in _CACHE:return _CACHE[key]
-    p=published(repo);treasury=treasury_rates(repo)
     base=15 if term==15 else 30
     data,gaps,forecasts,model,p=_published_context(repo,city,base,price_tier)
-    extend.extend(data,gaps,forecasts)
-    early_rates(data,gaps,treasury)
     if term not in (15,30):
         other=_published_context(repo,city,15,price_tier)
-        extend.extend(*other[:3])
-        early_rates(other[0],other[1],treasury)
         rate15={m:v for m,v in extend._known(*other[:3],'rate').items()}
         rate30=extend._known(data,gaps,forecasts,'rate')
         data['rate']={};gaps['rate']=extend.term_rate(rate15,rate30,term)
@@ -202,9 +184,12 @@ def compare(repo,scenario):
     from marketmirror.finance.expenses import defaults as expense_defaults
     expense_values,expense_provenance=expense_defaults(repo,scenario.city,scenario.year);d.update(expense_values);d['expense_provenance']=expense_provenance
     periods=pd.period_range(start,periods=duration+1,freq='M').astype(str);rows=[];used_estimates=[];used_forecasts=[]
+    # The borrowing rate for a shortfall under a monthly budget: that month's 30-year rate (its Table 15 estimate from the 15-year rate when missing).
+    borrow=extend._known(*(context(repo,scenario.city,30,scenario.price_tier)[:3] if scenario.term!=30 else (data,gaps,forecasts)),'rate')
     start_month=str(start)
     for m in periods:
         row={'month':m,'rate':d['rate'],'label':'Historical','provenance':{}}
+        if m in borrow:row['borrow_rate']=borrow[m]
         for key in (*TARGETS,'cpi'):
             v,classification=target_value(data,forecasts,key,m,gaps);row[key]=v
             info={'classification':classification,'value':v}
@@ -236,30 +221,30 @@ def compare(repo,scenario):
         p=result['monthly_picture']
         grows='rising with inflation each year' if scenario.budget_growth is None else ('the same every year' if scenario.budget_growth==0 else f'changing {scenario.budget_growth:g}% each year')
         notice.append(f'Monthly budget: both paths have ${scenario.monthly_budget:,.0f} a month for housing and investing ({grows}); what housing leaves is invested.'
-                      +(f' Housing cost more than the budget in {p["short_months_buyer"]} months when buying and {p["short_months_renter"]} months when renting; those shortfalls came out of investments, so values can be negative.' if p['short_months_buyer'] or p['short_months_renter'] else ''))
+                      +(f' Housing cost more than the budget in {p["short_months_buyer"]} months when buying and {p["short_months_renter"]} months when renting; those shortfalls came out of investments, so values can be negative.' if p['short_months_buyer'] or p['short_months_renter'] else '')
+                      +(f' While a balance was below zero it was charged interest at that month\'s 30-year mortgage rate (${p["buyer_interest_charged"]:,.0f} buying, ${p["renter_interest_charged"]:,.0f} renting); real borrowing costs may vary.' if p['buyer_interest_charged'] or p['renter_interest_charged'] else ''))
     if duration<requested:notice.append(f'Requested {requested} months; comparison shortened to {duration} months ({periods[-1]}) due to selected stay.')
-    # Table 10, Forecast limit: the supported period ends with the published forecast; months after it only continue its trend (FR-MISS-02).
-    # Only the model's own series count: inflation and the mortgage rate are stated assumptions, not forecasts with a tested horizon.
-    trend_months=sorted({f['month'] for f in used_forecasts if f.get('series') in TARGETS and 'trend' in str(f.get('method',''))})
-    supported=[f['month'] for f in used_forecasts if f.get('series') in TARGETS and 'trend' not in str(f.get('method',''))]
-    supported_through=max(supported) if supported else (str(pd.Period(trend_months[0],'M')-1) if trend_months else periods[-1])
+    # Table 10, Forecast limit: forecast months within the horizon their method passed on held-out data are tested; later months are a
+    # predictive estimate shown with the standard baseline. Inflation and the mortgage rate are stated assumptions, not tested forecasts.
+    model_months=[f for f in used_forecasts if f.get('series') in TARGETS]
+    estimate_months=sorted({f['month'] for f in model_months if not f.get('tested')})
+    tested=[f['month'] for f in model_months if f.get('tested')]
+    supported_through=(max(tested) if tested else (str(pd.Period(estimate_months[0],'M')-1) if estimate_months else periods[-1]))
     supported_years=max(0,(pd.Period(supported_through,'M').ordinal-start.ordinal)//12)
     counts={label:sum(row['label']==label for row in rows) for label in ('Historical','Estimated','Forecast')}
     total=sum(counts.values())
     notice.append(f'Market data used for {total} months (the starting month plus {total-1} months of the comparison): {counts["Historical"]} published, {counts["Estimated"]} estimated and {counts["Forecast"]} forecast. '
                   'A month counts as forecast if any of its values is a forecast, and as estimated if any value is estimated and none is a forecast, so each month is counted once.')
     if used_estimates:
-        backward=[e for e in used_estimates if str(e.get('method','')).startswith('Estimated backward')]
         notice.append(f'{len(used_estimates)} {"value is" if len(used_estimates) == 1 else "values are"} estimated, not published: {"it is" if len(used_estimates) == 1 else "they are"} labeled and never used to train the model.')
-        if backward:notice.append(f'{len(backward)} come from before the market data begins and are estimated from the trend of its first ten years; the further back, the less reliable they are.')
     if used_forecasts:
         notice.append('Future values are forecasts from the approved LSTM model or its baseline, not guarantees. Uncertainty increases over longer forecast periods. Future inflation uses the ten-year CPI growth rate and the mortgage rate stays at the last published rate.')
         # NFR-MOD-03: with no downturn in the rent history, the results notice says that rents could also fall when home values do.
         if any(f.get('series')=='rent' for f in used_forecasts) and not has_downturn(data.get('rent') or {}):notice.append(RENT_DOWNTURN_NOTICE)
-        if any('trend' in str(f.get('method','')) for f in used_forecasts):notice.append('Some months are past the end of the published forecast and continue its trend; treat them as rough estimates.')
+        if estimate_months:notice.append(f'{len(estimate_months)} forecast {"month is" if len(estimate_months) == 1 else "months are"} past the period the model was tested on (up to two years past the data), so {"it is" if len(estimate_months) == 1 else "they are"} a predictive estimate, compared with the standard baseline; treat {"it" if len(estimate_months) == 1 else "them"} as rough.')
     if scenario.term not in (15,30):notice.append(f'The {scenario.term}-year mortgage rate is calculated from Freddie Mac\'s published 15- and 30-year rates; only those two are published.')
     notice.append('Educational estimates, not guarantees or recommendations. Excludes income and investment taxes, investment account fees, HOA fees, moving costs and rental deposits.')
-    out=dict(**result,estimates=used_estimates,forecast_values=used_forecasts,forecast_ranges=forecast_ranges(used_forecasts),warnings=[w for w in (check['warning'],) if w],scenario={**scenario.model_dump(),'years':(duration+11)//12,'duration_months':duration},requested_years=scenario.years,requested_months=requested,comparison_months=duration,comparison_start=periods[0],coverage_counts=counts,supported_through=supported_through,beyond_supported_months=len(trend_months),supported_years=supported_years,defaults=d,sources=sources,summary=f'{"Buying" if delta>0 else "Renting and investing" if delta<0 else "Neither path"} finished ahead by ${abs(delta):,.0f} under these assumptions.',notice=' '.join(notice),data_through=periods[-1],classification='Calculated using prepared projections and historical data' if used_forecasts else 'Calculated from historical observations and estimated or user-entered assumptions',model_version=approved['id'] if approved and used_forecasts else None,market_version=publication.get('version'))
+    out=dict(**result,estimates=used_estimates,forecast_values=used_forecasts,forecast_ranges=forecast_ranges(used_forecasts),warnings=[w for w in (check['warning'],) if w],scenario={**scenario.model_dump(),'years':(duration+11)//12,'duration_months':duration},requested_years=scenario.years,requested_months=requested,comparison_months=duration,comparison_start=periods[0],coverage_counts=counts,supported_through=supported_through,beyond_supported_months=len(estimate_months),supported_years=supported_years,defaults=d,sources=sources,summary=f'{"Buying" if delta>0 else "Renting and investing" if delta<0 else "Neither path"} finished ahead by ${abs(delta):,.0f} under these assumptions.',notice=' '.join(notice),data_through=periods[-1],classification='Calculated using prepared projections and historical data' if used_forecasts else 'Calculated from historical observations and estimated or user-entered assumptions',model_version=approved['id'] if approved and used_forecasts else None,market_version=publication.get('version'))
     # "In plain words": the same comparison explained for anyone (Results page and PDF report).
     from marketmirror.finance.plain_story import story
     out['plain_story']=story(out)

@@ -87,11 +87,28 @@ def test_odd_details_files_tests_and_removing_a_model_with_runs_and_tests(repo, 
                 methods={'ghost': {'lstm_error': 1.0}, 'home': {'lstm_error': 2.0, 'baseline_error': 'n/a'}})
     repo.candidate(dict(id='9' * 32, state='candidate', artifact='w.pt', metadata_json=full))
     assert len(repo.rows(select(d.evaluation_errors))) == 1
+    # Table 28: the held-out errors at every tested horizon, the downturn and each earlier test period are all stored (NFR-MOD-03).
+    every = dict(full, tested_at='2026-02-03T03:04:05',
+                 methods={'home': {'method': 'lstm', 'lstm_error': 2.0, 'baseline_error': 3.0, 'horizon_months': 12, 'test_origins': 13,
+                                   'horizons': [{'horizon_months': 12, 'lstm_error': 2.0, 'baseline_error': 3.0, 'origins': 13},
+                                                {'horizon_months': 24, 'lstm_error': 4.0, 'baseline_error': 5.0, 'origins': 1},
+                                                {'horizon_months': 7, 'lstm_error': 1.0, 'baseline_error': 1.0, 'origins': 1}]},
+                          'ghost': {'horizons': [{'horizon_months': 24, 'lstm_error': 1.0}]}},
+                 downturn_evaluation={'first': '2008-04', 'last': '2009-03', 'series': {'home': {'lstm': 6.0, 'statistical': 7.0, 'horizon_months': 12, 'months': 12},
+                                                                                       'ghost': {'lstm': 1.0}}},
+                 past_periods={'periods': [{'first': '2016-01', 'last': '2017-12', 'series': {'home': {'lstm': 2.5, 'baseline': 'n/a', 'horizon_months': 99, 'origins': 13}}},
+                                           {'first': None, 'last': '2015-12', 'series': {}}]})
+    repo.candidate(dict(id='7' * 32, state='candidate', artifact='w.pt', metadata_json=every))
+    ev = max(r['evaluation_id'] for r in repo.rows(select(d.evaluations)))
+    periods = {r['period_no']: r for r in repo.rows(select(d.test_periods).where(d.test_periods.c.evaluation_id == ev))}
+    assert sorted(periods) == [1, 2, 3, 4] and periods[3]['is_downturn'] and not periods[4]['is_downturn'] and periods[4]['role'] == 'test'
+    errs = repo.rows(select(d.evaluation_errors).where(d.evaluation_errors.c.evaluation_id == ev))
+    assert sorted((e['period_no'], e['horizon_months'], e['error']) for e in errs) == [(2, 12, 2.0), (2, 12, 3.0), (2, 24, 4.0), (2, 24, 5.0), (3, 12, 6.0), (3, 12, 7.0), (4, 12, 2.5)]
     # No acceptance policy: the test is not recorded.
     with repo.engine.begin() as c:
         c.execute(delete(d.acceptance_policies))
     repo.candidate(dict(id='8' * 32, state='candidate', artifact='w.pt', metadata_json=dict(tested, tested_at='2026-03-02T03:04:05')))
-    assert len(repo.rows(select(d.evaluations))) == 2
+    assert len(repo.rows(select(d.evaluations))) == 3
     # Removing a model clears its forecast runs and tests; a folder that cannot be removed stays.
     with repo.engine.begin() as c:
         run = c.execute(insert(d.forecast_runs).values(made_with='9' * 32, version_id='9' * 32, series_id=1, data_date='2020-12', generated_at=datetime(2026, 1, 1))).inserted_primary_key[0]

@@ -52,7 +52,8 @@ INSERT IGNORE INTO `data_sources` (`source_id`, `name`, `publisher`, `url`, `fre
   ('treasury_long', 'Long-term Treasury rate (since 1871)', 'Robert Shiller, Yale University', 'https://shillerdata.com/', 'monthly'),
   ('cape', 'Stock valuation (CAPE)', 'Robert Shiller, Yale University', 'https://shillerdata.com/', 'monthly'),
   ('dividend_yield', 'Stock dividend yield', 'Robert Shiller, Yale University', 'https://shillerdata.com/', 'monthly'),
-  ('rent_cpi_sd', 'Rent index (San Diego, BLS)', 'FRED', 'https://fred.stlouisfed.org/series/CUUSA424SEHA', 'monthly');
+  ('rent_cpi_sd', 'Rent index (San Diego, BLS)', 'FRED', 'https://fred.stlouisfed.org/series/CUUSA424SEHA', 'monthly'),
+  ('rent_cpi_us', 'Rent index (U.S., BLS)', 'FRED', 'https://fred.stlouisfed.org/series/CUUR0000SEHA', 'monthly');
 
 INSERT IGNORE INTO `forecast_settings` (`settings_id`, `years_past_data`) VALUES
   (1, 10);
@@ -81,8 +82,8 @@ INSERT IGNORE INTO `loan_terms` (`term_years`) VALUES
   (50);
 
 INSERT IGNORE INTO `measures` (`measure`, `label`, `unit`, `error_metric`, `baseline_method`) VALUES
-  ('home', 'Home value', 'USD', 'MAPE', 'Seasonal naive with trend'),
-  ('rent', 'Rent', 'USD/month', 'MAPE', 'Seasonal naive with trend'),
+  ('home', 'Home value', 'USD', 'MAPE', 'Last value carried forward'),
+  ('rent', 'Rent', 'USD/month', 'MAPE', 'Last value carried forward'),
   ('stock', 'Stock market total return', 'percentage points', 'Absolute error', 'Long-run average return'),
   ('cpi', 'Consumer Price Index', 'index', 'MAPE', 'Ten-year published average'),
   ('rate', 'Mortgage rate', 'percent', 'Absolute error', 'Last published rate held steady'),
@@ -97,7 +98,8 @@ INSERT IGNORE INTO `measures` (`measure`, `label`, `unit`, `error_metric`, `base
   ('treasury_long', 'Long-term Treasury rate (since 1871)', 'percent', 'Not forecast', 'Not forecast'),
   ('cape', 'Stock valuation (CAPE)', 'ratio', 'Not forecast', 'Not forecast'),
   ('dividend_yield', 'Stock dividend yield', 'percent', 'Not forecast', 'Not forecast'),
-  ('rent_cpi_sd', 'Rent index (San Diego, BLS)', 'index', 'Not forecast', 'Not forecast');
+  ('rent_cpi_sd', 'Rent index (San Diego, BLS)', 'index', 'Not forecast', 'Not forecast'),
+  ('rent_cpi_us', 'Rent index (U.S., BLS)', 'index', 'Not forecast', 'Not forecast');
 
 INSERT IGNORE INTO `regions` (`region_id`, `name`, `state`, `kind`) VALUES
   (1, 'San Diego', 'CA', 'metro'),
@@ -148,7 +150,8 @@ INSERT IGNORE INTO `market_series` (`series_id`, `measure`, `region_id`, `source
   (17, 'treasury_long', 2, 'treasury_long', 'treasury_long', NULL),
   (18, 'cape', 2, 'cape', 'cape', NULL),
   (19, 'dividend_yield', 2, 'dividend_yield', 'dividend_yield', NULL),
-  (20, 'rent_cpi_sd', 1, 'rent_cpi_sd', 'rent_cpi_sd', NULL);
+  (20, 'rent_cpi_sd', 1, 'rent_cpi_sd', 'rent_cpi_sd', NULL),
+  (21, 'rent_cpi_us', 2, 'rent_cpi_us', 'rent_cpi_us', NULL);
 
 INSERT IGNORE INTO `policy_horizons` (`policy_id`, `horizon_months`) VALUES
   (1, 12),
@@ -192,12 +195,12 @@ INSERT IGNORE INTO `policy_limits` (`policy_id`, `measure`, `horizon_months`, `m
 SELECT 'acceptance_policies' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `acceptance_policies`
 UNION ALL SELECT 'calculation_values' AS table_name, COUNT(*) AS row_count, 16 AS expected FROM `calculation_values`
 UNION ALL SELECT 'check_types' AS table_name, COUNT(*) AS row_count, 6 AS expected FROM `check_types`
-UNION ALL SELECT 'data_sources' AS table_name, COUNT(*) AS row_count, 20 AS expected FROM `data_sources`
+UNION ALL SELECT 'data_sources' AS table_name, COUNT(*) AS row_count, 21 AS expected FROM `data_sources`
 UNION ALL SELECT 'forecast_settings' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `forecast_settings`
 UNION ALL SELECT 'horizons' AS table_name, COUNT(*) AS row_count, 6 AS expected FROM `horizons`
 UNION ALL SELECT 'job_settings' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `job_settings`
 UNION ALL SELECT 'loan_terms' AS table_name, COUNT(*) AS row_count, 10 AS expected FROM `loan_terms`
-UNION ALL SELECT 'measures' AS table_name, COUNT(*) AS row_count, 17 AS expected FROM `measures`
+UNION ALL SELECT 'measures' AS table_name, COUNT(*) AS row_count, 18 AS expected FROM `measures`
 UNION ALL SELECT 'regions' AS table_name, COUNT(*) AS row_count, 2 AS expected FROM `regions`
 UNION ALL SELECT 'report_categories' AS table_name, COUNT(*) AS row_count, 4 AS expected FROM `report_categories`
 UNION ALL SELECT 'report_statuses' AS table_name, COUNT(*) AS row_count, 3 AS expected FROM `report_statuses`
@@ -205,7 +208,7 @@ UNION ALL SELECT 'site_fonts' AS table_name, COUNT(*) AS row_count, 3 AS expecte
 UNION ALL SELECT 'site_settings' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `site_settings`
 UNION ALL SELECT 'system_settings' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `system_settings`
 UNION ALL SELECT 'training_settings' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `training_settings`
-UNION ALL SELECT 'market_series' AS table_name, COUNT(*) AS row_count, 20 AS expected FROM `market_series`
+UNION ALL SELECT 'market_series' AS table_name, COUNT(*) AS row_count, 21 AS expected FROM `market_series`
 UNION ALL SELECT 'policy_horizons' AS table_name, COUNT(*) AS row_count, 5 AS expected FROM `policy_horizons`
 UNION ALL SELECT 'layout_items' AS table_name, COUNT(*) AS row_count, 12 AS expected FROM `layout_items`
 UNION ALL SELECT 'policy_limits' AS table_name, COUNT(*) AS row_count, 15 AS expected FROM `policy_limits`;

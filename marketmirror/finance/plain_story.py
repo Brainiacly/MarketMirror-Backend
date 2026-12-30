@@ -12,8 +12,7 @@ LOANS = {'conventional': 'conventional', 'fha': 'FHA', 'va': 'VA'}
 ONE = {'home': 'The home value', 'rent': 'The rent', 'stock': 'The stock return', 'cpi': 'Inflation'}
 # How a missing value was filled, in everyday words (the method names come from finance/extend.py and the data pipeline).
 METHODS = {'mean rent-to-home-value ratio': 'from home values, using the usual ratio of rent to home value in the years that do have rent data',
-           'estimated backward from the compound growth of the first ten years of data': 'by running the growth of the first ten years of data backward',
-           'estimated backward from the average of the first ten years of data': 'from the average of the first ten years of data'}
+           'san diego rent index (bls), monthly shape from the u.s. rent index, scaled to zillow rent': "from the government's San Diego rent index, with the month-to-month shape of its national rent index, scaled to Zillow's rent"}
 # Which method made a forecast, in everyday words. Only an LSTM forecast is "our model"; a baseline or an assumption is named as what it is.
 FORECAST_METHODS = {'lstm': 'from our LSTM forecast model',
                     'statistical': 'from a simple statistical baseline that keeps the last value, or the long-run average for stock returns (the method that passed testing for this series)',

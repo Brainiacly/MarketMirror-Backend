@@ -70,6 +70,13 @@ def update_data(repo, progress=print, stop_requested=None, force=False, only=Non
         if stop_requested and stop_requested():
             progress('Data update stopped safely; verified data retained')
             return
+        if not only:
+            # The rent indexes that fill San Diego rent before Zillow's rent data come with every full update; a failure keeps the stored values.
+            from marketmirror.data import indicators
+            try:
+                indicators.download(repo, progress=progress, stop_requested=stop_requested, force=force, only=indicators.RENT_INDEXES)
+            except Exception as exc:
+                progress(f'Rent indexes not updated: {type(exc).__name__}; stored values kept')
         prepare(repo, progress=progress, stop_requested=stop_requested)
         # Calculation settings set to follow the newest national number are brought up to date (a failed download keeps the old numbers).
         try:

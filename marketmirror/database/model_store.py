@@ -144,6 +144,38 @@ def _write_evaluation(c, ident, meta):
                     if isinstance(r.get(field), (int, float)):
                         errors.append(dict(evaluation_id=ev, series_id=ids[code], horizon_months=horizon, period_no=period, method_version_id=version,
                                            error=float(r[field]), origins=origins, residual_q90=_num(r.get(q), None) if r.get(q) is not None else None))
+        # Table 28: the held-out errors at every tested horizon, then the downturn and each earlier test period (NFR-MOD-03).
+        for code, r in methods.items():
+            if code not in ids or not isinstance(r, dict):
+                continue
+            base = baseline_version(c, _measure_of(code, measures), tested)
+            for row in r.get('horizons') or []:
+                h = row.get('horizon_months')
+                if h in horizons and h != (r.get('horizon_months') or 12):
+                    for version, field in ((ident, 'lstm_error'), (base, 'baseline_error')):
+                        if isinstance(row.get(field), (int, float)):
+                            errors.append(dict(evaluation_id=ev, series_id=ids[code], horizon_months=h, period_no=2, method_version_id=version,
+                                               error=float(row[field]), origins=_int(row.get('origins'), 0), residual_q90=None))
+        extra = []
+        down = meta.get('downturn_evaluation') or {}
+        if down.get('first') and down.get('last'):
+            extra.append((down['first'], down['last'], True, {k: (v.get('lstm'), v.get('statistical'), v.get('horizon_months'), v.get('months'))
+                                                              for k, v in (down.get('series') or {}).items()}))
+        for p in (meta.get('past_periods') or {}).get('periods') or []:
+            if p.get('first') and p.get('last'):
+                extra.append((p['first'], p['last'], False, {k: (v.get('lstm'), v.get('baseline'), v.get('horizon_months'), v.get('origins'))
+                                                             for k, v in (p.get('series') or {}).items()}))
+        for n, (first, last_month, downturn, rows) in enumerate(extra, 3):
+            c.execute(insert(d.test_periods).values(evaluation_id=ev, period_no=n, role='test', first_month=first, last_month=last_month, is_downturn=downturn))
+            for code, (lstm, baseline, h, count) in rows.items():
+                if code not in ids:
+                    continue
+                h = h if h in horizons else 12
+                base = baseline_version(c, _measure_of(code, measures), tested)
+                for version, value in ((ident, lstm), (base, baseline)):
+                    if isinstance(value, (int, float)):
+                        errors.append(dict(evaluation_id=ev, series_id=ids[code], horizon_months=h, period_no=n, method_version_id=version,
+                                           error=float(value), origins=_int(count, 0), residual_q90=None))
     if errors:
         c.execute(insert(d.evaluation_errors), errors)
     qualified = sum(1 for r in methods.values() if isinstance(r, dict) and r.get('method') == 'lstm')

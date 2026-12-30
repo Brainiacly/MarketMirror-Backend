@@ -192,13 +192,12 @@ def test_table_10_acceptance_and_downturn_rules(monkeypatch):
     assert 'insufficient downturn coverage' in coverage['home']['reason']
     failed = {'home': record(3, 4, 'home')}
     failed['home']['baseline_eligible'] = False
-    # NFR-MOD-03 sets no separate limit in the downturn: matching the baseline passes, clearly worse fails.
+    # NFR-MOD-03: the method must pass in every test period under Table 10, so in the downturn the LSTM needs both the limit and the baseline.
     five.qualify(failed, {'series': {'home': {'coverage_passed': True, 'lstm': 9.0, 'statistical': 9.0}}})
-    assert failed['home']['method'] == 'lstm' and 'downturn test' in failed['home']['reason']
+    assert failed['home']['method'] == 'none' and 'the LSTM failed housing downturn' in failed['home']['reason']
     worse = {'home': record(3, 4, 'home')}
-    worse['home']['baseline_eligible'] = False
-    five.qualify(worse, {'series': {'home': {'coverage_passed': True, 'lstm': 12.0, 'statistical': 9.0}}})
-    assert worse['home']['method'] == 'none' and 'more than the baseline' in worse['home']['reason']
+    five.qualify(worse, {'series': {'home': {'coverage_passed': True, 'lstm': 4.5, 'statistical': 4.0}}})
+    assert worse['home']['method'] == 'statistical' and 'the baseline met the 5 % limit in every test period' in worse['home']['reason']
 
 
 def test_recursive_errors_measure_twelve_month_levels():
@@ -250,8 +249,9 @@ def test_cash_check_endpoint():
         assert result['warning'] and not result['blocked'] and result['needed'] > 0
         short = c.post('/api/cash-check', json=body | {'cash': 500}).json()
         assert short['blocked'] and 'short' in short['blocked']
-        # Years before the data are estimated, so the check still runs (no limit on data).
-        assert c.post('/api/cash-check', json=body | {'year': 1990}).status_code == 200
+        # Years before the data are not guessed (FR-MISS-02): the check is refused with the reason.
+        early = c.post('/api/cash-check', json=body | {'year': 1990})
+        assert early.status_code == 422 and early.json()['detail']
 
 
 def test_supported_period_stops_at_the_first_failing_horizon(monkeypatch):

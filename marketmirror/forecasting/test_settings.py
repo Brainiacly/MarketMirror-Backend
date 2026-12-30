@@ -8,7 +8,10 @@ stays at 4 percentage points at every horizon.
 
 Administrators may change the limits. A limit looser than Table 10 is still used
 to label results ("meets your setting"), but a forecast only qualifies for use
-when it also meets the Table 10 limit.
+when it also meets the Table 10 limit. The only other rule an administrator may
+change is the baseline margin, which Table 10 allows (off by default). There is no
+tolerance on the limits, no downturn allowance, and the LSTM must always beat the
+baseline (or be within the margin when it is on).
 """
 from dataclasses import dataclass, asdict, fields
 
@@ -51,10 +54,20 @@ class TestSettings:
     limit_stock_36: float = 4.0
     limit_stock_60: float = 4.0
     limit_stock_120: float = 4.0
-    tolerance: float = 0.0
-    downturn_allowance: float = 0.0
-    beat_baseline: bool = True
     margin: float = 0.0
+
+    # Fixed by Table 10, not settings: no extra room on any limit, no downturn allowance, and the LSTM must beat the baseline.
+    @property
+    def tolerance(self):
+        return 0.0
+
+    @property
+    def downturn_allowance(self):
+        return 0.0
+
+    @property
+    def beat_baseline(self):
+        return True
 
     def limit(self, key, horizon=QUALIFYING_HORIZON):
         return getattr(self, _limit_field(group_of(key), horizon))
@@ -76,15 +89,11 @@ class TestSettings:
         """The baseline rule: below the baseline, or within the margin when the margin option is on."""
         if lstm_error is None or baseline_error is None:
             return False
-        if not self.beat_baseline:
-            return True
         if self.margin > 0:
             return lstm_error <= baseline_error * (1 + self.margin / 100)
         return lstm_error < baseline_error
 
     def rule_text(self):
-        if not self.beat_baseline:
-            return 'the baseline rule is off'
         if self.margin > 0:
             return f'within {self.margin:g}% of the baseline error (margin option on)'
         return 'lower than the baseline'
@@ -105,8 +114,6 @@ LIMIT_FIELDS = tuple(
     for g in GROUPS for h in HORIZONS)
 OTHER_FIELDS = (
     ('margin', 'Baseline margin (%)', 'Off at 0. Above 0, the LSTM may qualify when its error is within this share of the baseline error instead of below it. Every test records the rule it used.', 0, 50, .5),
-    ('tolerance', 'Tolerance (%)', 'Extra room on every limit; 0 follows the standard limits exactly. Results that need it are labeled as not meeting the standard limits.', 0, 50, 1),
-    ('downturn_allowance', 'Downturn allowance (%)', 'In the housing downturn test, how much worse than the baseline the LSTM may be. 0 is the standard.', 0, 100, 1),
 )
 FIELDS = LIMIT_FIELDS + OTHER_FIELDS
 
@@ -137,14 +144,12 @@ def validate(data):
         if not low <= number <= high:
             raise ValueError(f'{label} must be from {low:g} to {high:g}')
         values[name] = number
-    beat = data.get('beat_baseline', DEFAULTS.beat_baseline)
-    values['beat_baseline'] = beat if isinstance(beat, bool) else str(beat).lower() in ('1', 'true', 'on', 'yes')
     return TestSettings(**values)
 
 
 def save_from_form(repo, data):
     from marketmirror.operations import automation
-    settings = validate(dict(data, beat_baseline=data.get('beat_baseline', 'false')))
+    settings = validate(dict(data))
     automation.save(repo, KEY, asdict(settings))
     return settings
 
@@ -161,8 +166,7 @@ def is_default(settings):
 
 def meets_report(settings):
     """True when no setting is looser than Table 10."""
-    return (settings.tolerance == 0 and settings.downturn_allowance == 0 and settings.beat_baseline
-            and all(not settings.looser_than_report(g, h) for g in GROUPS for h in HORIZONS))
+    return all(not settings.looser_than_report(g, h) for g in GROUPS for h in HORIZONS)
 
 
 def presets():
@@ -179,6 +183,6 @@ def save_preset(repo, key):
     found = presets().get(key)
     if found is None:
         raise ValueError('Choose one of the presets.')
-    settings = validate({k: (('true' if v else 'false') if isinstance(v, bool) else str(v)) for k, v in found[2].items()})
+    settings = validate({k: str(v) for k, v in found[2].items()})
     automation.save(repo, KEY, asdict(settings))
     return settings

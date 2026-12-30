@@ -41,7 +41,7 @@ def guide(ctx):
     body += ui.card('What Market Mirror does', (
         '<p>Market Mirror is an educational simulator. A visitor enters how much cash they have and when they would start. The site then compares two paths month by month: '
         '<strong>buying a home</strong> (down payment, mortgage, taxes, insurance, upkeep, then selling) and <strong>renting and investing</strong> the money instead (rent, with the rest invested in the stock market).</p>'
-        '<p>The comparison uses real San Diego home values and rents, U.S. mortgage rates, inflation and stock returns. Months before the data are estimated from its trend, and months after it are forecast. '
+        '<p>The comparison uses real San Diego home values and rents, U.S. mortgage rates, inflation and stock returns. Comparisons start where the San Diego data begins (the mid-1970s, from the FHFA home price index); nothing earlier is guessed. Months after the latest data are forecast, up to 10 years. '
         'Every month is labeled Historical, Estimated or Forecast so visitors can see how reliable it is. The further a month is from real data, the less reliable it is.</p>'
         '<p>This admin site keeps that data current, trains and tests the forecasting model, and keeps the system safe and backed up.</p>'), 'purpose')
     body += ui.card('What each page is for', ui.table(['Page', 'Use it to'], [
@@ -75,9 +75,8 @@ def guide(ctx):
         + _terms([
             ['Linear interpolation', 'A short gap is filled with a straight line between the months on either side. The gap limit in Settings sets how many missing months in a row are allowed.', 'Data updates → source → Values by month'],
             ['FHFA index scaling', 'Before Zillow begins, home values follow the FHFA index, scaled so it matches Zillow where both exist.', 'Same'],
-            ['Rent backfill (mean rent-to-home-value ratio)', 'Before rent data begins, rent is the home value times the average rent-to-value ratio seen later.', 'Same'],
-            ['Backward trend estimate', 'Before any data, values are worked back from the growth of the first ten years of data.', 'Comparison results'],
-            ['Forecast trend extension', 'Past the end of the model\'s forecast, values continue its trend, with a widening range.', 'Comparison results']], 'estimates')
+            ['Rent from the BLS rent indexes', 'Before Zillow rent data (2015), rent follows the government\'s San Diego rent index (yearly, from 1984) with the month-to-month shape of its national rent index, scaled to Zillow\'s rent; before 1984 it follows the national index. Downloaded with every update.', 'Same'],
+            ['Rent backfill (mean rent-to-home-value ratio)', 'Only where no rent index reaches: rent is the home value times the average rent-to-value ratio seen later.', 'Same']], 'estimates')
         + '<p>A dash (—) in a table means there is no value for that cell yet, usually because that source has not been downloaded or that model has not been tested. Run Update data or Run model tests to fill it.</p>', 'estimates')
     body += ui.card('Held revisions', (
         f'<p>Sources sometimes change values they published before. Small corrections load normally. A change of more than {REVISION_LIMIT:.0%} of the old value '
@@ -127,17 +126,18 @@ def guide(ctx):
     body += ui.card('Testing and accuracy', (
         '<p>Testing measures each series on the held-back test months and compares the LSTM with a simple <strong>baseline</strong> forecast. '
         'Beating the baseline is the main test. A series uses the LSTM only if it beats the baseline and is within the 12-month limit. Otherwise it uses the baseline if that is within the limit, or it is not forecast. '
-        'Each series is then checked at 24, 36, 60 and 120 months ahead, and its forecast is supported as far as every horizon up to it passes. '
+        'Each series is then checked at 24, 36, 60 and 120 months ahead where the 24 held-out months allow (so up to 24 months); forecast months within the horizon that passed are labeled tested, and later months, up to 10 years, are a predictive estimate shown beside the standard baseline. '
+        'The same rules must also pass in each of the four earlier test periods and, for home values, in the housing downturn; the baseline must meet its limit in every period too. '
         'Stock returns are scored on the return of that single month, so their limit does not grow.</p>'
         f'<ul>{limits}</ul>'
-        '<p>There is no extra tolerance by default. A limit you loosen on the Test page labels results as meeting your setting, but a forecast is only used when it also meets the standard limit.</p>'
+        '<p>There is no tolerance on the limits and no downturn allowance, and the LSTM must always beat the baseline. A limit you loosen on the Test page labels results as meeting your setting, but a forecast is only used when it also meets the standard limit.</p>'
         '<p><strong>Training settings and test settings are separate.</strong> Training settings (Training, step 2) shape how the model learns. '
-        'Test settings (Test page) are the pass rules above: the limits at each horizon, the optional baseline margin, the tolerance and the downturn allowance. '
+        'Test settings (Test page) are the pass rules above: the limits at each horizon, and the optional baseline margin. '
         'The values listed here are the defaults; Restore defaults puts them back.</p>')
         + _terms([
             ['MAPE (mean absolute percentage error)', 'The average forecast miss, in percent of the real value.', 'Home values and rent'],
             ['MAE (mean absolute error)', 'The average forecast miss, in percentage points.', 'Stock returns'],
-            ['Baseline (statistical benchmark)', 'A simple trend forecast the LSTM must beat to be used.', 'Accuracy table'],
+            ['Baseline (statistical benchmark)', 'The last value carried forward (home values and rent) or the long-run average return (stocks), from training months only; the LSTM must beat it to be used.', 'Accuracy table'],
             ['Housing downturn test', 'The model is refit on earlier data and checked on a real housing decline it never saw. Home values must pass it.', 'Model details'],
             ['Eligible', 'Every required check passed; the candidate can be approved.', 'Testing']], 'testing'), 'accuracy')
     body += ui.card('Approving, restoring and deleting', (

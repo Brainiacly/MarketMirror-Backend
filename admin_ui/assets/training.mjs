@@ -459,6 +459,11 @@ export function periodTable(periods) {
 /** Stop training and Stop testing work only while that kind of job runs; otherwise they are off, with the reason under them. */
 export function syncStop(doc, live) {
   const state = (live && live.stop) || {};
+  // Stop, Pause and Continue act on the job shown in the Show list, not just the newest one.
+  const shown = { train: live && live.job, test: live && live.test };
+  for (const box of doc.querySelectorAll("[data-stop]")) {
+    for (const input of box.querySelectorAll?.("input[name=job]") || []) input.value = shown[box.dataset.stop] || `kind:${box.dataset.stop}`;
+  }
   // Pause and Continue: on only while there is something to pause or continue.
   for (const form of doc.querySelectorAll("[data-hold]")) {
     const button = form.querySelector("button"), why = form.querySelector(".why");
@@ -538,7 +543,11 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
   const pick = doc.querySelector("[data-job-select]");
   let latest = null, hover = null, timer = null, requestNumber = 0;
   // Watch on the job bar opens this page for one run (?job= or ?test=): show that run until another is picked.
-  const wanted = new URLSearchParams((globalThis.mmAdminPage || globalThis.location)?.search ?? "").get(kind === "test" ? "test" : "job") || "";
+  // The job picked in the Show list is remembered in this tab, so a refresh keeps showing it while it runs (the newest shows once it ends).
+  const remember = `mm-admin-show-${kind}`;
+  let stored = "";
+  try { stored = globalThis.sessionStorage?.getItem(remember) || ""; } catch { /* storage unavailable */ }
+  const wanted = new URLSearchParams((globalThis.mmAdminPage || globalThis.location)?.search ?? "").get(kind === "test" ? "test" : "job") || stored;
   const tick = async () => {
     const request = ++requestNumber;
     const chosen = (pick && pick.value) || wanted;
@@ -559,7 +568,10 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
     if (request !== requestNumber) return;
     timer = schedule(tick, latest && latest.live && latest.live.running ? 2000 : 10000);
   };
-  if (pick) pick.addEventListener("change", () => { if (timer) clearTimeout(timer); tick(); });
+  if (pick) pick.addEventListener("change", () => {
+    try { globalThis.sessionStorage?.setItem(remember, pick.value); } catch { /* storage unavailable */ }
+    if (timer) clearTimeout(timer); tick();
+  });
   for (const id of ["holdoutSeries", "trainSeries"]) {
     const chips = doc.getElementById(id);
     if (chips) chips.addEventListener("click", (event) => { const b = event.target.closest("button[data-key]"); if (!b) return; chips.dataset.chosen = b.dataset.key; if (latest) render(doc, latest, hover); });

@@ -165,6 +165,10 @@ def test_pause_and_continue_hold_a_job_until_an_administrator_continues_it(clien
     ctx.tick()
     assert tested['paused'], 'low memory never resumes a job an administrator paused'
     assert ctx.hold_job('kind:test', False) == 'continued' and not tested['paused'] and 'Continued by an administrator.' in tested['log'].read_text()
+    assert ctx.hold_job(learning['id'], True) == 'paused' and learning['held'] and not tested['paused'], 'the job picked in the Show list is the one paused'
+    assert ctx.hold_job(learning['id'], False) == 'continued' and not learning['paused']
+    with pytest.raises(HTTPException):
+        ctx.hold_job('no-such-job', True)
     with pytest.raises(HTTPException):
         ctx.hold_job('kind:train', False)
     monkeypatch.setattr(resources, 'can_pause', lambda: False)

@@ -268,7 +268,7 @@ def training_dashboard(ctx, request, row, start=None):
 <section class="lab" id="lab" data-url="/admin/training/data">
   <header class="lab-top">
 <div><p>Each line on the graph is one round of learning (an epoch). Lower loss is better.</p></div>
-<div class="lab-status" aria-live="polite"><span class="lab-pill" id="labPill" data-state="loading">Loading</span><span id="labJob">Checking for a running training…</span></div>
+<div class="lab-status" aria-live="polite"><span class="lab-pill" id="labPill" data-state="loading">Loading</span><span id="labJob">Checking…</span></div>
   </header>
   <div class="lab-controls">
 <div class="lab-buttons">{controls}</div>
@@ -288,7 +288,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=23"></script>'''
+<script type="module" src="/static/training.mjs?v=24"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -299,7 +299,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <section class="lab lab-test" id="testLab" data-url="/admin/training/data">
   <header class="lab-top">
 <div><p>A test checks the model on months it never saw. Start one with Test on the New models tab.</p></div>
-<div class="lab-status" aria-live="polite"><span class="lab-pill" id="testPill" data-state="loading">Loading</span><span id="testJob">Checking for a running test…</span></div>
+<div class="lab-status" aria-live="polite"><span class="lab-pill" id="testPill" data-state="loading">Loading</span><span id="testJob">Checking…</span></div>
   </header>
   <div class="lab-controls">
 <div class="pick-row"><label for="testJobPick">Show</label><select id="testJobPick" data-job-select disabled><option value="">Last test</option></select>{icons}{ui.info('Show', 'Pick which running test the charts follow. Pause, continue and stop act on the running test.')}</div>
@@ -319,7 +319,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=23"></script>'''
+<script type="module" src="/static/training.mjs?v=24"></script>'''
 
 
 def register(router, ctx):

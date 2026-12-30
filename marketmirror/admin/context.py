@@ -470,13 +470,19 @@ class Context:
         return self.active(('test',)) + [j for j in self.active(('train',)) if id(j) in after]
 
     def hold_job(self, ident, on):
-        """Pause (on) or Continue the newest running training or test ('kind:train' / 'kind:test'). A paused job keeps its memory and its place;
+        """Pause (on) or Continue one job by its id, or the newest running training or test ('kind:train' / 'kind:test'). A paused job keeps its memory and its place;
         only Continue starts it again (the memory guard never resumes it)."""
         from marketmirror.operations import resources
         if not resources.can_pause():
             raise HTTPException(409, 'Pausing is not available on this computer.')
         with self.lock:
-            jobs = self.of_kind(str(ident or '').removeprefix('kind:'))
+            ident = str(ident or '')
+            if ident and not ident.startswith('kind:'):
+                # The job picked in the Show list on the Train or Test page.
+                found = self.find_job(ident)
+                jobs = [found] if found and found['process'].poll() is None else []
+            else:
+                jobs = self.of_kind(ident.removeprefix('kind:'))
             pick = [j for j in jobs if not j['paused']] if on else [j for j in jobs if j.get('held')]
             if not pick:
                 raise HTTPException(409, ('No job of that kind is running.' if not jobs else 'It is already paused.') if on else 'Nothing of that kind is paused.')

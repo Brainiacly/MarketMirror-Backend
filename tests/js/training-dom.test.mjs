@@ -370,3 +370,13 @@ test('testing step 3: the retrained copy draws its loss, and each earlier period
   assert.match(one, /2\.20 pts vs 2\.17 pts <span class="tag warn">Baseline/);
   assert.match(one, /LSTM better in<\/strong><\/td><td>1 of 1<\/td><td>0 of 1/);
 });
+
+test('Stop, Pause and Continue act on the job shown in the Show list', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { document } = page(`<div data-stop="test"><form data-hold="pause_test"><input type="hidden" name="job" value="kind:test"><button>Pause</button></form>
+    <form><input type="hidden" name="job" value="kind:test"><button class="btn btn-danger">Stop</button></form></div>`);
+  t.syncStop(document, { stop: { test: true, pause_test: true }, test: 'abc123' });
+  assert.deepEqual([...document.querySelectorAll('input[name=job]')].map((i) => i.value), ['abc123', 'abc123']);
+  t.syncStop(document, { stop: { test: false } });
+  assert.deepEqual([...document.querySelectorAll('input[name=job]')].map((i) => i.value), ['kind:test', 'kind:test'], 'with no test shown, the newest test');
+});

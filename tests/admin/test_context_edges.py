@@ -199,3 +199,11 @@ def test_the_test_bar_never_moves_back():
              'Testing 3/5: past period 1 of 4 (2016-12 to 2018-11)', 'Testing 3/5: past period 4 of 4 (2022-12 to 2024-11)', 'Testing 4/5: current data', 'Testing 5/5: saving']
     seen = [context.progress_of('\n'.join(lines[:n])) for n in range(2, len(lines) + 1)]
     assert seen == sorted(seen) and seen[-1] == .8, seen
+
+
+def test_the_bar_moves_through_each_earlier_period_retraining():
+    base = ['Model testing started: x', 'Testing 3/5: past period 2 of 4 (2018-12 to 2020-11)']
+    start = context.progress_of('\n'.join(base))
+    mid = context.progress_of('\n'.join(base + ['Testing 3/5: past period 2 of 4 refit epoch 500 of 1000']))
+    end = context.progress_of('\n'.join(base + ['Testing 3/5: past period 3 of 4 (2020-12 to 2022-11)']))
+    assert start < mid < end and abs(mid - (start + end) / 2) < 1e-9

@@ -227,3 +227,42 @@ def test_the_automatic_test_after_training_shows_on_the_test_page(repo, client, 
     assert ctx.using(version) and 'Testing now…' in client.get('/admin/testing').text
     job['log'].write_text(job['log'].read_text() + 'Model testing finished: not eligible.\n', encoding='utf-8')
     assert client.get('/admin/training/data').json()['live']['tests'] == [] and not ctx.using(version)
+
+
+def test_testing_step_three_is_watchable_while_it_runs():
+    from marketmirror.admin.pages.training import parse_job_log
+    log = ('\n=== Model tests for bbbbbbbb started now ===\nTesting 3/5: independent downturn evaluation\n'
+           'Refit downturn [20, 1000, 0.9, 1.1]\nRefit downturn [40, 1000, 0.7, 0.95]\nTesting 3/5: downturn refit epoch 100 of 1000\n'
+           'Testing 3/5: past period 1 of 4 (2016-12 to 2018-11)\nRefit 1 [20, 1000, 0.8, 1.0]\n'
+           'TestPeriod {"first": "2016-12", "last": "2018-11", "series": {"home": {"lstm": 2.5, "baseline": 6.36, "lstm_better": true}, "stock": {"lstm": 2.2, "baseline": 2.17, "lstm_better": false}}, "number": 1, "of": 4}\n'
+           'Refit broken\nTestPeriod {broken\n')
+    parsed = parse_job_log(log)
+    assert [r['label'] for r in parsed['live_refits']] == ['Downturn copy', 'Earlier period 1'] and parsed['live_refits'][0]['points'] == [[20, 0.9, 1.1], [40, 0.7, 0.95]]
+    period = parsed['live_periods'][0]
+    assert (period['number'], period['of'], period['first']) == (1, 4, '2016-12') and period['series'][0]['better'] and not period['series'][1]['better']
+    assert period['series'][1]['unit'] == 'pts'
+    assert not any(m.startswith(('Refit ', 'TestPeriod')) for m in parsed['test_messages']), 'data lines stay out of the messages'
+
+
+def test_past_periods_report_each_period_and_its_retraining_as_it_goes():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'forecasting'))
+    import test_evidence
+    import numpy as np
+    from marketmirror.forecasting import five_series as fs
+    from marketmirror.forecasting.training_settings import TrainingSettings
+    rng = np.random.default_rng(3)
+    months = [f'{y:04}-{m:02}' for y in range(2000, 2027) for m in range(1, 13)][:323]
+    series = {k: dict(zip(months, test_evidence.level(rng, 300000, .004, .006, len(months)))) for k in ('home', 'home_lower', 'home_upper')}
+    series['rent'] = dict(zip(months[100:], test_evidence.level(rng, 2000, .003, .004, len(months) - 100)))
+    series['stock'] = dict(zip(months, rng.normal(.007, .04, len(months))))
+    rows = [{'source': k, 'region': 'San Diego, CA' if k != 'stock' else 'US', 'month': m, 'value': v} for k, s in series.items() for m, v in s.items()]
+    mo, a, ser, features = fs.prepare(rows)
+    settings = TrainingSettings(hidden=8, layers=1, lookback=12)
+    tr, va = fs.split(a, settings.lookback)
+    said = []
+    out = fs.past_periods(a, mo, settings, 1000, said.append, va, seed=1, count=1)
+    assert len(out['periods']) == 1 and fs._REFIT is None, 'the hook is cleared after each retraining'
+    assert any(m.startswith('Refit 1 [') for m in said) and any(m.startswith('Testing 3/5: past period 1 of 1 refit epoch 100 of') for m in said)
+    assert any(m.startswith('TestPeriod {') and '"number": 1' in m for m in said)

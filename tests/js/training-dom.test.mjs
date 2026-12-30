@@ -349,3 +349,20 @@ test('render: many test stage lines do not push the alpha changes out of What ha
   assert.match(document.getElementById('trainEvents').innerHTML, /alpha 0.0003/);
   assert.doesNotMatch(document.getElementById('trainEvents').innerHTML, /downturn refit/);
 });
+
+test('testing step 3: the retrained copy draws its loss, and each earlier period shows as soon as it is scored', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { document } = page('<canvas id="refit" height="200"></canvas>');
+  const canvas = document.getElementById('refit');
+  t.drawRefit(canvas, []);
+  assert.ok(canvas.getContext().calls.some((c) => c[0] === 'fillText' && /step 3/.test(c[1])), 'an empty chart says when it will fill');
+  t.drawRefit(canvas, [{ label: 'Downturn copy', total: 1000, points: [[20, 0.9, 1.1], [40, 0.7, 0.95]] }]);
+  assert.ok(canvas.getContext().calls.filter((c) => c[0] === 'lineTo').length >= 2, 'two loss lines');
+  assert.match(t.periodTable([]), /No earlier periods scored yet/);
+  const one = t.periodTable([{ number: 1, of: 4, first: '2016-12', last: '2018-11', series: [{ key: 'home', name: 'Home values (middle)', lstm: 2.5, baseline: 6.36, better: true, unit: '%' },
+    { key: 'stock', name: 'Stock returns', lstm: 2.2, baseline: 2.17, better: false, unit: 'pts' }] }]);
+  assert.match(one, /1 of 4 periods scored/);
+  assert.match(one, /2\.50% vs 6\.36%/);
+  assert.match(one, /2\.20 pts vs 2\.17 pts <span class="tag warn">Baseline/);
+  assert.match(one, /LSTM better in<\/strong><\/td><td>1 of 1<\/td><td>0 of 1/);
+});

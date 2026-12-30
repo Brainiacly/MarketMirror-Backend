@@ -32,8 +32,26 @@ def parse_job_log(text):
         phase = 'testing'
     chart, train_chart, progress_points = {}, None, []
     live_accuracy, live_downturn, live_period = None, None, None
+    refits, periods = {}, []
     for line in section.splitlines():
         line = line.strip()
+        if line.startswith(('Refit ', 'TestPeriod ')):
+            # Step 3 as it runs: each retrained copy's loss every 20 epochs, and each earlier period's result as soon as it is scored.
+            try:
+                if line.startswith('Refit '):
+                    _, label, data = line.split(' ', 2)
+                    epoch, total, train, check = json.loads(data)
+                    refits.setdefault(label, {'label': 'Downturn copy' if label == 'downturn' else f'Earlier period {label}', 'total': total, 'points': []})
+                    refits[label]['points'].append([epoch, _finite(train), _finite(check)])
+                else:
+                    point = json.loads(line[11:])
+                    periods.append({'number': point.get('number'), 'of': point.get('of'), 'first': point.get('first'), 'last': point.get('last'),
+                                    'series': [{'key': k, 'name': SERIES.get(k, k), 'lstm': _finite(v.get('lstm')), 'baseline': _finite(v.get('baseline')), 'better': bool(v.get('lstm_better')),
+                                                'unit': 'pts' if k == 'stock' else '%'} for k, v in (point.get('series') or {}).items()]})
+            except (ValueError, TypeError, AttributeError):
+                pass
+            phase = 'testing'
+            continue
         if line.startswith(('TestScores ', 'TestDownturn ')):
             # A running test's results as soon as each step has them: the scores after step 1 (again after the downturn test), the downturn after step 3.
             try:
@@ -97,7 +115,8 @@ def parse_job_log(text):
         if e['alpha'] is None:
             e['alpha'] = first_alpha
     return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:], 'test_messages': test_messages[-40:], 'test_chart': chart,
-            'train_chart': train_chart, 'train_errors': progress_points[-200:], 'live_accuracy': live_accuracy, 'live_downturn': live_downturn, 'live_period': live_period}
+            'train_chart': train_chart, 'train_errors': progress_points[-200:], 'live_accuracy': live_accuracy, 'live_downturn': live_downturn, 'live_period': live_period,
+            'live_refits': list(refits.values()) or None, 'live_periods': periods or None}
 
 
 def _finite(value):
@@ -139,6 +158,14 @@ def saved_epochs(m):
     return out
 
 
+def saved_periods(meta):
+    """The earlier periods a finished test saved, in the same shape the live test sends."""
+    past = meta.get('past_periods') or {}
+    return [{'number': n, 'of': len(past.get('periods') or []), 'first': p.get('first'), 'last': p.get('last'),
+             'series': [{'key': k, 'name': SERIES.get(k, k), 'lstm': v.get('lstm'), 'baseline': v.get('baseline'), 'better': bool(v.get('lstm_better')), 'unit': 'pts' if k == 'stock' else '%'}
+                        for k, v in (p.get('series') or {}).items()]} for n, p in enumerate(past.get('periods') or [], 1)]
+
+
 def model_view(m):
     """Everything recorded about a saved model, for the charts."""
     meta = m['metadata_json']
@@ -163,6 +190,7 @@ def model_view(m):
             'window': window, 'minimum': meta.get('epochs'), 'maximum': summary.get('maximum_epochs'), 'stop_reason': summary.get('stop_reason'),
             'eligible': meta.get('eligible'), 'tested': bool(meta.get('admin_tested')), 'reason': meta.get('reason'), 'accuracy': accuracy, 'downturn': down,
             'downturn_period': [(meta.get('downturn_evaluation') or {}).get('first'), (meta.get('downturn_evaluation') or {}).get('last')],
+            'periods': saved_periods(meta), 'refits': [],
             'architecture': {'features': len(meta.get('features') or []) or None, 'lookback': meta.get('lookback'), 'hidden': meta.get('hidden'), 'layers': meta.get('layers'),
                              'dense': meta.get('output_head') or summary.get('output_head'), 'optimizer': (summary.get('settings') or {}).get('optimizer', 'adam'),
                              'weights': summary.get('weights'), 'biases': summary.get('biases')},
@@ -260,7 +288,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=21"></script>'''
+<script type="module" src="/static/training.mjs?v=22"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -278,18 +306,20 @@ def testing_dashboard(ctx, request, row, settings_html=''):
   </div>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted (LSTM or baseline)")}{_ring("lstm", "LSTM qualified (baseline fallbacks do not count)")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <p class="message bad" id="testProblem" role="alert" hidden></p>
-  {_picker("testView", "Testing chart", (("holdout", "Guesses vs real"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("stages", "Stages"), ("messages", "Messages")))}
+  {_picker("testView", "Testing chart", (("holdout", "Guesses vs real"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("stages", "Stages"), ("messages", "Messages")))}
   <div class="chart-views" id="testViews">
 <article class="lab-panel wide holdout-panel" data-view="holdout"><h3>Guesses vs real, on months the model never saw</h3><p class="lab-note" id="holdoutNote">Solid: what really happened. Dashed: the model's one-month guesses. Shaded: the gap between them.</p>
 <div class="chips" id="holdoutSeries" role="group" aria-label="Output shown"></div><canvas id="holdoutChart" height="300" role="img" aria-label="Actual held-out values against the model's predictions"></canvas>
 <p class="lab-note">Display only: the chart shows the same frozen weights the test scores. The pass and fail rules are unchanged.</p></article>
 <article class="lab-panel wide" data-view="accuracy" hidden><h3>Accuracy against the limits</h3><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="280"></canvas></article>
-<article class="lab-panel wide" data-view="downturn" hidden><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="280"></canvas></article>
+<article class="lab-panel wide" data-view="downturn" hidden><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="280"></canvas>
+<h3>Retraining for this test</h3><p class="lab-note" id="refitNote">A copy of the model is retrained on older months for the downturn test and for each earlier period. Its loss shows here as it learns.</p><canvas id="refitChart" height="220" role="img" aria-label="Loss of the copy being retrained"></canvas></article>
+<article class="lab-panel wide" data-view="periods" hidden><h3>Earlier periods</h3><p class="lab-note" id="periodNote">The same settings retrained on older years and tested the same way. Each period appears as soon as it is scored.</p><div id="periodTable"><p class="lab-note">No earlier periods scored yet.</p></div></article>
 <article class="lab-panel wide" data-view="stages" hidden><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=21"></script>'''
+<script type="module" src="/static/training.mjs?v=22"></script>'''
 
 
 def register(router, ctx):
@@ -337,6 +367,7 @@ def register(router, ctx):
                     view.update(accuracy=parsed['live_accuracy'])
                 if parsed['live_downturn'] is not None:
                     view.update(downturn=parsed['live_downturn'], downturn_period=parsed['live_period'])
+                view.update(refits=parsed['live_refits'] or [], periods=parsed['live_periods'] or [])
             return JSONResponse({'mode': 'model', 'live': selected_live, **view}, headers={'Cache-Control': 'no-store'})
         from marketmirror.forecasting.training_settings import load_saved
         settings, fewest = load_saved(repo)
@@ -344,7 +375,7 @@ def register(router, ctx):
         live_scores = {}
         if testing:
             tested = parse_job_log(ctx.read_log(testing, LOG_BYTES))
-            live_scores = {k: tested[k] for k in ('live_accuracy', 'live_downturn', 'live_period') if tested[k] is not None}
+            live_scores = {k: tested[k] for k in ('live_accuracy', 'live_downturn', 'live_period', 'live_refits', 'live_periods') if tested[k] is not None}
             parsed = dict(parsed, stage=tested['stage'], test_messages=tested['test_messages'], test_chart=tested['test_chart'], events=parsed['events'] + [e for e in tested['events'] if e['kind'] == 'stage'])
         window = settings.patience
         ranges = ranges_from(parsed['epochs'], window)
@@ -359,6 +390,7 @@ def register(router, ctx):
                              'accuracy': live_scores.get('live_accuracy') or (view['accuracy'] if view else []),
                              'downturn': live_scores.get('live_downturn') or (view['downturn'] if view else []),
                              'downturn_period': live_scores.get('live_period') or (view['downturn_period'] if view else [None, None]),
+                             'refits': live_scores.get('live_refits') or [], 'periods': live_scores.get('live_periods') or (view['periods'] if view else []),
                              'tested': view['tested'] if view else False, 'eligible': view['eligible'] if view else False, 'reason': view['reason'] if view else None,
                              'architecture': {'lookback': settings.lookback, 'hidden': settings.hidden, 'layers': settings.layers, 'dense': settings.output_head,
                                               'optimizer': settings.optimizer, 'features': None},

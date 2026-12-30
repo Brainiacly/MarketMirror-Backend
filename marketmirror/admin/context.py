@@ -47,9 +47,10 @@ def testing_part(line):
     refit = re.match(r'Testing 3/5: downturn refit epoch (\d+) of (\d+)', line)
     if refit:
         return (2 + .5 * min(1.0, int(refit.group(1)) / max(1, int(refit.group(2))))) / 5
-    period = re.match(r'Testing 3/5: past period (\d+) of (\d+)', line)
+    period = re.match(r'Testing 3/5: past period (\d+) of (\d+)(?: refit epoch (\d+) of (\d+))?', line)
     if period:
-        return (2.5 + .5 * (int(period.group(1)) - 1) / max(1, int(period.group(2)))) / 5
+        inside = min(1.0, int(period.group(3)) / max(1, int(period.group(4)))) if period.group(3) else 0.0  # how far this period's refit has got
+        return (2.5 + .5 * (int(period.group(1)) - 1 + inside) / max(1, int(period.group(2)))) / 5
     step = re.match(r'Testing (\d+)/(\d+)', line)
     if step:
         return min(1.0, (int(step.group(1)) - 1) / max(1, int(step.group(2))))

@@ -399,6 +399,12 @@ export function render(doc, data, hover = null) {
   const errs = doc.getElementById("trainErrorChart");
   if (errs && !errs.closest("[hidden]")) drawErrors(errs, data.train_errors);
   if (doc.getElementById("downturnChart")) drawBars(doc.getElementById("downturnChart"), (data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "No downturn results yet.");
+  const refit = doc.getElementById("refitChart");
+  if (refit && !refit.closest("[hidden]")) drawRefit(refit, data.refits || []);
+  const current = (data.refits || []).at(-1);
+  if (current) setText(doc, "refitNote", `${current.label}: epoch ${(current.points.at(-1)?.[0] || 0).toLocaleString("en-US")} of ${Number(current.total || 0).toLocaleString("en-US")}. Cyan: training loss; magenta: checking loss (log scale).`);
+  const periods = doc.getElementById("periodTable");
+  if (periods) periods.innerHTML = periodTable(data.periods || []);
   const note = doc.getElementById("downturnNote");
   if (note && data.downturn_period && data.downturn_period[0]) note.textContent = `${data.downturn_period[0]} to ${data.downturn_period[1]}: a real housing decline the model never saw. The LSTM must not miss by much more than the baseline.`;
   const arch = doc.getElementById("architecture"); if (arch) arch.innerHTML = architecture(data.architecture || {});
@@ -409,6 +415,45 @@ export function render(doc, data, hover = null) {
   const testList = doc.getElementById("labEvents"); if (testList) testList.innerHTML = stageList(data, testing);
   setLog(doc, "labLog", data.messages || [], saved ? `Saved model. ${data.reason || ""}` : "Waiting…");
   setLog(doc, "testLog", data.test_messages || [], saved ? (data.tested ? `Tested. ${data.reason || ""}` : "This model has not been tested yet. Select Test selected model.") : "Waiting…");
+}
+
+/** The copy being retrained in testing step 3 (downturn, then each earlier period): its training and checking loss so far, log scale. */
+export function drawRefit(canvas, refits) {
+  const { ctx, width, height } = setup(canvas);
+  const run = refits.at(-1);
+  if (!run || !run.points.length) return empty(ctx, width, height, "The retraining chart appears when testing reaches step 3.");
+  const pad = { l: 58, r: 16, t: 14, b: 30 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const [lo, hi] = logRange(run.points.flatMap((p) => [p[2], p[3]]));
+  const total = Math.max(run.total || 1, run.points.at(-1)[0]);
+  const X = (e) => pad.l + (e / total) * W, Y = (v) => pad.t + (1 - (Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)) * H;
+  ctx.strokeStyle = COLORS.grid; ctx.fillStyle = COLORS.muted; ctx.textAlign = "right";
+  for (let k = 0; k <= 3; k += 1) { const v = 10 ** (Math.log10(lo) + ((Math.log10(hi) - Math.log10(lo)) * k) / 3); const y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 3), pad.l - 6, y + 4); }
+  ctx.textAlign = "center"; ctx.fillText(`epoch ${total.toLocaleString("en-US")}`, width - pad.r - 30, height - 10); ctx.fillText("0", pad.l, height - 10);
+  for (const [i, color] of [[2, COLORS.training], [3, COLORS.validation]]) {
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+    run.points.filter((p) => Number.isFinite(p[i]) && p[i] > 0).forEach((p, n) => (n ? ctx.lineTo(X(p[0]), Y(p[i])) : ctx.moveTo(X(p[0]), Y(p[i]))));
+    ctx.stroke();
+  }
+  return true;
+}
+
+/** Earlier periods as each is scored: every forecast's LSTM and baseline average miss, and which was better. */
+export function periodTable(periods) {
+  if (!periods.length) return '<p class="lab-note">No earlier periods scored yet. They are scored one at a time in testing step 3.</p>';
+  const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const keys = periods[0].series.map((s) => s.key);
+  const names = Object.fromEntries(periods[0].series.map((s) => [s.key, s.name]));
+  const head = `<tr><th scope="col">Period</th>${keys.map((k) => `<th scope="col">${esc(names[k])}</th>`).join("")}</tr>`;
+  const rows = periods.map((p) => `<tr><td>${esc(p.first)} to ${esc(p.last)}</td>${keys.map((k) => {
+    const s = p.series.find((x) => x.key === k);
+    if (!s || s.lstm === null || s.baseline === null) return "<td>—</td>";
+    const u = s.unit === "pts" ? " pts" : "%";
+    return `<td>${fmt(s.lstm, 2)}${u} vs ${fmt(s.baseline, 2)}${u} <span class="tag ${s.better ? "ok" : "warn"}">${s.better ? "LSTM" : "Baseline"}</span></td>`;
+  }).join("")}</tr>`).join("");
+  const wins = keys.map((k) => periods.filter((p) => p.series.find((x) => x.key === k)?.better).length);
+  const total = `<tr><td><strong>LSTM better in</strong></td>${wins.map((w) => `<td>${w} of ${periods.length}</td>`).join("")}</tr>`;
+  const left = periods[0].of && periods.length < periods[0].of ? `<p class="lab-note">${periods.length} of ${periods[0].of} periods scored; the rest follow.</p>` : "";
+  return `${left}<div class="table-wrap" tabindex="0" role="region" aria-label="Earlier periods"><table><thead>${head}</thead><tbody>${rows}${total}</tbody></table></div>`;
 }
 
 /** Stop training and Stop testing work only while that kind of job runs; otherwise they are off, with the reason under them. */

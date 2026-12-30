@@ -18,6 +18,8 @@ from marketmirror.forecasting.training_settings import TrainingSettings
 from marketmirror.core.initialization import new_seed, resolve_seed, random_initial_parameters, parameter_checksum
 
 TARGETS=('home','rent','stock','home_lower','home_upper')
+_REFIT=None  # display only (not hashed)
+def _refit_line(progress,label,total,m):f=re.match(r'Epoch (\d+)/(\d+): training loss ([^;]+); validation loss ([^;]+)',m);n=int(f.group(1)) if f else 0;(f and n%20==0 and progress(f'Refit {label} '+json.dumps([n,int(f.group(2)),float(f.group(3)),float(f.group(4))])));(f and total and n%100==0 and progress(f'Testing 3/5: past period {label} of {total} refit epoch {n} of {f.group(2)}'))  # display only (not hashed)
 
 
 class Canceled(RuntimeError):
@@ -175,6 +177,7 @@ def make_optimizer(net,settings):
     return torch.optim.Adam(p,lr=lr,betas=b,eps=eps,weight_decay=wd)
 
 def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lambda _:None,stop_requested=None,initial=None,checkpoint_folder=None,diagnostics=None,torch_threads=1,initial_optimizer=None,months=None):
+    if _REFIT is not None:progress=_REFIT  # display only (not hashed)
     torch.set_num_threads(max(1,int(torch_threads)));seed=resolve_seed(seed) if initial is None else seed;x,y,mask,mean,sd,ix=fitting_data(a,settings.lookback,train_end,validation_end)
     dtype=initial['lstm.weight_ih_l0'].dtype if initial is not None else torch.float64
     x=x.to(dtype=dtype);y=y.to(dtype=dtype)
@@ -467,7 +470,9 @@ def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test
     usable=[c for c in starts if c-PERIOD_MONTHS-settings.lookback>=24]
     for n,c in enumerate(sorted(usable[:count]),1):
         progress(f'Testing 3/5: past period {n} of {min(count,len(usable))} ({months[c]} to {months[c+PERIOD_MONTHS-1]})')
+        global _REFIT;_REFIT=lambda m,n=n:_refit_line(progress,n,min(count,len(usable)),m)  # display only (not hashed)
         net,mean,sd,_=fit_model(a[:c],settings,epochs,c-PERIOD_MONTHS,c,seed=seed,progress=lambda _:None)
+        _REFIT=None  # display only (not hashed)
         base=baseline(a,c-PERIOD_MONTHS);series={}
         for j,key in enumerate(TARGETS):
             horizon,_=test.acceptance(key)
@@ -475,6 +480,7 @@ def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test
             series[key]={'horizon_months':horizon,'origins':int(len(lstm)),'lstm':float(lstm.mean()) if len(lstm) else None,'baseline':float(stat.mean()) if len(stat) else None,
                          'lstm_better':bool(len(lstm) and len(stat) and test.beats(float(lstm.mean()),float(stat.mean())))}
         out.append({'first':months[c],'last':months[c+PERIOD_MONTHS-1],'fit_through':months[c-PERIOD_MONTHS-1],'series':series})
+        progress('TestPeriod '+json.dumps(dict(out[-1],number=n,of=min(count,len(usable)))))  # display only (not hashed)
     return {'seed':seed,'periods':out,'beaten':{k:f"{sum(p['series'][k]['lstm_better'] for p in out)} of {sum(p['series'][k]['origins']>0 for p in out)}" for k in TARGETS}}
 
 
@@ -490,6 +496,7 @@ def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,s
         # Report the refit every 100 epochs so the progress bar keeps moving during testing step 3.
         found=re.match(r'Epoch (\d+)/(\d+):',message)
         if found and int(found.group(1))%100==0:progress(f'Testing 3/5: downturn refit epoch {found.group(1)} of {found.group(2)}')
+        _refit_line(progress,'downturn',None,message)  # display only (not hashed)
     net,mean,sd,_=fit_model(a[:i],settings,epochs,fit_end,i,seed=seed,progress=refit_progress)
     base=baseline(a,fit_end);result={}
     for j,key in enumerate(TARGETS):

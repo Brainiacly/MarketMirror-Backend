@@ -144,9 +144,10 @@ def exact_rows(recipe, preset):
             return f'{v:.6g}'
         return f'{v:,}' if isinstance(v, int) else str(v)
     rows, used = [], {'epochs'}
-    for name, label, *_ in FIELDS:
+    for name, label, *_ in training_fields():
         if name in values:
-            rows.append([ui.escape(label), ui.escape(show(values[name]))])
+            shown = values.get('epochs', values[name]) if name == 'max_epochs' and not values[name] else values[name]  # older models saved 0, which meant the same as the fewest
+            rows.append([ui.escape(label), ui.escape(show(shown))])
             used.add(name)
     rows.append(['Optimizer preset', ui.escape(preset)])
     for name, label, kind, *rest in ADVANCED:
@@ -170,12 +171,46 @@ def exact_rows(recipe, preset):
     return rows
 
 
+
+def training_fields():
+    """The basic training settings as the forms show them; "Most epochs" is never below "Fewest epochs"."""
+    from marketmirror.forecasting.training_settings import FIELDS, MIN_EPOCHS
+    return tuple((n, 'Most epochs per round (at least the fewest)', MIN_EPOCHS, hi, st) if n == 'max_epochs' else (n, lab, lo, hi, st) for n, lab, lo, hi, st in FIELDS)
+
+
+def most_shown(values):
+    """A saved "Most epochs" of 0 or below the fewest is shown as the fewest, which is what training does with it."""
+    try:
+        values['max_epochs'] = max(int(values.get('max_epochs') or 0), int(values['epochs']))
+    except (KeyError, TypeError, ValueError):
+        pass
+    return values
+
+
+def most_fixed(data):
+    """A training settings form with "Most epochs" left empty, 0 or below the fewest set to the fewest."""
+    data = dict(data)
+    try:
+        fewest, most = int(data.get('epochs')), int(data.get('max_epochs') or 0)
+        if most < fewest:
+            data['max_epochs'] = str(fewest)
+    except (TypeError, ValueError):
+        pass
+    return data
+
+
+def fewest_checked(data):
+    """Check a training settings form, with "Most epochs" never below the fewest."""
+    from marketmirror.forecasting.training_settings import settings_from_form
+    return settings_from_form(most_fixed(data))
+
+
 def recipe_fields(repo, settings, epochs, inputs, exact=None, ident='clone'):
     """Every training setting of a model, filled in and editable, with its model inputs: the Clone window shows the whole recipe at once."""
     from marketmirror.forecasting.training_settings import FIELDS, ADVANCED, EXPERT, SAVED, form_value
     from marketmirror.data import indicators
-    values = {'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}}
-    out = '<div class="fields two">' + ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in FIELDS)
+    values = most_shown({'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}})
+    out = '<div class="fields two">' + ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in training_fields())
     for name, label, kind, *rest in ADVANCED:
         if kind in ('choice', 'yesno'):
             pairs = rest[0].items() if kind == 'choice' else (('true', 'Yes'), ('false', 'No'))
@@ -196,9 +231,9 @@ def settings_form(repo, t, parts=False):
     """Training settings form: the basics, with every other setting under an expandable Advanced settings section."""
     from marketmirror.forecasting.training_settings import load_saved, FIELDS, EPOCHS, admin_defaults, ADVANCED, SAVED, form_value, OPTIMIZER_PRESETS, EXPERT, preset_of
     settings, epochs = load_saved(repo)
-    values = {'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}}
-    defaults = {'epochs': EPOCHS, **{k: form_value(admin_defaults(), k) for k in SAVED}}
-    controls = '<div class="fields four">' + ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in FIELDS) + '</div>'
+    values = most_shown({'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}})
+    defaults = most_shown({'epochs': EPOCHS, **{k: form_value(admin_defaults(), k) for k in SAVED}})
+    controls = '<div class="fields four">' + ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in training_fields()) + '</div>'
 
     def control(name, kind, options, lo, hi, step):
         if kind in ('choice', 'yesno'):
@@ -658,6 +693,7 @@ def register(router, ctx):
         """Save, Save and train, or Train with these settings without saving them."""
         _, data = await ctx.protected(request)
         then = data.get('then', 'save')
+        data = most_fixed(data)
         from marketmirror.forecasting.training_settings import save_from_form, settings_from_form, load_saved
         from marketmirror.forecasting.five_series import initial_values
         from marketmirror.data import indicators
@@ -672,7 +708,7 @@ def register(router, ctx):
             import json, secrets as _secrets
             from dataclasses import asdict
             try:
-                settings, epochs = settings_from_form(data)
+                settings, epochs = fewest_checked(data)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             folder = ctx.root / 'runtime' / 'jobs'
@@ -682,7 +718,7 @@ def register(router, ctx):
             start_training(request, str(path))
             return ctx.back('/admin/models')
         try:
-            start_values.check(settings_from_form(data)[0], 5 + sum(1 for k, v in data.items() if k.startswith('input_') and v))
+            start_values.check(fewest_checked(data)[0], 5 + sum(1 for k, v in data.items() if k.startswith('input_') and v))
             save_from_form(request.app.state.repo, data)
             before = indicators.chosen(request.app.state.repo)
             after = indicators.save_chosen(request.app.state.repo, [k[6:] for k, v in data.items() if k.startswith('input_') and v])
@@ -708,7 +744,7 @@ def register(router, ctx):
         values = {'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}}
         values.update(presets[data['preset']][2])
         try:
-            checked, fewest = settings_from_form({k: str(v) for k, v in values.items()})
+            checked, fewest = fewest_checked({k: str(v) for k, v in values.items()})
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         from marketmirror.operations import automation
@@ -749,7 +785,7 @@ def register(router, ctx):
             # What is in the Settings form now, saved or not.
             from marketmirror.forecasting.training_settings import settings_from_form
             try:
-                settings, epochs = settings_from_form(data)
+                settings, epochs = fewest_checked(data)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             have = indicators.choices(repo)
@@ -793,7 +829,7 @@ def register(router, ctx):
             rng = _random.Random(seed)
             inputs = coin_inputs(have, rng)
             try:
-                settings, epochs = settings_from_form(random_settings(months, 2 * (5 + len(inputs)), rng))
+                settings, epochs = fewest_checked(random_settings(months, 2 * (5 + len(inputs)), rng))
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             path = one_off(settings, epochs, inputs=inputs, auto_test=test_too, seed=seed, **{'from': f'random seed {seed}'},
@@ -820,7 +856,7 @@ def register(router, ctx):
         inputs = coin_inputs(have, rng)
         months, _ = preset_inputs(repo)
         try:
-            checked, fewest = settings_from_form(random_settings(months, 2 * (5 + len(inputs)), rng))
+            checked, fewest = fewest_checked(random_settings(months, 2 * (5 + len(inputs)), rng))
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         from marketmirror.operations import automation
@@ -990,7 +1026,7 @@ def register(router, ctx):
         try:
             features = 5 + sum(1 for k, v in data.items() if k.startswith('input_') and v)
             start_values.expand(data, lambda: clone_start(found, seed), lambda: initial_values(features, random_start(data), 1))
-            settings, epochs = settings_from_form(data)
+            settings, epochs = fewest_checked(data)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         have = indicators.choices(repo)
@@ -1014,7 +1050,7 @@ def register(router, ctx):
     def random_start(data):
         """The settings the form describes, with random starting values: the network to give fresh values to."""
         from marketmirror.forecasting.training_settings import settings_from_form
-        return settings_from_form({**data, 'weight_mode': 'random', 'bias_mode': 'random'})[0]
+        return fewest_checked({**data, 'weight_mode': 'random', 'bias_mode': 'random'})[0]
 
     def clone_start(found, seed):
         """The starting values a model's Clone window shows: rebuilt from its seed when it has one, as clone_window draws them."""
@@ -1054,7 +1090,7 @@ def register(router, ctx):
         missing = [x for x in inputs if x not in indicators.choices(repo)]
         if missing:
             raise ValueError('These inputs have no downloaded data yet: ' + ', '.join(indicators.names(missing)) + '. Tick them under Update data on Data updates first.')
-        save_from_form(repo, {'epochs': str(recipe.get('epochs', 1000)), **values})
+        save_from_form(repo, most_fixed({'epochs': str(recipe.get('epochs', 1000)), **values}))
         return indicators.save_chosen(repo, inputs)
 
     @router.post('/admin/models/clone')

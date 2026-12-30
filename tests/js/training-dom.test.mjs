@@ -358,6 +358,10 @@ test('testing step 3: the retrained copy draws its loss, and each earlier period
   assert.ok(canvas.getContext().calls.some((c) => c[0] === 'fillText' && /step 3/.test(c[1])), 'an empty chart says when it will fill');
   t.drawRefit(canvas, [{ label: 'Downturn copy', total: 1000, points: [[20, 0.9, 1.1], [40, 0.7, 0.95]] }]);
   assert.ok(canvas.getContext().calls.filter((c) => c[0] === 'lineTo').length >= 2, 'two loss lines');
+  const wide = page('<canvas id="refit" height="200"></canvas>').document.getElementById('refit');
+  t.drawRefit(wide, [{ label: 'Earlier period 1', total: 1000, points: [[20, 64, 5.5e6], [40, 60, 5.4e6]] }]);
+  const labels = wide.getContext().calls.filter((c) => c[0] === 'fillText' && c[2] === 52).map((c) => Number(String(c[1]).replace(/,/g, ''))).filter(Number.isFinite);
+  assert.ok(Math.min(...labels) <= 64 && Math.max(...labels) >= 5.4e6, 'the scale covers both the training loss and the checking loss');
   assert.match(t.periodTable([]), /No earlier periods scored yet/);
   const one = t.periodTable([{ number: 1, of: 4, first: '2016-12', last: '2018-11', series: [{ key: 'home', name: 'Home values (middle)', lstm: 2.5, baseline: 6.36, better: true, unit: '%' },
     { key: 'stock', name: 'Stock returns', lstm: 2.2, baseline: 2.17, better: false, unit: 'pts' }] }]);

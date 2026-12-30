@@ -285,3 +285,16 @@ def test_clone_and_training_forms_send_only_changed_starting_values(repo, client
     assert kept['weight_each'] == '{"x": [1]}', 'values sent in full (older pages) are used as they are'
     with pytest.raises(ValueError):
         start_values.expand({'bias_mode': 'set', 'bias_scope': 'each', 'bias_changes': '{"c": [[0]]}'}, lambda: base)
+
+
+def test_most_epochs_is_never_below_the_fewest():
+    """The "0 = stop at the fewest" choice is gone: Most epochs left empty, 0 or below the fewest becomes the fewest."""
+    from marketmirror.admin.pages.models import most_fixed, fewest_checked, training_fields, most_shown
+    assert most_fixed({'epochs': '1500', 'max_epochs': '0'})['max_epochs'] == '1500'
+    assert most_fixed({'epochs': '1500', 'max_epochs': ''})['max_epochs'] == '1500'
+    assert most_fixed({'epochs': '1500', 'max_epochs': '900'})['max_epochs'] == '1500'
+    assert most_fixed({'epochs': '1500', 'max_epochs': '4000'})['max_epochs'] == '4000'
+    assert fewest_checked({'epochs': '1500', 'max_epochs': '0'})[0].max_epochs == 1500
+    row = next(f for f in training_fields() if f[0] == 'max_epochs')
+    assert row[1] == 'Most epochs per round (at least the fewest)' and row[2] == 1000 and '0 =' not in row[1]
+    assert most_shown({'epochs': 2000, 'max_epochs': 0})['max_epochs'] == 2000

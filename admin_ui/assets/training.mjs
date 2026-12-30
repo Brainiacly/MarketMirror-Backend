@@ -423,13 +423,13 @@ export function drawRefit(canvas, refits) {
   const run = refits.at(-1);
   if (!run || !run.points.length) return empty(ctx, width, height, "The retraining chart appears when testing reaches step 3.");
   const pad = { l: 58, r: 16, t: 14, b: 30 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
-  const [lo, hi] = logRange(run.points.flatMap((p) => [p[2], p[3]]));
+  const [lo, hi] = logRange(run.points.flatMap((p) => [p[1], p[2]]));
   const total = Math.max(run.total || 1, run.points.at(-1)[0]);
   const X = (e) => pad.l + (e / total) * W, Y = (v) => pad.t + (1 - (Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)) * H;
   ctx.strokeStyle = COLORS.grid; ctx.fillStyle = COLORS.muted; ctx.textAlign = "right";
   for (let k = 0; k <= 3; k += 1) { const v = 10 ** (Math.log10(lo) + ((Math.log10(hi) - Math.log10(lo)) * k) / 3); const y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 3), pad.l - 6, y + 4); }
   ctx.textAlign = "center"; ctx.fillText(`epoch ${total.toLocaleString("en-US")}`, width - pad.r - 30, height - 10); ctx.fillText("0", pad.l, height - 10);
-  for (const [i, color] of [[2, COLORS.training], [3, COLORS.validation]]) {
+  for (const [i, color] of [[1, COLORS.training], [2, COLORS.validation]]) {
     ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
     run.points.filter((p) => Number.isFinite(p[i]) && p[i] > 0).forEach((p, n) => (n ? ctx.lineTo(X(p[0]), Y(p[i])) : ctx.moveTo(X(p[0]), Y(p[i]))));
     ctx.stroke();

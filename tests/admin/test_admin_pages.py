@@ -318,7 +318,7 @@ def test_model_management(repo, client, processes):
     assert epochs == 1000 and settings.learning_rate == .0001
     # Each model has a details page; models not in use can be deleted and earlier versions restored. Models are never continued from another model.
     page = client.get('/admin/model-library').text
-    assert f'href="/admin/models/{"e" * 32}"' in page and 'Use this model' in page and 'Delete model' in page and 'Continue training' not in page
+    assert f'href="/admin/models/{"e" * 32}"' in page and 'Use this model' in page and '>Delete<' in page and 'Continue training' not in page
     detail = client.get('/admin/models/' + 'b' * 32)
     assert detail.status_code == 200 and 'Accuracy against the test rules' in detail.text and 'Table 10' not in detail.text and 'Total epochs' in detail.text
     assert client.get('/admin/models/' + 'z' * 32).status_code == 404
@@ -1341,7 +1341,7 @@ def test_a_running_test_shows_its_scores_and_downturn_result_as_soon_as_each_ste
 
 def test_saved_models_list_deleted_models_kept_on_record(repo, client):
     from marketmirror.database import model_store
-    sign_in(client)
+    token = sign_in(client)
     model(repo, 'a' * 32, 'approved', admin_tested=True, eligible=True)
     model(repo, 'b' * 32, 'candidate')
     with repo.engine.begin() as c:
@@ -1349,3 +1349,9 @@ def test_saved_models_list_deleted_models_kept_on_record(repo, client):
     page = client.get('/admin/model-library').text
     deleted = page[page.index('Deleted, kept on record (1)'):page.index('files-box')]
     assert 'b' * 8 in deleted and 'Files deleted: record only' in deleted and 'a' * 8 not in deleted
+    assert 'data-pick-tools="records"' in deleted and 'Remove from record' in deleted and f'name="pick_{"b" * 32}" value="1" form="del-records"' in deleted
+    assert client.post('/admin/models/records/remove', data={'token': token, 'pick_' + 'a' * 32: '1'}).status_code == 422, 'a model that is not deleted keeps its record'
+    assert client.post('/admin/models/records/remove', data={'token': token}).status_code == 422
+    gone = client.post('/admin/models/records/remove', data={'token': token, 'pick_' + 'b' * 32: '1'}, follow_redirects=False)
+    assert gone.status_code == 303 and [m['id'] for m in repo.models()] == ['a' * 32]
+    assert 'Deleted, kept on record' not in client.get('/admin/model-library').text

@@ -66,8 +66,9 @@ def restore_form(t, name, locked, compact=False):
     return ui.dialog('Restore', f'Restore {name}', form, intro='Every table is replaced with this backup. A backup of the current database is made first.') if compact else form
 
 
-def models_table(models, label):
-    """Models on record (from the database or a backup): what each was, its size settings and inputs, its last test's errors, and whether its files are still here."""
+def models_table(models, label, pick=None):
+    """Models on record (from the database or a backup): what each was, its size settings and inputs, its last test's errors, and whether its files are still here.
+    pick=(form id, group): a Select column whose boxes belong to that form."""
     from marketmirror.operations.record_view import STATE_WORDS, FORECASTS
     from marketmirror.data import indicators
     from marketmirror.admin.pages.data import SERIES
@@ -95,7 +96,13 @@ def models_table(models, label):
         return ui.status_tag('Files deleted: record only', 'neutral') if m['state'] == 'deleted' else ui.status_tag('Not on the server now', 'warn')
     rows = [[ui.escape(m['name']), ui.status_tag(STATE_WORDS.get(m['state'], m['state']), 'ok' if m['state'] == 'approved' else 'bad' if m['state'] in ('rejected', 'deleted') else 'neutral'),
              ui.escape(m['made'][:16]), settings(m), ui.escape(', '.join(indicators.names(m['inputs'])) or 'none'), errors(m), where(m)] for m in models]
-    return ui.table(['Model', 'State', 'Made', 'Size settings', 'Extra inputs', 'Last test', 'Now'], rows, label)
+    heads = ['Model', 'State', 'Made', 'Size settings', 'Extra inputs', 'Last test', 'Now']
+    if pick:
+        form, group = pick
+        rows = [[f'<input type="checkbox" name="pick_{ui.escape(m["id"])}" value="1" form="{ui.escape(form)}" data-pick="{ui.escape(group)}" aria-label="Select {ui.escape(m["name"])}">'] + r
+                for m, r in zip(models, rows)]
+        heads = ['Select'] + heads
+    return ui.table(heads, rows, label)
 
 
 def register(router, ctx):

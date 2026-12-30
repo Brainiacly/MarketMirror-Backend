@@ -125,7 +125,7 @@ def test_deleting_one_model_and_its_refusals(site, monkeypatch):
     model(repo, 'c' * 32, 'approved')
     assert post(client, '/admin/models/delete', token, version='c' * 32).status_code == 422
     page = client.get('/admin/models/' + 'c' * 32).text
-    assert 'Delete model' not in page
+    assert '>Delete</button>' not in page
 
 
 def test_the_model_details_page_shows_ranges_inputs_downturn_and_reports(site):

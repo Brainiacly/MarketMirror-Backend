@@ -303,8 +303,8 @@ def register(router, ctx):
         if state != 'approved':
             # Any model not in use can be deleted, tested or not, even while another job runs; only the model the running job is using is locked.
             busy_with_it = ctx.using(version)
-            out.append(ui.form('models/delete', t, 'Delete model', ident, 'danger',
-                               confirm=('Delete this model?', f'The files of {full_name(m)} are deleted and it leaves the model lists. Its past forecasts and their accuracy history are kept. This cannot be undone.', 'Delete model', True),
+            out.append(ui.form('models/delete', t, 'Delete', ident, 'danger',
+                               confirm=('Delete this model?', f'The files of {full_name(m)} are deleted and it leaves the model lists. Its past forecasts and their accuracy history are kept. This cannot be undone.', 'Delete', True),
                                disabled_reason='The running job is using this model.' if busy_with_it else None))
         return out
 
@@ -387,6 +387,19 @@ def register(router, ctx):
         request.app.state.repo.event('admin', f'Deleted {len(versions)} model(s): ' + ', '.join(v[:8] for v in versions))
         back = data.get('back', '')
         return ctx.back('/admin/model-library' + (f'#section-{back}' if back in ('untested', 'failed', 'rejected') else '#history' if back == 'usable' else '#files'))
+
+    @router.post('/admin/models/records/remove')
+    async def records_remove(request: Request):
+        _, data = await ctx.protected(request)
+        versions = picked(data)
+        if not versions:
+            raise HTTPException(422, 'Select at least one record to remove.')
+        try:
+            request.app.state.repo.remove_deleted(versions)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        request.app.state.repo.event('admin', f'Removed {len(versions)} deleted model record(s): ' + ', '.join(v[:8] for v in versions))
+        return ctx.back('/admin/model-library#section-deleted')
 
     @router.post('/admin/models/files/orphans')
     async def files_orphans(request: Request):
@@ -623,7 +636,12 @@ def register(router, ctx):
         if gone:
             body += (f'<details class="review model-section" id="section-deleted"><summary>Deleted, kept on record ({len(gone)})</summary>'
                      '<p class="note">Their files were deleted, so they cannot be used again, but their record, size settings and test errors are kept. '
-                     'An exported copy can bring one back: Model files, Import.</p>' + models_table(gone, 'Deleted models kept on record') + '</details>')
+                     'An exported copy can bring one back: Model files, Import.</p>'
+                     + f'<form id="del-records" method="post" action="/admin/models/records/remove" data-confirm-title="Remove these records?" '
+                       f'data-confirm-template="{{n}} deleted model record(s) are removed for good, with their saved forecasts and test history. This cannot be undone." '
+                       f'data-confirm="The selected records are removed for good. This cannot be undone." data-confirm-action="Remove" data-danger>'
+                       f'<input type="hidden" name="token" value="{ui.escape(t)}"></form>' + ui.pick_tools('records', 'del-records', 'Remove from record')
+                     + models_table(gone, 'Deleted models kept on record', pick=('del-records', 'records')) + '</details>')
         body += '<details class="review files-box"><summary>Model files</summary><p class="note">Export, import and clean up model files.</p>' + files_card(repo, t, locked) + '</details>'
         return ctx.page('Saved models', body, row, active='library')
 

@@ -168,6 +168,18 @@ class Repository:
                 raise ValueError('Only rejected candidates can be removed')
             model_store.remove(c, version)
 
+    def remove_deleted(self, versions):
+        """Remove the records of deleted models for good: the record, its stored forecasts and their accuracy history. Only models whose files were already deleted."""
+        with self.engine.begin() as c:
+            records = model_store.load(c, lock=True, deleted=True)
+            gone = {r['id'] for r in records if r['state'] == 'deleted'}
+            wrong = [v for v in versions if v not in gone]
+            if wrong:
+                raise ValueError('Only deleted models can be removed from the record.')
+            for v in versions:
+                model_store.remove(c, v)
+        return list(versions)
+
     def verify_integrity(self):
         rows = self.rows(read.integrity_checks())
         expected = {table.name for table in design.metadata.sorted_tables}

@@ -538,3 +538,24 @@ test('inside the Pages admin page, the scripts read the admin screen it names, n
   const own = { pathname: '/admin/data' };
   assert.equal(admin.here({ location: own }), own);
 });
+
+test('pick tools: Select all ticks every enabled box, Clear unticks them, and the delete button and count follow', async () => {
+  const { window, document } = page(`<form id="del-x" data-confirm-template="{n} model(s) are deleted." data-confirm="x"></form>
+    <div class="pick-tools" data-pick-tools="x"><button type="button" data-pick-all>Select all</button><button type="button" data-pick-none>Clear</button>
+    <button form="del-x" data-pick-needs disabled>Delete selected</button><span data-pick-count></span></div>
+    <input type="checkbox" data-pick="x" id="a"><input type="checkbox" data-pick="x" id="b"><input type="checkbox" data-pick="x" id="c" disabled><input type="checkbox" data-pick="y" id="d">`);
+  assert.equal(admin.initPick(document), 1);
+  const count = document.querySelector('[data-pick-count]'), del = document.querySelector('[data-pick-needs]');
+  assert.equal(count.textContent, 'None selected');
+  assert.equal(del.disabled, true);
+  document.querySelector('[data-pick-all]').click();
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(id => document.getElementById(id).checked), [true, true, false, false], 'disabled and other groups stay as they were');
+  assert.equal(count.textContent, '2 selected');
+  assert.equal(del.disabled, false);
+  assert.equal(document.getElementById('del-x').dataset.confirm, '2 model(s) are deleted.');
+  document.querySelector('[data-pick-none]').click();
+  assert.equal(count.textContent, 'None selected');
+  assert.equal(del.disabled, true);
+  const b = document.getElementById('b'); b.checked = true; b.dispatchEvent(new window.Event('change'));
+  assert.equal(count.textContent, '1 selected');
+});

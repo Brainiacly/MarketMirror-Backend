@@ -315,7 +315,7 @@ def register(router, ctx):
         token = f'<input type="hidden" name="token" value="{ui.escape(t)}">'
         rows = []
         for m in stock['models']:
-            pick = (f'<input type="checkbox" name="pick_{ui.escape(m["id"])}" value="1" aria-label="Select model {ui.escape(m["id"][:8])}">')
+            pick = (f'<input type="checkbox" name="pick_{ui.escape(m["id"])}" value="1" data-pick="files"{" disabled" if m["protected"] else ""} aria-label="Select model {ui.escape(m["id"][:8])}">')
             rows.append([pick, f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(m.get("name") or m["id"][:8])}</a>', ui.status_tag(*STATES.get(m['state'], (m['state'], 'neutral'))),
                          ui.escape(mf.readable(m['bytes'])) if not m['missing'] else ui.status_tag('Files missing', 'bad'),
                          ui.status_tag('Kept: in use or previous', 'ok') if m['protected'] else '—'])
@@ -323,15 +323,16 @@ def register(router, ctx):
                 + (ui.table(['Select', 'Model', 'Status', 'Size on disk', 'Protected'], rows, 'Model files') if rows else '<p>No models yet.</p>')
                 + f'<p><strong>Total model storage: {ui.escape(mf.readable(stock["total"]))}</strong></p>'
                 + ui.check('confirm_delete', 'I understand deleting removes the selected models and their files (past forecasts and their accuracy history are kept), and cannot be undone', False)
+                + ui.pick_tools('files')
                 + '<div class="actions"><button class="btn btn-secondary">Export selected (.zip)</button>'
                 + '<button class="btn btn-danger" formaction="/admin/models/files/delete">Delete selected</button></div></form>')
         orphans = ''
         if stock['orphans']:
-            orows = [[f'<input type="checkbox" name="orphan_{i}" value="{ui.escape(o["name"])}" aria-label="Select {ui.escape(o["name"])}">', ui.escape(o['name']), ui.escape(mf.readable(o['bytes']))]
+            orows = [[f'<input type="checkbox" name="orphan_{i}" value="{ui.escape(o["name"])}" data-pick="orphans" aria-label="Select {ui.escape(o["name"])}">', ui.escape(o['name']), ui.escape(mf.readable(o['bytes']))]
                      for i, o in enumerate(stock['orphans'])]
             orphans = (f'<h3>Files with no model record</h3><p class="hint">These folders are left from deleted or failed models. No page or forecast uses them.</p>'
                        f'<form method="post" action="/admin/models/files/orphans">{token}' + ui.table(['Select', 'Folder', 'Size'], orows, 'Files with no model record')
-                       + '<div class="actions"><button class="btn btn-danger">Delete selected folders</button></div></form>')
+                       + ui.pick_tools('orphans') + '<div class="actions"><button class="btn btn-danger">Delete selected folders</button></div></form>')
         importer = (f'<h3>Import models</h3><form method="post" action="/admin/models/files/import" enctype="multipart/form-data">{token}'
                     + ui.field('Market Mirror model export (.zip)', '<input type="file" name="file" accept=".zip,application/zip" required>',
                                'Each model is checked against its checksums and saved as a candidate. It must pass the model tests again before it can be approved.')
@@ -373,6 +374,8 @@ def register(router, ctx):
         _, data = await ctx.protected(request)
         from marketmirror.forecasting import model_files as mf
         versions = picked(data)
+        if not versions:
+            raise HTTPException(422, 'Select at least one model to delete.')
         if not data.get('confirm_delete'):
             raise HTTPException(422, 'Tick the box to confirm that deleting cannot be undone.')
         if any(ctx.using(v) for v in versions):
@@ -382,7 +385,8 @@ def register(router, ctx):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         request.app.state.repo.event('admin', f'Deleted {len(versions)} model(s): ' + ', '.join(v[:8] for v in versions))
-        return ctx.back('/admin/model-library#files')
+        back = data.get('back', '')
+        return ctx.back('/admin/model-library' + (f'#section-{back}' if back in ('untested', 'failed', 'rejected') else '#history' if back == 'usable' else '#files'))
 
     @router.post('/admin/models/files/orphans')
     async def files_orphans(request: Request):
@@ -580,8 +584,23 @@ def register(router, ctx):
             return '<div class="model-actions">' + ''.join(buttons) + '</div>'
         first = {'usable': use_button, 'untested': test_button}
 
+        from marketmirror.forecasting import model_files as mf
+        keep = mf.protected(models)
+
+        def pick_cell(m, key):
+            blocked = m['id'] in keep or ctx.using(m['id'])
+            why = ' title="In use, the previous approved model, or used by a running job: it cannot be deleted"' if blocked else ''
+            return (f'<input type="checkbox" name="pick_{ui.escape(m["id"])}" value="1" form="del-{key}" data-pick="{key}"{" disabled" if blocked else ""}{why} '
+                    f'aria-label="Select {ui.escape(name_of(m))}">')
+
+        def delete_form(key):
+            return (f'<form id="del-{key}" method="post" action="/admin/models/files/delete" data-confirm-title="Delete the selected models?" '
+                    f'data-confirm-template="{{n}} model(s) and their files are deleted. Their past forecasts and accuracy history are kept. This cannot be undone." '
+                    f'data-confirm="The selected models and their files are deleted. This cannot be undone." data-confirm-action="Delete" data-danger>'
+                    f'<input type="hidden" name="token" value="{ui.escape(t)}">{ui.hidden(confirm_delete=1, back=key)}</form>' + ui.pick_tools(key, f'del-{key}'))
+
         def rows_of(key):
-            return [[name_cell(m), kind(m) + ('' if section_of(m) == 'untested' else qualify(m['metadata_json'])), ui.when(m['metadata_json'].get('trained_at')),
+            return [[pick_cell(m, key), name_cell(m), kind(m) + ('' if section_of(m) == 'untested' else qualify(m['metadata_json'])), ui.when(m['metadata_json'].get('trained_at')),
                      lined_up(first[key](m) if key in first else '<span class="model-actions-gap" aria-hidden="true"></span>',
                               *[b for b in manage_buttons(m, t, locked) if 'Restore model' not in b])] for m in groups[key]]
         notes = {'untested': 'Trained but not tested yet. Test one to see its scores; it then moves to Can be used or Did not pass.',
@@ -590,13 +609,13 @@ def register(router, ctx):
         total = sum(len(v) for v in groups.values())
         body = ui.heading('Saved models', f'Every model ({total}), grouped by what it can do now.')
         body += ui.card('In use now', in_use or '<p>No model is in use yet. Train one, test it, then select Use this model.</p>', 'approved')
-        body += ui.card(f'Can be used ({len(groups["usable"])})', ui.table(['Model', 'Result', 'Trained', 'Actions'], rows_of('usable'), 'Can be used') if groups['usable']
+        body += ui.card(f'Can be used ({len(groups["usable"])})', delete_form('usable') + ui.table(['Select', 'Model', 'Result', 'Trained', 'Actions'], rows_of('usable'), 'Can be used') if groups['usable']
                         else '<p>None yet. Models show here once they pass their test.</p>', 'history',
                         note='Use this model puts it in use for every forecast. You can switch back at any time.')
         for key, label in SECTIONS[2:]:
             if groups[key]:
                 body += (f'<details class="review model-section" id="section-{key}"><summary>{label} ({len(groups[key])})</summary><p class="note">{notes[key]}</p>'
-                         + ui.table(['Model', 'Result', 'Trained', 'Actions'], rows_of(key), label) + '</details>')
+                         + delete_form(key) + ui.table(['Select', 'Model', 'Result', 'Trained', 'Actions'], rows_of(key), label) + '</details>')
         from marketmirror.operations import record_view
         from marketmirror.admin.pages.recovery import models_table
         from marketmirror.core.config import ROOT

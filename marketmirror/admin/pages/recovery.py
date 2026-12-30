@@ -129,7 +129,7 @@ def register(router, ctx):
             token = f'<input type="hidden" name="token" value="{ui.escape(t)}">'
             rows = []
             for i, b in enumerate(backups):
-                pick = (f'<input type="checkbox" name="pick" form="backupDelete" value="{ui.escape(b.name)}" data-latest="{"yes" if i == 0 else "no"}" '
+                pick = (f'<input type="checkbox" name="pick" form="backupDelete" value="{ui.escape(b.name)}" data-pick="backups" data-latest="{"yes" if i == 0 else "no"}" '
                         f'aria-label="Select the backup from {created(b)}">')
                 kept = i == 0 or b == good
                 rows.append([pick, f'<a href="/admin/backups/view?backup={quote(b.name)}">{created(b)}</a>' + (' ' + ui.status_tag('Latest', 'ok') if i == 0 else '')
@@ -149,7 +149,7 @@ def register(router, ctx):
                    f'<span class="hint" id="backupCount" role="status" aria-live="polite"></span></div>')
             listing = (bar + f'<form method="post" action="/admin/recovery/delete-many" id="backupDelete" data-confirm-title="Delete the selected backups?" '
                        f'data-confirm="The selected backup files are removed from the server. This cannot be undone. The latest copy is always kept." '
-                       f'data-confirm-action="Delete backups" data-danger>{token}</form>'
+                       f'data-confirm-action="Delete backups" data-danger>{token}</form>' + ui.pick_tools('backups')
                        + ui.table(['Select', 'Created', 'Why it was made', 'What it holds', 'Check', 'Size', 'File', 'Actions'], rows, 'Database backups')
                        + '<script type="module" src="/static/backups.mjs?v=2"></script>')
         else:

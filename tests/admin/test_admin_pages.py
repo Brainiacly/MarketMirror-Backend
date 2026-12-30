@@ -622,7 +622,7 @@ def test_backups_can_be_deleted_and_storage_is_shown(client, monkeypatch, tmp_pa
     for path, age in ((a, 300), (b, 200)):
         os.utime(path, (time.time() - age, time.time() - age))
     page = client.get('/admin/backups').text
-    assert 'id="backupBar" role="group" aria-label="Actions for the selected backups" hidden' in page and 'name="pick" form="backupDelete"' in page and '/static/backups.mjs' in page
+    assert 'id="backupBar" role="group" aria-label="Actions for the selected backups" hidden' in page and 'name="pick" form="backupDelete"' in page and '/static/backups.mjs' in page and 'data-pick-tools="backups"' in page and 'data-pick="backups"' in page
     assert client.post('/admin/recovery/delete-many', data={'token': token}).status_code == 422
     assert client.post('/admin/recovery/delete-many', data={'token': token, 'pick': 'new.sql'}).status_code == 422
     done = client.post('/admin/recovery/delete-many', data={'token': token, 'pick': ['a.sql', 'b.sql', 'new.sql']}, follow_redirects=False)
@@ -820,9 +820,14 @@ def test_model_files_card_export_delete_and_cleanup(repo, client, processes):
     page = client.get('/admin/model-library').text
     assert 'Model files' in page and '3. Model files' not in page and 'Total model storage' in page and 'Import models' in page and 'Automatic cleanup' in page
     assert 'Kept: in use or previous' in page and 'Files missing' in page
+    assert page.count('data-pick-tools=') == 2 and 'data-pick-tools="untested"' in page and 'data-pick-tools="files"' in page, 'Select all and Clear for each list that can delete'
+    assert f'name="pick_{"c" * 32}" value="1" form="del-untested" data-pick="untested"' in page and 'id="del-untested"' in page
+    assert f'name="pick_{"a" * 32}" value="1" data-pick="files" disabled' in page, 'the model in use cannot be ticked'
+    assert 'Select at least one' in client.post('/admin/models/files/delete', data={'token': token, 'confirm_delete': '1'}).text
     assert client.post('/admin/models/files/delete', data={'token': token, 'pick_' + 'c' * 32: '1'}).status_code == 422
     assert client.post('/admin/models/files/delete', data={'token': token, 'pick_' + 'a' * 32: '1', 'confirm_delete': '1'}).status_code == 422
-    assert client.post('/admin/models/files/delete', data={'token': token, 'pick_' + 'c' * 32: '1', 'confirm_delete': '1'}, follow_redirects=False).status_code == 303
+    gone = client.post('/admin/models/files/delete', data={'token': token, 'pick_' + 'c' * 32: '1', 'confirm_delete': '1', 'back': 'untested'}, follow_redirects=False)
+    assert gone.status_code == 303 and gone.headers['location'].endswith('#section-untested'), 'back to the list it was deleted from'
     assert [m['id'] for m in repo.models()] == ['a' * 32]
     assert client.post('/admin/models/files/export', data={'token': token, 'pick_' + 'a' * 32: '1'}).status_code == 422
     assert client.post('/admin/models/files/cleanup', data={'token': token, 'enabled': 'true', 'keep': '3', 'older_than_days': '30', 'every_days': '7'},

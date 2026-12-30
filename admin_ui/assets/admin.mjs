@@ -72,6 +72,33 @@ export function initConfirm(doc) {
   return true;
 }
 
+// Select all and Clear for a group of checkboxes; the count and the delete button follow the ticks. A confirm message may name the count as {n}.
+export function initPick(doc) {
+  const tools = [...(doc.querySelectorAll?.('[data-pick-tools]') || [])];
+  for (const bar of tools) {
+    const group = bar.dataset.pickTools;
+    const boxes = () => [...doc.querySelectorAll(`input[type=checkbox][data-pick="${group}"]`)].filter(box => !box.disabled);
+    const count = bar.querySelector('[data-pick-count]');
+    const needs = bar.querySelector('[data-pick-needs]');
+    const update = () => {
+      const n = boxes().filter(box => box.checked).length;
+      if (count) count.textContent = n ? `${n} selected` : 'None selected';
+      if (needs) {
+        needs.disabled = n === 0;
+        const form = needs.form || doc.getElementById(needs.getAttribute('form'));
+        if (form?.dataset?.confirmTemplate) form.dataset.confirm = form.dataset.confirmTemplate.replace('{n}', String(n));
+      }
+      return n;
+    };
+    const set = (on) => { for (const box of boxes()) { if (box.checked !== on) { box.checked = on; box.dispatchEvent(new (box.ownerDocument.defaultView?.Event || Event)('change', { bubbles: true })); } } update(); };
+    bar.querySelector('[data-pick-all]')?.addEventListener('click', () => set(true));
+    bar.querySelector('[data-pick-none]')?.addEventListener('click', () => set(false));
+    for (const box of boxes()) box.addEventListener('change', update);
+    update();
+  }
+  return tools.length;
+}
+
 // COPY OUTPUT copies the text of the named output area.
 export function initCopy(doc, clipboard) {
   doc.addEventListener('click', async event => {
@@ -542,6 +569,7 @@ export function start(doc, win = globalThis) {
   initConfirm(doc);
   initCopy(doc, win.navigator?.clipboard);
   initClear(doc);
+  initPick(doc);
   initIntro(doc, win.localStorage);
   initTabs(doc, win.localStorage);
   initArrange(doc, win.localStorage);

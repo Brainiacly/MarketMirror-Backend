@@ -195,7 +195,7 @@ def register(router, ctx):
                               ui.status_tag('LSTM', 'ok') if p['lstm_better'] else ui.status_tag('Baseline', 'neutral')])
         if prows:
             body += ui.card('Earlier periods (saved numbers)', ui.table(['Forecast', 'Test months', 'LSTM average miss', 'Baseline average miss', 'Better'], prows, 'Earlier periods'), 'periods',
-                            note='The same settings retrained on older data for each period and tested the same way. One period can be luck; several show whether the model really helps.')
+                            note='The model retrained on older data for each period, from its own starting weights, and tested the same way. One period can be luck; several show whether the model really helps.')
         return ctx.page('Score check', body, row, active='audit')
 
     @router.get('/admin/models/{version}/evidence.csv')

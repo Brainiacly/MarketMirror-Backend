@@ -231,9 +231,21 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
             raise Canceled('Training canceled as it finished. The new model was deleted; no candidate was saved and no test will run.')
         row = next(m for m in repo.models() if m['id'] == version)
         progress('Model testing started: ' + version)
-        meta = test_candidate(repo, row, progress, stop_requested)
+        meta = test_candidate(repo, copies_start_like_model(row), progress, stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible') + '. ' + str(meta.get('reason', '')))
         return version
+
+
+def copies_start_like_model(row):
+    """The downturn copy and the earlier-period copies start exactly like the model: its own seed, so the same starting weights and biases,
+    with the same settings. The only difference is where their training data stops (the copy may not learn the months it is tested on)."""
+    meta = dict(row.get('metadata_json') or {})
+    seed = meta.get('seed')
+    if seed is None:
+        return row
+    meta['downturn_evaluation'] = dict(meta.get('downturn_evaluation') or {}, seed=seed)
+    meta['past_periods'] = dict(meta.get('past_periods') or {}, seed=seed)
+    return dict(row, metadata_json=meta)
 
 
 RUNNER_UPS = 2  # besides the model in use, this many of the best other usable models are retrained after new data
@@ -293,7 +305,7 @@ def test(repo, version, progress=print, stop_requested=None):
         raise ValueError('Choose a saved candidate to test')
     with model_job(f'model-{version}'):
         progress('Model testing started: ' + version)
-        meta = test_candidate(repo, row, progress, stop_requested)
+        meta = test_candidate(repo, copies_start_like_model(row), progress, stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible'))
         return meta
 

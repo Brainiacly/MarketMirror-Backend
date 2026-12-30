@@ -219,3 +219,17 @@ def test_a_one_off_run_can_turn_its_own_automatic_test_off_and_start_from_a_seed
     said = []
     pipeline.train(repo, None, said.append, settings_file=str(once))
     assert trained == [(1200, 24, 7)] and said[-1].startswith('Automatic testing is off') and 'Starting from the same weights as model cccccccc' in said
+
+
+def test_test_copies_start_exactly_like_the_model():
+    """The downturn and earlier-period copies use the model's own seed (the same starting weights and biases); only where their data stops differs."""
+    import numpy as np
+    from marketmirror.operations.pipeline import copies_start_like_model
+    from marketmirror.forecasting.five_series import FiveOutputNet
+    row = {'id': 'x', 'metadata_json': {'seed': 1234, 'downturn_evaluation': {'seed': 99, 'first': '2022-07'}}}
+    meta = copies_start_like_model(row)['metadata_json']
+    assert meta['downturn_evaluation'] == {'seed': 1234, 'first': '2022-07'} and meta['past_periods'] == {'seed': 1234}
+    assert row['metadata_json']['downturn_evaluation']['seed'] == 99, 'the saved record is not changed'
+    assert copies_start_like_model({'id': 'y', 'metadata_json': {}})['metadata_json'] == {}
+    one, two = FiveOutputNet(7, 16, seed=1234), FiveOutputNet(7, 16, seed=1234)
+    assert all(np.array_equal(a.detach().numpy(), b.detach().numpy()) for a, b in zip(one.parameters(), two.parameters())), 'the same seed gives the same starting weights and biases'

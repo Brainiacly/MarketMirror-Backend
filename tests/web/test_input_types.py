@@ -21,8 +21,8 @@ def test_numbers_typed_as_text_are_read_as_numbers():
     assert (s.cash, s.years, s.tax) == (80000.0, 10, .012) and isinstance(s.years, int)
 
 
-@pytest.mark.parametrize('term,ok', [(5, True), (30, True), (50, True), (33, False), (0, False), (55, False), (12.5, False)])
-def test_loan_terms_are_5_to_50_years_in_five_year_steps(term, ok):
+@pytest.mark.parametrize('term,ok', [(10, True), (25, True), (30, True), (5, False), (35, False), (50, False), (33, False), (0, False), (12.5, False)])
+def test_loan_terms_are_10_to_30_years_in_five_year_steps(term, ok):
     if ok:
         assert Scenario(**dict(BASE, term=term)).term == term
     else:

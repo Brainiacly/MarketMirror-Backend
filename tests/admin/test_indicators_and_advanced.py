@@ -50,8 +50,11 @@ def test_retired_indicators_appear_nowhere_an_administrator_works(repo):
     for name in ('Unemployment rate (U.S.)', 'Recession months', 'Building permits', 'Months of supply', 'U.S. unemployment'):
         assert name not in pages, name
     assert 'Unemployment rate (San Diego)' in pages
-    assert set(indicators.ACTIVE_KEYS) == {'yield10', 'unemployment_sd', 'gas_west', 'treasury_long', 'cape', 'dividend_yield'}
-    assert {a.key for a in indicators.adapters()} == set(indicators.ACTIVE_KEYS) | set(indicators.RENT_INDEXES), 'the BLS rent indexes fill rent before Zillow and are never model inputs'
+    assert set(indicators.ACTIVE_KEYS) == {'yield10', 'gas_west'}, 'the inputs that tested as duplicates, clocks or noise are kept for reference only'
+    for kept in ('unemployment_sd', 'treasury_long', 'cape', 'dividend_yield'):
+        assert indicators.BY_KEY[kept].check_only and not indicators.BY_KEY[kept].retired, 'still downloaded'
+    assert 'cpi' not in indicators.MARKET_EXTRAS and indicators.names(['cpi']) == ['Consumer Price Index'], 'old models that used the CPI still show its name'
+    assert {a.key for a in indicators.adapters()} == set(indicators.ACTIVE_KEYS) | set(indicators.RENT_INDEXES) | {'unemployment_sd', 'treasury_long', 'cape', 'dividend_yield'}, 'reference series are still downloaded, never model inputs'
     from marketmirror.operations import automation
     automation.save(repo, indicators.INPUTS_KEY, {'extra': ['recession', 'permits_sd', 'gas_west']})
     assert indicators.chosen(repo) == ('gas_west',)
@@ -76,10 +79,12 @@ def test_download_stores_indicators_and_one_failure_does_not_stop_others(repo, m
     assert set(have) == {'unemployment_sd', 'gas_west'} and have['unemployment_sd']['first'] == '2020-03'
     again = indicators.download(repo, progress=lambda _: None, backup_fn=lambda: backups.append(1), force=True)
     assert again['unemployment_sd'] == 3 and backups == [1]
-    assert 'yield10' not in indicators.choices(repo) and 'unemployment_sd' in indicators.choices(repo)
+    assert 'yield10' not in indicators.choices(repo) and 'gas_west' in indicators.choices(repo) and 'unemployment_sd' not in indicators.choices(repo)
     with pytest.raises(ValueError, match='no downloaded data'):
         indicators.save_chosen(repo, ['yield10'])
-    assert indicators.save_chosen(repo, ['gas_west', 'unemployment_sd']) == ('unemployment_sd', 'gas_west')
+    with pytest.raises(ValueError, match='kept for reference'):
+        indicators.save_chosen(repo, ['gas_west', 'unemployment_sd'])
+    assert indicators.save_chosen(repo, ['gas_west']) == ('gas_west',)
 
 
 def test_retired_indicators_are_not_downloaded_or_offered():

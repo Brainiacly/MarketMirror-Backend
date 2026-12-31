@@ -201,7 +201,7 @@ def compare(repo,scenario):
             row['provenance'][key]=info
         # A mortgage is fixed at the rate applicable on the starting date, not re-priced monthly.
         rate_kind='User-entered' if scenario.rate_override is not None else target_value(data,forecasts,'rate',start_month,gaps)[1]
-        # A 5-, 10-, 20-, 25-year (etc.) rate worked out from that month's real 15- and 30-year rates is a calculation from real data, not a filled gap, so it does not mark the month Estimated.
+        # A 10-, 20- or 25-year rate worked out from that month's real 15- and 30-year rates is a calculation from real data, not a filled gap, so it does not mark the month Estimated.
         if rate_kind=='Estimated' and 'from the 15- and 30-year rates' in str(gaps['rate'].get(start_month,{}).get('method','')):rate_kind='Calculated'
         row['provenance']['rate']={'classification':rate_kind,'value':scenario.rate_override if scenario.rate_override is not None else d['rate'],'as_of':start_month}
         if rate_kind in ('Estimated','Calculated') and start_month in gaps['rate']:row['provenance']['rate'].update(gaps['rate'][start_month]);row['provenance']['rate']['classification']=rate_kind
@@ -223,6 +223,7 @@ def compare(repo,scenario):
         notice.append(f'Monthly budget: both paths have ${scenario.monthly_budget:,.0f} a month for housing and investing ({grows}); what housing leaves is invested.'
                       +(f' Housing cost more than the budget in {p["short_months_buyer"]} months when buying and {p["short_months_renter"]} months when renting; those shortfalls came out of investments, so values can be negative.' if p['short_months_buyer'] or p['short_months_renter'] else '')
                       +(f' While a balance was below zero it was charged interest at that month\'s 30-year mortgage rate (${p["buyer_interest_charged"]:,.0f} buying, ${p["renter_interest_charged"]:,.0f} renting); real borrowing costs may vary.' if p['buyer_interest_charged'] or p['renter_interest_charged'] else ''))
+    if scenario.term not in (15,30) and scenario.rate_override is None:notice.append(f'The {scenario.term}-year mortgage rate is an estimate: Freddie Mac publishes only 15- and 30-year rates, so it is worked out on the straight line between those two for the starting month.')
     if duration<requested:notice.append(f'Requested {requested} months; comparison shortened to {duration} months ({periods[-1]}) due to selected stay.')
     # Table 10, Forecast limit: forecast months within the horizon their method passed on held-out data are tested; later months are a
     # predictive estimate shown with the standard baseline. Inflation and the mortgage rate are stated assumptions, not tested forecasts.

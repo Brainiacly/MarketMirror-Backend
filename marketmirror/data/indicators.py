@@ -43,7 +43,8 @@ INDICATORS = (
               'A broad measure of how the economy is doing; rising unemployment tends to come before weaker prices and rents.', retired=True),
     Indicator('unemployment_sd', 'Unemployment rate (San Diego)', 'SAND706UR', 'San Diego-Carlsbad metro', 'percent',
               'The share of the San Diego-area labor force without a job (Bureau of Labor Statistics, smoothed seasonally adjusted).',
-              'Local jobs drive local rents and home demand more directly than national figures.'),
+              'Kept for reference, not offered as a model input: in tests (Dec 31, 2026) small models with it missed more than without it. '
+              'Its 16% spike in April 2020 dominates the scale the network learns from.', check_only=True),
     Indicator('recession', 'Recession months', 'USREC', 'U.S.', '1 = recession, 0 = expansion',
               'Months inside official U.S. recessions as dated by the National Bureau of Economic Research (1 or 0).',
               'Flags downturns, including the 2020 pandemic recession, so the model can learn how prices behave in them.', zero_ok=True, retired=True),
@@ -58,14 +59,16 @@ INDICATORS = (
               'A household cost that rises and falls with the economy; already part of inflation, so its own effect on housing may be small.'),
     Indicator('treasury_long', 'Long-term Treasury rate (since 1871)', '', 'U.S.', 'percent',
               "The 10-year U.S. Treasury rate in Robert Shiller's stock market data, monthly back to 1871 (Federal Reserve figures from 1953).",
-              'A possible training input; it covers the same ground as the 10-year Treasury yield, over a much longer history.', source='shiller', field='gs10'),
+              'Kept for the long stock history, not offered as a model input: since 1953 it is the same number as the 10-year Treasury yield (correlation 1.000), '
+              'so adding both gives the model one signal twice.', source='shiller', field='gs10', check_only=True),
     Indicator('cape', 'Stock valuation (CAPE)', '', 'U.S. (S&P 500)', 'ratio',
               "Shiller's cyclically adjusted price-to-earnings ratio: the S&P 500 price over the average of ten years of inflation-adjusted earnings.",
-              'Starting valuation is the best-studied signal for stock returns over five to ten years; it may help the long stock forecasts. Its signal is weak and has varied over time.',
-              source='shiller', field='cape'),
+              'Kept for reference, not offered as a model input: it signals stock returns over five to ten years, not the next 12 months the model is tested on, '
+              'and in tests it made every forecast miss more.', source='shiller', field='cape', check_only=True),
     Indicator('dividend_yield', 'Stock dividend yield', '', 'U.S. (S&P 500)', 'percent',
               "The S&P 500 dividend over its price, from Shiller's data.",
-              'Another long-range valuation signal for stock returns, measured differently from CAPE.', source='shiller', field='dividend_yield'),
+              'Kept for reference, not offered as a model input: it moves opposite to CAPE (correlation -0.84), 22% of the test months fall outside anything '
+              'seen in training, and in tests it made the forecasts miss more.', source='shiller', field='dividend_yield', check_only=True),
     Indicator('rent_cpi_sd', 'Rent index (San Diego, BLS)', 'CUUSA424SEHA', 'San Diego-Carlsbad metro', 'index',
               "The Bureau of Labor Statistics' consumer price index for the rent of a primary residence in San Diego, once a year.",
               'Sets San Diego rent before Zillow rent data begins (2015), back to 1984, and cross-checks Zillow rents on Sources and rules. '
@@ -204,8 +207,10 @@ def available(repo):
 
 # ---------- the inputs chosen for training (Train > Advanced settings > Model inputs) ----------
 INPUTS_KEY = 'training_inputs'
-MARKET_EXTRAS = {'rate30': '30-year mortgage rate', 'cpi': 'Consumer Price Index'}
-NAMES_ALSO = {'rate15': '15-year mortgage rate'}
+MARKET_EXTRAS = {'rate30': '30-year mortgage rate'}
+# The CPI level is still used by every comparison, but not offered as a model input: it rises like a clock (correlation 0.97 with time) and every
+# test month is above anything seen in training. Saved models that used it keep working.
+NAMES_ALSO = {'rate15': '15-year mortgage rate', 'cpi': 'Consumer Price Index'}
 
 
 def choices(repo):
@@ -231,6 +236,9 @@ def save_chosen(repo, keys):
     install(repo)
     from marketmirror.operations import automation
     allowed = choices(repo)
+    kept_only = [k for k in keys if k in BY_KEY and BY_KEY[k].check_only]
+    if kept_only:
+        raise ValueError('These are kept for reference and are not model inputs: ' + ', '.join(BY_KEY[k].name for k in kept_only) + '.')
     wrong = [k for k in keys if k not in allowed]
     if wrong:
         raise ValueError('These inputs have no downloaded data yet: ' + ', '.join(BY_KEY[k].name if k in BY_KEY else k for k in wrong)

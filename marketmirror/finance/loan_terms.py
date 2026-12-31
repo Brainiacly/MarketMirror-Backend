@@ -1,12 +1,12 @@
 # /marketmirror/finance/loan_terms.py
-"""Loan terms visitors may choose: fixed terms from 5 to 50 years in 5-year steps, all ten offered by default.
+"""Loan terms visitors may choose: 10, 15, 20, 25 and 30-year fixed loans, all five offered by default.
 
-Freddie Mac publishes 15- and 30-year rates; every other term uses a rate calculated from those two and labeled Calculated.
+Freddie Mac publishes 15- and 30-year rates. The 10, 20 and 25-year rates are estimates worked out from those two, and are labeled as estimates.
 """
 from marketmirror.operations import automation
 
 KEY = 'loan_terms'
-LOWEST, HIGHEST, STEP = 5, 50, 5
+LOWEST, HIGHEST, STEP = 10, 30, 5
 DEFAULT = tuple(range(LOWEST, HIGHEST + 1, STEP))
 PUBLISHED = (15, 30)
 MOST = len(DEFAULT)
@@ -30,8 +30,13 @@ def published(term):
     return int(term) in PUBLISHED
 
 
+def estimated(term):
+    """10, 20 and 25 years: no published rate, so the rate is an estimate from the 15- and 30-year rates."""
+    return allowed(int(term)) and not published(term)
+
+
 def parse(text):
-    """Read "15, 30" or "10 15 20 30" into a sorted list; refuse anything that is not a 5-year step from 5 to 50 years."""
+    """Read "15, 30" or "10 15 20 30" into a sorted list; refuse anything other than 10, 15, 20, 25 or 30 years."""
     parts = [p for p in str(text or '').replace(',', ' ').split() if p]
     if not parts:
         raise ValueError('Offer at least one loan term.')

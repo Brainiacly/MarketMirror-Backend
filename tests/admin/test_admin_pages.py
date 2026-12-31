@@ -529,7 +529,7 @@ def test_calculation_settings_and_gap_methods(repo, client):
     from marketmirror.data import estimates, gap_policy
     token = sign_in(client)
     page = client.get('/admin/settings').text
-    for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', '<summary>Loan rules</summary>', 'Get national numbers', 'name="terms" value="5, 10, 15, 20, 25, 30, 35, 40, 45, 50"', 'every 5 years'):
+    for text in ('Calculations', 'Market Mirror defaults', 'Higher costs (cautious)', 'Restore defaults', '<summary>Loan rules</summary>', 'Get national numbers', 'name="terms" value="10, 15, 20, 25, 30"', '10, 20 and 25 are estimates'):
         assert text in page, text
     # FR-ADM-07: the refresh date and weekly tests are on Settings; the gap limit and hold limits are with the data, on Data updates > Sources and rules.
     sched = page[page.index('id="tab-schedule"'):page.index('id="tab-site"')]

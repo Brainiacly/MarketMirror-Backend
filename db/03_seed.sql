@@ -70,16 +70,11 @@ INSERT IGNORE INTO `job_settings` (`settings_id`, `parallel_limit`, `memory_ceil
   (1, 2, 85, 1, NULL, NULL, 0, 10, 90, 7, NULL);
 
 INSERT IGNORE INTO `loan_terms` (`term_years`) VALUES
-  (5),
   (10),
   (15),
   (20),
   (25),
-  (30),
-  (35),
-  (40),
-  (45),
-  (50);
+  (30);
 
 INSERT IGNORE INTO `measures` (`measure`, `label`, `unit`, `error_metric`, `baseline_method`) VALUES
   ('home', 'Home value', 'USD', 'MAPE', 'Last value carried forward'),
@@ -199,7 +194,7 @@ UNION ALL SELECT 'data_sources' AS table_name, COUNT(*) AS row_count, 21 AS expe
 UNION ALL SELECT 'forecast_settings' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `forecast_settings`
 UNION ALL SELECT 'horizons' AS table_name, COUNT(*) AS row_count, 6 AS expected FROM `horizons`
 UNION ALL SELECT 'job_settings' AS table_name, COUNT(*) AS row_count, 1 AS expected FROM `job_settings`
-UNION ALL SELECT 'loan_terms' AS table_name, COUNT(*) AS row_count, 10 AS expected FROM `loan_terms`
+UNION ALL SELECT 'loan_terms' AS table_name, COUNT(*) AS row_count, 5 AS expected FROM `loan_terms`
 UNION ALL SELECT 'measures' AS table_name, COUNT(*) AS row_count, 18 AS expected FROM `measures`
 UNION ALL SELECT 'regions' AS table_name, COUNT(*) AS row_count, 2 AS expected FROM `regions`
 UNION ALL SELECT 'report_categories' AS table_name, COUNT(*) AS row_count, 4 AS expected FROM `report_categories`

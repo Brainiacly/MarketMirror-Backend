@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from marketmirror.web.api import create_app
 from page_fixture import page_repo  # noqa: F401  (shared fixture)
 
-EDGES = {'cash': (1, 1_000, 80_000, 5_000_000, 1e9), 'years': (1, 5, 30, 50), 'start_month': (1, 6, 12), 'term': (5, 10, 15, 20, 25, 30, 35, 40, 45, 50),
+EDGES = {'cash': (1, 1_000, 80_000, 5_000_000, 1e9), 'years': (1, 5, 30, 50), 'start_month': (1, 6, 12), 'term': (10, 15, 20, 25, 30),
          'loan': ('conventional', 'fha', 'va'), 'closing': (0, .03, .2), 'selling': (0, .06, .2), 'tax': (0, .011, .1), 'maintenance': (0, .01, .1),
          'insurance': (0, 1500, 100_000), 'renter_insurance': (0, 200, 100_000), 'price_override': (1, 50_000, 900_000, 100_000_000),
          'rent_override': (1, 2_500, 100_000), 'rate_override': (0, 6.5, 30), 'monthly_budget': (1, 4_000, 10_000_000), 'budget_growth': (-20, 0, 3, 50)}

@@ -60,20 +60,27 @@ def test_loan_terms_follow_the_admin_setting(monkeypatch):
     repo.engine=None
     with TestClient(create_app(repo)) as client:
         payload=dict(city='San Diego, CA',year=2020,cash=80000,years=2)
-        assert client.get('/api/data').json()['loan_terms']==[5,10,15,20,25,30,35,40,45,50]
+        assert client.get('/api/data').json()['loan_terms']==[10,15,20,25,30]
+        store['loan_terms']={'offered':[5,10,15,30,35,50]}
+        assert client.get('/api/data').json()['loan_terms']==[10,15,30], 'terms saved before the change outside 10 to 30 are dropped'
+        estimate=client.post('/api/compare',json=payload|{'term':15})
+        assert estimate.status_code==200 and 'is an estimate' not in estimate.json()['notice']
         assert loan_terms.save(repo,'30, 20 20')==[20,30]
         assert client.get('/api/data').json()['loan_terms']==[20,30]
         done=client.post('/api/compare',json=payload|{'term':20})
         assert done.status_code==200,done.text
         assert done.json()['scenario']['term']==20
+        assert 'The 20-year mortgage rate is an estimate' in done.json()['notice']
         refused=client.post('/api/compare',json=payload|{'term':15})
         assert refused.status_code==422 and '20 or 30 years' in refused.text
         assert client.post('/api/compare',json=payload|{'term':4}).status_code==422
+        assert client.post('/api/compare',json=payload|{'term':35}).status_code==422 and client.post('/api/compare',json=payload|{'term':5}).status_code==422
         assert client.post('/api/defaults',json=payload|{'term':15}).status_code==422
-        for bad in ('', '4', 'ten', '12', '55', '20 22'):
+        for bad in ('', '4', 'ten', '12', '55', '20 22', '5', '35', '50'):
             with pytest.raises(ValueError):
                 loan_terms.parse(bad)
-        assert loan_terms.parse('50 5')==[5,50] and loan_terms.published(15) and not loan_terms.published(20)
+        assert loan_terms.parse('30 10')==[10,30] and loan_terms.published(15) and not loan_terms.published(20)
+        assert [t for t in loan_terms.DEFAULT if loan_terms.estimated(t)]==[10,20,25]
         assert loan_terms.parse(' '.join(str(t) for t in loan_terms.DEFAULT))==list(loan_terms.DEFAULT)
 
 

@@ -164,7 +164,7 @@ def calculations_card(repo, t):
     offered = ', '.join(str(x) for x in loan_terms.offered(repo))
     terms = settings_form('settings/loan-terms', t, 'Save loan terms',
                           '<div class="fields two">' + ui.field('Loan lengths visitors can pick (years)', f'<input name="terms" value="{ui.escape(offered)}" inputmode="numeric" required>'
-                                                                f'<span class="hint">{loan_terms.LOWEST} to {loan_terms.HIGHEST} years, every {loan_terms.STEP} years, separated by commas.</span>') + '</div>')
+                                                                f'<span class="hint">Any of {", ".join(str(x) for x in loan_terms.DEFAULT)}, separated by commas. 15 and 30 use Freddie Mac\'s published rates; 10, 20 and 25 are estimates.</span>') + '</div>')
     return ui.card('Calculations', top + form + national + f'<h3>Loan lengths</h3>{terms}', 'calculations',
                    note='The starting costs every comparison uses. Visitors can still change them for their own comparison.')
 

@@ -105,7 +105,7 @@ TwinEpoch not json
 TwinResult {"version": "abc", "summary": {"home": {"name": "Home values (middle)", "periods": 6, "hybrid_passed": 5, "current_passed": 4, "hybrid_mean": 2.0, "current_mean": 3.0}}}
 """
     parsed = parse_job_log(log)
-    assert parsed['twin_training'] == {'home': [[1, 'neighbors and San Diego', 0.9, 1.0], [2, 'fine-tuned on San Diego', None, 0.8]]}
+    assert parsed['twin_training'] == {'home': [[1, 'neighbors and San Diego', 0.9, 1.0, None], [2, 'fine-tuned on San Diego', None, 0.8, None]]}
     assert parsed['twin_result']['version'] == 'abc' and parsed['twin_messages'][0].startswith('Hybrid twin: training')
     assert len(parsed['epochs']) == 1, 'twin epochs never mix into the model\'s own loss chart'
     view = twin_view({'training': {'rent': [[1, 'San Diego', 1.0, 1.0]]}, 'summary': {}}, parsed, 'zzz')
@@ -118,3 +118,23 @@ TwinResult {"version": "abc", "summary": {"home": {"name": "Home values (middle)
                           {'kind': 'holdout', 'first': '2024-11', 'last': '2026-10', 'series': {'rent': {'hybrid': float('nan'), 'passed': False}, 'x': 1}}, 'odd'])
     assert found == [{'kind': 'earlier', 'first': '2016-12', 'last': '2018-11', 'series': {'home': {'twin': 2.0, 'passed': True}}},
                      {'kind': 'holdout', 'first': '2024-11', 'last': '2026-10', 'series': {'rent': {'twin': None, 'passed': False}}}]
+
+
+def test_the_twin_loss_is_drawn_like_the_models_and_its_retraining_shows_live():
+    from marketmirror.admin.pages.training import parse_job_log, twin_view, twin_loss
+    log = '''
+=== Model testing started 2026-12-31T00:00:00 ===
+TwinEpoch {"series": "twin", "n": 1, "stage": "training", "epoch": 1, "train": 0.9, "check": 1.0, "alpha": 0.0003}
+TwinEpoch {"series": "twin", "n": 2, "stage": "training", "epoch": 2, "train": 0.8, "check": 0.7, "alpha": 0.0003}
+TwinRefit 1 [20, 1000, 0.5, 0.6]
+TwinRefit 1 [40, 1000, 0.4, 5552348.3]
+TwinRefit downturn [20, 1000, 0.3, 0.2]
+TwinRefit broken
+'''
+    parsed = parse_job_log(log)
+    assert parsed['twin_training']['twin'][1] == [2, 'training', 0.8, 0.7, 0.0003]
+    assert [r['label'] for r in parsed['live_twin_refits']] == ['Twin earlier period 1', 'Twin downturn copy'] and parsed['live_twin_refits'][0]['points'][1] == [40, 0.4, 5552348.3]
+    loss = twin_loss(parsed['twin_training'], window=1)
+    assert loss['epochs'][1] == {'epoch': 2, 'training_loss': 0.8, 'validation_loss': 0.7, 'alpha': 0.0003} and loss['best_epoch'] == 2
+    assert twin_view(None, parsed, 'v', 1)['twin_loss']['epochs'], 'the Train page gets the twin in the same shape as the model'
+    assert twin_loss({'twin': [[1, 'training', 0.5, 0.4]]})['epochs'][0]['alpha'] is None, 'twins saved before alpha was recorded still draw'

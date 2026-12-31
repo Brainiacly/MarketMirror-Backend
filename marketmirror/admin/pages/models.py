@@ -548,37 +548,38 @@ def register(router, ctx):
         tested = m['metadata_json'].get('tested_at') or ''
         return report['error'] if str(report.get('tested_at', '')) > tested else None
 
-    def in_use_check(models, t):
-        """The model in use, checked against today's rules on its own frozen data and weights: the same test a new model gets, kept apart, so the
-        model and the scores it was approved with are never changed."""
+    def in_use_check(m, t):
+        """The model in use, checked with today's numbers (today's data and test rules) on its own frozen weights: the same test a new model gets,
+        kept apart, so the model and the scores it was approved with are never changed. A small button beside the model, and the last result."""
         from marketmirror.forecasting.five_series import check_result
-        live = next((m for m in models if m['state'] == 'approved'), None)
-        if live is None or live['metadata_json'].get('protocol') != 'five-v1':
+        if m['metadata_json'].get('protocol') != 'five-v1':
             return ''
-        busy = ctx.model_lock_reason() or ('This model is being checked now.' if ctx.using(live['id']) else None)
-        button = ui.form('models/check', t, 'Check it against today\'s rules', ui.hidden(version=live['id']), 'secondary', disabled_reason=busy, land='test-model')
-        got = check_result(live['id'])
+        checking = any(j.get('model') == m['id'] and 'check only' in str(j.get('label', '')) for j in ctx.active(('test',)) + ctx.queue)
+        busy = ctx.model_lock_reason() or ('Checking now…' if checking else None)
+        check = (f'<form method="post" action="/admin/models/check" data-land="test-model">{ui.hidden(token=t, version=m["id"])}'
+                 f'<button class="btn btn-secondary small icon-btn-text" title="Test this model with today\'s numbers, both ways (LSTM and hybrid twin), without changing it"'
+                 f'{" disabled" if busy else ""}><span aria-hidden="true">⟳</span> Check with today\'s numbers</button></form>')
+        clone = (f'<a class="btn btn-secondary small icon-btn-text" href="/admin/models?clone={ui.escape(m["id"])}#train-model" '
+                 f'title="Train a copy of this model with its settings; you can name it"><span aria-hidden="true">⧉</span> Clone</a>')
+        button = f'<div class="model-actions in-use-actions">{check}{clone}</div>' + (f'<p class="why">{ui.escape(busy)}</p>' if busy else '')
+        got = check_result(m['id'])
         if not got:
-            summary = '<p>Not checked yet. The check runs every test a new model gets, on this model\'s own frozen data and weights, so the answer is exact.</p>'
-        else:
-            names = {'home': 'Home values (middle)', 'home_lower': 'Home values (lower)', 'home_upper': 'Home values (upper)', 'rent': 'Rent', 'stock': 'Stock returns'}
-            plain = {'lstm': ui.status_tag('LSTM', 'ok'), 'statistical': ui.status_tag('Baseline', 'warn'), 'none': ui.status_tag('No forecast', 'bad')}
-            methods, saved = got.get('methods') or {}, live['metadata_json'].get('methods') or {}
-            down = ((got.get('downturn_evaluation') or {}).get('series')) or {}
-            past = (got.get('past_periods') or {}).get('periods') or []
-            out = []
-            for k, name in names.items():
-                m = methods.get(k) or {}
-                won = sum(1 for p in past if ((p.get('series') or {}).get(k) or {}).get('lstm_better'))
-                d = down.get(k) or {}
-                miss = f'{d["lstm"]:.1f}% vs baseline {d["statistical"]:.1f}%' if isinstance(d.get('lstm'), (int, float)) and isinstance(d.get('statistical'), (int, float)) else '—'
-                out.append([ui.escape(name), plain.get((saved.get(k) or {}).get('method'), '—'), plain.get(m.get('method'), '—'), f'{won} of {len(past)}', miss])
-            verdict = ('Would pass today\'s rules.' if got.get('eligible') else 'Would not pass today\'s rules. It keeps serving visitors as approved; nothing about it was changed.')
-            summary = (ui.message(verdict, 'ok' if got.get('eligible') else 'warn')
-                       + ui.table(['Forecast', 'Approved with', 'Today\'s rules', 'Earlier periods won', 'Downturn miss'], out, 'Model in use, checked')
-                       + f'<p class="hint">Checked {ui.when(got.get("checked_at"))}.</p>')
-        return ui.card(f'Model in use: {full_name(live)}', summary + ui.actions(button), 'in-use-check',
-                       note='Checks the model visitors see with the same tests and today\'s rules, without changing it. No clone needed: its weights and data are frozen, so the result is exact.')
+            return button
+        names = {'home': 'Home values (middle)', 'home_lower': 'Home values (lower)', 'home_upper': 'Home values (upper)', 'rent': 'Rent', 'stock': 'Stock returns'}
+        plain = {'lstm': ui.status_tag('LSTM', 'ok'), 'statistical': ui.status_tag('Baseline', 'warn'), 'none': ui.status_tag('No forecast', 'bad')}
+        methods, saved = got.get('methods') or {}, m['metadata_json'].get('methods') or {}
+        down = ((got.get('downturn_evaluation') or {}).get('series')) or {}
+        past = (got.get('past_periods') or {}).get('periods') or []
+        out = []
+        for k, name in names.items():
+            won = sum(1 for p in past if ((p.get('series') or {}).get(k) or {}).get('lstm_better'))
+            d = down.get(k) or {}
+            miss = f'{d["lstm"]:.1f}% vs baseline {d["statistical"]:.1f}%' if isinstance(d.get('lstm'), (int, float)) and isinstance(d.get('statistical'), (int, float)) else '—'
+            out.append([ui.escape(name), plain.get((saved.get(k) or {}).get('method'), '—'), plain.get((methods.get(k) or {}).get('method'), '—'), f'{won} of {len(past)}', miss])
+        verdict = ('Would pass with today\'s numbers.' if got.get('eligible') else 'Would not pass with today\'s numbers. It keeps serving visitors as approved; nothing about it was changed.')
+        return (button + f'<details class="row-more in-use-check"><summary>Last check: {ui.when(got.get("checked_at"))}</summary>'
+                + ui.message(verdict, 'ok' if got.get('eligible') else 'warn')
+                + ui.table(['Forecast', 'Approved with', 'Today', 'Earlier periods won', 'Downturn miss'], out, 'Model in use, checked') + '</details>')
 
     def result_words(m):
         """A model's test result in plain words, and the color of its tag."""
@@ -662,7 +663,6 @@ def register(router, ctx):
                           else '<p>No new models. Train one on <a href="/admin/models">Train</a>.</p>', 'candidates',
                           note='Testing the same model again gives the same scores: its weights and data are frozen, and the test checks they still match. Train a new model to get new scores. Models that pass also show on Saved models.')
             watch = ui.card('Watch a test', testing_dashboard(ctx, request, row), 'test-model')
-            body += in_use_check(models, t)
             body += ui.tabs('testTabs', [('test-new', f'New models ({len(rows)})', new), ('test-watch', 'Watch a test', watch), ('test-rules', 'Test rules', rules)], 'Testing')
             return ctx.page('Test', body, row, active='testing')
         groups = {key: [m for m in models if section_of(m) == key] for key, _ in SECTIONS}
@@ -671,7 +671,7 @@ def register(router, ctx):
             meta = m['metadata_json']
             in_use += (f'<p><strong><a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(full_name(m))}</a></strong> {ui.status_tag("In use", "ok")}'
                        f'{(" " + ui.status_tag("Testing now…", "warn")) if ctx.using(m["id"]) else ""}<br>'
-                       f'Trained {ui.when(meta.get("trained_at"))}.</p>' + two_scores(meta))
+                       f'Trained {ui.when(meta.get("trained_at"))}.</p>' + two_scores(meta) + in_use_check(m, t))
 
         def use_button(m):
             ident = ui.hidden(version=m['id'])
@@ -709,11 +709,11 @@ def register(router, ctx):
         first = {'usable': use_button, 'untested': test_button}
 
         from marketmirror.forecasting import model_files as mf
-        keep = mf.protected(models)
+        keep = mf.protected(models) | mf.replaced_recently(request.app.state.repo, models)
 
         def pick_cell(m, key):
             blocked = m['id'] in keep or ctx.using(m['id'])
-            why = ' title="In use, the previous approved model, or used by a running job: it cannot be deleted"' if blocked else ''
+            why = ' title="In use, the previous approved model, replaced in the last 90 days, or used by a running job: it is kept"' if blocked else ''
             return (f'<input type="checkbox" name="pick_{ui.escape(m["id"])}" value="1" form="del-{key}" data-pick="{key}"{" disabled" if blocked else ""}{why} '
                     f'aria-label="Select {ui.escape(name_of(m))}">')
 
@@ -1003,7 +1003,8 @@ def register(router, ctx):
         buttons = ('<div class="settings-actions"><button class="btn btn-primary" name="then" value="train_test">Train and test</button>'
                    '<button class="btn btn-secondary" name="then" value="train">Train</button>'
                    f'<button type="button" class="btn btn-secondary" popovertarget="{{dialog}}" popovertargetaction="hide">Cancel</button></div>')
-        body = (f'<form method="post" action="/admin/models/{ui.escape(m["id"])}/clone">{ui.hidden(token=t)}'
+        name_box = ('<div class="fields two">' + ui.field('Name for the new model (optional)', f'<input name="name" maxlength="60" placeholder="Clone of {ui.escape(name_of(m))}">') + '</div>')
+        body = (f'<form method="post" action="/admin/models/{ui.escape(m["id"])}/clone">{ui.hidden(token=t)}' + name_box
                 + recipe_fields(repo, settings, recipe['epochs'], recipe['inputs'], exact, 'clone-' + m['id'][:8]) + same + buttons + '</form>')
         ident = 'clone-' + m['id'][:12]
         intro = ('<p class="note">These are the settings this model was trained with. Change any of them, then choose Train and test, Train, or Cancel. '
@@ -1044,7 +1045,10 @@ def register(router, ctx):
         if waiting:
             raise HTTPException(409, waiting)
         test_too = data.get('then') != 'train'
+        name = ' '.join(str(data.get('name') or '').split())[:60]
         extra = {'inputs': inputs, 'auto_test': test_too, 'from': version, 'label': f'Clone of {full_name(found)}: training with its settings'}
+        if name:
+            extra['name'] = name
         if data.get('same_start') == '1' and isinstance(seed, int):
             extra['seed'] = seed
         path = one_off(settings, epochs, **extra)

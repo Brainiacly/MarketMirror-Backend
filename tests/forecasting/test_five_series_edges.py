@@ -83,6 +83,10 @@ def test_smart_alpha_lowers_after_a_worse_range_and_raises_after_a_flat_one(monk
     losses(monkeypatch, [1.0, 1.0, 2.0, 2.0, 2.0, 2.0])
     fs.fit_model(a[:va], TrainingSettings(hidden=8, lookback=6, patience=2, automatic=True), 6, tr, va, seed=3, progress=said.append)
     assert any('validation got worse' in s for s in said) and any('validation stopped improving' in s for s in said)
+    import re
+    rates = [float(x) for s in said for x in re.findall(r'-> ([0-9.e-]+)', s)]
+    assert rates and max(rates) <= TrainingSettings().learning_rate, 'alpha never climbs above where it started'
+    assert not any('back to the best weights' in s for s in said), 'a cut no longer jumps back to older weights'
 
 
 def test_training_stops_early_once_past_the_minimum_without_a_better_range(monkeypatch):

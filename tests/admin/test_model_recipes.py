@@ -362,15 +362,17 @@ def test_a_loaded_settings_file_offers_adjust_or_go_to_training(client):
     assert 'Settings loaded from the file.' not in client.get('/admin/models').text
 
 
-def test_the_model_in_use_can_be_checked_from_the_test_page(client, repo, processes, monkeypatch, tmp_path):
+def test_the_model_in_use_can_be_checked_from_saved_models(client, repo, processes, monkeypatch, tmp_path):
     import json
     from tests.admin.test_admin_pages import model
     from marketmirror.forecasting import five_series as fs
     token = sign_in(client)
     live = 'e' * 32
     model(repo, live, 'approved')
-    page = client.get('/admin/testing').text
-    assert 'id="in-use-check"' in page and 'Not checked yet' in page and 'Check it against today' in page
+    page = client.get('/admin/model-library').text
+    in_use = page[page.index('In use now'):page.index('Can be used')]
+    assert 'Check with today' in in_use and 'btn btn-secondary small' in in_use and 'Last check' not in in_use
+    assert 'Check with today' not in client.get('/admin/testing').text, 'no big button on Test'
     assert client.post('/admin/models/check', data={'token': token, 'version': live}, follow_redirects=False).status_code == 303
     assert processes[-1].args[0][-2:] == ['check', live], 'the check runs as its own job and never as a candidate test'
     assert client.post('/admin/models/check', data={'token': token, 'version': 'z' * 32}).status_code == 422
@@ -381,6 +383,28 @@ def test_the_model_in_use_can_be_checked_from_the_test_page(client, repo, proces
         'methods': {'home': {'method': 'none'}, 'stock': {'method': 'lstm'}},
         'downturn_evaluation': {'series': {'home': {'lstm': 34.8, 'statistical': 5.1}}},
         'past_periods': {'periods': [{'series': {'home': {'lstm_better': True}}}, {'series': {'home': {'lstm_better': False}}}]}}))
-    page = client.get('/admin/testing').text
-    assert 'Would not pass today' in page and 'nothing about it was changed' in page and '34.8% vs baseline 5.1%' in page and '1 of 2' in page
+    page = client.get('/admin/model-library').text
+    assert 'Last check' in page and 'Would not pass with today' in page and 'nothing about it was changed' in page and '34.8% vs baseline 5.1%' in page and '1 of 2' in page
     assert repo.models()[0]['metadata_json']['methods']['home']['method'] == 'lstm', 'the approved model keeps the methods it was approved with'
+
+
+def test_a_model_replaced_in_the_last_90_days_is_kept(client, repo):
+    from datetime import datetime, timedelta
+    from sqlalchemy import insert, update
+    from tests.admin.test_admin_pages import model
+    from marketmirror.database.design import version_decisions
+    from marketmirror.forecasting import model_files as mf
+    sign_in(client)
+    model(repo, 'a' * 32, 'approved')
+    for ident in ('b' * 32, 'c' * 32, 'd' * 32):
+        model(repo, ident, 'retired', trained_at=f'2026-0{"bcd".index(ident[0]) + 1}-01T00:00:00')
+    with repo.engine.begin() as c:
+        c.execute(update(version_decisions).values(decided_at=datetime.utcnow() - timedelta(days=200)))
+        c.execute(insert(version_decisions), [dict(version_id='b' * 32, decision='retired', decided_at=datetime.utcnow() - timedelta(days=10))])
+    recent = mf.replaced_recently(repo)
+    assert recent == {'b' * 32}, 'replaced 10 days ago: kept; 200 days ago: may go'
+    import pytest
+    with pytest.raises(ValueError, match='90 days'):
+        mf.delete_many(repo, ['b' * 32])
+    assert 'd' * 32 in mf.protected(repo.models()), 'the newest replaced model is the previous approved one and is always kept'
+    assert mf.delete_many(repo, ['c' * 32]) == ['c' * 32]

@@ -135,10 +135,13 @@ def standings_card(result, only=None):
     rows = []
     for name in result['order']:
         me = result['by'][name]
-        rows.append([f'{me["overall_place"]}', ui.escape(name), f'{me["passed"]} of {me["tested"]}', f'{round(me["score"] * 100)}%', ui.escape(me['summary'])])
-    table = ui.table(['Place', 'Model', 'Sections passed', 'Beat the others', 'In plain words'], rows, 'How the models compare')
+        r = me['ratings']
+        cell = lambda v: '—' if v is None else f'{v}'
+        rows.append([f'{me["overall_place"]}', ui.escape(name), f'<strong>{me["overall"]}</strong>', cell(r['holdout']), cell(r['earlier']), cell(r['downturn']),
+                     f'{me["passed"]} of {me["tested"]}', ui.escape(me['summary'])])
+    table = ui.table(['Place', 'Model', 'Overall (0–100)', 'Newest test', 'Earlier periods', 'Downturn', 'Sections passed', 'In plain words'], rows, 'How the models compare')
     note = ('A section is one forecast in one test period: the newest test months, each earlier period and the housing downturn. '
-            'Models are ranked by sections passed, then by how often they missed less than the others in the same section. '
+            'Each category is rated 0 to 100: half for passing its sections, half for missing less than the other models in them. Overall is the average of the three, and sets the order. '
             'Only models tested on the same months are compared in a section. A hybrid twin counts as its own entry.')
     if only:
         names = [n for n in result['order'] if result['by'][n]['entry']['id'] == only]

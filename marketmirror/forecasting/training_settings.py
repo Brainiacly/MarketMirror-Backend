@@ -71,7 +71,7 @@ class TrainingSettings:
     checkpoint_best: int = 5
     recovery_attempts: int = 3
     recovery_factor: float = .5
-    automatic: bool = True  # smart alpha: raise alpha when validation stops improving, lower it when it overshoots
+    automatic: bool = True  # smart alpha: lower alpha when validation overshoots; after a cut, raise it back toward the starting alpha, never above it
     output_head: str = "linear"
     # About 1/sqrt(hidden units): with +/-1 the gates saturate and runs swing wildly (measured on the December data: home error 3-41% across seeds).
     weight_min: float = -0.18

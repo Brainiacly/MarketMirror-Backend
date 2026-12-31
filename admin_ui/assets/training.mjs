@@ -454,7 +454,12 @@ export function render(doc, data, hover = null) {
     if (data.train_chart) setText(doc, "trainGuessNote", `${SERIES_NAMES[chosen] || chosen}: the model's guesses at epoch ${data.train_chart.epoch.toLocaleString("en-US")} for ${data.train_chart.months.length} checking months, against what really happened (change in %).`);
   }
   const twinChart = doc.getElementById("twinTrainChart");
-  if (twinChart && !twinChart.closest("[hidden]")) drawTwin(twinChart, data.twin_training || {});
+  // The twin's loss is drawn exactly like the model's chart above it: loss, checking loss, alpha and its best range.
+  if (twinChart && !twinChart.closest("[hidden]")) {
+    const loss = data.twin_loss || {};
+    if ((loss.epochs || []).length) drawLoss(twinChart, { ...loss, minimum: data.minimum }, null);
+    else drawTwin(twinChart, data.twin_training || {});
+  }
   const twinBox = doc.getElementById("twinTable");
   if (twinBox) twinBox.innerHTML = twinTable(data.twin || [], data.twin_model);
   const errs = doc.getElementById("trainErrorChart");
@@ -462,6 +467,8 @@ export function render(doc, data, hover = null) {
   if (doc.getElementById("downturnChart")) drawBars(doc.getElementById("downturnChart"), withTwin((data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "downturn"), "No downturn results yet.");
   const refit = doc.getElementById("refitChart");
   if (refit && !refit.closest("[hidden]")) drawRefit(refit, data.refits || []);
+  const twinRefit = doc.getElementById("twinRefitChart");
+  if (twinRefit && !twinRefit.closest("[hidden]")) drawRefit(twinRefit, data.twin_refits || [], "The twin's retraining appears here when it starts.");
   const current = (data.refits || []).at(-1);
   if (current) setText(doc, "refitNote", `${current.label}: epoch ${(current.points.at(-1)?.[0] || 0).toLocaleString("en-US")} of ${Number(current.total || 0).toLocaleString("en-US")}. Solid line: training loss; dashed line: checking loss (log scale).`);
   const periods = doc.getElementById("periodTable");
@@ -479,17 +486,22 @@ export function render(doc, data, hover = null) {
 }
 
 /** The copy being retrained in testing step 3 (downturn, then each earlier period): its training and checking loss so far, log scale. */
-export function drawRefit(canvas, refits) {
+export function drawRefit(canvas, refits, waiting = "The retraining chart appears when testing reaches step 3.") {
   const { ctx, width, height } = setup(canvas);
   const run = refits.at(-1);
-  if (!run || !run.points.length) { describe(canvas, "Retraining chart: appears when testing reaches step 3."); return empty(ctx, width, height, "The retraining chart appears when testing reaches step 3."); }
+  if (!run || !run.points.length) { describe(canvas, "Retraining chart: " + waiting); return empty(ctx, width, height, waiting); }
   const at = run.points.at(-1);
   describe(canvas, `${run.label}: epoch ${at[0].toLocaleString("en-US")} of ${Math.max(run.total || 1, at[0]).toLocaleString("en-US")}. Training loss ${fmt(at[1], 4)} (solid), checking loss ${fmt(at[2], 4)} (dashed).`);
   const keyHeight = legend(ctx, [{ label: `${run.label}: training loss`, color: COLORS.training }, { label: "Checking loss", color: COLORS.validation, dash: [6, 4] }], 58, 2, width - 10);
   const pad = { l: 58, r: 16, t: 12 + keyHeight, b: 30 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
-  const [lo, hi] = logRange(run.points.flatMap((p) => [p[1], p[2]]));
+  // A copy that blows up for a moment (a checking loss in the millions) would flatten every other line, so the scale stops at 20 times the
+  // middle value and anything above it is drawn along the top edge.
+  const values = run.points.flatMap((p) => [p[1], p[2]]).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  const middle = values.length ? values[Math.floor(values.length / 2)] : 1;
+  const [lo, rawHi] = logRange(values);
+  const hi = Math.min(rawHi, middle * 20);
   const total = Math.max(run.total || 1, run.points.at(-1)[0]);
-  const X = (e) => pad.l + (e / total) * W, Y = (v) => pad.t + (1 - (Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)) * H;
+  const X = (e) => pad.l + (e / total) * W, Y = (v) => pad.t + (1 - (Math.log10(Math.min(Math.max(v, lo), hi)) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)) * H;
   ctx.strokeStyle = COLORS.grid; ctx.fillStyle = COLORS.muted; ctx.textAlign = "right";
   for (let k = 0; k <= 3; k += 1) { const v = 10 ** (Math.log10(lo) + ((Math.log10(hi) - Math.log10(lo)) * k) / 3); const y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 3), pad.l - 6, y + 4); }
   ctx.textAlign = "center"; ctx.fillText(`epoch ${total.toLocaleString("en-US")}`, width - pad.r - 30, height - 10); ctx.fillText("0", pad.l, height - 10);

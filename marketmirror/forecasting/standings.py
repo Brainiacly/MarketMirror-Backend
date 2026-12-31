@@ -114,7 +114,7 @@ def compare(people):
     for e in people:
         for key, r in e['sections'].items():
             sections.setdefault(key, []).append((e['name'], r))
-    by = {e['name']: {'entry': e, 'lines': [], 'places': [], 'passed': 0, 'tested': 0, 'versus': {}} for e in people}
+    by = {e['name']: {'entry': e, 'lines': [], 'places': [], 'passed': 0, 'tested': 0, 'versus': {}, 'kinds': {k: [] for k in KINDS}} for e in people}
     for key in sorted(sections, key=lambda x: (KEYS.index(x[0]), list(KINDS).index(x[1]), x[2])):
         rows = sorted(sections[key], key=lambda x: x[1]['miss'])
         k = key[0]
@@ -123,6 +123,8 @@ def compare(people):
             me['tested'] += 1
             me['passed'] += bool(r['passed'])
             me['places'].append((place, len(rows)))
+            # Each category scores 0 to 100: half for passing, half for how many of the others it missed less than.
+            me['kinds'][key[1]].append(50 * bool(r['passed']) + (50 * (len(rows) - place) / (len(rows) - 1) if len(rows) > 1 else 25))
             condition = 'passed' if r['passed'] else 'did not pass'
             limit = f' (limit {_miss(k, r["limit"])})' if r['limit'] is not None else ''
             better = [f'{n} ({_miss(k, o["miss"])})' for n, o in rows if o['miss'] > r['miss']]
@@ -147,7 +149,11 @@ def compare(people):
                 record[0 if r['miss'] < o['miss'] else 1 if r['miss'] > o['miss'] else 2] += 1
     for me in by.values():
         me['score'] = (sum((of - place) / (of - 1) for place, of in me['places'] if of > 1) / max(1, sum(1 for _, of in me['places'] if of > 1))) if me['places'] else 0.0
-    order = sorted(by, key=lambda n: (-by[n]['passed'], -by[n]['score'], n))
+    for me in by.values():
+        me['ratings'] = {k: (round(sum(v) / len(v)) if v else None) for k, v in me['kinds'].items()}
+        rated = [v for v in me['ratings'].values() if v is not None]
+        me['overall'] = round(sum(rated) / len(rated)) if rated else 0
+    order = sorted(by, key=lambda n: (-by[n]['overall'], -by[n]['passed'], n))
     for place, name in enumerate(order, 1):
         me = by[name]
         me['overall_place'] = place

@@ -38,6 +38,13 @@ def library(tmp_path):
     repo = make_repo()
     for letter, state, days in (('a', 'approved', 5), ('b', 'retired', 50), ('c', 'retired', 200), ('d', 'candidate', 300), ('e', 'rejected', 120), ('f', 'candidate', 1)):
         save_model(repo, tmp_path, letter * 32, state, days)
+    # Each model was replaced as long ago as it was trained, so the 90-day keep (NFR-BRS-02) applies only where it should.
+    from datetime import datetime, timedelta
+    from sqlalchemy import update
+    from marketmirror.database.design import version_decisions as vd
+    with repo.engine.begin() as c:
+        for letter, days in (('b', 50), ('c', 200)):
+            c.execute(update(vd).where(vd.c.version_id == letter * 32).values(decided_at=datetime.utcnow() - timedelta(days=days)))
     (tmp_path / 'runtime' / 'models' / 'leftover_from_a_failed_run').mkdir()
     (tmp_path / 'runtime' / 'models' / 'leftover_from_a_failed_run' / 'weights.pt').write_bytes(b'z' * 50)
     return repo, tmp_path

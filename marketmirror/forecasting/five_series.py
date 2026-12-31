@@ -19,6 +19,7 @@ from marketmirror.core.initialization import new_seed, resolve_seed, random_init
 
 TARGETS=('home','rent','stock','home_lower','home_upper')
 _REFIT=None  # display only (not hashed)
+def _twin_line(progress,label,m):f=re.match(r'Epoch (\d+)/(\d+): training loss ([^;]+); validation loss ([^;]+)',m);n=int(f.group(1)) if f else 0;(f and n%20==0 and progress(f'TwinRefit {label} '+json.dumps([n,int(f.group(2)),float(f.group(3)),float(f.group(4))])))  # display only (not hashed)
 def _refit_line(progress,label,total,m):f=re.match(r'Epoch (\d+)/(\d+): training loss ([^;]+); validation loss ([^;]+)',m);n=int(f.group(1)) if f else 0;(f and n%20==0 and progress(f'Refit {label} '+json.dumps([n,int(f.group(2)),float(f.group(3)),float(f.group(4))])));(f and total and n%100==0 and progress(f'Testing 3/5: past period {label} of {total} refit epoch {n} of {f.group(2)}'))  # display only (not hashed)
 
 
@@ -280,9 +281,13 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
             # Compare this range with the previous one.
             average=sum(r[1] for r in run)/window;since_check=0;new=lr;floor=max(1e-6,settings.learning_rate/10)
             if average>last_check*1.02:
-                new=max(floor,lr*settings.recovery_factor);why='validation got worse; back to the best weights so far'
-                net.load_state_dict(best)
-            elif average>last_check*.999:new=min(ALPHA_MAX,lr*1.5);why='validation stopped improving'
+                # Lower alpha and keep going from where training is. Jumping back to the best weights so far made the loss leap to an earlier,
+                # higher point each time; the best range is still kept and saved at the end.
+                new=max(floor,lr*settings.recovery_factor);why='validation got worse; smaller steps from here'
+            elif average>last_check*.999 and lr<settings.learning_rate:
+                # Back up toward the starting alpha after a cut, never above it: raising alpha past the start on every plateau made it climb
+                # until training overshot and was cut again, a saw-tooth that never settles.
+                new=min(settings.learning_rate,lr*1.5);why='validation stopped improving'
             last_check=average
             if new!=lr:
                 for group in opt.param_groups:group['lr']=new
@@ -539,7 +544,7 @@ def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test
         progress(f'Testing 3/5: past period {n} of {min(count,len(usable))} ({months[c]} to {months[c+PERIOD_MONTHS-1]})')
         global _REFIT
         if not formula:_REFIT=lambda m,n=n:_refit_line(progress,n,min(count,len(usable)),m)  # display only (not hashed)
-        net,mean,sd,_=fit_model(a[:c],settings,epochs,c-PERIOD_MONTHS,c,seed=seed,progress=lambda _:None,formula=formula,quiet=formula)
+        net,mean,sd,_=fit_model(a[:c],settings,epochs,c-PERIOD_MONTHS,c,seed=seed,progress=(lambda m,n=n:_twin_line(progress,n,m)) if formula else (lambda _:None),formula=formula,quiet=formula)
         if not formula:_REFIT=None  # display only (not hashed)
         base=baseline(a,c-PERIOD_MONTHS);series={}
         for j,key in enumerate(TARGETS):
@@ -566,7 +571,7 @@ def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,s
         found=re.match(r'Epoch (\d+)/(\d+):',message)
         if found and int(found.group(1))%100==0:progress(f'Testing 3/5: downturn refit epoch {found.group(1)} of {found.group(2)}')
         _refit_line(progress,'downturn',None,message)  # display only (not hashed)
-    net,mean,sd,_=fit_model(a[:i],settings,epochs,fit_end,i,seed=seed,progress=(lambda _:None) if formula else refit_progress,formula=formula,quiet=formula)
+    net,mean,sd,_=fit_model(a[:i],settings,epochs,fit_end,i,seed=seed,progress=(lambda m:_twin_line(progress,'downturn',m)) if formula else refit_progress,formula=formula,quiet=formula)
     base=baseline(a,fit_end);result={}
     for j,key in enumerate(TARGETS):
         horizon,_=test.acceptance(key);window=a[:i+12]
@@ -667,10 +672,10 @@ def start_twin(a,settings,epochs,train_end,validation_end,seed,progress,stop_req
     import threading
     box={'net':None,'error':None,'diag':{},'log':[]}
     def report(message):
-        found=re.match(r'Epoch (\d+)/(\d+): training loss ([^;]+); validation loss ([^;]+)',message)
+        found=re.match(r'Epoch (\d+)/(\d+): training loss ([^;]+); validation loss ([^;]+)(?:; alpha ([0-9.eE+-]+))?',message)
         if found:
-            n=int(found.group(1));box['log'].append([n,'training',float(found.group(3)),float(found.group(4))])
-            progress('TwinEpoch '+json.dumps({'series':'twin','n':n,'stage':'training','epoch':n,'train':float(found.group(3)),'check':float(found.group(4))}))
+            n=int(found.group(1));box['log'].append([n,'training',float(found.group(3)),float(found.group(4)),float(found.group(5)) if found.group(5) else None])
+            progress('TwinEpoch '+json.dumps({'series':'twin','n':n,'stage':'training','epoch':n,'train':float(found.group(3)),'check':float(found.group(4)),'alpha':float(found.group(5)) if found.group(5) else None}))
         elif message.startswith(('Starting new model','Stopped after','Completed all epochs','Administrator requested stop')):progress('Hybrid twin: '+message)
     def work():
         try:box['net'],box['mean'],box['sd'],box['best']=fit_model(a,settings,epochs,train_end,validation_end,seed=seed,progress=report,stop_requested=stop_requested,diagnostics=box['diag'],months=months,formula=True,quiet=True)
@@ -790,7 +795,17 @@ def _test_candidate(repo,record,progress=print,stop_requested=None,check=False):
     from dataclasses import asdict as _asdict
     test=tests_config.load(repo);progress('Test settings: '+', '.join(f'{k}={v}' for k,v in _asdict(test).items()))
     stored=repo.rows(read.series_forecast_rows(stored_runs.c.made_with==version))
-    twin=start_twin_checks(weights.parent,version,months,a,series,features,settings,mean,sd,tr,va,data['epochs'],meta,test,progress,stop_requested)
+    twin_folder=weights.parent
+    if check and not (weights.parent/'twin-weights.pt').exists():
+        # A model made before twins (the one in use, say) is tested both ways: a twin is trained now on its own saved data, from its seed, and kept
+        # with the check, never with the model.
+        twin_folder=ROOT/'runtime'/'checks'/(version+'-twin');twin_folder.mkdir(parents=True,exist_ok=True)
+        if not (twin_folder/'twin-weights.pt').exists():
+            progress('Hybrid twin: none was made with this model; training one now on its saved data, from its seed, so it is tested both ways')
+            summary=meta.get('training_summary') or {}
+            made=start_twin(a[:va],settings,data['epochs'],tr,va,summary.get('seed'),progress,stop_requested,months);made['thread'].join()
+            save_twin(twin_folder,made,summary,progress)
+    twin=start_twin_checks(twin_folder,version,months,a,series,features,settings,mean,sd,tr,va,data['epochs'],meta,test,progress,stop_requested)
     try:checks=official_checks(repo,version,net,months,a,series,features,settings,mean,sd,tr,va,data['epochs'],weights,meta,stored,first_test_of(meta,stored),test,stage,progress)
     finally:
         if twin and not (stop_requested and stop_requested()):twin['thread'].join()  # a stopped test ends its process, and the twin with it
@@ -831,9 +846,10 @@ def start_twin_checks(folder,version,months,a,series,features,settings,mean,sd,t
             for k in TARGETS:methods[k]['range_check']=range_coverage(twin,a,settings,mean,sd,base,va,k,dict(methods[k],method='lstm'))
             box['methods']=methods
             progress('TwinPeriod '+json.dumps({'kind':'holdout','first':months[va],'last':months[-1],'series':{k:{'hybrid':m.get('lstm_error'),'passed':_twin_passes(m.get('lstm_error'),m.get('baseline_error'),m.get('error_limit'),test)} for k,m in methods.items()}},default=lambda v:None))  # display only (not hashed)
-            d=box['downturn']=downturn_test(a,series,months,settings,epochs,lambda _:None,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test,formula=True)
+            relay=lambda line:progress(line) if line.startswith(('TwinPeriod ','TwinRefit ')) else None
+            d=box['downturn']=downturn_test(a,series,months,settings,epochs,relay,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test,formula=True)
             if d:progress('TwinPeriod '+json.dumps({'kind':'downturn','first':d['first'],'last':d['last'],'series':{k:{'hybrid':v.get('lstm'),'passed':_twin_passes(v.get('lstm'),v.get('statistical'),(methods.get(k) or {}).get('error_limit'),test)} for k,v in d['series'].items()}},default=lambda v:None))  # display only (not hashed)
-            box['periods']=past_periods(a,months,settings,epochs,lambda line:progress(line) if line.startswith('TwinPeriod ') else None,va,seed=(meta.get('past_periods') or {}).get('seed'),test=test,formula=True)
+            box['periods']=past_periods(a,months,settings,epochs,relay,va,seed=(meta.get('past_periods') or {}).get('seed'),test=test,formula=True)
         except Exception as exc:box['error']=f'{type(exc).__name__}: {exc}'
     progress('Hybrid twin: testing at the same time, on the same periods')
     box['thread']=threading.Thread(target=work,name='hybrid-twin-test',daemon=True);box['thread'].start();box['folder']=folder;box['months']=months;box['va']=va

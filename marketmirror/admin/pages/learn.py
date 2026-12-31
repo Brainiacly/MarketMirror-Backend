@@ -95,7 +95,7 @@ def guide(ctx):
         f'It keeps going while it is still improving, up to the most epochs ({DEFAULT_MOST:,} by default), and stops after {STALL_RANGES} ranges with no better one.</p>'
         '<p>Training is split into <strong>ranges</strong> of consecutive epochs. The saved model is not the single best epoch, which could be a lucky guess. It is the middle of the range '
         'whose <em>average</em> validation loss is lowest, so it was good consistently. Open a model to see <em>Where training did well</em>.</p>'
-        '<p><strong>Smart alpha</strong>: at the end of each range, if validation stopped improving, the learning rate doubles to move faster; if it got worse, it is cut. '
+        '<p><strong>Smart alpha</strong>: at the end of each range, if validation got worse, the learning rate is cut and training carries on from where it is; once it stops improving after a cut, the rate climbs back toward its starting value, never above it. '
         'If a step ever produces an invalid number, training goes back to the last good weights with a smaller learning rate.</p>'
         '<p>When training ends, the new model (a <strong>candidate</strong>) is tested straight away. Every model is trained from the start; a model is never continued from another one.</p>'), 'training')
     body += ui.card('Training settings explained', _terms([

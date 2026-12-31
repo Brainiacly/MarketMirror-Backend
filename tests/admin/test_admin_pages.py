@@ -714,7 +714,8 @@ def test_models_page_lists_every_model(repo, client):
     assert 'In use now' in page and 'Can be used (' in page and 'Use this model' in page and '<h1 class="top-title">Saved models</h1>' in page
     assert 'Earlier and rejected models' not in client.get('/admin/models').text
     testing = client.get('/admin/testing').text
-    assert 'id="in-use-check"' in testing and 'New models (0)' in testing, 'the model in use is offered a check on Test, never listed as a new model'
+    assert 'Check with today' not in testing and 'New models (0)' in testing, 'the check sits beside the model in use on Saved models, not on Test'
+    assert 'Check with today&#x27;s numbers' in page or "Check with today's numbers" in page
 
 
 def test_automatic_testing_after_training_can_be_turned_off(client):

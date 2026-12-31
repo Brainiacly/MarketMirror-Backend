@@ -32,6 +32,9 @@ def test_each_model_gets_a_plain_place_in_every_section_and_overall():
     assert versus['Alpha (hybrid twin)']['lost'] == 3
     assert result['by']['Alpha (hybrid twin)']['summary'].startswith('1st of 3 overall. Passed 3 of 3 sections (every one).')
     assert 'fall back to the baseline' in alpha['summary']
+    twin = result['by']['Alpha (hybrid twin)']
+    assert twin['ratings'] == {'holdout': 100, 'earlier': 100, 'downturn': 100} and twin['overall'] == 100, 'passed and best everywhere'
+    assert alpha['ratings']['downturn'] == 0 and alpha['ratings']['holdout'] == 75, 'failed and last; passed and second of three'
 
 
 def test_models_on_different_months_are_not_ranked_against_each_other():

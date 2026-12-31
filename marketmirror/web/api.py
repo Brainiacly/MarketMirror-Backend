@@ -19,7 +19,7 @@ from marketmirror.admin.router import admin_router
 
 class Scenario(BaseModel):
     model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
-    city:Literal['San Diego, CA']; year:int=Field(ge=1900,le=2100); cash:float=Field(gt=0); years:int=Field(ge=1,le=50)
+    city:Literal['San Diego, CA']; year:int=Field(ge=1900,le=2100); cash:float=Field(gt=0,le=100_000_000); years:int=Field(ge=1,le=50)
     start_month:int=Field(default=1,ge=1,le=12)
     duration_months:int|None=Field(default=None,ge=1,le=600)
     years_in_home:int|None=Field(default=None,ge=1,le=50)

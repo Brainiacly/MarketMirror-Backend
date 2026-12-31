@@ -35,3 +35,12 @@ def test_loan_terms_are_10_to_30_years_in_five_year_steps(term, ok):
 def test_choices_and_ranges_are_enforced(field, value):
     with pytest.raises(ValidationError):
         Scenario(**dict(BASE, **{field: value}))
+
+
+@pytest.mark.parametrize('cash,ok', [(100_000_000, True), (100_000_001, False), (1e30, False)])
+def test_cash_has_a_sensible_ceiling(cash, ok):
+    if ok:
+        assert Scenario(**dict(BASE, cash=cash)).cash == cash
+    else:
+        with pytest.raises(ValidationError):
+            Scenario(**dict(BASE, cash=cash))

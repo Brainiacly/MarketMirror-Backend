@@ -222,6 +222,11 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         same_start = {'seed': exact['seed']} if exact.get('seed') is not None else {}
         version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested, **same_start)
         progress('Training finished: candidate ' + version)
+        if settings_file and once.get('name'):
+            try:
+                repo.rename_model(version, str(once['name']))
+            except (ValueError, AttributeError):
+                pass
         # Download, train, test: the new candidate is tested against Table 10 straight away, so it is ready to approve or reject when training ends.
         from marketmirror.forecasting.five_series import test_candidate
         from marketmirror.operations import automation

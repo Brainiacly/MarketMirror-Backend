@@ -717,10 +717,13 @@ details.output[open] > .output-buttons { margin: 8px 0; }
 .workflow-tabs { position: sticky; top: 0; z-index: 20; background: var(--surface); padding: 8px 0; min-width: 0; }
 .workflow-tabs .wf-step[aria-current=page] { color: var(--blue); background: var(--surface-grey); border-color: var(--line); font-weight: 800; }
 .workflow-tabs .wf-tab { min-width: 0; }
-@media (max-width: 600px) {
-  .workflow-tabs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; }
-  .workflow-tabs .wf-step { font-size: .85rem; min-width: 0; width: 100%; padding: 5px 8px; line-height: 1.2; white-space: normal; }
-  .workflow-tabs > .head-tools { grid-column: 1/-1; padding: 0; margin: 0; flex-wrap: wrap; }
+/* Phones and small tablets: one row that scrolls sideways, not pinned, so the page keeps most of the screen. */
+@media (max-width: 720px) {
+  .workflow-tabs { position: static; display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 4px; padding: 4px 0; scrollbar-width: thin; }
+  .workflow-tabs .wf-tab { flex: none; }
+  .workflow-tabs .wf-step { font-size: .85rem; min-height: 36px; padding: 0 10px; white-space: nowrap; }
+  .workflow-tabs > .head-tools { flex: none; flex-wrap: nowrap; margin: 0 0 0 auto; padding-left: 4px; }
+  .workflow-tabs > .head-tools .head-label { display: none; }
 }
 
 /* Data updates: pick sources in two columns, one for each kind of data. */
@@ -800,14 +803,11 @@ details.output[open] > .output-buttons { margin: 8px 0; }
 .seg-pick input { width: 20px; height: 20px; margin: 0; }
 .settings-actions .btn { min-width: 120px; width: auto; }
 
-/* On a phone the page tabs share one row as equal buttons, and the page tools sit on their own row below. */
+/* On a phone the page tabs are bordered buttons in one row that scrolls sideways, with the page tools at its end (see the 720px rule above). */
 @media (max-width: 600px) {
-  .workflow-tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 0; padding-top: 8px; }
-  .workflow-tabs > .wf-tab, .workflow-tabs > .wf-step { flex: 1 1 0; min-width: 0; }
-  .workflow-tabs .wf-tab .wf-step, .workflow-tabs > .wf-step { width: 100%; justify-content: center; text-align: center; }
-  .workflow-tabs .wf-step { padding: 0 6px; border: 1px solid var(--line); border-radius: 10px; margin: 0; min-height: 44px; }
+  .workflow-tabs { border-bottom: 0; }
+  .workflow-tabs .wf-step { border: 1px solid var(--line); border-radius: 10px; margin: 0; min-height: 40px; }
   .workflow-tabs .wf-step[aria-current=step], .workflow-tabs .wf-step[aria-current=page] { border: 2px solid var(--blue); }
-  .workflow-tabs > .head-tools { flex: 1 0 100%; display: flex; justify-content: flex-end; margin: 4px 0 0; padding: 0; }
 }
 @media (max-width: 600px) {
   .cov-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -999,3 +999,15 @@ td > input[type="checkbox"] { display: block; margin: 2px auto 0; }
   .preset-row { grid-template-columns: 1fr; }
   .preset-row .btn { width: 100%; }
 }
+
+.btn.small { min-height: 32px; padding: 0 12px; font-size: .85rem; }
+.in-use-check { margin-top: 8px; }
+
+/* One line each, whatever the page or job: the footer and the job bar keep the same height everywhere. */
+.site-footer { flex-wrap: nowrap; height: 46px; padding-top: 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+.site-footer .footer-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+@media (min-width: 641px) { .site-footer .footer-links { flex: none; flex-wrap: nowrap; } }
+.site-footer .footer-links a { white-space: nowrap; }
+.in-use-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.in-use-actions form { margin: 0; }
+.icon-btn-text span[aria-hidden] { font-size: 1rem; margin-right: 4px; }

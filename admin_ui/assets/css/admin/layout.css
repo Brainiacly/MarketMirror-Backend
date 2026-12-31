@@ -260,3 +260,8 @@ main:focus {
 html:not(.mm-ready) .content { visibility: hidden; animation: mm-reveal 0s linear .8s forwards; }
 @keyframes mm-reveal { to { visibility: visible; } }
 @media (scripting: none) { html:not(.mm-ready) .content { visibility: visible; animation: none; } }
+.job-bar-text { flex-wrap: nowrap; min-height: 34px; }
+.job-bar-text strong { white-space: nowrap; flex: none; }
+#jobBarDetail { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-bar-step, #jobBarLink { flex: none; }
+@media (max-width: 600px) { #jobBarTitle { display: none; } }

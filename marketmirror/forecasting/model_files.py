@@ -103,18 +103,36 @@ def remove_orphan_folders(repo, names, root=None):
     return removed
 
 
+KEEP_REPLACED_DAYS = 90  # NFR-BRS-02: replaced model versions are kept for 90 days
+
+
+def replaced_recently(repo, records=None, days=KEEP_REPLACED_DAYS):
+    """Models that were in use and were replaced within the last 90 days (NFR-BRS-02): they cannot be deleted yet."""
+    from datetime import timedelta
+    from sqlalchemy import select, func
+    try:
+        from marketmirror.database.design import version_decisions as vd
+        with repo.engine.begin() as c:
+            rows = c.execute(select(vd.c.version_id, func.max(vd.c.decided_at)).where(vd.c.decision == 'retired').group_by(vd.c.version_id)).all()
+    except Exception:
+        return set()
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    states = {r['id']: r['state'] for r in (records if records is not None else repo.models())}
+    return {v for v, when in rows if when is not None and when.replace(tzinfo=None) >= cutoff and states.get(v) == 'retired'}
+
+
 def delete_many(repo, versions):
-    """Delete several models that are not in use. The approved and previous approved models are refused."""
+    """Delete several models that are not in use. The approved and previous approved models, and models replaced in the last 90 days, are refused."""
     from marketmirror.forecasting.five_series import delete_model
     records = repo.models()
-    keep = protected(records)
+    keep = protected(records) | replaced_recently(repo, records)
     known = {r['id'] for r in records}
     wrong = [v for v in versions if not VERSION.fullmatch(v) or v not in known]
     if wrong:
         raise ValueError('Choose saved models only.')
     blocked = [v[:8] for v in versions if v in keep]
     if blocked:
-        raise ValueError('The model in use and the previous approved model cannot be deleted: ' + ', '.join(blocked))
+        raise ValueError('The model in use, the previous approved model and models replaced in the last 90 days are kept (NFR-BRS-02) and cannot be deleted: ' + ', '.join(blocked))
     for v in versions:
         delete_model(repo, v)
     return list(versions)
@@ -230,7 +248,7 @@ def cleanup_candidates(repo, settings, now=None):
     """Models the cleanup would remove: not protected, older than the set age, and beyond the newest ones kept."""
     now = now or datetime.now(timezone.utc)
     records = repo.models()
-    keep = protected(records)
+    keep = protected(records) | replaced_recently(repo, records)
     removable = [r for r in records if r['id'] not in keep and r['state'] != 'approved']
     removable.sort(key=lambda r: (r.get('metadata_json') or {}).get('trained_at', ''), reverse=True)
     out = []

@@ -37,7 +37,8 @@ class Indicator:
 INDICATORS = (
     Indicator('yield10', '10-year Treasury yield', 'GS10', 'U.S.', 'percent',
               'The monthly average yield on 10-year U.S. Treasury notes (Federal Reserve, H.15).',
-              'Mortgage rates closely follow it, so it leads borrowing costs and home demand.'),
+              'Kept to verify the 30-year mortgage rate, not offered as a model input: the two move together (correlation 0.96) and tested equally well '
+              '(Dec 31, 2026), so the model uses the mortgage rate buyers actually pay and this one checks it.', check_only=True),
     Indicator('unemployment_us', 'Unemployment rate (U.S.)', 'UNRATE', 'U.S.', 'percent',
               'The share of the U.S. labor force without a job (Bureau of Labor Statistics).',
               'A broad measure of how the economy is doing; rising unemployment tends to come before weaker prices and rents.', retired=True),
@@ -56,7 +57,7 @@ INDICATORS = (
               'A high supply points to a cooling market; a low supply to a tight one.', retired=True),
     Indicator('gas_west', 'Gas price (West Coast, incl. California)', 'GASREGWCM', 'West Coast (PADD 5)', 'dollars per gallon',
               'The monthly average retail price of regular gasoline on the West Coast, including California (U.S. Energy Information Administration).',
-              'A household cost that rises and falls with the economy; already part of inflation, so its own effect on housing may be small.'),
+              'Kept for reference, not offered as a model input: in tests it helped in some periods and hurt in others, and it is already part of inflation.', check_only=True),
     Indicator('treasury_long', 'Long-term Treasury rate (since 1871)', '', 'U.S.', 'percent',
               "The 10-year U.S. Treasury rate in Robert Shiller's stock market data, monthly back to 1871 (Federal Reserve figures from 1953).",
               'Kept for the long stock history, not offered as a model input: since 1953 it is the same number as the 10-year Treasury yield (correlation 1.000), '

@@ -50,14 +50,14 @@ def test_retired_indicators_appear_nowhere_an_administrator_works(repo):
     for name in ('Unemployment rate (U.S.)', 'Recession months', 'Building permits', 'Months of supply', 'U.S. unemployment'):
         assert name not in pages, name
     assert 'Unemployment rate (San Diego)' in pages
-    assert set(indicators.ACTIVE_KEYS) == {'yield10', 'gas_west'}, 'the inputs that tested as duplicates, clocks or noise are kept for reference only'
-    for kept in ('unemployment_sd', 'treasury_long', 'cape', 'dividend_yield'):
+    assert set(indicators.ACTIVE_KEYS) == set() and list(indicators.MARKET_EXTRAS) == ['rate30'], 'one input: the 30-year mortgage rate'
+    for kept in ('yield10', 'gas_west', 'unemployment_sd', 'treasury_long', 'cape', 'dividend_yield'):
         assert indicators.BY_KEY[kept].check_only and not indicators.BY_KEY[kept].retired, 'still downloaded'
     assert 'cpi' not in indicators.MARKET_EXTRAS and indicators.names(['cpi']) == ['Consumer Price Index'], 'old models that used the CPI still show its name'
-    assert {a.key for a in indicators.adapters()} == set(indicators.ACTIVE_KEYS) | set(indicators.RENT_INDEXES) | {'unemployment_sd', 'treasury_long', 'cape', 'dividend_yield'}, 'reference series are still downloaded, never model inputs'
+    assert {a.key for a in indicators.adapters()} == set(indicators.ACTIVE_KEYS) | set(indicators.RENT_INDEXES) | {'yield10', 'gas_west', 'unemployment_sd', 'treasury_long', 'cape', 'dividend_yield'}, 'reference series are still downloaded, never model inputs'
     from marketmirror.operations import automation
-    automation.save(repo, indicators.INPUTS_KEY, {'extra': ['recession', 'permits_sd', 'gas_west']})
-    assert indicators.chosen(repo) == ('gas_west',)
+    automation.save(repo, indicators.INPUTS_KEY, {'extra': ['recession', 'permits_sd', 'gas_west', 'yield10', 'rate30']})
+    assert indicators.chosen(repo) == ('rate30',), 'inputs saved before the change that are no longer offered drop out'
     original = repo.models
     repo.models = lambda: [{'state': 'approved', 'metadata_json': {'features': ['home', 'rent', 'stock', 'home_lower', 'home_upper', 'recession', 'yield10']}}]
     try:
@@ -65,6 +65,7 @@ def test_retired_indicators_appear_nowhere_an_administrator_works(repo):
     finally:
         repo.models = original
     assert 'Recession months is no longer downloaded or offered, so the next model you train will not use it' in note
+    assert '10-year Treasury yield is still downloaded for checking but no longer offered as a model input' in note
 
 
 def test_download_stores_indicators_and_one_failure_does_not_stop_others(repo, monkeypatch):
@@ -79,12 +80,11 @@ def test_download_stores_indicators_and_one_failure_does_not_stop_others(repo, m
     assert set(have) == {'unemployment_sd', 'gas_west'} and have['unemployment_sd']['first'] == '2020-03'
     again = indicators.download(repo, progress=lambda _: None, backup_fn=lambda: backups.append(1), force=True)
     assert again['unemployment_sd'] == 3 and backups == [1]
-    assert 'yield10' not in indicators.choices(repo) and 'gas_west' in indicators.choices(repo) and 'unemployment_sd' not in indicators.choices(repo)
-    with pytest.raises(ValueError, match='no downloaded data'):
-        indicators.save_chosen(repo, ['yield10'])
+    assert not {'yield10', 'gas_west', 'unemployment_sd'} & set(indicators.choices(repo)), 'downloaded, but kept to verify, not offered'
     with pytest.raises(ValueError, match='kept for reference'):
         indicators.save_chosen(repo, ['gas_west', 'unemployment_sd'])
-    assert indicators.save_chosen(repo, ['gas_west']) == ('gas_west',)
+    with pytest.raises(ValueError, match='no downloaded data'):
+        indicators.save_chosen(repo, ['rate30'])
 
 
 def test_retired_indicators_are_not_downloaded_or_offered():
@@ -125,7 +125,19 @@ def test_input_tests_need_holdout_and_current_data():
     assert input_tests(net, a[:, :5], months, TARGETS, settings, mean[:5], sd[:5], 40, 60, [])['passed']
 
 
+
+def offer(monkeypatch, *keys):
+    """Make reference series choosable again for a test of the choosing itself (only the 30-year mortgage rate is offered now)."""
+    from dataclasses import replace
+    built = tuple(replace(i, check_only=False) if i.key in keys else i for i in indicators.BUILT_IN)
+    monkeypatch.setattr(indicators, 'BUILT_IN', built)
+    monkeypatch.setattr(indicators, 'INDICATORS', built)
+    monkeypatch.setattr(indicators, 'ACTIVE_KEYS', tuple(i.key for i in built if not i.retired and not i.check_only))
+    monkeypatch.setattr(indicators, 'BY_KEY', {i.key: i for i in built})
+
+
 def test_data_tab_training_inputs_and_csv(repo, client, monkeypatch):
+    offer(monkeypatch, 'gas_west', 'yield10')
     fake(monkeypatch, [FakeAdapter('gas_west', [('2020-03', 3.4), ('2020-04', 3.1)])])
     indicators.download(repo, progress=lambda _: None, backup_fn=lambda: None)
     t = sign_in(client)
@@ -153,6 +165,7 @@ def test_data_tab_training_inputs_and_csv(repo, client, monkeypatch):
 
 
 def test_training_refuses_chosen_inputs_without_data(repo, monkeypatch):
+    offer(monkeypatch, 'yield10')
     from marketmirror.operations import pipeline
     monkeypatch.setattr(pipeline, 'download_due', lambda repo: False)
     automation.save(repo, indicators.INPUTS_KEY, {'extra': ['yield10']})

@@ -111,10 +111,15 @@ def inputs_fieldset(repo):
             items += f'<li class="unavailable"><span aria-hidden="true">✕</span> {ui.escape(name)} <small>(not available: {where})</small></li>'
     approved = next((m for m in repo.models() if m['state'] == 'approved'), None)
     using = (approved['metadata_json'].get('features') or [])[5:] if approved else None
-    gone = [k for k in (using or []) if k in indicators.BY_KEY and k not in indicators.ACTIVE_KEYS]
+    gone = [k for k in (using or []) if k in indicators.BY_KEY and k not in indicators.ACTIVE_KEYS and indicators.BY_KEY[k].retired]
+    kept = [k for k in (using or []) if (k in indicators.BY_KEY and indicators.BY_KEY[k].check_only) or (k in indicators.NAMES_ALSO and k not in indicators.MARKET_EXTRAS)]
+
+    def said(keys, what):
+        return (f' {ui.escape(", ".join(indicators.names(keys)))} {"is" if len(keys) == 1 else "are"} {what}, so the next model you train will not use '
+                f'{"it" if len(keys) == 1 else "them"}.') if keys else ''
     current = ('' if approved is None else '<p class="note">The approved model uses: ' + ui.escape(', '.join(indicators.names(using)) if using else 'the five market series only') + '.'
-               + (f' {ui.escape(", ".join(indicators.names(gone)))} {"is" if len(gone) == 1 else "are"} no longer downloaded or offered, so the next model you train will not use '
-                  f'{"it" if len(gone) == 1 else "them"}. The model in use keeps working with its stored data until it is replaced.' if gone else '') + '</p>')
+               + said(gone, 'no longer downloaded or offered') + said(kept, 'still downloaded for checking but no longer offered as a model input')
+               + (' The model in use keeps working with its stored data until it is replaced.' if gone or kept else '') + '</p>')
     html = ('<fieldset class="model-inputs"><legend>Model inputs</legend>'
             '<p class="message warn" role="note"><strong>Changing the inputs means training a completely new model.</strong> A model is built for the exact inputs it was trained with: '
             'a saved model always keeps the inputs it was trained with, and testing checks those inputs. Inputs that have not been downloaded cannot be chosen.</p>'

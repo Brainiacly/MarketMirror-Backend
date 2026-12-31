@@ -62,7 +62,7 @@ def test_browser_private_admin(browser_sites,engine):
         page.goto(browser_sites[1]+'/admin/data')
         assert page.locator('fieldset.pick-column legend').all_inner_texts()==['Market data','Economic indicators']
         page.goto(browser_sites[1]+'/admin/models')
-        assert page.locator('#labJobPick').is_visible() and page.locator('form.start-train button:has-text("Train and test")').is_visible()
+        assert page.locator('[data-job-step="1"]').is_visible() and page.locator('form.start-train button:has-text("Train and test")').is_visible()
         page.goto(browser_sites[1]+'/admin/alerts')
         axe(page)
         for width in (390,820):

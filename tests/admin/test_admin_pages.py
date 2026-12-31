@@ -571,7 +571,7 @@ def test_training_and_testing_are_separate(client):
     """Train: settings first, then train and watch. Test: the rules first, then the new models, then watch a test."""
     token = sign_in(client)
     training, testing = client.get('/admin/models').text, client.get('/admin/testing').text
-    assert training.index('1. Settings') < training.index('Start from a preset') < training.index('2. Train new model and watch') < training.index('lossChart')
+    assert training.index('1. Settings') < training.index('Settings file') < training.index('Use preset') < training.index('Save settings') < training.index('2. Train new model and watch') < training.index('lossChart')
     assert 'Test rules' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
     # Three tabs: the models to test first, then the live test, then the rules.
     assert testing.index('>New models (') < testing.index('>Watch a test</button>') < testing.index('>Test rules</button>')
@@ -717,7 +717,7 @@ def test_models_page_lists_every_model(repo, client):
 
 def test_automatic_testing_after_training_can_be_turned_off(client):
     token = sign_in(client)
-    assert 'Test the new model right away' in client.get('/admin/models').text
+    assert 'Test right away' in client.get('/admin/models').text and 'After retraining' in client.get('/admin/models').text
     assert client.post('/admin/models/flow', data={'token': token, 'auto_test': 'false'}, follow_redirects=False).status_code == 303
     from marketmirror.operations import automation
     assert automation.load(client.app.state.repo, 'training_flow') == {'auto_test': False}

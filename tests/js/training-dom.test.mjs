@@ -451,3 +451,37 @@ test('every chart names its lines and bars, and both models show together', asyn
   assert.match(table, /Hybrid twin passed in<\/strong><\/td><td>0 of 1/);
   assert.match(document.getElementById('twinTable').innerHTML, /1 of 2/);
 });
+
+test('the arrows move through what the charts show, and a training that starts testing opens its test', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { window, document } = page(`<section id="lab" data-url="/admin/training/data"><span class="job-step"><button data-job-step="-1">‹</button><button data-job-step="1">›</button>
+    <select id="pick" data-job-select hidden><option value="">Last training</option><optgroup label="Saved models" data-saved><option value="model:${'a'.repeat(32)}">A</option><option value="model:${'b'.repeat(32)}">B</option></optgroup></select></span>
+    <span id="labPill"></span><span id="labJob"></span><canvas id="lossChart"></canvas></section>`);
+  const asked = [];
+  const fetcher = async (url) => { asked.push(url); return { ok: true, json: async () => ({ epochs: [], live: { running: false, trainings: [] } }) }; };
+  t.start(document, fetcher, () => 0);
+  await tick();
+  const pick = document.getElementById('pick');
+  t.renderJobPick(document, { trainings: [] }, 'train');
+  assert.equal(document.querySelector('[data-job-step="1"]').disabled, false);
+  fire(window, document.querySelector('[data-job-step="1"]'), 'click');
+  assert.equal(pick.value, `model:${'a'.repeat(32)}`);
+  fire(window, document.querySelector('[data-job-step="-1"]'), 'click');
+  fire(window, document.querySelector('[data-job-step="-1"]'), 'click');
+  assert.equal(pick.value, `model:${'b'.repeat(32)}`, 'the arrows wrap around');
+  await tick();
+  assert.ok(asked.some((u) => u.includes(`model=${'b'.repeat(32)}`)), 'the charts follow the arrows');
+  const lone = page('<select data-job-select><option value="">Last training</option></select><button data-job-step="1">›</button>').document;
+  t.renderJobPick(lone, { trainings: [] }, 'train');
+  assert.equal(lone.querySelector('[data-job-step="1"]').disabled, true, 'nothing to move to');
+
+  const clicked = [];
+  const doc = page('<div></div>').document;
+  doc.defaultView.HTMLAnchorElement.prototype.click = function () { clicked.push(this.getAttribute('href')); };
+  globalThis.sessionStorage = memoryStorage();
+  assert.equal(t.followTest(doc, { shown_testing: null }, null), false);
+  assert.equal(t.followTest(doc, { shown_testing: '7' }, { value: `model:${'a'.repeat(32)}` }), false, 'a saved model on screen stays');
+  assert.equal(t.followTest(doc, { shown_testing: '7' }, { value: '' }), true);
+  assert.deepEqual(clicked, ['/admin/testing?test=7#test-model']);
+  assert.equal(t.followTest(doc, { shown_testing: '7' }, { value: '' }), false, 'only once per test');
+});

@@ -66,12 +66,3 @@ def isolated_runtime(tmp_path_factory, monkeypatch):
         monkeypatch.setattr(module, 'ROOT', root)
     return root
 
-
-@pytest.fixture(autouse=True)
-def offline_hybrid_metros(monkeypatch):
-    """Tests never download the FHFA metro file; a test that needs it passes its own copy."""
-    from marketmirror.forecasting import hybrid
-
-    def offline():
-        raise OSError('tests run offline')
-    monkeypatch.setattr(hybrid, 'download_metros', offline)

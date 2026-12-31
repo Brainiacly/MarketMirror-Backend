@@ -640,7 +640,24 @@ export function renderJobPick(doc, live, kind) {
   const html = pick.savedHtml ? `<optgroup label="Running now">${running}</optgroup>${pick.savedHtml}` : running;
   if (pick.innerHTML !== html) { pick.innerHTML = html; if (keep) pick.value = before; }
   pick.disabled = list.length < 2 && !pick.savedHtml;
+  const choices = [...(pick.options || [])].filter((o) => !o.disabled);
+  for (const arrow of doc.querySelectorAll?.("[data-job-step]") || []) arrow.disabled = choices.length < 2;
   return list.length;
+}
+
+/** When the training on screen moves on to testing its new model, open the Test page on that test (once per test in this tab).
+    A saved model picked with the arrows stays on screen. Returns true when it moved. */
+export function followTest(doc, live, pick) {
+  const id = live && live.shown_testing;
+  if (!id || (pick && String(pick.value || "").startsWith("model:"))) return false;
+  const key = `mm-admin-followed-${id}`;
+  try { if (globalThis.sessionStorage?.getItem(key)) return false; globalThis.sessionStorage?.setItem(key, "1"); } catch { return false; }
+  const link = doc.createElement("a");
+  link.href = `/admin/testing?test=${encodeURIComponent(id)}#test-model`;
+  link.hidden = true;
+  doc.body.appendChild(link);
+  link.click();
+  return true;
 }
 
 /** True when a test that was running has just finished, so the Test page's results table is out of date. */
@@ -681,6 +698,7 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
         if (request !== requestNumber) return;
         if (kind === "test" && testFinished(latest && latest.live, received.live)) return refreshInPlace(doc);
         latest = received;
+        if (kind === "train" && followTest(doc, latest.live, pick)) return;
         render(doc, latest, hover);
         renderMemory(doc, latest.live);
         renderJobPick(doc, latest.live, kind);
@@ -689,6 +707,15 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
     if (request !== requestNumber) return;
     timer = schedule(tick, latest && latest.live && latest.live.running ? 2000 : 10000);
   };
+  // The arrows beside the status move through the hidden list, one step each way, wrapping around.
+  for (const arrow of doc.querySelectorAll?.("[data-job-step]") || []) arrow.addEventListener("click", () => {
+    if (!pick) return;
+    const choices = [...pick.options].filter((o) => !o.disabled);
+    if (choices.length < 2) return;
+    const at = Math.max(0, choices.findIndex((o) => o.value === pick.value));
+    pick.value = choices[(at + Number(arrow.dataset.jobStep) + choices.length) % choices.length].value;
+    pick.dispatchEvent(new (doc.defaultView?.Event || Event)("change"));
+  });
   if (pick) pick.addEventListener("change", () => {
     try { globalThis.sessionStorage?.setItem(remember, pick.value); } catch { /* storage unavailable */ }
     if (timer) clearTimeout(timer); tick();

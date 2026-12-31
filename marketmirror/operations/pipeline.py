@@ -240,8 +240,6 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         progress('Model testing started: ' + version)
         meta = test_candidate(repo, copies_start_like_model(row), stoppable(progress, stop_requested), stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible') + '. ' + str(meta.get('reason', '')))
-        if meta.get('admin_tested'):
-            hybrid_twin(repo, version, progress, stop_requested)
         return version
 
 
@@ -315,25 +313,6 @@ def retrain(repo, progress=print, stop_requested=None):
     return made
 
 
-def hybrid_twin(repo, version, progress=print, stop_requested=None):
-    """After every test: the same model trained the hybrid way (same data, same seed, the same test periods), scored beside it.
-    Admin only and never published; a problem here is reported and never fails the model's own training or test."""
-    from marketmirror.forecasting import hybrid
-    from marketmirror.forecasting.five_series import Canceled
-    progress('Hybrid twin: training the same model the hybrid way and scoring both on the same periods')
-    try:
-        result = hybrid.run(repo, version, progress, stop_requested)
-    except Canceled:
-        progress('Hybrid twin stopped. The model and its test are kept; test it again to make the twin.')
-        return None
-    except Exception as exc:
-        progress(f'Hybrid twin not made: {type(exc).__name__}: {str(exc)[:300]}. The model and its test are not affected.')
-        return None
-    progress('Hybrid twin finished: ' + '; '.join(f"{s['name']} hybrid passed {s['hybrid_passed']} of {s['periods']}, model {s['current_passed']} of {s['periods']}"
-                                                for s in result['summary'].values()))
-    return result
-
-
 def test(repo, version, progress=print, stop_requested=None):
     """Independent testing of a saved candidate against Table 10 (FR-ADM-01)."""
     from marketmirror.forecasting.five_series import test_candidate
@@ -346,7 +325,5 @@ def test(repo, version, progress=print, stop_requested=None):
         progress('Model testing started: ' + version)
         meta = test_candidate(repo, copies_start_like_model(row), stoppable(progress, stop_requested), stop_requested)
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible'))
-        if meta.get('admin_tested'):
-            hybrid_twin(repo, version, progress, stop_requested)
         return meta
 

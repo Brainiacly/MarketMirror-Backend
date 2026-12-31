@@ -250,17 +250,3 @@ def test_stop_works_during_the_testing_retrains():
         report('Refit downturn [40, 1000, 0.9, 1.0]')
     assert five_series._REFIT is None and len(seen) == 1
 
-
-def test_every_test_makes_a_hybrid_twin_and_a_twin_problem_never_fails_the_model(monkeypatch):
-    from marketmirror.forecasting import hybrid, five_series
-    said = []
-    monkeypatch.setattr(hybrid, 'run', lambda repo, version, progress, stop: {'summary': {'home': {'name': 'Home values (middle)', 'hybrid_passed': 3, 'current_passed': 2, 'periods': 5}}})
-    assert pipeline.hybrid_twin(None, 'a' * 32, said.append)['summary']
-    assert said[-1] == 'Hybrid twin finished: Home values (middle) hybrid passed 3 of 5, model 2 of 5'
-    monkeypatch.setattr(hybrid, 'run', lambda *a: (_ for _ in ()).throw(ValueError('no frozen data')))
-    assert pipeline.hybrid_twin(None, 'a' * 32, said.append) is None and 'Hybrid twin not made: ValueError: no frozen data' in said[-1]
-    monkeypatch.setattr(hybrid, 'run', lambda *a: (_ for _ in ()).throw(five_series.Canceled('stop')))
-    assert pipeline.hybrid_twin(None, 'a' * 32, said.append) is None and said[-1].startswith('Hybrid twin stopped.')
-    import inspect
-    assert 'hybrid_twin(repo, version, progress, stop_requested)' in inspect.getsource(pipeline.train)
-    assert 'hybrid_twin(repo, version, progress, stop_requested)' in inspect.getsource(pipeline.test)

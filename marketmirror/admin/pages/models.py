@@ -227,13 +227,32 @@ def recipe_fields(repo, settings, epochs, inputs, exact=None, ident='clone'):
             + (f'<ul class="input-list">{picks}</ul>' if picks else '<p>No extra inputs have data yet.</p>'))
 
 
+SHORT = {'epochs': 'Fewest epochs', 'max_epochs': 'Most epochs', 'learning_rate': 'Learning rate', 'hidden': 'Hidden units', 'layers': 'LSTM layers',
+         'lookback': 'History months', 'patience': 'Averaged passes', 'start_from': 'Starting point', 'optimizer': 'Optimizer', 'output_head': 'Activation',
+         'automatic': 'Smart alpha', 'recovery_factor': 'Alpha multiplier', 'bias': 'Use biases', 'adam_beta1': 'Beta 1', 'adam_beta2': 'Beta 2',
+         'adam_epsilon': 'Epsilon', 'weight_decay': 'Weight decay', 'auto_test': 'After retraining', 'optimizer_preset': 'Optimizer constants'}
+
+
+def tip_field(name, long, control):
+    """A setting with a label of at most three words; the full explanation sits behind the info button beside it."""
+    short = SHORT.get(name, long)
+    tip = ui.info(short, f'<p>{ui.escape(long)}</p>') if short != long else ''
+    return f'<div class="tip-field"><label class="field"><span class="field-label">{ui.escape(short)}</span>{control}</label>{tip}</div>'
+
+
 def settings_form(repo, t, parts=False):
     """Training settings form: the basics, with every other setting under an expandable Advanced settings section."""
     from marketmirror.forecasting.training_settings import load_saved, FIELDS, EPOCHS, admin_defaults, ADVANCED, SAVED, form_value, OPTIMIZER_PRESETS, EXPERT, preset_of
     settings, epochs = load_saved(repo)
     values = most_shown({'epochs': epochs, **{k: form_value(settings, k) for k in SAVED}})
     defaults = most_shown({'epochs': EPOCHS, **{k: form_value(admin_defaults(), k) for k in SAVED}})
-    controls = '<div class="fields four">' + ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in training_fields()) + '</div>'
+    from marketmirror.operations import automation as _auto
+    auto_test = (_auto.load(repo, 'training_flow') or {}).get('auto_test', True)
+    after = tip_field('auto_test', 'After a scheduled retraining: test the new model right away, or wait until you test it on Test.', '<select name="auto_test">'
+                      f'<option value="true"{" selected" if auto_test else ""}>Test right away</option>'
+                      f'<option value="false"{"" if auto_test else " selected"}>Wait for me</option></select>')
+    controls = ('<div class="fields four">' + ''.join(tip_field(name, label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in training_fields())
+                + after + '</div>')
 
     def control(name, kind, options, lo, hi, step):
         if kind in ('choice', 'yesno'):
@@ -243,16 +262,15 @@ def settings_form(repo, t, parts=False):
     fields = ''
     for name, label, kind, *rest in ADVANCED:
         if kind in ('choice', 'yesno'):
-            fields += ui.field(label, control(name, kind, rest[0], None, None, None))
+            fields += tip_field(name, label, control(name, kind, rest[0], None, None, None))
         else:
-            fields += ui.field(label, control(name, 'number', None, kind, rest[0], rest[1]))
+            fields += tip_field(name, label, control(name, 'number', None, kind, rest[0], rest[1]))
     chosen = preset_of(settings)
     exact = lambda v: ', '.join(f'{k.replace("adam_", "").replace("_", " ")} {x:g}' for k, x in v.items())
-    fields += ui.field('Optimizer constants', '<select name="optimizer_preset">' + ''.join(
+    fields += tip_field('optimizer_preset', ' '.join(f'{label}: {why} ({exact(v)}).' for label, why, v in OPTIMIZER_PRESETS.values()), '<select name="optimizer_preset">' + ''.join(
         f'<option value="{k}"{" selected" if chosen == k else ""}>{ui.escape(label)}</option>' for k, (label, _, _) in OPTIMIZER_PRESETS.items())
-        + f'<option value="custom"{" selected" if chosen == "custom" else ""}>Custom (Expert settings)</option></select>',
-        ' '.join(f'{label}: {why} ({exact(v)}).' for label, why, v in OPTIMIZER_PRESETS.values()))
-    expert = ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in EXPERT)
+        + f'<option value="custom"{" selected" if chosen == "custom" else ""}>Custom (Expert settings)</option></select>')
+    expert = ''.join(tip_field(name, label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in EXPERT)
     inputs_html, inputs_chosen = inputs_fieldset(repo)
     changed = sum(values[name] != defaults[name] for name, *_ in ADVANCED) + sum(values[name] != defaults[name] for name, *_ in EXPERT)
     changed += bool(inputs_chosen)
@@ -265,19 +283,21 @@ def settings_form(repo, t, parts=False):
     from marketmirror.forecasting.training_settings import size_presets
     presets = size_presets(*preset_inputs(repo))
     preset = ('<form method="post" action="/admin/models/settings/preset" class="preset-row">' + ui.hidden(token=t)
-              + '<label>Start from a preset <select name="preset">' + ''.join(f'<option value="{k}">{ui.escape(label)}</option>' for k, (label, _, _) in presets.items())
-              + '</select></label><button class="btn btn-secondary">Use this preset</button>'
-              + '<details class="preset-why"><summary>About presets</summary><ul class="preset-notes">'
-              + ''.join(f'<li><strong>{ui.escape(label)}:</strong> {ui.escape(why)}</li>' for label, why, _ in presets.values()) + '</ul></details></form>')
-    from marketmirror.operations import automation as _auto
-    auto_test = (_auto.load(repo, 'training_flow') or {}).get('auto_test', True)
-    after = ui.field('After a scheduled retraining', '<select name="auto_test">'
-                     f'<option value="true"{" selected" if auto_test else ""}>Test the new model right away</option>'
-                     f'<option value="false"{"" if auto_test else " selected"}>Wait; I will test it on Test</option></select>')
-    # Step 1 only saves; every training starts in step 2, Train new model (team review).
-    go = '<div class="settings-actions"><button class="btn btn-primary" name="then" value="save">Save settings</button></div>'
-    form = (preset + f'<form method="post" action="/admin/models/settings">{ui.hidden(token=t)}{controls}'
-            f'<div class="fields three">{after}</div>{go}</form>')
+              + '<label>Preset <select name="preset">' + ''.join(f'<option value="{k}">{ui.escape(label)}</option>' for k, (label, _, _) in presets.items())
+              + '</select></label><button class="btn btn-secondary">Use preset</button>'
+              + ui.info('Presets', '<ul class="preset-notes">' + ''.join(f'<li><strong>{ui.escape(label)}:</strong> {ui.escape(why)}</li>' for label, why, _ in presets.values()) + '</ul>')
+              + '</form>')
+    # The settings file comes first: load one and either adjust it here or go straight to step 2.
+    file_row = (f'<div class="settings-file top-file"><span class="field-label">Settings file</span><a class="btn btn-secondary" href="/admin/models/settings.json" download>Download</a>'
+                f'<form method="post" action="/admin/models/settings/import" enctype="multipart/form-data" class="inline-upload">{ui.hidden(token=t)}'
+                '<label class="visually-hidden" for="settingsFile">Settings file to load</label><input id="settingsFile" type="file" name="file" accept=".json,application/json" required>'
+                '<button class="btn btn-secondary">Load</button></form>'
+                + ui.info('Settings file', '<p>Download saves every setting below as a file. Load reads one back; then adjust it here or go straight to step 2 to train.</p>') + '</div>')
+    # Step 1 only saves; every training starts in step 2, Train new model (team review). The buttons stay in view while scrolling.
+    go = ('<div class="settings-actions sticky-actions"><button class="btn btn-primary" name="then" value="save">Save settings</button>'
+          '<a class="btn btn-secondary" href="#train-model">Use these settings</a>'
+          + ui.info('Save or use', '<p>Save settings keeps them for every training and takes you to step 2. Use these settings goes to step 2 without saving: Train uses the settings above as they are now.</p>') + '</div>')
+    form = (file_row + preset + f'<form id="settings-form" method="post" action="/admin/models/settings" data-land="train-model">{ui.hidden(token=t)}{controls}{go}</form>')
 
     return (form, values, defaults) if parts else form
 
@@ -537,14 +557,13 @@ def register(router, ctx):
         from marketmirror.admin.pages.training import training_dashboard, testing_dashboard
         if part == 'training':
             form = settings_form(repo, t)
-            files = ('<details class="review"><summary>Settings file</summary><div class="settings-file">'
-                     '<a class="btn btn-secondary" href="/admin/models/settings.json" download>Download</a>'
-                     f'<form method="post" action="/admin/models/settings/import" enctype="multipart/form-data" class="inline-upload"><input type="hidden" name="token" value="{ui.escape(t)}">'
-                     '<label>Settings file <input type="file" name="file" accept=".json,application/json" required></label>'
-                     '<button class="btn btn-secondary">Load settings</button></form></div></details>')
             body = ui.heading('Train', 'Step 1: choose the settings. Step 2: press Train new model and watch it learn. The new model then appears on Test. '
                               '<a href="/admin/learn#training">How training works</a>')
-            body += ui.card('1. Settings', form + files, 'train', note='The defaults work well. Training only uses verified data. '
+            loaded = request.query_params.get('loaded') == '1'
+            if loaded:
+                form = (ui.message('Settings loaded from the file. <a class="btn btn-secondary" href="#settings-form">Adjust settings</a> '
+                                   '<a class="btn btn-primary" href="#train-model">Go to training</a>', 'ok') + form)
+            body += ui.card('1. Settings', form, 'train', note='The defaults work well. Training only uses verified data. '
                             'How missing months are filled is set in <a href="/admin/sources">Data updates, Sources and rules</a>.')
             body += ui.card('2. Train new model and watch', training_dashboard(ctx, request, row, start_panel(repo, models, t, request.query_params.get('clone', ''))), 'train-model')
             return ctx.page('Train', body, row, active='models')
@@ -1070,7 +1089,7 @@ def register(router, ctx):
         except (ValueError, UnicodeDecodeError) as exc:
             raise HTTPException(422, str(exc) if isinstance(exc, ValueError) and 'JSON' not in type(exc).__name__ else 'The file could not be read as training settings.') from exc
         request.app.state.repo.event('settings', 'Training settings loaded from a file; review them, then train')
-        return ctx.back('/admin/models#train')
+        return RedirectResponse('/admin/models?loaded=1#train', 303)
 
     @router.get('/admin/models/{version}/settings.json')
     def model_settings_file(version: str, request: Request):

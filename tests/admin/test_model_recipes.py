@@ -1,6 +1,7 @@
 # /tests/admin/test_model_recipes.py
 """A model's exact settings can be copied into a new Training draft, downloaded, and loaded back from a file; the model itself never changes."""
 import io
+import re
 import json
 from test_admin_pages import repo, client, processes, sign_in
 from marketmirror.forecasting.training_settings import load_saved
@@ -150,7 +151,8 @@ def test_the_train_show_list_has_saved_models_and_a_saved_one_can_be_watched(rep
     assert _saved_options(type('R', (), {'models': lambda self: []})()) == ''
     sign_in(client)
     page = client.get('/admin/models').text
-    assert '<label for="labJobPick">Show</label><select id="labJobPick" data-job-select><option value="">Last training</option>' in page
+    assert '<select id="labJobPick" data-job-select hidden aria-hidden="true" tabindex="-1"><option value="">Last training</option>' in page
+    assert 'data-job-step="-1"' in page and 'data-job-step="1"' in page and '>Show</label>' not in page
     assert 'showing the last one' not in page and '<p class="note">Train uses' not in page
 
 
@@ -317,3 +319,35 @@ def test_a_large_network_does_not_put_every_starting_weight_on_the_page():
     assert len(html) < 200_000 and 'data-each-values' not in html and 'value="each"' not in html and f'{weights:,} weights' in html
     small = start_values.editor(TrainingSettings(hidden=8), 13, 'train')
     assert 'data-each-values' in small and 'value="each"' in small
+
+
+def test_the_train_page_is_tidy_file_first_short_labels_more_presets_and_buttons_that_follow(client):
+    from tests.admin.test_admin_pages import sign_in
+    sign_in(client)
+    page = client.get('/admin/models').text
+    one = page[page.index('1. Settings'):page.index('2. Train new model and watch')]
+    assert one.index('Settings file') < one.index('Use preset') < one.index('Fewest epochs') < one.index('Save settings')
+    for short in ('Fewest epochs', 'Most epochs', 'Learning rate', 'Hidden units', 'LSTM layers', 'History months', 'Averaged passes', 'After retraining', 'Optimizer constants'):
+        assert f'<span class="field-label">{short}</span>' in one, short
+    assert 'Consecutive passes averaged to choose the best model' in one, 'the full wording moved behind the info button'
+    assert one.index('Averaged passes') < one.index('After retraining') < one.index('Advanced settings'), 'After retraining sits next to Averaged passes'
+    assert 'class="settings-actions sticky-actions"' in one and 'href="#train-model">Use these settings' in one and 'data-land="train-model"' in one
+    labels = re.findall(r'<option value="([a-z_]+)">([^<]+)</option>', one[one.index('name="preset"'):one.index('Use preset')])
+    assert len(labels) == 9 and all(len(label.split()) <= 3 for _, label in labels), labels
+    two = page[page.index('2. Train new model and watch'):]
+    status = two[two.index('class="lab-status"'):two.index('</header>')]
+    assert 'data-job-step' in status and 'class="review lab-memory"' in status and status.index('labPill') < status.index('lab-memory'), 'memory sits right of the status'
+    start = two[two.index('class="start-row"'):two.index('class="lab-meters"')]
+    assert start.index('How training starts') < start.index('data-hold="pause_train"'), 'pause, continue and stop follow the info button'
+
+
+def test_a_loaded_settings_file_offers_adjust_or_go_to_training(client):
+    import io, json
+    from tests.admin.test_admin_pages import sign_in
+    token = sign_in(client)
+    recipe = client.get('/admin/models/settings.json').json()
+    r = client.post('/admin/models/settings/import', data={'token': token}, files={'file': ('s.json', io.BytesIO(json.dumps(recipe).encode()), 'application/json')}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers['location'] == '/admin/models?loaded=1#train'
+    page = client.get('/admin/models?loaded=1').text
+    assert 'Settings loaded from the file.' in page and 'href="#settings-form">Adjust settings' in page and 'href="#train-model">Go to training' in page and 'id="settings-form"' in page
+    assert 'Settings loaded from the file.' not in client.get('/admin/models').text

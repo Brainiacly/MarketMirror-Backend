@@ -963,3 +963,19 @@ td > input[type="checkbox"] { display: block; margin: 2px auto 0; }
 /* Select all and Clear above a list of checkboxes. */
 .pick-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
 .pick-tools .hint { margin-left: 4px; }
+
+/* Settings with short labels: the info button sits at the end of the label line. */
+.tip-field { position: relative; }
+.tip-field > .info-tip { position: absolute; top: 0; right: 0; }
+.tip-field > .field .field-label { padding-right: 1.8rem; }
+/* Settings file first, on one row that wraps on small screens. */
+.top-file { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+.top-file .inline-upload { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0; }
+/* Save settings and Use these settings stay in view while the form scrolls. */
+.sticky-actions { position: sticky; bottom: 0; z-index: 5; background: var(--surface, #fff); padding: 10px 0; border-top: 1px solid var(--line, rgba(0, 0, 0, .08)); align-items: center; }
+/* Pause, continue and stop on the same row as Train and Clone. */
+.start-row .stop-control, .start-row .lab-hold { display: inline-flex; gap: 6px; align-items: center; }
+@media (max-width: 720px) {
+  .sticky-actions .btn { flex: 1 1 45%; min-width: 0; }
+  .top-file .inline-upload { width: 100%; }
+}

@@ -268,6 +268,24 @@ def _saved_options(repo, most=30):
     return f'<optgroup label="Saved models" data-saved>{rows}</optgroup>'
 
 
+def _stepper(ident, first, saved, kind):
+    """The arrows beside the status: they move through what is running now, then saved models, and the charts follow. The list itself stays
+    hidden; the arrows and the name beside them replace the old Show dropdown."""
+    what = 'trainings and saved models' if kind == 'training' else 'tests'
+    return (f'<span class="job-step" role="group" aria-label="Choose what the charts show">'
+            f'<button type="button" class="step-arrow" data-job-step="-1" aria-label="Previous">‹</button>'
+            f'<button type="button" class="step-arrow" data-job-step="1" aria-label="Next">›</button>'
+            f'<select id="{ident}" data-job-select hidden aria-hidden="true" tabindex="-1"><option value="">{first}</option>{saved}</select>'
+            f'{ui.info("Arrows", f"<p>The arrows move through the {what}; the charts follow. Pause, continue and stop act on the running one.</p>")}</span>')
+
+
+def _with_stop(controls, icons):
+    """Pause, continue and stop sit right after Clone and its info button, on the same row."""
+    if controls.endswith('</div>') and 'class="start-row"' in controls:
+        return controls[:-6] + icons + '</div>'
+    return controls + icons
+
+
 def training_dashboard(ctx, request, row, start=None):
     """Train page, step 2: where every training starts (current, default or cloned settings), and the live graph of the training picked in the dropdown."""
     from marketmirror.operations.pipeline import held_message
@@ -282,14 +300,12 @@ def training_dashboard(ctx, request, row, start=None):
     return notice + f'''
 <section class="lab" id="lab" data-url="/admin/training/data">
   <header class="lab-top">
-<div><p>Each line on the graph is one round of learning (an epoch). Lower loss is better.</p></div>
-<div class="lab-status" aria-live="polite"><span class="lab-pill" id="labPill" data-state="loading">Loading</span><span id="labJob">Checking…</span></div>
+<div class="lab-status" aria-live="polite">{_stepper("labJobPick", "Last training", saved, "training")}<span class="lab-pill" id="labPill" data-state="loading">Loading</span><span id="labJob">Checking…</span></div>
+<details class="review lab-memory"><summary>Server memory</summary>{memory_meter(ram)}</details>
   </header>
   <div class="lab-controls">
-<div class="lab-buttons">{controls}</div>
-<div class="pick-row"><label for="labJobPick">Show</label><select id="labJobPick" data-job-select><option value="">Last training</option>{saved}</select>{icons}{ui.info('Show', 'Pick a training that is running now, or a saved model to see how it trained. Pause, continue and stop act on the running training.')}</div>
+<div class="lab-buttons">{_with_stop(controls, icons)}</div>
   </div>
-  <details class="review"><summary>Server memory</summary>{memory_meter(ram)}</details>
   <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("training", "Training loss")}{_ring("validation", "Validation loss")}{_ring("best", "Best range average")}</div>
   {_picker("trainView", "Training chart", (("loss", "Loss"), ("guess", "Guesses vs real"), ("errors", "Miss by output"), ("layout", "Model layout"), ("events", "What happened"), ("messages", "Messages")))}
   <div class="chart-views" id="trainViews">
@@ -313,12 +329,9 @@ def testing_dashboard(ctx, request, row, settings_html=''):
     return f'''
 <section class="lab lab-test" id="testLab" data-url="/admin/training/data">
   <header class="lab-top">
-<div><p>A test checks the model on months it never saw. Start one with Test on the New models tab.</p></div>
-<div class="lab-status" aria-live="polite"><span class="lab-pill" id="testPill" data-state="loading">Loading</span><span id="testJob">Checking…</span></div>
+<div class="lab-status" aria-live="polite">{_stepper("testJobPick", "Last test", "", "test")}<span class="lab-pill" id="testPill" data-state="loading">Loading</span><span id="testJob">Checking…</span></div>
+<div class="lab-buttons">{icons}</div>
   </header>
-  <div class="lab-controls">
-<div class="pick-row"><label for="testJobPick">Show</label><select id="testJobPick" data-job-select disabled><option value="">Last test</option></select>{icons}{ui.info('Show', 'Pick which running test the charts follow. Pause, continue and stop act on the running test.')}</div>
-  </div>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted (LSTM or baseline)")}{_ring("lstm", "LSTM qualified (baseline fallbacks do not count)")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <p class="message bad" id="testProblem" role="alert" hidden></p>
   {_picker("testView", "Testing chart", (("holdout", "Guesses vs real"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("stages", "Stages"), ("messages", "Messages")))}
@@ -403,6 +416,7 @@ def register(router, ctx):
                 'queue': status['queue'], 'job': str(shown['id']) if shown else None,
                 'trainings': [{'id': str(j['id']), 'title': ctx.describe(j)['title'], 'seconds': int(time.monotonic() - j['started'])} for j in trains],
                 'stop': ctx.stop_state(), 'test': str(testing['id']) if testing else None,
+                'shown_testing': str(shown['id']) if shown is not None and any(j is shown for j, _ in ctx.testing_in_training()) else None,
                 'tests': [{'id': str(j['id']), 'title': ctx.describe(j)['title'] + (' (testing its new model)' if j.get('kind') == 'train' else ''),
                            'seconds': int(time.monotonic() - j['started'])} for j in tests]}
         if version:

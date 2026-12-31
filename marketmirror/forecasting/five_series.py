@@ -42,9 +42,29 @@ CITY='San Diego, CA'
 # Table 10 Minimum history: rent forecasting needs at least 60 verified months; home value LSTM forecasts need 10 years (checked in score).
 MINIMUM_MONTHS={'rent':60}
 
+def formula_settings(a,train_end):
+    """The hybrid twin's formula for each forecast, fitted on the training months only: damped-trend smoothing of monthly change for home
+    values and rent, the training average for stock returns. Returns (alpha, beta, phi) rows and a constant per forecast (NaN where none)."""
+    from marketmirror.forecasting.hybrid import fit_formula
+    params=np.zeros((5,3));const=np.full(5,np.nan)
+    for j,k in enumerate(TARGETS):
+        f=fit_formula(np.asarray(a[:train_end,j],dtype=np.float64),train_end,constant=(k=='stock'))
+        if f['kind']=='mean':const[j]=f['mean']
+        else:params[j]=(f['alpha'],f['beta'],f['phi'])
+    return params,const
+
+
 class FiveOutputNet(nn.Module):
-    def __init__(self,features,hidden=16,layers=1,bias=True,bias_init=0.,output_head='linear',dtype=torch.float64,seed=None,initialize=True,weight_min=-1.,weight_max=1.,bias_min=-1.,bias_max=1.,anchor=None):
+    def __init__(self,features,hidden=16,layers=1,bias=True,bias_init=0.,output_head='linear',dtype=torch.float64,seed=None,initialize=True,weight_min=-1.,weight_max=1.,bias_min=-1.,bias_max=1.,anchor=None,formula=None):
         super().__init__()
+        # The hybrid twin: the forecast is the formula's guess from the same input months plus what the network learns, so the network learns the formula's misses.
+        # Buffers are not weights: the twin starts from exactly the same weights and biases as the model with the same seed.
+        if formula is not None:
+            params,const,fmean,fsd=(np.asarray(v,dtype=np.float64) for v in formula)
+            self.register_buffer('formula_params',torch.as_tensor(params,dtype=dtype));self.register_buffer('formula_const',torch.as_tensor(const,dtype=dtype))
+            self.register_buffer('formula_mean',torch.as_tensor(fmean,dtype=dtype));self.register_buffer('formula_sd',torch.as_tensor(fsd,dtype=dtype))
+        else:self.formula_params=None
+        self.features=features
         # Start from the baseline: the forecast is the simple baseline plus what the network learns, so a network that learned nothing equals the baseline.
         if anchor is not None:self.register_buffer('anchor',torch.as_tensor(np.asarray(anchor,dtype=np.float64),dtype=dtype))
         else:self.anchor=None
@@ -56,8 +76,21 @@ class FiveOutputNet(nn.Module):
         self.head=nn.Linear(hidden,5,bias=bias,dtype=dtype)
         self.output_head=output_head
         self.initialization_seed=random_initial_parameters(self,seed,weight_min,weight_max,bias_min,bias_max) if initialize else None
+    def formula_guess(self,x):
+        """The formula's one-month guess for each forecast from the input months alone, in the network's scaled units."""
+        values=x[:,:,:5]*self.formula_sd+self.formula_mean;seen=x[:,:,self.features:self.features+5]>.5
+        alpha,beta,phi=self.formula_params[:,0],self.formula_params[:,1],self.formula_params[:,2]
+        level=torch.zeros_like(values[:,0]);trend=torch.zeros_like(level);started=torch.zeros_like(seen[:,0])
+        for t in range(values.shape[1]):
+            g,p=values[:,t],seen[:,t];guess=level+phi*trend
+            new_level=torch.where(started,alpha*g+(1-alpha)*guess,g);new_trend=torch.where(started,beta*(new_level-level)+(1-beta)*phi*trend,torch.zeros_like(trend))
+            level,trend=torch.where(p,new_level,torch.where(started,guess,level)),torch.where(p,new_trend,torch.where(started,phi*trend,trend));started=started|p
+        guess=torch.where(started,level+phi*trend,self.formula_mean.expand_as(level))
+        guess=torch.where(torch.isfinite(self.formula_const),torch.nan_to_num(self.formula_const).expand_as(guess),guess)
+        return (guess-self.formula_mean)/self.formula_sd
     def forward(self,x):
         out=self.head(self.projection(self.lstm(x)[0][:,-1,:]))
+        if self.formula_params is not None:out=out+self.formula_guess(x)
         return out if self.anchor is None else out+self.anchor
 
 
@@ -109,7 +142,8 @@ def initial_values(features,settings,seed):
 def restore_net(features,settings,state):
     # Old direct-linear float32 weights retain their original architecture and precision.
     dtype=state['lstm.weight_ih_l0'].dtype
-    net=FiveOutputNet(features,settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,initialize=False,anchor=state['anchor'].numpy() if 'anchor' in state else None)
+    formula=tuple(state[k].numpy() for k in ('formula_params','formula_const','formula_mean','formula_sd')) if 'formula_params' in state else None
+    net=FiveOutputNet(features,settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,initialize=False,anchor=state['anchor'].numpy() if 'anchor' in state else None,formula=formula)
     net.load_state_dict(state);net.eval();return net
 
 
@@ -176,14 +210,16 @@ def make_optimizer(net,settings):
     if name=='sgd':return torch.optim.SGD(p,lr=lr,momentum=settings.adam_beta1,nesterov=settings.adam_beta1>0,weight_decay=wd)
     return torch.optim.Adam(p,lr=lr,betas=b,eps=eps,weight_decay=wd)
 
-def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lambda _:None,stop_requested=None,initial=None,checkpoint_folder=None,diagnostics=None,torch_threads=1,initial_optimizer=None,months=None):
-    if _REFIT is not None:progress=_REFIT  # display only (not hashed)
+def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lambda _:None,stop_requested=None,initial=None,checkpoint_folder=None,diagnostics=None,torch_threads=1,initial_optimizer=None,months=None,formula=False,quiet=False):
+    """formula=True trains the hybrid twin: the same network, same seed and same settings, whose forecast is the formula's guess plus the network."""
+    if _REFIT is not None and not quiet:progress=_REFIT  # display only (not hashed)
     torch.set_num_threads(max(1,int(torch_threads)));seed=resolve_seed(seed) if initial is None else seed;x,y,mask,mean,sd,ix=fitting_data(a,settings.lookback,train_end,validation_end)
     dtype=initial['lstm.weight_ih_l0'].dtype if initial is not None else torch.float64
     x=x.to(dtype=dtype);y=y.to(dtype=dtype)
-    anchor=(baseline(a,train_end)-mean[:5])/sd[:5] if getattr(settings,'start_from','zero')=='baseline' else None
+    anchor=(baseline(a,train_end)-mean[:5])/sd[:5] if getattr(settings,'start_from','zero')=='baseline' and not formula else None
     if anchor is not None and not np.isfinite(anchor).all():raise ValueError('The simple baseline could not be worked out from the training months')
-    net=FiveOutputNet(a.shape[1],settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,seed=seed,initialize=initial is None,weight_min=settings.weight_min,weight_max=settings.weight_max,bias_min=settings.bias_min,bias_max=settings.bias_max,anchor=anchor)
+    twin=(*formula_settings(a,train_end),mean[:5],sd[:5]) if formula else None
+    net=FiveOutputNet(a.shape[1],settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,dtype=dtype,seed=seed,initialize=initial is None,weight_min=settings.weight_min,weight_max=settings.weight_max,bias_min=settings.bias_min,bias_max=settings.bias_max,anchor=anchor,formula=twin)
     if initial is not None:net.load_state_dict(initial)
     else:apply_initial(net,settings)  # weights and biases an administrator set by hand replace the random ones
     initial_checksum=parameter_checksum(net)
@@ -492,7 +528,7 @@ PAST_PERIODS=4  # earlier test periods refit during testing (Table 10 Held-out p
 PERIOD_MONTHS=24
 
 
-def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test=None,count=PAST_PERIODS):
+def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test=None,count=PAST_PERIODS,formula=False):
     """The same settings refit on earlier stretches, each using only the data before its test period, then scored like the holdout
     (each forecast's acceptance horizon, LSTM against its baseline). One test window can be luck; several show whether the setup really works.
     Evidence only: which method a forecast uses is still decided on the holdout by the Table 10 rules."""
@@ -501,9 +537,10 @@ def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test
     usable=[c for c in starts if c-PERIOD_MONTHS-settings.lookback>=24]
     for n,c in enumerate(sorted(usable[:count]),1):
         progress(f'Testing 3/5: past period {n} of {min(count,len(usable))} ({months[c]} to {months[c+PERIOD_MONTHS-1]})')
-        global _REFIT;_REFIT=lambda m,n=n:_refit_line(progress,n,min(count,len(usable)),m)  # display only (not hashed)
-        net,mean,sd,_=fit_model(a[:c],settings,epochs,c-PERIOD_MONTHS,c,seed=seed,progress=lambda _:None)
-        _REFIT=None  # display only (not hashed)
+        global _REFIT
+        if not formula:_REFIT=lambda m,n=n:_refit_line(progress,n,min(count,len(usable)),m)  # display only (not hashed)
+        net,mean,sd,_=fit_model(a[:c],settings,epochs,c-PERIOD_MONTHS,c,seed=seed,progress=lambda _:None,formula=formula,quiet=formula)
+        if not formula:_REFIT=None  # display only (not hashed)
         base=baseline(a,c-PERIOD_MONTHS);series={}
         for j,key in enumerate(TARGETS):
             horizon,_=test.acceptance(key)
@@ -511,11 +548,11 @@ def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test
             series[key]={'horizon_months':horizon,'origins':int(len(lstm)),'lstm':float(lstm.mean()) if len(lstm) else None,'baseline':float(stat.mean()) if len(stat) else None,
                          'lstm_better':bool(len(lstm) and len(stat) and test.beats(float(lstm.mean()),float(stat.mean()))),'limit':test.effective_limit(key,horizon)}
         out.append({'first':months[c],'last':months[c+PERIOD_MONTHS-1],'fit_through':months[c-PERIOD_MONTHS-1],'series':series})
-        progress('TestPeriod '+json.dumps(dict(out[-1],number=n,of=min(count,len(usable)))))  # display only (not hashed)
+        if not formula:progress('TestPeriod '+json.dumps(dict(out[-1],number=n,of=min(count,len(usable)))))  # display only (not hashed)
     return {'seed':seed,'periods':out,'beaten':{k:f"{sum(p['series'][k]['lstm_better'] for p in out)} of {sum(p['series'][k]['origins']>0 for p in out)}" for k in TARGETS}}
 
 
-def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,seed=None,test=None):
+def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,seed=None,test=None,formula=False):
     test=test or TestSettings()
     if validation_end is None:_,validation_end=split(a,settings.lookback)
     i=downturn_window(a,settings.lookback,validation_end)
@@ -528,7 +565,7 @@ def downturn_test(a,series,months,settings,epochs,progress,validation_end=None,s
         found=re.match(r'Epoch (\d+)/(\d+):',message)
         if found and int(found.group(1))%100==0:progress(f'Testing 3/5: downturn refit epoch {found.group(1)} of {found.group(2)}')
         _refit_line(progress,'downturn',None,message)  # display only (not hashed)
-    net,mean,sd,_=fit_model(a[:i],settings,epochs,fit_end,i,seed=seed,progress=refit_progress)
+    net,mean,sd,_=fit_model(a[:i],settings,epochs,fit_end,i,seed=seed,progress=(lambda _:None) if formula else refit_progress,formula=formula,quiet=formula)
     base=baseline(a,fit_end);result={}
     for j,key in enumerate(TARGETS):
         horizon,_=test.acceptance(key);window=a[:i+12]
@@ -594,11 +631,13 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
     version=uuid.uuid4().hex;started=datetime.now(timezone.utc);folder=ROOT/'runtime'/'models'/ (started.strftime('%Y-%m-%d_%H-%M-%S_UTC')+'_'+version);folder.mkdir(parents=True,exist_ok=False)
     progress('Training five-output candidate '+version[:8]+'; no historical estimates are training targets.')
     seed=new_seed() if seed is None else int(seed);progress(f'Training seed: {seed}')
-    diag={}
+    diag={};twin=start_twin(a[:va],settings,epochs,tr,va,seed,progress,stop_requested,months)
     try:
         net,mean,sd,best=fit_model(a[:va],settings,epochs,tr,va,seed=seed,progress=progress,stop_requested=stop_requested,checkpoint_folder=folder/'checkpoints',diagnostics=diag,months=months)
     except Exception as exc:
+        if not (stop_requested and stop_requested()):twin['thread'].join()
         write_report(folder,'TrainingSummary.txt',{'error':f'{type(exc).__name__}: {exc}','settings':str(settings),'data':split_report(a,months,features,settings.lookback,tr,va)});raise
+    twin['thread'].join()
     if stop_requested and stop_requested():
         _discard(folder);raise Canceled('Training canceled. The partial model and its checkpoints were deleted; no candidate was saved and no test will run.')
     if not diag['history']:
@@ -610,6 +649,7 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
     methods={k:{'lstm_error':None,'baseline_error':None,'method':'none','reason':'Awaiting independent testing','lstm_validation':v['lstm'],'baseline_validation':v['statistical']} for k,v in diag['validation'].items()};predictions=[]
     from dataclasses import asdict
     frozen=folder/'training-data.json';weights=folder/'weights.pt';frozen.write_text(json.dumps({'months':months,'series':series,'features':list(features),'settings':asdict(settings),'epochs':epochs,'seed':seed,'split':[tr,va]},allow_nan=False),encoding='utf8');torch.save(net.state_dict(),weights)
+    save_twin(folder,twin,diag,progress)
     meta={'protocol':'five-v1','baseline_policy':BASELINE_POLICY,'diagnostic_version':4,'output_head':settings.output_head,'precision':'float64','training_summary':{k:v for k,v in diag.items() if k!='data'},'evaluation_policy':{'test_months':months[va:]},'features':list(features),'first_month':months[0],'last_month':months[-1],'train_through':months[tr-1],'validation_through':months[va-1],'started_at':started.isoformat(),'trained_at':datetime.now(timezone.utc).isoformat(),'data_coverage':{k:{'first':min(v) if v else None,'last':max(v) if v else None,'verified_months':len(v)} for k,v in series.items()},'training_data_path':str(frozen.relative_to(ROOT)),'best_epoch':best,'epochs':epochs,'total_epochs':diag.get('epochs_completed',epochs),'continued_from':None,'seed':seed,'learning_rate':settings.learning_rate,'hidden':settings.hidden,'layers':settings.layers,'lookback':settings.lookback,'mean':mean.tolist(),'sd':sd.tolist(),'methods':methods,'admin_tested':False,'eligible':False,'reason':'Five-output candidate saved; independent testing and approval required.','artifact_sha256':sha(weights),'training_data_sha256':sha(frozen),'range_note':'Illustrative one-step residual ranges, widened by square root of horizon; not calibrated ten-year prediction intervals.'}
     (folder/'metadata.json').write_text(json.dumps(meta,indent=2,allow_nan=False),encoding='utf8')
     if stop_requested and stop_requested():
@@ -619,6 +659,37 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
         model_store.add(c,version,'candidate',str(weights.relative_to(ROOT)),meta)
         if predictions:create.add_series_forecasts(c,predictions)
     progress('Candidate '+version+' saved. Independent testing required.');return version
+
+def start_twin(a,settings,epochs,train_end,validation_end,seed,progress,stop_requested,months):
+    """The hybrid twin starts training at the same moment as the model, in its own thread: same data, settings, epochs, seed and starting
+    weights and biases. Its epochs go to the log as TwinEpoch lines so the Train page draws both. Its own failure never stops the model."""
+    import threading
+    box={'net':None,'error':None,'diag':{},'log':[]}
+    def report(message):
+        found=re.match(r'Epoch (\d+)/(\d+): training loss ([^;]+); validation loss ([^;]+)',message)
+        if found:
+            n=int(found.group(1));box['log'].append([n,'training',float(found.group(3)),float(found.group(4))])
+            progress('TwinEpoch '+json.dumps({'series':'twin','n':n,'stage':'training','epoch':n,'train':float(found.group(3)),'check':float(found.group(4))}))
+        elif message.startswith(('Starting new model','Stopped after','Completed all epochs','Administrator requested stop')):progress('Hybrid twin: '+message)
+    def work():
+        try:box['net'],box['mean'],box['sd'],box['best']=fit_model(a,settings,epochs,train_end,validation_end,seed=seed,progress=report,stop_requested=stop_requested,diagnostics=box['diag'],months=months,formula=True,quiet=True)
+        except Exception as exc:box['error']=f'{type(exc).__name__}: {exc}'
+    progress('Hybrid twin: training at the same time, from the same seed and starting weights')
+    box['thread']=threading.Thread(target=work,name='hybrid-twin',daemon=True);box['thread'].start()
+    return box
+
+
+def save_twin(folder,twin,diag,progress):
+    """The twin's weights and how it trained, kept with the model. It is never published."""
+    if twin['error'] or twin['net'] is None:
+        progress('Hybrid twin not trained: '+str(twin['error'] or 'no result')+'. The model is not affected.');return
+    torch.save(twin['net'].state_dict(),folder/'twin-weights.pt')
+    d=twin['diag'];same=d.get('initial_parameter_sha256')==diag.get('initial_parameter_sha256')
+    summary={'same_starting_weights':same,'initial_parameter_sha256':d.get('initial_parameter_sha256'),'best_epoch':d.get('best_epoch'),'best_validation_loss':d.get('best_validation_loss'),
+             'epochs_completed':d.get('epochs_completed'),'stop_reason':d.get('stop_reason'),'training':{'twin':twin['log']}}
+    (folder/'twin-training.json').write_text(json.dumps(summary,allow_nan=False,default=lambda v:None),encoding='utf8')
+    progress('Hybrid twin trained: '+('same starting weights and biases as the model' if same else 'starting weights differ from the model')+f"; chosen epoch {d.get('best_epoch')}")
+
 
 def compatibility_check(series,methods,stored,published):
     available={k for k,v in methods.items() if v['method']!='none' and sum(r['series']==k and r['method']==v['method'] for r in stored)>=12}
@@ -718,7 +789,10 @@ def _test_candidate(repo,record,progress=print,stop_requested=None):
     from dataclasses import asdict as _asdict
     test=tests_config.load(repo);progress('Test settings: '+', '.join(f'{k}={v}' for k,v in _asdict(test).items()))
     stored=repo.rows(read.series_forecast_rows(stored_runs.c.made_with==version))
-    checks=official_checks(repo,version,net,months,a,series,features,settings,mean,sd,tr,va,data['epochs'],weights,meta,stored,first_test_of(meta,stored),test,stage,progress)
+    twin=start_twin_checks(weights.parent,version,months,a,series,features,settings,mean,sd,tr,va,data['epochs'],meta,test,progress,stop_requested)
+    try:checks=official_checks(repo,version,net,months,a,series,features,settings,mean,sd,tr,va,data['epochs'],weights,meta,stored,first_test_of(meta,stored),test,stage,progress)
+    finally:
+        if twin and not (stop_requested and stop_requested()):twin['thread'].join()  # a stopped test ends its process, and the twin with it
     methods,inputs,reproduced,downturn,compatible,eligible,stored,first_test,periods=(checks[k] for k in ('methods','inputs','reproduced','downturn','compatible','eligible','stored','first_test','past_periods'))
     meta.update(methods=methods,past_periods=periods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
     if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
@@ -731,7 +805,42 @@ def _test_candidate(repo,record,progress=print,stop_requested=None):
         if first_test and reproduced and stored:create.add_series_forecasts(c,stored)
     if meta.get('training_data_path'):
         manifest=weights.parent/'metadata.json';tmp=manifest.with_suffix('.tmp');tmp.write_text(json.dumps(meta,indent=2,allow_nan=False),encoding='utf8');tmp.replace(manifest)
+    if twin:finish_twin_checks(twin,version,meta,test,progress)
     progress(meta['reason']);return meta
+
+
+def start_twin_checks(folder,version,months,a,series,features,settings,mean,sd,tr,va,epochs,meta,test,progress,stop_requested):
+    """The hybrid twin is tested at the same time as the model, in its own thread: the same held-out months, the same earlier periods and
+    downturn (each refit from the same seed, the twin way), the same 12-month errors, baseline and limits."""
+    import threading
+    path=folder/'twin-weights.pt'
+    if not path.exists():
+        progress('Hybrid twin: none saved with this model (it was trained before twins trained alongside); train a new model to get one.');return None
+    box={'error':None}
+    def work():
+        try:
+            twin=restore_net(len(features),settings,torch.load(path,map_location='cpu',weights_only=True))
+            methods,base=score(twin,a,settings,mean,sd,tr,va,series,test=test)
+            for k in TARGETS:methods[k]['range_check']=range_coverage(twin,a,settings,mean,sd,base,va,k,dict(methods[k],method='lstm'))
+            box['methods']=methods
+            box['downturn']=downturn_test(a,series,months,settings,epochs,lambda _:None,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test,formula=True)
+            box['periods']=past_periods(a,months,settings,epochs,lambda _:None,va,seed=(meta.get('past_periods') or {}).get('seed'),test=test,formula=True)
+        except Exception as exc:box['error']=f'{type(exc).__name__}: {exc}'
+    progress('Hybrid twin: testing at the same time, on the same periods')
+    box['thread']=threading.Thread(target=work,name='hybrid-twin-test',daemon=True);box['thread'].start();box['folder']=folder;box['months']=months;box['va']=va
+    return box
+
+
+def finish_twin_checks(twin,version,meta,test,progress):
+    from marketmirror.forecasting import hybrid
+    if twin['error']:
+        progress('Hybrid twin not tested: '+twin['error']+'. The model and its test are not affected.');return None
+    result=hybrid.side_by_side(version,meta,twin,test,twin['months'],twin['va'],twin['folder'])
+    hybrid.save(ROOT,version,result)
+    progress('TwinResult '+json.dumps({'version':version,'summary':result['summary'],'periods':[{'kind':p['kind'],'first':p['first'],'last':p['last'],
+                                       'series':{k:{'hybrid':v['hybrid'],'passed':v['hybrid_passed']} for k,v in p['series'].items()}} for p in result['periods']]},default=lambda v:None))
+    progress('Hybrid twin finished: '+'; '.join(f"{s['name']} hybrid twin passed {s['hybrid_passed']} of {s['periods']}, model {s['current_passed']} of {s['periods']}" for s in result['summary'].values()))
+    return result
 
 
 def test_candidate(repo,record,progress=print,stop_requested=None):

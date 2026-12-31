@@ -274,13 +274,23 @@ def size_presets(training_months, inputs, outputs=5):
                        f', lowered to the largest allowed size, {used} units.' if used < round(raw) else f', so {used} units.')
     base = {'epochs': EPOCHS, 'max_epochs': DEFAULT_MOST, 'learning_rate': .0001, 'patience': 20}
     return {
-        'default': ('Default (recommended)', 'The settings Market Mirror starts with: 32 units, 1 layer, 24 months of history.',
+        'default': ('Default', 'Default (recommended): the settings Market Mirror starts with: 32 units, 1 layer, 24 months of history.',
                     dict(base, hidden=32, layers=1, lookback=24)),
-        'data': (f'Sized to the data ({by_data} units)', f'Units = months to learn from ÷ (5 × (inputs + outputs)) = {training_months} ÷ (5 × ({inputs} + {outputs}))'
+        'data': ('Sized to data', f'Sized to the data ({by_data} units). Units = months to learn from ÷ (5 × (inputs + outputs)) = {training_months} ÷ (5 × ({inputs} + {outputs}))'
                  + worked(raw_data, by_data) + ' Keeps the model small enough for the data it has, which helps it avoid memorizing. One year of history per step.',
                  dict(base, hidden=by_data, layers=1, lookback=12)),
-        'two_thirds': (f'Two-thirds rule ({two_thirds} units)', f'Units = two-thirds of the inputs plus the outputs = ⅔ × {inputs} + {outputs}' + worked(raw_two, two_thirds)
+        'two_thirds': ('Two-thirds rule', f'Two-thirds rule ({two_thirds} units). Units = two-thirds of the inputs plus the outputs = ⅔ × {inputs} + {outputs}' + worked(raw_two, two_thirds)
                        + ' A small, quick model.', dict(base, hidden=two_thirds, layers=1, lookback=12)),
-        'two_layers': (f'Two layers ({each} units each)', f'Two layers of {each} units (half of "Sized to the data", at least 8), with two years of history per step. '
+        'two_layers': ('Two layers', f'Two layers of {each} units (half of "Sized to data", at least 8), with two years of history per step. '
                        'Two layers have more weights than one layer of the same width.', dict(base, hidden=each, layers=2, lookback=24)),
+        'small_fast': ('Small and fast', 'Small and fast: 16 units, 1 layer, one year of history, a quicker learning rate (0.0003). Trains in a fraction of the time; '
+                       'good for trying ideas.', dict(base, hidden=16, layers=1, lookback=12, learning_rate=.0003)),
+        'long_memory': ('Long memory', 'Long memory: 32 units, 1 layer, four years of history per step, so slow cycles in prices and rents are inside every window.',
+                        dict(base, hidden=32, layers=1, lookback=48)),
+        'wide': ('Wide', 'Wide: 64 units in 1 layer with two years of history. More room to learn than Default; watch the checking loss for memorizing.',
+                 dict(base, hidden=64, layers=1, lookback=24)),
+        'three_layers': ('Three layers', f'Three layers of {each} units with two years of history. The deepest preset; it needs the most data and time.',
+                         dict(base, hidden=each, layers=3, lookback=24)),
+        'careful': ('Slow and careful', 'Slow and careful: Default sizes with a smaller learning rate (0.00003) and up to 6,000 epochs. Steadier learning that takes longer.',
+                    dict(base, hidden=32, layers=1, lookback=24, learning_rate=.00003, max_epochs=6000)),
     }

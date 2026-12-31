@@ -131,3 +131,18 @@
 :root[data-theme="comfort"] .lab a { color: #2d5f73; }
 :root[data-theme="comfort"] .lab h1, :root[data-theme="comfort"] .lab h2, :root[data-theme="comfort"] .lab h3 { color: #2f271c; }
 :root[data-theme="comfort"] .lab-controls select { background: #fbf6ea; }
+
+/* Status row: arrows, status and job name on the left, server memory on the right; folds under on narrow screens. */
+.lab-top { align-items: flex-start; }
+.lab-top .lab-status { flex: 1 1 360px; max-width: none; flex-wrap: wrap; }
+.lab-top .lab-memory { margin: 0 0 0 auto; flex: 0 1 380px; }
+.lab-top .lab-memory > summary { text-align: right; }
+.job-step { display: inline-flex; align-items: center; gap: 4px; }
+.step-arrow { width: 2rem; height: 2rem; border-radius: 50%; border: 1px solid var(--lab-line, var(--line)); background: transparent; color: inherit; font-size: 1.2rem; line-height: 1; cursor: pointer; }
+.step-arrow:hover:not(:disabled), .step-arrow:focus-visible { border-color: var(--accent, #0891b2); }
+.step-arrow:disabled { opacity: .35; cursor: default; }
+@media (max-width: 720px) {
+  .lab-top { flex-direction: column; }
+  .lab-top .lab-memory { margin: 0; flex-basis: auto; width: 100%; }
+  .lab-top .lab-memory > summary { text-align: left; }
+}

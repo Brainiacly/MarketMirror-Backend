@@ -432,3 +432,22 @@ test('the loss chart runs to the fewest epochs or as far as training went, not t
   const labels = document.getElementById('lossChart').getContext().calls.filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
   assert.ok(labels.includes('1,000') && !labels.includes('3,000'), labels.join('|'));
 });
+
+test('every chart names its lines and bars, and both models show together', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { document } = page('<section id="lab"><canvas id="lossChart" height="340"></canvas><canvas id="accuracyChart" height="320"></canvas><div id="periodTable"></div><div id="twinTable"></div></section>');
+  t.render(document, {
+    epochs: [{ epoch: 1, training_loss: 1, validation_loss: 1, alpha: 0.001 }, { epoch: 2, training_loss: 0.5, validation_loss: 0.6, alpha: 0.001 }], minimum: 10,
+    accuracy: [{ key: 'home', name: 'Home', lstm: 3, baseline: 4, limit: 5, method: 'lstm', unit: '%' }],
+    periods: [{ number: 1, of: 1, first: '2016-12', last: '2018-11', series: [{ key: 'home', name: 'Home', lstm: 3, baseline: 4, better: true, limit: 5, unit: '%' }] }],
+    twin_periods: [{ kind: 'holdout', first: '2024-11', last: '2026-10', series: { home: { twin: 2.5, passed: true } } }, { kind: 'earlier', first: '2016-12', last: '2018-11', series: { home: { twin: 6, passed: false } } }],
+    twin: [{ key: 'home', name: 'Home', periods: 2, model_passed: 2, twin_passed: 1, model_mean: 3, twin_mean: 4.2, unit: '%' }], twin_model: 'a'.repeat(32),
+  });
+  const words = (id) => document.getElementById(id).getContext().calls.filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
+  for (const w of ['Training loss', 'Checking loss', 'Alpha (right scale)', 'Best range', 'Fewest epochs', 'Epoch', 'Loss (log scale)']) assert.ok(words('lossChart').includes(w), w);
+  for (const w of ['This model (LSTM)', 'Hybrid twin', 'Baseline', 'Limit', '3.00 · 2.50 vs 4.00 %']) assert.ok(words('accuracyChart').includes(w), w);
+  const table = document.getElementById('periodTable').innerHTML;
+  assert.match(table, /Hybrid twin 6\.00% <span class="tag bad">Fails/);
+  assert.match(table, /Hybrid twin passed in<\/strong><\/td><td>0 of 1/);
+  assert.match(document.getElementById('twinTable').innerHTML, /1 of 2/);
+});

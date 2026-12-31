@@ -33,6 +33,20 @@ def storage_chart(use):
     return out
 
 
+def memory_chart(ram, users):
+    """Server memory now, and what is using it. The site keeps its forecasting library loaded so pages and jobs start fast, so some memory is
+    always in use even when nothing runs."""
+    total = ram.get('total_mb') or 0
+    out = f'<p class="big-number">{ram.get("percent", 0):.0f}% <small>of {total / 1024:.1f} GB in use</small></p>' if total else '<p>Memory could not be read on this server.</p>'
+    if total:
+        used = ram.get('used_mb', 0)
+        out += '<h3>Whole server</h3>' + _bar([('In use', used * 2**20, '#64748b'), ('Free', max(0, total - used) * 2**20, 'var(--surface-grey)')], 'Server memory: in use and free')
+    if users:
+        colors = ('#3b82f6', '#8b5cf6', '#14b8a6', '#f59e0b', '#ef4444', '#94a3b8')
+        out += '<h3>What is using it</h3>' + _bar([(label, mbs * 2**20, colors[i % len(colors)]) for i, (label, mbs) in enumerate(users)], 'Server memory by program')
+    return out
+
+
 def backup_check(path):
     """Complete when the dump ends with the line mysqldump writes after the last table."""
     try:
@@ -161,6 +175,11 @@ def register(router, ctx):
                        + '<script type="module" src="/static/backups.mjs?v=2"></script>')
         else:
             listing = '<p>No backups yet.</p>'
+        from marketmirror.operations import resources
+        body += ui.card('Memory used', memory_chart(resources.ram(), resources.memory_users()), 'memory',
+                        note='Some memory is always in use, even with nothing running: the site keeps its forecasting library (PyTorch) and the data loaded so '
+                             'pages and jobs start quickly, and the database keeps its own cache. Training and testing jobs add to it while they run; '
+                             'they pause at 80% and stop safely at 85%.')
         body += ui.card('Storage used', storage_chart(backup_tools.storage()), 'storage',
                         note='The first bar is the whole server disk. The second shows only what Market Mirror stores, on its own scale, so small parts stay visible.')
         body += ui.card('Database backups', listing + ui.actions(ui.form('recovery/backup', t, 'Create backup', style='secondary', disabled_reason=locked)), 'backups',

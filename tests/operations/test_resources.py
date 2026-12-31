@@ -90,3 +90,27 @@ def test_recent_peaks_guide_the_ceiling(tmp_path):
     assert resources.fits(tmp_path, 'test', {'total_mb': 10000, 'used_mb': 7000}) is True
     assert resources.fits(tmp_path, 'test', {'total_mb': 10000, 'used_mb': 8000}) is False
     assert resources.fits(tmp_path, 'test') in (True, False)
+
+
+def test_memory_users_groups_the_sites_programs_the_database_and_the_rest(monkeypatch):
+    import types, sys
+    from marketmirror.operations import resources
+
+    class Proc:
+        def __init__(self, name, cmd, mb):
+            self.info = {'name': name, 'cmdline': cmd, 'memory_info': types.SimpleNamespace(rss=mb * 2**20)}
+
+    class Bad:
+        @property
+        def info(self):
+            raise OSError('gone')
+
+    fake = types.SimpleNamespace(process_iter=lambda fields: [Proc('python3', ['python', 'start.py'], 700), Proc('python3', ['python', '-m', 'marketmirror.operations.pipeline_cli', 'train'], 900),
+                                                              Proc('mysqld', [], 400), Proc('nginx', [], 20), Proc('sshd', [], 10), Proc('bash', [], 5), Proc('tiny', [], 0), Bad()],
+                                 Error=Exception)
+    monkeypatch.setitem(sys.modules, 'psutil', fake)
+    users = resources.memory_users()
+    assert users == [('Market Mirror jobs (training, testing, updates)', 900), ('Market Mirror site', 700), ('Database (MySQL)', 400),
+                     ('Web server (nginx)', 20), ('Everything else on the server', 15)]
+    monkeypatch.setitem(sys.modules, 'psutil', None)
+    assert resources.memory_users() == []

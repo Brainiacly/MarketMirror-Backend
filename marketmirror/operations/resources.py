@@ -44,6 +44,37 @@ def ram():
     return {'total_mb': 0, 'used_mb': 0, 'percent': 0.0}
 
 
+def memory_users(limit=6):
+    """What is using server memory now, largest first: Market Mirror's own programs (the site, each running job), the database, and the rest
+    together, in MB of resident memory. Empty when psutil is missing."""
+    try:
+        import psutil
+    except ImportError:
+        return []
+    groups = {}
+    for proc in psutil.process_iter(['name', 'cmdline', 'memory_info']):
+        try:
+            info = proc.info
+            rss = (info.get('memory_info').rss if info.get('memory_info') else 0) / 2**20
+            line = ' '.join(info.get('cmdline') or [])
+            name = (info.get('name') or '').lower()
+        except (psutil.Error, OSError, AttributeError):
+            continue
+        if 'pipeline_cli' in line:
+            label = 'Market Mirror jobs (training, testing, updates)'
+        elif 'marketmirror' in line or 'start.py' in line or 'uvicorn' in line:
+            label = 'Market Mirror site'
+        elif name.startswith(('mysqld', 'mariadbd')):
+            label = 'Database (MySQL)'
+        elif name.startswith('nginx'):
+            label = 'Web server (nginx)'
+        else:
+            label = 'Everything else on the server'
+        groups[label] = groups.get(label, 0.0) + rss
+    ordered = sorted(groups.items(), key=lambda kv: (kv[0] == 'Everything else on the server', -kv[1]))
+    return [(label, round(mb)) for label, mb in ordered[:limit] if mb >= 1]
+
+
 def process_mb(pid):
     """Memory a job's process holds now (resident set), in MB, or None when it can't be read."""
     try:

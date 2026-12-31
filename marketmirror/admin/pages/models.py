@@ -913,7 +913,7 @@ def register(router, ctx):
         settings = TrainingSettings(**{k: v for k, v in recipe['settings'].items() if k in TrainingSettings.__dataclass_fields__})
         seed = (m['metadata_json'].get('training_summary') or {}).get('seed')
         exact = None
-        if isinstance(seed, int):
+        if isinstance(seed, int) and start_values.counts(settings, 5 + len(recipe['inputs']))[0] <= start_values.EACH_LIMIT:
             from marketmirror.forecasting.five_series import initial_values
             try:
                 exact = initial_values(5 + len(recipe['inputs']), settings, seed)  # the values this model started from, rebuilt from its seed

@@ -291,10 +291,10 @@ def training_dashboard(ctx, request, row, start=None):
   </div>
   <details class="review"><summary>Server memory</summary>{memory_meter(ram)}</details>
   <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("training", "Training loss")}{_ring("validation", "Validation loss")}{_ring("best", "Best range average")}</div>
-  {_picker("trainView", "Training chart", (("loss", "Loss"), ("twin", "Hybrid twin"), ("guess", "Guesses vs real"), ("errors", "Miss by output"), ("layout", "Model layout"), ("events", "What happened"), ("messages", "Messages")))}
+  {_picker("trainView", "Training chart", (("loss", "Loss"), ("guess", "Guesses vs real"), ("errors", "Miss by output"), ("layout", "Model layout"), ("events", "What happened"), ("messages", "Messages")))}
   <div class="chart-views" id="trainViews">
-<article class="lab-panel wide" data-view="loss"><h3>Loss and alpha by epoch</h3><p class="lab-note">Training loss (solid cyan line) and checking loss (dashed magenta line), log scale; lower is better. Thin amber line: alpha. Shaded band: the best range, whose middle epoch is saved.</p><canvas id="lossChart" height="320" role="img" aria-label="Loss by epoch"></canvas></article>
-<article class="lab-panel wide" data-view="twin" hidden><h3>Hybrid twin training</h3><p class="lab-note">The twin trained after the model's test, on the same data and seed: training loss (solid) and checking loss (dashed) for each forecast, log scale; lower is better. Home values first learn from similar metro areas, then are fine-tuned on San Diego (the dotted line marks the switch). Each line stops when its checking loss stops improving.</p><canvas id="twinTrainChart" height="320" role="img" aria-label="Hybrid twin loss by epoch"></canvas></article>
+<article class="lab-panel wide" data-view="loss"><h3>This model: loss and alpha by epoch</h3><p class="lab-note">The key above the chart names every line. Lower loss is better; when checking loss rises while training loss keeps falling, the model is memorizing. The shaded band is the best range, whose middle epoch is saved.</p><canvas id="lossChart" height="340" role="img" aria-label="Loss by epoch"></canvas>
+<h3>Hybrid twin: loss by epoch</h3><p class="lab-note">Trained after this model's test, in the same job, with the same data and seed. One color per forecast; solid is training loss, dashed is checking loss. For home values a dotted line marks the switch from learning on similar metro areas to fine-tuning on San Diego.</p><canvas id="twinTrainChart" height="320" role="img" aria-label="Hybrid twin loss by epoch"></canvas></article>
 <article class="lab-panel wide" data-view="guess" hidden><h3>Guesses vs real, on the checking months</h3><p class="lab-note" id="trainGuessNote">Solid: what really happened each month (change in %). Dashed: the model's guess at this point in training. Shaded: the gap.</p>
 <div class="chips" id="trainSeries" role="group" aria-label="Output shown"></div><canvas id="trainGuessChart" height="300" role="img" aria-label="Real monthly changes against the model's guesses"></canvas></article>
 <article class="lab-panel wide" data-view="errors" hidden><h3>Average miss for each output, by epoch</h3><p class="lab-note">How far the guesses are from the real values on the checking months, in percentage points; each line should fall as the model learns.</p><canvas id="trainErrorChart" height="300" role="img" aria-label="Average miss for each output by epoch"></canvas></article>
@@ -303,7 +303,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=27"></script>'''
+<script type="module" src="/static/training.mjs?v=28"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -321,21 +321,20 @@ def testing_dashboard(ctx, request, row, settings_html=''):
   </div>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted (LSTM or baseline)")}{_ring("lstm", "LSTM qualified (baseline fallbacks do not count)")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <p class="message bad" id="testProblem" role="alert" hidden></p>
-  {_picker("testView", "Testing chart", (("holdout", "Guesses vs real"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("twin", "Hybrid twin"), ("stages", "Stages"), ("messages", "Messages")))}
+  {_picker("testView", "Testing chart", (("holdout", "Guesses vs real"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("stages", "Stages"), ("messages", "Messages")))}
   <div class="chart-views" id="testViews">
 <article class="lab-panel wide holdout-panel" data-view="holdout"><h3>Guesses vs real, on months the model never saw</h3><p class="lab-note" id="holdoutNote">Solid: what really happened. Dashed: the model's one-month guesses. Shaded: the gap between them. The pass and fail rules score 12-month forecasts; see Accuracy vs limits and Earlier periods.</p>
 <div class="chips" id="holdoutSeries" role="group" aria-label="Output shown"></div><canvas id="holdoutChart" height="300" role="img" aria-label="Actual held-out values against the model's predictions"></canvas>
 <p class="lab-note">Display only: the chart shows the same frozen weights the test scores. The pass and fail rules are unchanged.</p></article>
-<article class="lab-panel wide" data-view="accuracy" hidden><h3>Accuracy against the limits</h3><p class="lab-note">MAPE for home values and rent, MAE for stock returns. Bars: LSTM and baseline; tick: allowed error.</p><canvas id="accuracyChart" height="280" role="img" aria-label="Average miss, LSTM against baseline"></canvas></article>
+<article class="lab-panel wide" data-view="accuracy" hidden><h3>This model and its hybrid twin against the limits</h3><p class="lab-note">Average 12-month miss on the newest held-out months: percent for home values and rent, points for stock returns. The key above the chart names each bar.</p><canvas id="accuracyChart" height="320" role="img" aria-label="Average miss: this model, its hybrid twin and the baseline"></canvas><h3>Every test period, both ways</h3><div id="twinTable"><p class="lab-note">No hybrid twin yet.</p></div></article>
 <article class="lab-panel wide" data-view="downturn" hidden><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="280" role="img" aria-label="Downturn test, LSTM against baseline"></canvas>
 <p class="lab-note">A copy of the model, started from the model's own seed and settings, is retrained only on the months before the decline. The forecast in use must pass here too: within the limit, and the LSTM below the baseline.</p></article>
-<article class="lab-panel wide" data-view="periods" hidden><h3>Earlier periods</h3><p class="lab-note" id="periodNote">The model retrained on older years from its own starting weights and tested the same way. Every period must pass (NFR-MOD-03): within the limit, and the LSTM below the baseline. Each period appears as soon as it is scored.</p><div id="periodTable"><p class="lab-note">No earlier periods scored yet.</p></div></article>
-<article class="lab-panel wide" data-view="twin" hidden><h3>The model beside its hybrid twin</h3><p class="lab-note">After the test, the same job trains the model's hybrid twin with the same data and seed and scores both on the same periods by the same rule: within the limit and better than the baseline. Every period is shown on Score check.</p><div id="twinTable"><p class="lab-note">No hybrid twin yet.</p></div></article>
+<article class="lab-panel wide" data-view="periods" hidden><h3>Earlier periods</h3><p class="lab-note" id="periodNote">The model retrained on older years from its own starting weights and tested the same way. Every period must pass (NFR-MOD-03): within the limit, and the LSTM below the baseline. Each period appears as soon as it is scored; the hybrid twin result for the same months shows under it once the twin is made.</p><div id="periodTable"><p class="lab-note">No earlier periods scored yet.</p></div></article>
 <article class="lab-panel wide" data-view="stages" hidden><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=27"></script>'''
+<script type="module" src="/static/training.mjs?v=28"></script>'''
 
 
 def twin_rows(summary):
@@ -350,13 +349,31 @@ def twin_rows(summary):
     return rows
 
 
+def twin_periods(periods):
+    """The twin's result in each test period, keyed the way the Test page's charts and tables find them."""
+    out = []
+    for p in periods or []:
+        if not isinstance(p, dict):
+            continue
+        first, last = p.get('first'), p.get('last')
+        if not first:
+            found = re.search(r'(\d{4}-\d{2}) to (\d{4}-\d{2})', str(p.get('name', '')))
+            first, last = (found.group(1), found.group(2)) if found else (None, None)
+        series = {}
+        for k, v in (p.get('series') or {}).items():
+            if isinstance(v, dict):
+                series[k] = {'twin': _finite(v.get('hybrid')), 'passed': bool(v.get('passed', v.get('hybrid_passed')))}
+        out.append({'kind': p.get('kind'), 'first': first, 'last': last, 'series': series})
+    return out
+
+
 def twin_view(saved, parsed=None, version=None):
     """The twin to show: what a running job has logged so far, or the twin saved for the model."""
     parsed = parsed or {}
     training = parsed.get('twin_training') or (saved or {}).get('training') or {}
-    result = parsed.get('twin_result') or ({'version': version, 'summary': saved['summary']} if saved else None)
+    result = parsed.get('twin_result') or ({'version': version, 'summary': saved['summary'], 'periods': saved.get('periods')} if saved else None)
     return {'twin_training': training, 'twin': twin_rows((result or {}).get('summary')), 'twin_model': (result or {}).get('version'),
-            'twin_messages': parsed.get('twin_messages') or []}
+            'twin_periods': twin_periods((result or {}).get('periods')), 'twin_messages': parsed.get('twin_messages') or []}
 
 
 def register(router, ctx):

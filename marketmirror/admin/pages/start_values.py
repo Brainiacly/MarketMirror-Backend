@@ -5,6 +5,18 @@ import json
 from marketmirror.admin import ui
 
 OUTPUTS = ('home value', 'rent', 'stock return', 'lower-priced home', 'upper-priced home')
+EACH_LIMIT = 20000  # beyond this many weights the page would carry every value and grow too large to open, so "Each one" is offered only up to it
+
+
+def counts(settings, features):
+    """How many weights and biases the network has, worked out from its size without building it."""
+    h, layers = settings.hidden, settings.layers
+    weights = sum(4 * h * ((2 * features if n == 0 else h) + h) for n in range(layers)) + 5 * h
+    biases = layers * 8 * h + 5
+    if settings.output_head != 'linear':
+        weights += h * h
+        biases += h
+    return weights, (biases if settings.bias else 0)
 SCOPES = (('all', 'All to one value'), ('node', 'By node'), ('each', 'Each one'))
 
 
@@ -13,7 +25,9 @@ def editor(settings, features, ident, exact=None):
     every value (a clone shows the values its model started from)."""
     from marketmirror.forecasting.five_series import initial_values
     from marketmirror.forecasting.training_settings import RANGES
-    start = exact or initial_values(features, settings, 1)
+    weights, biases = counts(settings, features)
+    small = exact is not None or weights <= EACH_LIMIT
+    start = exact or (initial_values(features, settings, 1) if small else {'weight': {}, 'bias': {}})
     hidden = settings.hidden
     parts = ''
     for kind, title in (('weight', 'Starting weights'), ('bias', 'Starting biases')):
@@ -30,16 +44,20 @@ def editor(settings, features, ident, exact=None):
         node_fields = ''.join(ui.field(f'Hidden unit {i + 1}' if i < hidden else f'Output: {OUTPUTS[i - hidden]}', ui.number(f'{kind}_node_{i}', -10, 10, nodes[i], 'any'))
                               for i in range(hidden + 5))
         each = start[kind]
-        set_part = (ui.field('Set', f'<select name="{kind}_scope" data-scope="{ident}-{kind}">' + ''.join(f'<option value="{v}"{" selected" if scope == v else ""}>{label}</option>' for v, label in SCOPES) + '</select>')
+        scopes = SCOPES if small else SCOPES[:2]
+        if not small and scope == 'each':
+            scope = 'all'
+        set_part = (ui.field('Set', f'<select name="{kind}_scope" data-scope="{ident}-{kind}">' + ''.join(f'<option value="{v}"{" selected" if scope == v else ""}>{label}</option>' for v, label in scopes) + '</select>')
                     + f'<div data-when="{ident}-{kind}=all">' + ui.field(f'Every {kind}', ui.number(f'{kind}_value', -10, 10, getattr(settings, kind + '_value'), 'any')) + '</div>'
                     + f'<div data-when="{ident}-{kind}=node"><p class="hint">One value for each node: every {kind} leading into that node starts at it (all layers and gates of a hidden unit share it).</p>'
                     + f'<div class="fields four">{node_fields}</div></div>'
-                    + f'<div data-when="{ident}-{kind}=each"><p class="hint">Every {kind}, one box each. Type a value or use the arrows.</p>'
-                    + f'<input type="hidden" name="{kind}_each" value=""><input type="hidden" name="{kind}_changes" value=""><div class="each-grid" data-each-grid="{kind}"></div>'
-                    + f'<script type="application/json" data-each-values="{kind}">{json.dumps(each).replace("</", "<\\/")}</script></div>')
+                    + ((f'<div data-when="{ident}-{kind}=each"><p class="hint">Every {kind}, one box each. Type a value or use the arrows.</p>'
+                        + f'<input type="hidden" name="{kind}_each" value=""><input type="hidden" name="{kind}_changes" value=""><div class="each-grid" data-each-grid="{kind}"></div>'
+                        + f'<script type="application/json" data-each-values="{kind}">{json.dumps(each).replace("</", "<\\/")}</script></div>') if small else
+                       f'<p class="hint">Each one is offered for networks up to {EACH_LIMIT:,} weights; this one has {weights:,}, too many to show one box each.</p>'))
         body = (f'<div class="seg-row" role="radiogroup" aria-label="{title}">{switch}</div>'
                 + f'<div data-mode="{ident}-{kind}=random">{random_part}</div><div data-mode="{ident}-{kind}=set">{set_part}</div>')
-        count = sum(len(v) * (len(v[0]) if v and isinstance(v[0], list) else 1) for v in each.values())
+        count = sum(len(v) * (len(v[0]) if v and isinstance(v[0], list) else 1) for v in each.values()) if small else (weights if kind == 'weight' else biases)
         plural = 'weights' if kind == 'weight' else 'biases'
         intro = (f'{count:,} {plural} for {hidden} hidden units, {features} inputs and 5 outputs. Random gives each its own value in the range; Set values fixes them.'
                  if count else 'This model has no biases (Bias was off when it was trained). Turn Bias on in the settings to give it some.')

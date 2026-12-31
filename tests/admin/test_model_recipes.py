@@ -305,3 +305,15 @@ def test_the_job_bar_is_drawn_showing_while_a_job_runs(tmp_path):
         assert 'id="jobBar" role="region" aria-label="Job progress" data-url="/admin/job">' in ui.page(root, 'T', '<p>x</p>', row).body.decode()
     finally:
         ui.job_running = old
+
+
+def test_a_large_network_does_not_put_every_starting_weight_on_the_page():
+    from marketmirror.admin.pages import start_values
+    from marketmirror.forecasting.training_settings import TrainingSettings
+    big = TrainingSettings(hidden=200, layers=8, lookback=35)
+    weights, biases = start_values.counts(big, 13)
+    assert weights > start_values.EACH_LIMIT and biases == 8 * 8 * 200 + 5
+    html = start_values.editor(big, 13, 'train')
+    assert len(html) < 200_000 and 'data-each-values' not in html and 'value="each"' not in html and f'{weights:,} weights' in html
+    small = start_values.editor(TrainingSettings(hidden=8), 13, 'train')
+    assert 'data-each-values' in small and 'value="each"' in small

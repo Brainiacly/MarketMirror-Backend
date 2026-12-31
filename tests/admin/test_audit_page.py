@@ -91,3 +91,8 @@ TwinResult {"version": "abc", "summary": {"home": {"name": "Home values (middle)
     saved = twin_view({'training': {'rent': [[1, 'San Diego', 1.0, 1.0]]}, 'summary': {'stock': {'name': 'Stock returns', 'periods': 1}}}, None, 'zzz')
     assert saved['twin_training'] == {'rent': [[1, 'San Diego', 1.0, 1.0]]} and saved['twin_model'] == 'zzz' and saved['twin'][0]['unit'] == 'pts'
     assert twin_view(None)['twin'] == [] and twin_view(None)['twin_model'] is None
+    from marketmirror.admin.pages.training import twin_periods
+    found = twin_periods([{'name': 'Earlier period 2016-12 to 2018-11', 'kind': 'earlier', 'series': {'home': {'hybrid': 2.0, 'hybrid_passed': True}}},
+                          {'kind': 'holdout', 'first': '2024-11', 'last': '2026-10', 'series': {'rent': {'hybrid': float('nan'), 'passed': False}, 'x': 1}}, 'odd'])
+    assert found == [{'kind': 'earlier', 'first': '2016-12', 'last': '2018-11', 'series': {'home': {'twin': 2.0, 'passed': True}}},
+                     {'kind': 'holdout', 'first': '2024-11', 'last': '2026-10', 'series': {'rent': {'twin': None, 'passed': False}}}]

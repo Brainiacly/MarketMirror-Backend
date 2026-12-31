@@ -635,7 +635,7 @@ def run(repo, version, progress=print, stop_requested=None, root=None, seeds=Non
                            'hybrid_passed': bool(passes(hyb, ref, limit, test)), 'current_passed': bool(passes(cur, cur_base, limit, test)),
                            'unit': 'points' if key == 'stock' else '%', 'weights': [round(float(w), 3) for w in made[key]['weights']],
                            'range': range_check(key, made[key]['paths'], a, axis, j[key], (period['fit_end'], period['check_end']), (period['start'], period['end']), h)}
-        out.append({'name': period['name'], 'kind': period['kind'], 'series': series,
+        out.append({'name': period['name'], 'kind': period['kind'], 'first': months[period['start']], 'last': months[period['end'] - 1], 'series': series,
                     'neighbors': [f'{name} ({r:.2f})' for r, _, name, _ in near][:10]})
     summary = {}
     for key in fs.TARGETS:
@@ -648,7 +648,10 @@ def run(repo, version, progress=print, stop_requested=None, root=None, seeds=Non
               'seeds': seed_list, 'neighbors_used': most, 'notes': notes, 'periods': out, 'summary': summary,
               'settings': {'lookback': LOOKBACK, 'horizon': HORIZON, 'hidden': HIDDEN, 'copies': len(seed_list), 'neighbors': NEIGHBORS, 'coverage': COVERAGE},
               'history_starts': {k: (min(v) if v else None) for k, v in old.items()}, 'training': training}
-    progress('TwinResult ' + json.dumps({'version': version, 'summary': summary}, default=lambda v: None))
+    progress('TwinResult ' + json.dumps({'version': version, 'summary': summary,
+                                         'periods': [{'kind': p['kind'], 'first': p['first'], 'last': p['last'],
+                                                      'series': {k: {'hybrid': v['hybrid'], 'passed': v['hybrid_passed']} for k, v in p['series'].items()}} for p in out]},
+                                        default=lambda v: None))
     text = json.dumps(result, indent=1, allow_nan=False, default=lambda v: None)
     tmp = folder(root) / f'{version}.tmp'
     tmp.write_text(text, encoding='utf-8')

@@ -2,11 +2,11 @@
 const NIGHT = Object.freeze({
   training: "#22d3ee", validation: "#f472b6", alpha: "#fbbf24", best: "rgba(52, 211, 153, 0.18)", bestLine: "#34d399",
   grid: "rgba(148, 163, 184, 0.16)", text: "#cbd5e1", muted: "#7c8ba1", lstm: "#22d3ee", baseline: "#a78bfa", limit: "#f8fafc",
-  pass: "#34d399", fail: "#f87171", warn: "#fbbf24"
+  pass: "#34d399", fail: "#f87171", warn: "#fbbf24", twin: "#fb923c"
 });
 // Day mode: the same colors, deepened so they read on a light panel.
 const DAY = Object.freeze({ ...NIGHT, training: "#0891b2", validation: "#db2777", alpha: "#d97706", best: "rgba(16, 185, 129, 0.16)", bestLine: "#059669",
-  grid: "rgba(100, 116, 139, 0.2)", text: "#334155", muted: "#64748b", lstm: "#0891b2", baseline: "#7c3aed", limit: "#0f172a", pass: "#059669", fail: "#dc2626", warn: "#d97706" });
+  grid: "rgba(100, 116, 139, 0.2)", text: "#334155", muted: "#64748b", lstm: "#0891b2", baseline: "#7c3aed", limit: "#0f172a", pass: "#059669", fail: "#dc2626", warn: "#d97706", twin: "#ea580c" });
 const COLORS = { ...NIGHT };
 function usePalette(doc) {
   const dark = (doc?.documentElement?.dataset?.theme || "dark") === "dark";
@@ -16,6 +16,25 @@ const RING = 2 * Math.PI * 50;
 
 export const fmt = (v, digits = 4) => (v === null || v === undefined || !Number.isFinite(v) ? "—"
   : Math.abs(v) !== 0 && (Math.abs(v) < 0.001 || Math.abs(v) >= 100000) ? v.toExponential(2) : v.toFixed(digits));
+
+/** A key across the top of a chart: each item is a short line (solid or dashed), a filled box or a tick, then its name. Returns the height used. */
+export function legend(ctx, items, left, top, right) {
+  ctx.save();
+  ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.lineWidth = 2;
+  let x = left, y = top + 10;
+  for (const item of items) {
+    const size = (ctx.measureText(item.label).width || item.label.length * 6.5) + 30;
+    if (x + size > right && x > left) { x = left; y += 18; }
+    ctx.strokeStyle = item.color; ctx.fillStyle = item.color; ctx.setLineDash(item.dash || []);
+    if (item.kind === "box") ctx.fillRect(x, y - 6, 16, 10);
+    else if (item.kind === "tick") { ctx.beginPath(); ctx.moveTo(x + 8, y - 8); ctx.lineTo(x + 8, y + 5); ctx.stroke(); }
+    else { ctx.lineWidth = item.width || 2; ctx.beginPath(); ctx.moveTo(x, y - 1); ctx.lineTo(x + 16, y - 1); ctx.stroke(); ctx.lineWidth = 2; }
+    ctx.setLineDash([]); ctx.fillStyle = COLORS.text; ctx.fillText(item.label, x + 21, y + 3);
+    x += size;
+  }
+  ctx.restore();
+  return y - top + 12;
+}
 
 export function colorScale(t) {
   // 0 = best (green) … 1 = worst (red), through amber.
@@ -73,7 +92,11 @@ function drawLoss(canvas, data, hover) {
   const { ctx, width, height } = setup(canvas);
   const epochs = data.epochs || [];
   if (!epochs.length) { describe(canvas, "Loss chart: no training recorded yet."); return empty(ctx, width, height, "No training recorded yet. Press Train new model above."); }
-  const pad = { l: 58, r: 62, t: 16, b: 30 };
+  const keyItems = [{ label: "Training loss", color: COLORS.training }, { label: "Checking loss", color: COLORS.validation, dash: [6, 4] },
+    { label: "Alpha (right scale)", color: COLORS.alpha, width: 1.2 }, { label: "Best range", color: COLORS.best, kind: "box" },
+    { label: "Saved epoch", color: COLORS.bestLine, kind: "tick" }, { label: "Fewest epochs", color: COLORS.muted, dash: [5, 5] }];
+  const keyHeight = legend(ctx, keyItems, 58, 2, width - 10);
+  const pad = { l: 58, r: 62, t: 16 + keyHeight, b: 44 };
   const W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   // The axis runs to the fewest epochs or as far as training went, whichever is longer; training past the fewest only continues while it improves.
   const maxEpoch = Math.max(data.minimum || 0, epochs[epochs.length - 1].epoch, 1);
@@ -94,7 +117,9 @@ function drawLoss(canvas, data, hover) {
     ctx.fillText(fmt(v, 5), pad.l + W + 6, A(v) + 4);
   }
   ctx.fillStyle = COLORS.muted; ctx.textAlign = "center";
-  for (let k = 0; k <= 5; k++) { const e = Math.round((k / 5) * maxEpoch); ctx.fillText(e.toLocaleString(), X(e), height - 8); }
+  for (let k = 0; k <= 5; k++) { const e = Math.round((k / 5) * maxEpoch); ctx.fillText(e.toLocaleString(), X(e), height - 24); }
+  ctx.fillText("Epoch", pad.l + W / 2, height - 6);
+  ctx.save(); ctx.translate(12, pad.t + H / 2); ctx.rotate(-Math.PI / 2); ctx.fillText("Loss (log scale)", 0, 0); ctx.restore();
   // Best range and fewest-epochs line
   const best = (data.ranges || []).reduce((b, r) => (!b || r.average < b.average ? r : b), null);
   if (best) {
@@ -129,7 +154,7 @@ function drawLoss(canvas, data, hover) {
     const e = epochs.reduce((b, p) => (Math.abs(X(p.epoch) - hover) < Math.abs(X(b.epoch) - hover) ? p : b), epochs[0]);
     const x = X(e.epoch);
     ctx.strokeStyle = "rgba(248,250,252,0.5)"; ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + H); ctx.stroke();
-    const lines = [`Epoch ${e.epoch.toLocaleString()}`, `Training loss ${fmt(e.training_loss, 6)}`, `Validation loss ${fmt(e.validation_loss, 6)}`, `Alpha ${fmt(e.alpha, 6)}`];
+    const lines = [`Epoch ${e.epoch.toLocaleString()}`, `Training loss ${fmt(e.training_loss, 6)}`, `Checking loss ${fmt(e.validation_loss, 6)}`, `Alpha ${fmt(e.alpha, 6)}`];
     const boxX = Math.min(x + 10, width - 190);
     ctx.fillStyle = "rgba(15,23,42,0.92)"; ctx.fillRect(boxX, pad.t + 8, 180, 74); ctx.strokeStyle = "rgba(34,211,238,0.6)"; ctx.strokeRect(boxX, pad.t + 8, 180, 74);
     ctx.textAlign = "left";
@@ -158,23 +183,31 @@ function drawRanges(canvas, data) {
 function drawBars(canvas, rows, emptyText) {
   const { ctx, width, height } = setup(canvas);
   if (!rows.length) { describe(canvas, emptyText); return empty(ctx, width, height, emptyText); }
-  describe(canvas, "Average miss, LSTM (top bar) against baseline (bottom bar). " + rows.map((r) => `${r.name}: LSTM ${fmt(r.lstm, 2)}, baseline ${fmt(r.baseline, 2)}${r.unit ? ` ${r.unit}` : ""}.`).join(" "));
-  const pad = { l: 132, r: 110, t: 8, b: 20 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
-  const top = Math.max(...rows.flatMap((r) => [r.lstm, r.baseline, r.allowance || r.limit].filter(Number.isFinite)), 1) * 1.1;
+  const twin = rows.some((r) => Number.isFinite(r.twin));
+  describe(canvas, "Average miss for each forecast: this model's LSTM, " + (twin ? "its hybrid twin, " : "") + "and the baseline. "
+    + rows.map((r) => `${r.name}: LSTM ${fmt(r.lstm, 2)}${twin ? `, hybrid twin ${fmt(r.twin, 2)}` : ""}, baseline ${fmt(r.baseline, 2)}${r.unit ? ` ${r.unit}` : ""}.`).join(" "));
+  const keyItems = [{ label: "This model (LSTM)", color: COLORS.lstm, kind: "box" }, ...(twin ? [{ label: "Hybrid twin", color: COLORS.twin, kind: "box" }] : []),
+    { label: "Baseline", color: COLORS.baseline, kind: "box" }, { label: "Over the limit", color: COLORS.fail, kind: "box" }, { label: "Limit", color: COLORS.limit, kind: "tick" }];
+  const keyHeight = legend(ctx, keyItems, 12, 2, width - 10);
+  const pad = { l: 132, r: 150, t: 10 + keyHeight, b: 20 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const top = Math.max(...rows.flatMap((r) => [r.lstm, r.twin, r.baseline, r.allowance || r.limit].filter(Number.isFinite)), 1) * 1.1;
   const X = (v) => pad.l + (v / top) * W, rowH = H / rows.length;
   rows.forEach((r, i) => {
     const y = pad.t + i * rowH;
     ctx.fillStyle = COLORS.text; ctx.textAlign = "right"; ctx.fillText(r.name, pad.l - 8, y + rowH / 2 + 4);
-    const bar = (v, color, dy) => { if (!Number.isFinite(v)) return; ctx.fillStyle = color; ctx.fillRect(pad.l, y + dy, Math.max(1, X(v) - pad.l), rowH * 0.3); };
-    const ok = r.limit === undefined ? r.lstm <= r.baseline : r.lstm <= (r.allowance || r.limit);
-    bar(r.lstm, ok ? COLORS.lstm : COLORS.fail, rowH * 0.12); bar(r.baseline, COLORS.baseline, rowH * 0.5);
+    const thick = twin ? rowH * 0.22 : rowH * 0.3;
+    const bar = (v, color, dy) => { if (!Number.isFinite(v)) return; ctx.fillStyle = color; ctx.fillRect(pad.l, y + dy, Math.max(1, X(v) - pad.l), thick); };
+    const within = (v) => (r.limit === undefined ? v <= r.baseline : v <= (r.allowance || r.limit));
+    const ok = within(r.lstm);
+    if (twin) { bar(r.lstm, ok ? COLORS.lstm : COLORS.fail, rowH * 0.08); bar(r.twin, within(r.twin) ? COLORS.twin : COLORS.fail, rowH * 0.36); bar(r.baseline, COLORS.baseline, rowH * 0.64); }
+    else { bar(r.lstm, ok ? COLORS.lstm : COLORS.fail, rowH * 0.12); bar(r.baseline, COLORS.baseline, rowH * 0.5); }
     if (Number.isFinite(r.limit)) {
       ctx.strokeStyle = COLORS.limit; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(r.limit), y + 2); ctx.lineTo(X(r.limit), y + rowH - 2); ctx.stroke();
       if (r.allowance) { ctx.strokeStyle = COLORS.warn; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(r.allowance), y + 2); ctx.lineTo(X(r.allowance), y + rowH - 2); ctx.stroke(); ctx.setLineDash([]); }
     }
     ctx.textAlign = "left"; ctx.fillStyle = COLORS.muted;
     ctx.fillStyle = ok ? COLORS.pass : COLORS.fail;
-    ctx.fillText(`${fmt(r.lstm, 2)} vs ${fmt(r.baseline, 2)}${r.unit ? ` ${r.unit}` : ""}`, width - pad.r + 8, y + rowH / 2 + 4);
+    ctx.fillText(`${fmt(r.lstm, 2)}${twin ? ` · ${fmt(r.twin, 2)}` : ""} vs ${fmt(r.baseline, 2)}${r.unit ? ` ${r.unit}` : ""}`, width - pad.r + 8, y + rowH / 2 + 4);
   });
 }
 
@@ -187,7 +220,9 @@ export function drawHoldout(canvas, chart, key) {
   const keys = Object.keys(chart || {});
   if (!keys.length) return empty(ctx, width, height, "Actual and predicted values appear here as the test scores each output.");
   const s = chart[key] || chart[keys[0]];
-  const pad = { l: 58, r: 16, t: 14, b: 34 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const keyHeight = legend(ctx, [{ label: "What really happened", color: COLORS.text }, { label: "Model's one-month guess", color: COLORS.lstm, dash: [6, 4] },
+    { label: "Gap between them", color: "rgba(248, 113, 113, 0.5)", kind: "box" }], 58, 2, width - 10);
+  const pad = { l: 58, r: 16, t: 12 + keyHeight, b: 34 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const values = [...s.actual, ...s.predicted].filter(Number.isFinite);
   let lo = Math.min(...values), hi = Math.max(...values);
   if (lo === hi) { lo -= 1; hi += 1; }
@@ -391,7 +426,9 @@ export function render(doc, data, hover = null) {
   }
   if (doc.getElementById("lossChart")) drawLoss(doc.getElementById("lossChart"), data, hover);
   if (doc.getElementById("rangeChart")) drawRanges(doc.getElementById("rangeChart"), data);
-  if (doc.getElementById("accuracyChart")) drawBars(doc.getElementById("accuracyChart"), accuracy, "Accuracy appears when a model has been tested.");
+  const twinIn = (kind) => ((data.twin_periods || []).find((p) => p.kind === kind) || { series: {} }).series;
+  const withTwin = (rows, kind) => rows.map((r) => ({ ...r, twin: (twinIn(kind)[r.key] || {}).twin }));
+  if (doc.getElementById("accuracyChart")) drawBars(doc.getElementById("accuracyChart"), withTwin(accuracy, "holdout"), "Accuracy appears when a model has been tested.");
   const holdout = doc.getElementById("holdoutChart");
   if (holdout) {
     const chosen = holdoutChips(doc, data.test_chart);
@@ -422,13 +459,13 @@ export function render(doc, data, hover = null) {
   if (twinBox) twinBox.innerHTML = twinTable(data.twin || [], data.twin_model);
   const errs = doc.getElementById("trainErrorChart");
   if (errs && !errs.closest("[hidden]")) drawErrors(errs, data.train_errors);
-  if (doc.getElementById("downturnChart")) drawBars(doc.getElementById("downturnChart"), (data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "No downturn results yet.");
+  if (doc.getElementById("downturnChart")) drawBars(doc.getElementById("downturnChart"), withTwin((data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "downturn"), "No downturn results yet.");
   const refit = doc.getElementById("refitChart");
   if (refit && !refit.closest("[hidden]")) drawRefit(refit, data.refits || []);
   const current = (data.refits || []).at(-1);
   if (current) setText(doc, "refitNote", `${current.label}: epoch ${(current.points.at(-1)?.[0] || 0).toLocaleString("en-US")} of ${Number(current.total || 0).toLocaleString("en-US")}. Solid line: training loss; dashed line: checking loss (log scale).`);
   const periods = doc.getElementById("periodTable");
-  if (periods) periods.innerHTML = periodTable(data.periods || []);
+  if (periods) periods.innerHTML = periodTable(data.periods || [], data.twin_periods || []);
   const note = doc.getElementById("downturnNote");
   if (note && data.downturn_period && data.downturn_period[0]) note.textContent = `${data.downturn_period[0]} to ${data.downturn_period[1]}: a real housing decline the model never saw. The LSTM must not miss by much more than the baseline.`;
   const arch = doc.getElementById("architecture"); if (arch) arch.innerHTML = architecture(data.architecture || {});
@@ -448,7 +485,8 @@ export function drawRefit(canvas, refits) {
   if (!run || !run.points.length) { describe(canvas, "Retraining chart: appears when testing reaches step 3."); return empty(ctx, width, height, "The retraining chart appears when testing reaches step 3."); }
   const at = run.points.at(-1);
   describe(canvas, `${run.label}: epoch ${at[0].toLocaleString("en-US")} of ${Math.max(run.total || 1, at[0]).toLocaleString("en-US")}. Training loss ${fmt(at[1], 4)} (solid), checking loss ${fmt(at[2], 4)} (dashed).`);
-  const pad = { l: 58, r: 16, t: 14, b: 30 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const keyHeight = legend(ctx, [{ label: `${run.label}: training loss`, color: COLORS.training }, { label: "Checking loss", color: COLORS.validation, dash: [6, 4] }], 58, 2, width - 10);
+  const pad = { l: 58, r: 16, t: 12 + keyHeight, b: 30 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const [lo, hi] = logRange(run.points.flatMap((p) => [p[1], p[2]]));
   const total = Math.max(run.total || 1, run.points.at(-1)[0]);
   const X = (e) => pad.l + (e / total) * W, Y = (v) => pad.t + (1 - (Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)) * H;
@@ -465,7 +503,7 @@ export function drawRefit(canvas, refits) {
 }
 
 /** Earlier periods as each is scored: every forecast's LSTM and baseline average miss against the limit, and whether each passed (NFR-MOD-03). */
-export function periodTable(periods) {
+export function periodTable(periods, twinPeriods = []) {
   if (!periods.length) return '<p class="lab-note">No earlier periods scored yet. They are scored one at a time in testing step 3.</p>';
   const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const keys = periods[0].series.map((s) => s.key);
@@ -478,13 +516,17 @@ export function periodTable(periods) {
     const limit = Number.isFinite(s.limit) ? s.limit : null;
     const lstmPass = s.better && (limit === null || s.lstm <= limit), basePass = limit === null || s.baseline <= limit;
     const verdict = lstmPass ? ["ok", "LSTM passes"] : basePass ? ["warn", "Baseline passes"] : ["bad", "Neither passes"];
-    return `<td>${fmt(s.lstm, 2)}${u} vs ${fmt(s.baseline, 2)}${u}${limit === null ? "" : ` (limit ${fmt(limit, 1)}${u})`} <span class="tag ${verdict[0]}">${verdict[1]}</span></td>`;
+    const tw = ((twinPeriods.find((t) => t.first === p.first) || { series: {} }).series[k]) || null;
+    const twinLine = tw && Number.isFinite(tw.twin) ? `<br><small>Hybrid twin ${fmt(tw.twin, 2)}${u} <span class="tag ${tw.passed ? "ok" : "bad"}">${tw.passed ? "Passes" : "Fails"}</span></small>` : "";
+    return `<td>${fmt(s.lstm, 2)}${u} vs ${fmt(s.baseline, 2)}${u}${limit === null ? "" : ` (limit ${fmt(limit, 1)}${u})`} <span class="tag ${verdict[0]}">${verdict[1]}</span>${twinLine}</td>`;
   }).join("")}</tr>`).join("");
   const passes = (s) => s && s.better && (!Number.isFinite(s.limit) || s.lstm <= s.limit);
   const wins = keys.map((k) => periods.filter((p) => passes(p.series.find((x) => x.key === k))).length);
   const total = `<tr><td><strong>LSTM passed in</strong></td>${wins.map((w) => `<td>${w} of ${periods.length}${w === periods.length ? "" : " (must be all)"}</td>`).join("")}</tr>`;
+  const twinWins = keys.map((k) => periods.filter((p) => (((twinPeriods.find((t) => t.first === p.first) || { series: {} }).series[k]) || {}).passed).length);
+  const twinTotal = twinPeriods.length ? `<tr><td><strong>Hybrid twin passed in</strong></td>${twinWins.map((w) => `<td>${w} of ${periods.length}</td>`).join("")}</tr>` : "";
   const left = periods[0].of && periods.length < periods[0].of ? `<p class="lab-note">${periods.length} of ${periods[0].of} periods scored; the rest follow.</p>` : "";
-  return `${left}<div class="table-wrap" tabindex="0" role="region" aria-label="Earlier periods"><table><thead>${head}</thead><tbody>${rows}${total}</tbody></table></div>`;
+  return `${left}<div class="table-wrap" tabindex="0" role="region" aria-label="Earlier periods"><table><thead>${head}</thead><tbody>${rows}${total}${twinTotal}</tbody></table></div>`;
 }
 
 /** The hybrid twin's training: for each forecast, training loss (solid) and checking loss (dashed) by epoch, log scale. */
@@ -496,12 +538,15 @@ export function drawTwin(canvas, training) {
   if (!values.length) { describe(canvas, "Hybrid twin training: no losses recorded."); return empty(ctx, width, height, "No losses recorded for the hybrid twin."); }
   const [lo, hi] = logRange(values);
   const most = Math.max(...keys.map((k) => training[k].length), 1);
-  const pad = { l: 58, r: 16, t: 14, b: 54 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const keyItems = [...keys.map((k, i) => ({ label: SERIES_NAMES[k] || k, color: LINE_COLORS[i % LINE_COLORS.length], kind: "box" })),
+    { label: "Training loss", color: COLORS.text }, { label: "Checking loss", color: COLORS.text, dash: [6, 4] }, { label: "Switch to fine-tuning", color: COLORS.muted, dash: [2, 3] }];
+  const keyHeight = legend(ctx, keyItems, 58, 2, width - 10);
+  const pad = { l: 58, r: 16, t: 12 + keyHeight, b: 40 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const X = (n) => pad.l + (most <= 1 ? 0 : ((n - 1) / (most - 1)) * W);
   const Y = (v) => pad.t + H - ((Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)) * H;
   ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1; ctx.fillStyle = COLORS.muted; ctx.textAlign = "right";
   for (let k = 0; k <= 4; k += 1) { const v = Math.pow(10, Math.log10(lo) + (k / 4) * (Math.log10(hi) - Math.log10(lo))), y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 3), pad.l - 6, y + 4); }
-  ctx.textAlign = "center"; ctx.fillText("epoch 1", pad.l + 24, height - 36); ctx.fillText(`epoch ${most}`, width - pad.r - 30, height - 36);
+  ctx.textAlign = "center"; ctx.fillText("epoch 1", pad.l + 24, height - 22); ctx.fillText(`epoch ${most}`, width - pad.r - 30, height - 22); ctx.fillText("Epoch", pad.l + W / 2, height - 6);
   keys.forEach((k, i) => {
     const points = training[k], color = LINE_COLORS[i % LINE_COLORS.length];
     for (const [column, dash] of [[2, []], [3, [6, 4]]]) {
@@ -513,9 +558,6 @@ export function drawTwin(canvas, training) {
     const switchAt = points.find((p, j) => j > 0 && p[1] !== points[j - 1][1]);
     if (switchAt) { ctx.setLineDash([2, 3]); ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(switchAt[0]), pad.t); ctx.lineTo(X(switchAt[0]), pad.t + H); ctx.stroke(); }
     ctx.setLineDash([]);
-    const x = pad.l + i * Math.max(140, W / keys.length);
-    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, height - 18); ctx.lineTo(x + 14, height - 18); ctx.stroke();
-    ctx.fillStyle = COLORS.muted; ctx.textAlign = "left"; ctx.fillText(SERIES_NAMES[k] || k, x + 18, height - 14);
   });
   const lastCheck = (k) => (training[k].filter((p) => Number.isFinite(p[3])).at(-1) || [])[3];
   describe(canvas, "Hybrid twin training loss and checking loss by epoch, log scale. Last checking loss: " + keys.map((k) => `${SERIES_NAMES[k] || k} ${fmt(lastCheck(k), 4)}`).join(", ") + ".");

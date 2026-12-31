@@ -612,6 +612,12 @@ def test_backups_can_be_deleted_and_storage_is_shown(client, monkeypatch, tmp_pa
     token = sign_in(client)
     page = client.get('/admin/backups').text
     assert 'Storage used' in page and 'Protected copy, always kept' in page and 'Delete backup' in page and 'Whole disk' in page and 'Within Market Mirror' in page
+    assert 'Memory used' in page and 'id="memory"' in page and page.index('Memory used') < page.index('Storage used') and 'forecasting library (PyTorch)' in page
+    from marketmirror.admin.pages.recovery import memory_chart
+    chart = memory_chart({'total_mb': 4096, 'used_mb': 1300, 'percent': 31.7}, [('Market Mirror site', 700), ('Database (MySQL)', 400)])
+    assert '32% <small>of 4.0 GB in use</small>' in chart and 'Whole server' in chart and 'What is using it' in chart and 'Market Mirror site <strong>734.0 MB' in chart
+    assert 'could not be read' in memory_chart({'total_mb': 0, 'used_mb': 0, 'percent': 0}, []) and 'What is using it' not in memory_chart({'total_mb': 10, 'used_mb': 1, 'percent': 10}, [])
+    assert '/admin/backups#memory' in client.get('/admin').text
     assert page.index('>Open</a>') < page.index('>Restore</button>') < page.rindex('Delete backup')
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': 'new.sql'}).status_code == 422
     assert client.post('/admin/recovery/delete', data={'token': token, 'backup': '../x.sql'}).status_code == 422

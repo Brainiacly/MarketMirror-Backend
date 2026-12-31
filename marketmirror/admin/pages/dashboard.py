@@ -78,7 +78,7 @@ def register(router, ctx):
                  + (f' · {len(ready)} ready to use' if ready else ''), badge=len(waiting)),
             tile('Latest system test', test_text, test_kind, '/admin/tests', ui.escape(test_when), badge=int(failed), bad=True),
             tile('Server', f'Memory {ram["percent"]:.0f}%' + (f' · Disk {disk}%' if disk is not None else ''),
-                 'bad' if ram['percent'] >= resources.CEILING or (disk or 0) >= 90 else 'warn' if ram['percent'] >= 70 or (disk or 0) >= 80 else 'ok', '/admin/backups',
+                 'bad' if ram['percent'] >= resources.CEILING or (disk or 0) >= 90 else 'warn' if ram['percent'] >= 70 or (disk or 0) >= 80 else 'ok', '/admin/backups#memory',
                  f'Last backup {last_backup}'),
         ]
         body = ui.heading('Dashboard', 'A number on a window means it has something for you. Select the window to see it.')

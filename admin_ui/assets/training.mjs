@@ -637,9 +637,13 @@ export function renderJobPick(doc, live, kind) {
   const running = list.length
     ? list.map((j, i) => `<option value="${esc(j.id)}"${!keep && j.id === shown ? " selected" : ""}>${list.length > 1 ? `${i + 1}. ` : ""}${esc(j.title)}</option>`).join("")
     : `<option value="">${kind === "test" ? "Last test" : "Last training"}</option>`;
-  const html = pick.savedHtml ? `<optgroup label="Running now">${running}</optgroup>${pick.savedHtml}` : running;
-  if (pick.innerHTML !== html) { pick.innerHTML = html; if (keep) pick.value = before; }
-  pick.disabled = list.length < 2 && !pick.savedHtml;
+  // A saved model that a running job is training or testing is that job: list it once, as the running one (its twin shows on the same charts).
+  const busy = new Set(list.map((j) => j.model).filter(Boolean));
+  const saved = busy.size ? pick.savedHtml.replace(/<option value="model:([0-9a-f]+)"[^>]*>[^<]*<\/option>/g, (whole, id) => (busy.has(id) ? "" : whole)) : pick.savedHtml;
+  const keepSaved = /<option/.test(saved) ? saved : "";
+  const html = keepSaved ? `<optgroup label="Running now">${running}</optgroup>${keepSaved}` : running;
+  if (pick.innerHTML !== html) { pick.innerHTML = html; if (keep) pick.value = before; if (keep && !pick.value && pick.options.length) pick.value = pick.options[0].value; }
+  pick.disabled = list.length < 2 && !keepSaved;
   const choices = [...(pick.options || [])].filter((o) => !o.disabled);
   return list.length;
 }

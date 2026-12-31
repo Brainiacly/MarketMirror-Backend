@@ -326,7 +326,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=29"></script>'''
+<script type="module" src="/static/training.mjs?v=30"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -354,7 +354,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=29"></script>'''
+<script type="module" src="/static/training.mjs?v=30"></script>'''
 
 
 def twin_rows(summary):
@@ -410,6 +410,11 @@ def register(router, ctx):
         version = request.query_params.get('model', '')
         # Training and testing can run at once. With several trainings, ?job= picks which one the graph follows; the newest otherwise.
         trains, tests = ctx.active(('train',)), ctx.active(('test',))
+
+        def model_of(j):
+            # The model a running job works on (a training's new model once its automatic test starts), so it is not listed twice.
+            found = j.get('model') or (ctx.testing_now(j) if j.get('kind') == 'train' else None)
+            return str(found) if found else None
         # A training that has moved on to testing its new model shows on the Test page too.
         tests = tests + [j for j, _ in ctx.testing_in_training() if j not in tests]
         wanted = request.query_params.get('job', '')
@@ -422,11 +427,11 @@ def register(router, ctx):
         live = {'running': bool(trains or tests), 'label': label, 'elapsed': int(time.monotonic() - job['started']) if job else None,
                 'test_label': ctx.describe(testing)['title'] if testing else None, 'ram': status['ram'], 'jobs': [{k: j[k] for k in ('id', 'title', 'state', 'mb', 'seconds')} for j in status['jobs']],
                 'queue': status['queue'], 'job': str(shown['id']) if shown else None,
-                'trainings': [{'id': str(j['id']), 'title': ctx.describe(j)['title'], 'seconds': int(time.monotonic() - j['started'])} for j in trains],
+                'trainings': [{'id': str(j['id']), 'title': ctx.describe(j)['title'], 'seconds': int(time.monotonic() - j['started']), 'model': model_of(j)} for j in trains],
                 'stop': ctx.stop_state(), 'test': str(testing['id']) if testing else None,
                 'shown_testing': str(shown['id']) if shown is not None and any(j is shown for j, _ in ctx.testing_in_training()) else None,
                 'tests': [{'id': str(j['id']), 'title': ctx.describe(j)['title'] + (' (testing its new model)' if j.get('kind') == 'train' else ''),
-                           'seconds': int(time.monotonic() - j['started'])} for j in tests]}
+                           'seconds': int(time.monotonic() - j['started']), 'model': model_of(j)} for j in tests]}
         if version:
             if not re.fullmatch(r'[0-9a-f]{32}', version):
                 raise HTTPException(422, 'Choose a saved model')

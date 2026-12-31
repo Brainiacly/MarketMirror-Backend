@@ -223,6 +223,7 @@ def test_the_automatic_test_after_training_shows_on_the_test_page(repo, client, 
                           f'Model testing started: {version}\nTesting 2/5: generating and reproducing frozen forecasts\n', encoding='utf-8')
     live = client.get('/admin/training/data?test=' + str(job['id'])).json()
     assert [t['id'] for t in live['live']['tests']] == [str(job['id'])] and 'testing its new model' in live['live']['tests'][0]['title']
+    assert live['live']['tests'][0]['model'] == version and live['live']['trainings'][0]['model'] == version, 'the page lists the new model once, as the running job'
     assert live['stage'] == {'number': 2, 'text': 'generating and reproducing frozen forecasts'}
     assert ctx.using(version) and 'Testing now…' in client.get('/admin/testing').text
     job['log'].write_text(job['log'].read_text() + 'Model testing finished: not eligible.\n', encoding='utf-8')

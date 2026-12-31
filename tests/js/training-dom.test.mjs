@@ -483,6 +483,14 @@ test('the arrows under the header move through what the charts show, and a train
   assert.equal(document.querySelector('[data-job-name]').textContent, 'B', 'the name beside the status follows too');
   delete document.mmPageSteps;
 
+  const solo = page(`<select data-job-select><option value="">Last training</option><optgroup label="Saved models" data-saved><option value="model:${'a'.repeat(32)}">A</option><option value="model:${'b'.repeat(32)}">B</option></optgroup></select>`).document;
+  t.renderJobPick(solo, { trainings: [{ id: '9', title: 'Testing model aaaaaaaa', model: 'a'.repeat(32) }] }, 'train');
+  const shownNow = [...solo.querySelector('select').options].map((o) => o.textContent);
+  assert.deepEqual(shownNow, ['Testing model aaaaaaaa', 'B'], 'the model a running job works on is listed once, as the running job');
+  const only = page(`<select data-job-select><option value="">Last test</option><optgroup label="Saved models" data-saved><option value="model:${'a'.repeat(32)}">A</option></optgroup></select>`).document;
+  t.renderJobPick(only, { tests: [{ id: '4', title: 'Testing model aaaaaaaa', model: 'a'.repeat(32) }] }, 'test');
+  assert.equal(only.querySelector('select').options.length, 1, 'one test running and nothing else: nothing to step through');
+
   const clicked = [];
   const doc = page('<div></div>').document;
   doc.defaultView.HTMLAnchorElement.prototype.click = function () { clicked.push(this.getAttribute('href')); };

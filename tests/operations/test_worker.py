@@ -205,3 +205,10 @@ def test_the_background_check_makes_the_daily_backup_and_reports_a_failure(repo,
     monkeypatch.setattr(backup_tools,'daily_backup',lambda:(_ for _ in ()).throw(OSError('disk full')))
     said.clear();worker.background(repo,said.append)
     assert said==['Daily backup failed: OSError: disk full']
+
+
+def test_the_idle_worker_and_scheduled_tests_do_not_load_pytorch():
+    import subprocess, sys
+    code = 'import sys, marketmirror.operations.worker, marketmirror.operations.scheduled_tests; print("torch" in sys.modules)'
+    out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=120)
+    assert out.stdout.strip() == 'False', out.stderr[-500:]

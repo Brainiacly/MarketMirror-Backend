@@ -9,7 +9,7 @@ from marketmirror.database.repository import Repository
 from marketmirror.database import read
 from marketmirror.operations import automation
 from marketmirror.operations import pipeline
-from marketmirror.forecasting.five_series import TARGETS
+from marketmirror.forecasting.evidence import TARGETS
 
 
 

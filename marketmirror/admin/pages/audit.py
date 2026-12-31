@@ -137,21 +137,24 @@ def register(router, ctx):
                                     'makes every 12-month forecast again month by month, turns each one back into a price, and measures the miss against the real price.</p>'
                                     '<p>The averages are then compared with the saved scores. "Matches" means they agree to at least 9 decimal places.</p>'
                                     '<p>The downturn test and earlier periods retrain the model, so their saved numbers are shown but not retrained here.</p>'))
+        from marketmirror.admin.pages import hybrid_view
+        from marketmirror.forecasting import hybrid
         rows = []
         for m in tested_models(repo):
+            twin = hybrid_view.cell(hybrid.for_model(ctx.root, m['id']))
             try:
                 result = checked(ctx.root, m)
             except Exception as exc:  # a broken file shows as a problem on this row, never as a broken page
                 rows.append([f'<a href="/admin/models/{m["id"]}/evidence">{ui.escape(name_of(m))}</a>', ui.when(m['metadata_json'].get('tested_at')), '—', '—',
-                             ui.status_tag('Could not check', 'bad') + f'<br><span class="hint">{ui.escape(type(exc).__name__)}</span>'])
+                             ui.status_tag('Could not check', 'bad') + f'<br><span class="hint">{ui.escape(type(exc).__name__)}</span>', twin])
                 continue
             different = [f['name'] for f in result['forecasts'].values() if not (f['lstm_matches'] and f['baseline_matches'] and f['method_matches'])]
             files = ui.status_tag('Unchanged', 'ok') if not result['problems'] else ui.status_tag('Changed', 'bad')
             lstm = sum(1 for f in result['forecasts'].values() if f['stored_method'] == 'lstm')
             rows.append([f'<a href="/admin/models/{m["id"]}/evidence">{ui.escape(name_of(m))}</a>', ui.when(m['metadata_json'].get('tested_at')), files,
-                         f'{lstm} of 5', ui.status_tag('All match', 'ok') if result['all_match'] else ui.status_tag(f'{len(different) or len(result["problems"])} different', 'bad')])
-        body += ui.card(f'Tested models ({len(rows)})', ui.table(['Model', 'Tested', 'Saved files', 'LSTM used for', 'Scores'], rows, 'Tested models')
-                        if rows else '<p>No tested models yet.</p>', 'models', note='Select a model to see every forecast behind its scores.')
+                         f'{lstm} of 5', ui.status_tag('All match', 'ok') if result['all_match'] else ui.status_tag(f'{len(different) or len(result["problems"])} different', 'bad'), twin])
+        body += ui.card(f'Tested models ({len(rows)})', ui.table(['Model', 'Tested', 'Saved files', 'LSTM used for', 'Scores', 'Hybrid twin (forecasts passing every period)'], rows, 'Tested models')
+                        if rows else '<p>No tested models yet.</p>', 'models', note='Select a model to see every forecast behind its scores and the side-by-side comparison with its hybrid twin.')
         return ctx.page('Score check', body, row, active='audit')
 
     @router.get('/admin/models/{version}/evidence')
@@ -159,16 +162,20 @@ def register(router, ctx):
         row = ctx.require(request)
         m = find(request.app.state.repo, version)
         result = checked(ctx.root, m)
-        body = ui.heading(f'Score check: {name_of(m)}', f'<a href="/admin/audit">All models</a> · <a href="/admin/models/{m["id"]}">Model page</a>')
+        body = ui.heading(f'Score check: {name_of(m)}', f'<a href="/admin/audit">All models</a> · <a href="/admin/models/{m["id"]}">Model page</a> · <a href="#twin">Side by side with the hybrid twin</a>')
         if result['problems']:
             body += ui.card('Saved files', ''.join(ui.message(ui.escape(p), 'error') for p in result['problems']), 'files')
+        from marketmirror.admin.pages import hybrid_view
+        from marketmirror.forecasting import hybrid
+        twin = hybrid_view.card(hybrid.for_model(ctx.root, m['id']))
         if not result['forecasts']:
-            return ctx.page('Score check', body, row, active='audit')
+            return ctx.page('Score check', body + twin, row, active='audit')
         verdict = ('Every score was worked out again and matches the saved score.' if result['all_match']
                    else 'Some recomputed numbers differ from the saved ones. The rows marked Different show where.')
         body += ui.card('Result', ui.message(verdict, 'ok' if result['all_match'] else 'error') + summary_table(result) + worked_example(result)
                         + ui.actions(f'<a class="btn btn-secondary" href="/admin/models/{m["id"]}/evidence.csv">Download</a>'), 'result',
                         note='Averages over every 12-month forecast in the test months. Home values and rent: percent miss of the price. Stock returns: miss in percentage points.')
+        body += twin
         split = result.get('split') or {}
         facts = [['Fit months', ' to '.join(split.get('fit', ['—']))], ['Checking months', ' to '.join(split.get('validation', ['—']))],
                  ['Test months', ' to '.join(split.get('holdout', ['—']))], ['Number precision', ui.escape(result.get('precision', '—'))],

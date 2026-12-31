@@ -560,6 +560,10 @@ def register(router, ctx):
                 ready = bool(meta.get('eligible') and meta.get('admin_tested'))
                 scores = (ui.dialog('See the scores', 'Scores for model ' + str(m['id'])[:8], f'<p>{ui.escape(score_line(meta))}</p>{accuracy(meta)}')
                           if meta.get('admin_tested') and meta.get('protocol') == 'five-v1' else '')
+                from marketmirror.admin.pages import hybrid_view
+                from marketmirror.forecasting import hybrid
+                twin = hybrid.for_model(ctx.root, m['id']) if meta.get('admin_tested') else None
+                scores += hybrid_view.short(twin, m['id'])
                 buttons = ui.actions(
                     ui.form('models/test', t, 'Test again' if meta.get('admin_tested') else 'Test', ident, 'secondary', disabled_reason=job_reason, land='test-model'),
                     ui.form('models/transition', t, 'Approve', ident + ui.hidden(action='approve'), 'primary',

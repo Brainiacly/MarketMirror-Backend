@@ -1,5 +1,5 @@
 # /marketmirror/forecasting/hybrid.py
-"""Side-by-side test of the hybrid forecaster against a tested model. Admin only and never published.
+"""The hybrid twin: every tested model is also trained the hybrid way and scored beside it. Admin only and never published.
 
 The hybrid is the plan written up on December 30, 2026: a damped-trend formula carries the steady part of each forecast, and a small LSTM
 learns only the formula's misses. The home-value LSTM first learns from the metro areas whose FHFA house price history moves most like
@@ -7,8 +7,8 @@ San Diego's, then is fine-tuned on San Diego. Each forecast month's correction i
 forecast falls back to the formula wherever the LSTM has not helped. Several copies with different seeds are combined by their median, and
 each range is set from validation misses so that about nine in ten real values should land inside it.
 
-It is scored on the reference model's own frozen data, on the same held-out months, earlier test periods and downturn, with the same
-12-month errors, baseline and limits, so the two columns on the comparison page are measured the same way. Older history (FHFA before
+The twin uses the model's own frozen data and its seed, and is scored on the same held-out months, earlier test periods and downturn with
+the same 12-month errors, baseline and limits, so the two columns on the Test page are measured the same way. Older history (FHFA before
 Zillow's home values, the BLS rent indexes before Zillow's rent) is used only to learn from; every score is on real Zillow months.
 """
 import io
@@ -24,7 +24,7 @@ from torch import nn
 from marketmirror.forecasting import five_series as fs
 from marketmirror.forecasting.test_settings import TestSettings
 
-SEEDS = 5
+SEEDS = 1
 LOOKBACK = 24
 HORIZON = 12
 NEIGHBORS = 40
@@ -90,7 +90,7 @@ def parse_metros(text):
 
 def load_metros(root, progress=print, fetch=None):
     """The FHFA metro file kept in runtime/hybrid, downloaded again when it is missing or older than 30 days. A failed download keeps the copy
-    already there; with no copy at all the side-by-side test runs without neighbor metros and says so."""
+    already there; with no copy at all the twin is trained without neighbor metros and says so."""
     import time
     path = folder(root) / METRO_FILE
     stale = not path.exists() or time.time() - path.stat().st_mtime > REFRESH_DAYS * 86400
@@ -281,7 +281,7 @@ def train_corrector(train_sets, check_set, fine_sets, seed, progress=lambda _: N
         best, best_state, wait = loss_of(check_set), {k: v.clone() for k, v in net.state_dict().items()}, 0
         for epoch in range(epochs):
             if stop_requested and stop_requested():
-                raise fs.Canceled('Side-by-side test canceled. Nothing was saved.')
+                raise fs.Canceled('Hybrid twin stopped. Nothing was saved for the twin.')
             order = torch.randperm(len(a))
             for i in range(0, len(a), BATCH):
                 idx = order[i:i + BATCH]
@@ -445,7 +445,7 @@ def forecast_series(key, g, real, inputs, fit_end, check_end, last, seeds, neigh
     windows = np.stack([rows['x'][o - LOOKBACK:o] for o in every]) if every else None
     corrections = []
     for n, seed in enumerate(seeds, 1):
-        progress(f'{NAMES[key]}: copy {n} of {len(seeds)}')
+        progress(f'Hybrid twin, {NAMES[key]}: training' + (f' copy {n} of {len(seeds)}' if len(seeds) > 1 else ''))
         predict = train_corrector(others + [train], check, [train], seed, progress, stop_requested)
         if predict is not None and windows is not None:
             corrections.append(predict(windows))
@@ -548,8 +548,9 @@ def passes(error, base, limit, test):
     return error is not None and base is not None and limit is not None and error <= limit and test.beats(error, base)
 
 
-def run(repo, version, progress=print, stop_requested=None, root=None, seeds=SEEDS, fetch=None):
-    """The whole side-by-side test for one tested model. Saves runtime/hybrid/latest.json and a dated copy; changes nothing else."""
+def run(repo, version, progress=print, stop_requested=None, root=None, seeds=None, fetch=None):
+    """The hybrid twin of one tested model: trained with the model's seed (or the seeds given) and scored on its test periods.
+    Saves runtime/hybrid/<version>.json; changes nothing else."""
     from marketmirror.core.config import ROOT
     from marketmirror.forecasting.artifact_paths import model_path
     from marketmirror.forecasting import test_settings as tests_config
@@ -560,7 +561,7 @@ def run(repo, version, progress=print, stop_requested=None, root=None, seeds=SEE
         raise ValueError('That model is not saved.')
     meta = record['metadata_json']
     if not meta.get('admin_tested'):
-        raise ValueError('Test this model first: the side-by-side test uses its test periods.')
+        raise ValueError('Test this model first: the hybrid twin uses its test periods.')
     frozen = model_path(root, meta['training_data_path']) if meta.get('training_data_path') else root / 'runtime' / 'models' / (version + '-five.json')
     if fs.sha(frozen) != meta['training_data_sha256']:
         raise ValueError('The model\'s frozen training data does not match its checksum.')
@@ -586,12 +587,13 @@ def run(repo, version, progress=print, stop_requested=None, root=None, seeds=SEE
     growth = {k: series_growth(a, axis, j[k], old.get(k, {}) if k in ('home', 'rent', 'stock') else {}) for k in fs.TARGETS}
     home_g = growth['home'][0]
     nat['home_growth'] = np.where(np.isfinite(home_g), home_g, 0.0)
-    seed_list = [1000 + 7919 * n for n in range(seeds)]
+    own = (meta.get('training_summary') or {}).get('seed')
+    seed_list = [int(x) for x in seeds] if seeds else [int(own) if isinstance(own, int) else 1000]
     periods = reference_periods(meta, months, tr, va)
     out = []
     most = 0
     for p_number, period in enumerate(periods, 1):
-        progress(f'Side by side {p_number} of {len(periods)}: {period["name"]}')
+        progress(f'Hybrid twin {p_number} of {len(periods)}: {period["name"]}')
         fit_end, check_end = axis.offset + period['fit_end'], axis.offset + period['check_end']
         last = axis.offset + period['end']
         base = fs.baseline(a, period['fit_end'])
@@ -628,20 +630,20 @@ def run(repo, version, progress=print, stop_requested=None, root=None, seeds=SEE
                         'current_mean': float(np.mean([r['current'] for r in rows if r['current'] is not None])) if any(r['current'] is not None for r in rows) else None}
     result = {'made_at': datetime.now(timezone.utc).isoformat(), 'reference': version, 'reference_name': meta.get('display_name') or version[:8],
               'seeds': seed_list, 'neighbors_used': most, 'notes': notes, 'periods': out, 'summary': summary,
-              'settings': {'lookback': LOOKBACK, 'horizon': HORIZON, 'hidden': HIDDEN, 'copies': seeds, 'neighbors': NEIGHBORS, 'coverage': COVERAGE},
+              'settings': {'lookback': LOOKBACK, 'horizon': HORIZON, 'hidden': HIDDEN, 'copies': len(seed_list), 'neighbors': NEIGHBORS, 'coverage': COVERAGE},
               'history_starts': {k: (min(v) if v else None) for k, v in old.items()}}
-    place = folder(root)
     text = json.dumps(result, indent=1, allow_nan=False, default=lambda v: None)
-    (place / f'side-by-side-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}.json').write_text(text, encoding='utf-8')
-    tmp = place / 'latest.tmp'
+    tmp = folder(root) / f'{version}.tmp'
     tmp.write_text(text, encoding='utf-8')
-    tmp.replace(place / 'latest.json')
-    progress('Side-by-side test finished')
+    tmp.replace(folder(root) / f'{version}.json')
     return result
 
 
-def latest(root):
-    path = folder(root) / 'latest.json'
+def for_model(root, version):
+    """The hybrid twin saved for a model, or None."""
+    if not isinstance(version, str) or not version.isalnum():
+        return None
+    path = folder(root) / f'{version}.json'
     if not path.exists():
         return None
     try:

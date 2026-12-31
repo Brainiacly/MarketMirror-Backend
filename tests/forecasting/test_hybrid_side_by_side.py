@@ -1,6 +1,6 @@
 # /tests/forecasting/test_hybrid_side_by_side.py
-# The hybrid side-by-side test: the formula, the safety weights, the FHFA metro file checks, and one real run against a tested model on a
-# small made-up market (a tiny network so it runs in seconds), scored on the model's own periods and saved without touching the model.
+# The hybrid twin: the formula, the safety weights, the FHFA metro file checks, and one real twin of a tested model on a small made-up
+# market (a tiny network so it runs in seconds), trained with the model's seed, scored on its periods and saved without touching the model.
 import json
 import numpy as np
 import pytest
@@ -77,7 +77,7 @@ def test_a_failed_download_keeps_the_saved_copy(tmp_path):
     assert 'the copy already saved is used' in said[-1]
 
 
-def test_a_real_side_by_side_run_uses_the_models_periods_and_changes_nothing(setup, monkeypatch):
+def test_a_real_twin_uses_the_models_seed_and_periods_and_changes_nothing(setup, monkeypatch):
     repo, root = setup
     monkeypatch.setattr(hy, 'EPOCHS', 3)
     monkeypatch.setattr(hy, 'FINE_EPOCHS', 2)
@@ -87,7 +87,7 @@ def test_a_real_side_by_side_run_uses_the_models_periods_and_changes_nothing(set
     fs.test_candidate(repo, record, progress=lambda _: None)
     before = next(m for m in repo.models() if m['id'] == version)['metadata_json']
     said = []
-    result = hy.run(repo, version, said.append, root=root, seeds=2, fetch=metro_text)
+    result = hy.run(repo, version, said.append, root=root, fetch=metro_text)
     after = next(m for m in repo.models() if m['id'] == version)['metadata_json']
     assert after == before, 'the tested model is not changed'
     kinds = [p['kind'] for p in result['periods']]
@@ -95,11 +95,13 @@ def test_a_real_side_by_side_run_uses_the_models_periods_and_changes_nothing(set
     hold = result['periods'][0]['series']['home']
     assert hold['current'] == pytest.approx(before['methods']['home']['lstm_error']) and hold['limit'] == before['methods']['home']['error_limit']
     assert hold['hybrid'] is not None and hold['origins'] > 0 and len(hold['weights']) == hy.HORIZON and all(0 <= w <= 1 for w in hold['weights'])
-    assert set(result['summary']) == set(fs.TARGETS) and result['neighbors_used'] == 5 and result['seeds'] == [1000, 8919]
+    assert set(result['summary']) == set(fs.TARGETS) and result['neighbors_used'] == 5 and result['seeds'] == [before['training_summary']['seed']] and result['settings']['copies'] == 1
     assert result['periods'][0]['neighbors'] and 'Metro' in result['periods'][0]['neighbors'][0]
-    saved = json.loads((root / 'runtime' / 'hybrid' / 'latest.json').read_text())
-    assert saved['reference'] == version and hy.latest(root)['made_at'] == result['made_at']
-    assert any(s.startswith('Side by side 1 of') for s in said) and said[-1] == 'Side-by-side test finished'
+    saved = json.loads((root / 'runtime' / 'hybrid' / f'{version}.json').read_text())
+    assert saved['reference'] == version and hy.for_model(root, version)['made_at'] == result['made_at'] and hy.for_model(root, '../x') is None
+    assert any(s.startswith('Hybrid twin 1 of') for s in said) and any(s.startswith('Hybrid twin, Home values (middle): training') for s in said)
+    two = hy.run(repo, version, root=root, seeds=[5, 6], fetch=metro_text, progress=said.append)
+    assert two['seeds'] == [5, 6] and any('copy 2 of 2' in s for s in said)
     assert any('BLS rent indexes are not downloaded' in n for n in result['notes'])
     with pytest.raises(ValueError, match='not saved'):
         hy.run(repo, 'f' * 32, root=root)

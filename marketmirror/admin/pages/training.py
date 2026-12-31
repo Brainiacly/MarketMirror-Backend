@@ -323,20 +323,16 @@ def training_dashboard(ctx, request, row, start=None):
   <div class="lab-controls">
 <div class="lab-buttons">{_with_stop(controls, icons)}</div>
   </div>
-  <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("training", "Training loss")}{_ring("validation", "Validation loss")}{_ring("best", "Best range average")}</div>
-  {_picker("trainView", "Training chart", (("loss", "Loss"), ("guess", "Guesses vs real"), ("errors", "Miss by output"), ("layout", "Model layout"), ("events", "What happened"), ("messages", "Messages")))}
+  <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("best", "Best range average")}</div>
+  {_picker("trainView", "Training chart", (("loss", "Loss"), ("errors", "Miss by output"), ("messages", "Messages")))}
   <div class="chart-views" id="trainViews">
 <article class="lab-panel wide" data-view="loss"><h3>This model: loss and alpha by epoch</h3><p class="lab-note">The key above the chart names every line. Lower loss is better; when checking loss rises while training loss keeps falling, the model is memorizing. The shaded band is the best range, whose middle epoch is saved.</p><canvas id="lossChart" height="340" role="img" aria-label="Loss by epoch"></canvas>
 <h3>Hybrid twin: loss by epoch</h3><p class="lab-note">Trained at the same time as this model, from the same data, seed and starting weights; it learns what the formula misses. One color per forecast; solid is training loss, dashed is checking loss.</p><canvas id="twinTrainChart" height="320" role="img" aria-label="Hybrid twin loss by epoch"></canvas></article>
-<article class="lab-panel wide" data-view="guess" hidden><h3>Guesses vs real, on the checking months</h3><p class="lab-note" id="trainGuessNote">Solid: what really happened each month (change in %). Dashed: the model's guess at this point in training. Shaded: the gap.</p>
-<div class="chips" id="trainSeries" role="group" aria-label="Output shown"></div><canvas id="trainGuessChart" height="300" role="img" aria-label="Real monthly changes against the model's guesses"></canvas></article>
 <article class="lab-panel wide" data-view="errors" hidden><h3>Average miss for each output, by epoch</h3><p class="lab-note">How far the guesses are from the real values on the checking months, in percentage points; each line should fall as the model learns.</p><canvas id="trainErrorChart" height="300" role="img" aria-label="Average miss for each output by epoch"></canvas></article>
-<article class="lab-panel wide" data-view="layout" hidden><h3>Model layout</h3><p class="lab-note">How the data flows through the network.</p><div id="architecture" class="arch"></div></article>
-<article class="lab-panel wide" data-view="events" hidden><h3>What happened</h3><p class="lab-note">Alpha changes, stops and saves, by epoch.</p><ol class="lab-events" id="trainEvents" tabindex="0" aria-label="What happened"><li>Nothing yet.</li></ol></article>
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=31"></script>'''
+<script type="module" src="/static/training.mjs?v=32"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -351,13 +347,10 @@ def testing_dashboard(ctx, request, row, settings_html=''):
   </header>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted (LSTM or baseline)")}{_ring("lstm", "LSTM qualified (baseline fallbacks do not count)")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <p class="message bad" id="testProblem" role="alert" hidden></p>
-  {_picker("testView", "Testing chart", (("retrain", "Retraining now"), ("holdout", "Guesses vs real"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("stages", "Stages"), ("messages", "Messages")))}
+  {_picker("testView", "Testing chart", (("retrain", "Retraining now"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("stages", "Stages"), ("messages", "Messages")))}
   <div class="chart-views" id="testViews">
 <article class="lab-panel wide" data-view="retrain"><h3>This model: the copy being retrained now</h3><p class="lab-note">Step 3 retrains copies on older years and on the months before the housing downturn. Solid: training loss. Dashed: checking loss, every 20 epochs. It moves while the test runs.</p><canvas id="refitChart" height="280" role="img" aria-label="The model's retrained copy, loss by epoch"></canvas>
 <h3>Hybrid twin: its copy being retrained now</h3><p class="lab-note">The twin retrains the same periods at the same time, the same way.</p><canvas id="twinRefitChart" height="280" role="img" aria-label="The hybrid twin's retrained copy, loss by epoch"></canvas></article>
-<article class="lab-panel wide holdout-panel" data-view="holdout" hidden><h3>Guesses vs real, on months the model never saw</h3><p class="lab-note" id="holdoutNote">Solid: what really happened. Dashed: the model's one-month guesses. Shaded: the gap between them. The pass and fail rules score 12-month forecasts; see Accuracy vs limits and Earlier periods.</p>
-<div class="chips" id="holdoutSeries" role="group" aria-label="Output shown"></div><canvas id="holdoutChart" height="300" role="img" aria-label="Actual held-out values against the model's predictions"></canvas>
-<p class="lab-note">Display only: the chart shows the same frozen weights the test scores. The pass and fail rules are unchanged.</p></article>
 <article class="lab-panel wide" data-view="accuracy" hidden><h3>This model and its hybrid twin against the limits</h3><p class="lab-note">Average 12-month miss on the newest held-out months: percent for home values and rent, points for stock returns. The key above the chart names each bar.</p><canvas id="accuracyChart" height="320" role="img" aria-label="Average miss: this model, its hybrid twin and the baseline"></canvas><h3>Every test period, both ways</h3><div id="twinTable"><p class="lab-note">No hybrid twin yet.</p></div></article>
 <article class="lab-panel wide" data-view="downturn" hidden><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="280" role="img" aria-label="Downturn test, LSTM against baseline"></canvas>
 <p class="lab-note">A copy of the model, started from the model's own seed and settings, is retrained only on the months before the decline. The forecast in use must pass here too: within the limit, and the LSTM below the baseline.</p></article>
@@ -366,7 +359,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=31"></script>'''
+<script type="module" src="/static/training.mjs?v=32"></script>'''
 
 
 def twin_rows(summary):

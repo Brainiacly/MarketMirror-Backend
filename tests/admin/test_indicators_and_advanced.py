@@ -50,7 +50,7 @@ def test_retired_indicators_appear_nowhere_an_administrator_works(repo):
     for name in ('Unemployment rate (U.S.)', 'Recession months', 'Building permits', 'Months of supply', 'U.S. unemployment'):
         assert name not in pages, name
     assert 'Unemployment rate (San Diego)' in pages
-    assert set(indicators.ACTIVE_KEYS) == set() and list(indicators.MARKET_EXTRAS) == ['rate30'], 'one input: the 30-year mortgage rate'
+    assert set(indicators.ACTIVE_KEYS) == set() and list(indicators.MARKET_EXTRAS) == ['rate30', 'rate30_change12', 'payment_burden'], 'the mortgage rate and the two inputs worked out from it'
     for kept in ('yield10', 'gas_west', 'unemployment_sd', 'treasury_long', 'cape', 'dividend_yield'):
         assert indicators.BY_KEY[kept].check_only and not indicators.BY_KEY[kept].retired, 'still downloaded'
     assert 'cpi' not in indicators.MARKET_EXTRAS and indicators.names(['cpi']) == ['Consumer Price Index'], 'old models that used the CPI still show its name'
@@ -233,3 +233,15 @@ def test_a_copied_model_keeps_an_input_that_is_now_only_kept_for_checking(repo, 
     with pytest.raises(ValueError, match='kept for reference'):
         indicators.save_chosen(repo, ['yield10'])
     assert indicators.copyable('cpi') and indicators.copyable('yield10') and not indicators.copyable('rent_cpi_us') and not indicators.copyable('rate30')
+
+
+def test_derived_inputs_are_offered_once_their_series_have_data(repo, monkeypatch):
+    from sqlalchemy import select
+    have = {'rate30'}
+    real_rows = repo.rows
+    monkeypatch.setattr(indicators, 'available', lambda r: {})
+    monkeypatch.setattr(repo, 'rows', lambda q: [{'source': s, 'n': 5} for s in have] if 'observation' in str(q) and 'count' in str(q).lower() else real_rows(q))
+    got = indicators.choices(repo)
+    assert 'rate30_change12' in got and 'payment_burden' not in got, 'the payment burden also needs home values and the CPI'
+    have |= {'home', 'cpi'}
+    assert 'payment_burden' in indicators.choices(repo)

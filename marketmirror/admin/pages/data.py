@@ -226,7 +226,7 @@ def register(router, ctx):
             raise HTTPException(404, 'Unknown indicator')
         info = indicators.BY_KEY[key]
         rows = request.app.state.repo.rows(select(observations).where(observations.c.source == key).order_by(observations.c.month))
-        lines = [f'# {info.name} ({info.unit}); {info.area}; source {info.page}', 'month,value'] + [f"{r['month']},{r['value']:.6g}" for r in rows]
+        lines = [f'# {info.name} ({info.unit}); {info.area}; source {info.page}', 'month,value'] + [f"{r['month']},{float(r['value'])!r}" for r in rows]
         return Response('\n'.join(lines) + '\n', media_type='text/csv', headers={'Content-Disposition': f'attachment; filename="{key}.csv"', 'Cache-Control': 'no-store'})
 
     @router.get('/admin/held')

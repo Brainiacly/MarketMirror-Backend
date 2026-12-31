@@ -16,6 +16,8 @@ def register(router, ctx):
     @router.get('/admin/tests')
     def tests_page(request: Request, log: str = 'jobs', runs_shown: str = 'all'):
         row = ctx.require(request)
+        log = log if log in LOGS else 'jobs'  # checked first: the value goes into links on this page
+        runs_shown = runs_shown if runs_shown in ('all', 'passed', 'failed') else 'all'
         repo = request.app.state.repo
         from marketmirror.operations import test_record
         runs = test_record.runs(repo)

@@ -575,7 +575,7 @@ def test_training_and_testing_are_separate(client):
     assert 'Test rules' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
     # Three tabs: the models to test first, then the live test, then the rules.
     assert testing.index('>New models (') < testing.index('>Watch a test</button>') < testing.index('>Test rules</button>')
-    assert testing.index('id="test-new"') < testing.index('id="test-watch"') < testing.index('holdoutChart') < testing.index('id="test-rules"') < testing.index('Start from a preset')
+    assert testing.index('id="test-new"') < testing.index('id="test-watch"') < testing.index('refitChart') < testing.index('id="test-rules"') < testing.index('Start from a preset')
     assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Default values' in testing
     assert '/static/training.mjs' in testing and 'href="/admin/testing"' in training
     assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '4.5', 'limit_home_24': '9', 'margin': '0', 'tolerance': '0',
@@ -1046,7 +1046,7 @@ def test_test_buttons_show_testing_now_and_land_on_the_test_charts(repo, client,
     with patch.object(Context, 'using', lambda self, v: v == 'b' * 32):
         assert 'Testing now…' in client.get('/admin/testing').text and 'Testing now…' in client.get('/admin/model-library').text
     train = client.get('/admin/models').text
-    assert 'class="start-train"' in train and 'Train models with random settings' not in train and 'id="trainView"' in train and 'Guesses vs real' in train and 'Miss by output' in train
+    assert 'class="start-train"' in train and 'Train models with random settings' not in train and 'id="trainView"' in train and 'Guesses vs real' not in train and 'Model layout' not in train and 'What happened' not in train and 'Miss by output' in train
 
 
 
@@ -1364,3 +1364,10 @@ def test_saved_models_list_deleted_models_kept_on_record(repo, client):
     gone = client.post('/admin/models/records/remove', data={'token': token, 'pick_' + 'b' * 32: '1'}, follow_redirects=False)
     assert gone.status_code == 303 and [m['id'] for m in repo.models()] == ['a' * 32]
     assert 'Deleted, kept on record' not in client.get('/admin/model-library').text
+
+
+def test_query_values_never_come_back_as_markup(client, repo):
+    sign_in(client)
+    attack = '"><script>alert(91)</script>'
+    for path in ('/admin/tests?log=', '/admin/tests?runs_shown=', '/admin/models?clone=', '/admin/testing?test=', '/admin/models?job=', '/admin/models?loaded='):
+        assert '<script>alert(91)' not in client.get(path + attack).text, path

@@ -208,7 +208,10 @@ def available(repo):
 
 # ---------- the inputs chosen for training (Train > Advanced settings > Model inputs) ----------
 INPUTS_KEY = 'training_inputs'
-MARKET_EXTRAS = {'rate30': '30-year mortgage rate'}
+MARKET_EXTRAS = {'rate30': '30-year mortgage rate', 'rate30_change12': 'Mortgage rate change over 12 months',
+                 'payment_burden': 'Payment burden (home price at that month\'s rate, against the CPI)'}
+# Worked out from published series rather than downloaded (five_series.DERIVED): offered once the series they are built from have data.
+BUILT_FROM = {'rate30_change12': ('rate30',), 'payment_burden': ('home', 'rate30', 'cpi')}
 # The CPI level is still used by every comparison, but not offered as a model input: it rises like a clock (correlation 0.97 with time) and every
 # test month is above anything seen in training. Saved models that used it keep working.
 NAMES_ALSO = {'rate15': '15-year mortgage rate', 'cpi': 'Consumer Price Index'}
@@ -219,8 +222,9 @@ def choices(repo):
     install(repo)
     from sqlalchemy import select, func
     from marketmirror.database.read import observation_view as observations
-    have = {r['source'] for r in repo.rows(select(observations.c.source, func.count().label('n')).where(observations.c.source.in_(tuple(MARKET_EXTRAS))).group_by(observations.c.source)) if r['n']}
-    out = {k: name for k, name in MARKET_EXTRAS.items() if k in have}
+    wanted = tuple(set(MARKET_EXTRAS) | {b for v in BUILT_FROM.values() for b in v})
+    have = {r['source'] for r in repo.rows(select(observations.c.source, func.count().label('n')).where(observations.c.source.in_(wanted)).group_by(observations.c.source)) if r['n']}
+    out = {k: name for k, name in MARKET_EXTRAS.items() if (k in have if k not in BUILT_FROM else all(b in have for b in BUILT_FROM[k]))}
     out.update({k: BY_KEY[k].name for k in available(repo) if k in ACTIVE_KEYS})
     return out
 

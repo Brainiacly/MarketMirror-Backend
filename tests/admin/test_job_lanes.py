@@ -161,8 +161,8 @@ def test_testing_page_charts_actual_against_predicted_with_the_settings_right_be
     assert not any(m.startswith('Chart {"step"') for m in parsed['test_messages'])
     sign_in(client)
     page = client.get('/admin/testing').text
-    assert page.index('Test rules') < page.index('id="holdoutChart"') < page.index('id="accuracyChart"')
-    assert 'pass and fail rules are unchanged' in page and 'data-job-select' in page
+    assert page.index('Test rules') < page.index('id="refitChart"') < page.index('id="accuracyChart"') and 'holdoutChart' not in page
+    assert 'Retraining now' in page and 'data-job-select' in page, 'the one-month guesses chart is gone: it looked good even when 12-month forecasts failed'
 
 
 def test_chart_lines_report_each_output_without_touching_the_scores():

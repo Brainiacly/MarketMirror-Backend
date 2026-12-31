@@ -156,3 +156,24 @@ def test_the_model_in_use_can_be_checked_against_todays_rules_without_changing_i
     import pytest
     with pytest.raises(ValueError):
         pipeline.check(repo, 'nope')
+
+
+def test_derived_inputs_are_worked_out_from_their_series_and_kept_frozen():
+    rows = [{'source': 'home', 'region': fs.CITY, 'month': m, 'value': 500000 + i * 1000} for i, m in enumerate(MONTHS)]
+    rows += [{'source': k, 'region': fs.CITY, 'month': m, 'value': 400000 + i * 900} for k in ('home_lower', 'home_upper') for i, m in enumerate(MONTHS)]
+    rows += [{'source': 'rent', 'region': fs.CITY, 'month': m, 'value': 2000 + i} for i, m in enumerate(MONTHS)]
+    rows += [{'source': 'stock', 'region': 'US', 'month': m, 'value': .01} for m in MONTHS]
+    rows += [{'source': 'rate30', 'region': 'US', 'month': m, 'value': 3 + i * .01} for i, m in enumerate(MONTHS)]
+    rows += [{'source': 'cpi', 'region': 'US', 'month': m, 'value': 250 + i * .5} for i, m in enumerate(MONTHS)]
+    months, a, series, features = fs.prepare(rows, ('rate30_change12', 'payment_burden'))
+    assert features[5:] == ('rate30_change12', 'payment_burden')
+    m = months[24]
+    assert series['rate30_change12'][m] == pytest.approx(.12), '12 months of +0.01 points'
+    i = 3 + 24 * .01
+    pay = (500000 + 24 * 1000) * (i / 1200) / (1 - (1 + i / 1200) ** -360)
+    assert series['payment_burden'][m] == pytest.approx(pay / (250 + 24 * .5))
+    assert months[5] not in series['rate30_change12'], 'no change before 12 months of rates exist'
+    again = [{'source': k, 'region': fs.CITY if k in ('home', 'home_lower', 'home_upper', 'rent') else 'US', 'month': mm, 'value': v} for k, s in series.items() for mm, v in s.items()]
+    _, b, frozen, _ = fs.prepare(again, features[5:])
+    assert np.allclose(a, b, equal_nan=True), 'a frozen copy (no CPI or rate rows) reads back exactly the same'
+    assert any(v < 0 for v in fs.derive('rate30_change12', {'rate30': {'2020-01': 4.0, '2021-01': 3.0}}).values()), 'a falling rate stays negative'

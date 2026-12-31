@@ -180,6 +180,8 @@ def import_zip(repo, data, root=None):
     with repo.engine.connect() as c:
         gone = {r['id'] for r in model_store.load(c, deleted=True)} - known  # deleted here earlier: their history is kept, so the files are restored to it
     grouped = {}
+    if sum(i.file_size for i in archive.infolist()) > MAX_IMPORT_BYTES * 2:
+        raise ValueError('The export unpacks to more than 400 MB, so it was not read.')
     for info in archive.infolist():
         if info.is_dir():
             continue

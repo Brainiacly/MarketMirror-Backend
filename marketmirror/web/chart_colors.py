@@ -104,7 +104,9 @@ def save(repo, data):
         raise ValueError(' '.join(found))
     with repo.engine.begin() as c:
         c.execute(delete(chart_colors))
-        c.execute(insert(chart_colors), [dict(role=k, color=v) for k, v in colors.items() if v != ROLES[k][1]])
+        rows = [dict(role=k, color=v) for k, v in colors.items() if v != ROLES[k][1]]
+        if rows:  # an empty list would become INSERT ... DEFAULT VALUES and fail: saving the default colors stores nothing
+            c.execute(insert(chart_colors), rows)
     return colors
 
 

@@ -32,7 +32,7 @@ def _discard(folder):
     root=(ROOT/'runtime'/'models').resolve()
     if folder.resolve().is_relative_to(root) and folder.resolve()!=root:shutil.rmtree(folder,ignore_errors=True)
 from marketmirror.data.indicators import KEYS as INDICATOR_KEYS, BY_KEY as INDICATORS
-OPTIONAL=('rate15','rate30','cpi')+INDICATOR_KEYS
+OPTIONAL=('rate15','rate30','cpi','rate30_change12','payment_burden')+INDICATOR_KEYS
 BASELINE_POLICY='carry-forward-v1'
 TOLERANCE=0.0
 STALL_RANGES=5  # ranges past the minimum without a better one before training stops
@@ -151,13 +151,38 @@ def restore_net(features,settings,state):
 def tensor_for(net,values):
     return torch.as_tensor(values,dtype=next(net.parameters()).dtype)
 
+# Inputs worked out from two or three published series, so the model sees the relationship directly instead of having to find it in 270 months:
+# the change in the 30-year mortgage rate over 12 months (a rate shock, in points), and the payment burden (the monthly payment on the middle home
+# value at that month's 30-year rate, divided by the CPI as a stand-in for incomes).
+DERIVED={'rate30_change12':('rate30',),'payment_burden':('home','rate30','cpi')}
+
+
+def derive(key,raw):
+    """One derived input by month from the raw series it is built from."""
+    rate=raw.get('rate30',{})
+    if key=='rate30_change12':
+        return {m:v-rate[str(pd.Period(m,'M')-12)] for m,v in rate.items() if str(pd.Period(m,'M')-12) in rate}
+    home,cpi=raw.get('home',{}),raw.get('cpi',{})
+    out={}
+    for m,price in home.items():
+        if m in rate and m in cpi and cpi[m]>0:
+            i=rate[m]/1200;payment=price*i/(1-(1+i)**-360) if i>0 else price/360
+            out[m]=payment/cpi[m]
+    return out
+
+
 def prepare(rows,optional=()):
     features=TARGETS+tuple(dict.fromkeys(optional))
-    if any(k not in ('rate15','rate30','cpi') and k not in INDICATORS for k in features[5:]):raise ValueError('Unknown optional feature')
-    series={k:{} for k in features}
+    if any(k not in ('rate15','rate30','cpi') and k not in INDICATORS and k not in DERIVED for k in features[5:]):raise ValueError('Unknown optional feature')
+    series={k:{} for k in features};raw={k:{} for k in ('home','rate30','cpi')}
     for row in rows:
         k=row['source'];m=row['month'];v=float(row['value'])
-        if k in series and row['region']==(CITY if k in ('home','home_lower','home_upper','rent') else 'US') and math.isfinite(v) and (v>-1 if k=='stock' else v>=0 if k in INDICATORS and INDICATORS[k].zero_ok else v>0):series[k][m]=v
+        if not math.isfinite(v):continue
+        if k in raw and row['region']==(CITY if k=='home' else 'US') and v>0:raw[k][m]=v
+        if k in series and k in DERIVED:series[k][m]=v;continue  # a frozen copy keeps the derived values themselves
+        if k in series and row['region']==(CITY if k in ('home','home_lower','home_upper','rent') else 'US') and (v>-1 if k=='stock' else v>=0 if k in INDICATORS and INDICATORS[k].zero_ok else v>0):series[k][m]=v
+    for k in features[5:]:
+        if k in DERIVED and not series[k]:series[k]=derive(k,raw)
     dates=[m for k in ('home','home_lower','home_upper','rent') for m in series[k]]
     if not dates:raise ValueError('No published housing data available')
     end=max(m for k in TARGETS for m in series[k]);months=pd.period_range(min(dates),end,freq='M').astype(str).tolist()
@@ -375,6 +400,8 @@ def input_tests(net,a,months,features,settings,mean,sd,tr,va,published):
     if not extra:return {'inputs':[],'passed':True,'note':'Trained on the five market series only.'}
     now={}
     for r in published:now.setdefault(r['source'],set()).add(r['month'])
+    for k,bases in DERIVED.items():
+        if all(now.get(b) for b in bases):now[k]=set.intersection(*(now[b] for b in bases)) if k=='payment_burden' else set(now[bases[0]])
     full=holdout_errors(net,a,settings,mean,sd,va);rows=[]
     for j,k in enumerate(extra,start=5):
         held=np.isfinite(a[va:,j]).sum();hidden=a.copy();hidden[va:,j]=np.nan

@@ -77,6 +77,17 @@ def create_app(repo=None, admin=True):
         if admin_context is not None: admin_context.close()
         if repo is None: app.state.repo.engine.dispose()
     app=FastAPI(title='Market Mirror',lifespan=lifespan)
+    from fastapi.exceptions import RequestValidationError
+    @app.exception_handler(RequestValidationError)
+    async def readable_validation_error(request,exc):
+        # A body that is not valid text (raw bytes) used to crash the standard 422 reply; the offending input is now shown as a short, safe string.
+        from fastapi.responses import JSONResponse
+        def safe(v):
+            if isinstance(v,(bytes,bytearray)):return v[:60].decode('utf-8','replace')
+            if isinstance(v,dict):return {str(k):safe(x) for k,x in v.items()}
+            if isinstance(v,(list,tuple)):return [safe(x) for x in v]
+            return v if isinstance(v,(str,int,float,bool,type(None))) else str(v)[:200]
+        return JSONResponse({'detail':[{k:safe(e.get(k)) for k in ('loc','msg','type','input') if k in e} for e in exc.errors()]},status_code=422,headers={'Cache-Control':'no-store'})
     # Public Pages origin; loopback preview is opt-in and development-only.
     origins=[]
     origin=os.getenv('MM_PUBLIC_FRONTEND_ORIGIN','').strip()

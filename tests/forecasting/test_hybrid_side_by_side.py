@@ -99,6 +99,8 @@ def test_a_real_twin_uses_the_models_seed_and_periods_and_changes_nothing(setup,
     assert result['periods'][0]['neighbors'] and 'Metro' in result['periods'][0]['neighbors'][0]
     saved = json.loads((root / 'runtime' / 'hybrid' / f'{version}.json').read_text())
     assert saved['reference'] == version and hy.for_model(root, version)['made_at'] == result['made_at'] and hy.for_model(root, '../x') is None
+    assert set(result['training']) == {'home', 'rent', 'stock'} and any(p[1] == 'fine-tuned on San Diego' for p in result['training']['home'])
+    assert any(s.startswith('TwinEpoch ') for s in said) and any(s.startswith('TwinResult ') and version in s for s in said)
     assert any(s.startswith('Hybrid twin 1 of') for s in said) and any(s.startswith('Hybrid twin, Home values (middle): training') for s in said)
     two = hy.run(repo, version, root=root, seeds=[5, 6], fetch=metro_text, progress=said.append)
     assert two['seeds'] == [5, 6] and any('copy 2 of 2' in s for s in said)

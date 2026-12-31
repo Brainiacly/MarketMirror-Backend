@@ -75,7 +75,8 @@ function drawLoss(canvas, data, hover) {
   if (!epochs.length) { describe(canvas, "Loss chart: no training recorded yet."); return empty(ctx, width, height, "No training recorded yet. Press Train new model above."); }
   const pad = { l: 58, r: 62, t: 16, b: 30 };
   const W = width - pad.l - pad.r, H = height - pad.t - pad.b;
-  const maxEpoch = Math.max(data.maximum || 0, epochs[epochs.length - 1].epoch, 1);
+  // The axis runs to the fewest epochs or as far as training went, whichever is longer; training past the fewest only continues while it improves.
+  const maxEpoch = Math.max(data.minimum || 0, epochs[epochs.length - 1].epoch, 1);
   const [lo, hi] = logRange(epochs.flatMap((e) => [e.training_loss, e.validation_loss]));
   const [alo, ahi] = logRange(epochs.map((e) => e.alpha));
   const X = (e) => pad.l + (e / maxEpoch) * W;
@@ -415,6 +416,10 @@ export function render(doc, data, hover = null) {
     drawHoldout(guess, g, chosen);
     if (data.train_chart) setText(doc, "trainGuessNote", `${SERIES_NAMES[chosen] || chosen}: the model's guesses at epoch ${data.train_chart.epoch.toLocaleString("en-US")} for ${data.train_chart.months.length} checking months, against what really happened (change in %).`);
   }
+  const twinChart = doc.getElementById("twinTrainChart");
+  if (twinChart && !twinChart.closest("[hidden]")) drawTwin(twinChart, data.twin_training || {});
+  const twinBox = doc.getElementById("twinTable");
+  if (twinBox) twinBox.innerHTML = twinTable(data.twin || [], data.twin_model);
   const errs = doc.getElementById("trainErrorChart");
   if (errs && !errs.closest("[hidden]")) drawErrors(errs, data.train_errors);
   if (doc.getElementById("downturnChart")) drawBars(doc.getElementById("downturnChart"), (data.downturn || []).filter((d) => d.covered).map((d) => ({ ...d, unit: "%" })), "No downturn results yet.");
@@ -480,6 +485,54 @@ export function periodTable(periods) {
   const total = `<tr><td><strong>LSTM passed in</strong></td>${wins.map((w) => `<td>${w} of ${periods.length}${w === periods.length ? "" : " (must be all)"}</td>`).join("")}</tr>`;
   const left = periods[0].of && periods.length < periods[0].of ? `<p class="lab-note">${periods.length} of ${periods[0].of} periods scored; the rest follow.</p>` : "";
   return `${left}<div class="table-wrap" tabindex="0" role="region" aria-label="Earlier periods"><table><thead>${head}</thead><tbody>${rows}${total}</tbody></table></div>`;
+}
+
+/** The hybrid twin's training: for each forecast, training loss (solid) and checking loss (dashed) by epoch, log scale. */
+export function drawTwin(canvas, training) {
+  const { ctx, width, height } = setup(canvas);
+  const keys = Object.keys(training).filter((k) => (training[k] || []).length);
+  if (!keys.length) { describe(canvas, "Hybrid twin training: none yet."); return empty(ctx, width, height, "The hybrid twin trains after the model's test, in the same job. Its loss appears here."); }
+  const values = keys.flatMap((k) => training[k].flatMap((p) => [p[2], p[3]])).filter((v) => Number.isFinite(v) && v > 0);
+  if (!values.length) { describe(canvas, "Hybrid twin training: no losses recorded."); return empty(ctx, width, height, "No losses recorded for the hybrid twin."); }
+  const [lo, hi] = logRange(values);
+  const most = Math.max(...keys.map((k) => training[k].length), 1);
+  const pad = { l: 58, r: 16, t: 14, b: 54 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  const X = (n) => pad.l + (most <= 1 ? 0 : ((n - 1) / (most - 1)) * W);
+  const Y = (v) => pad.t + H - ((Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)) * H;
+  ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1; ctx.fillStyle = COLORS.muted; ctx.textAlign = "right";
+  for (let k = 0; k <= 4; k += 1) { const v = Math.pow(10, Math.log10(lo) + (k / 4) * (Math.log10(hi) - Math.log10(lo))), y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 3), pad.l - 6, y + 4); }
+  ctx.textAlign = "center"; ctx.fillText("epoch 1", pad.l + 24, height - 36); ctx.fillText(`epoch ${most}`, width - pad.r - 30, height - 36);
+  keys.forEach((k, i) => {
+    const points = training[k], color = LINE_COLORS[i % LINE_COLORS.length];
+    for (const [column, dash] of [[2, []], [3, [6, 4]]]) {
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash); ctx.beginPath();
+      let started = false;
+      for (const p of points) { const v = p[column]; if (!Number.isFinite(v) || v <= 0) { started = false; continue; } started ? ctx.lineTo(X(p[0]), Y(v)) : ctx.moveTo(X(p[0]), Y(v)); started = true; }
+      ctx.stroke();
+    }
+    const switchAt = points.find((p, j) => j > 0 && p[1] !== points[j - 1][1]);
+    if (switchAt) { ctx.setLineDash([2, 3]); ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(switchAt[0]), pad.t); ctx.lineTo(X(switchAt[0]), pad.t + H); ctx.stroke(); }
+    ctx.setLineDash([]);
+    const x = pad.l + i * Math.max(140, W / keys.length);
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, height - 18); ctx.lineTo(x + 14, height - 18); ctx.stroke();
+    ctx.fillStyle = COLORS.muted; ctx.textAlign = "left"; ctx.fillText(SERIES_NAMES[k] || k, x + 18, height - 14);
+  });
+  const lastCheck = (k) => (training[k].filter((p) => Number.isFinite(p[3])).at(-1) || [])[3];
+  describe(canvas, "Hybrid twin training loss and checking loss by epoch, log scale. Last checking loss: " + keys.map((k) => `${SERIES_NAMES[k] || k} ${fmt(lastCheck(k), 4)}`).join(", ") + ".");
+  return true;
+}
+
+/** The model beside its hybrid twin: forecasts passing every period, and the average 12-month miss each way. */
+export function twinTable(rows, model) {
+  if (!rows.length) return '<p class="lab-note">No hybrid twin yet. It is trained and scored after the test, in the same job.</p>';
+  const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const num = (v, u) => (Number.isFinite(v) ? `${fmt(v, 2)}${u === "pts" ? " pts" : "%"}` : "—");
+  const body = rows.map((r) => {
+    const smaller = Number.isFinite(r.twin_mean) && Number.isFinite(r.model_mean) ? (r.twin_mean < r.model_mean ? '<span class="tag ok">Hybrid twin</span>' : '<span class="tag neutral">This model</span>') : "—";
+    return `<tr><td>${esc(r.name)}</td><td>${r.model_passed ?? 0} of ${r.periods ?? 0}</td><td>${r.twin_passed ?? 0} of ${r.periods ?? 0}</td><td>${num(r.model_mean, r.unit)}</td><td>${num(r.twin_mean, r.unit)}</td><td>${smaller}</td></tr>`;
+  }).join("");
+  const link = model && /^[0-9a-f]{32}$/.test(model) ? `<p class="lab-note"><a href="/admin/models/${model}/evidence#twin">Every period on Score check</a></p>` : "";
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Model and hybrid twin"><table><thead><tr><th scope="col">Forecast</th><th scope="col">This model passed</th><th scope="col">Hybrid twin passed</th><th scope="col">This model average miss</th><th scope="col">Hybrid twin average miss</th><th scope="col">Smaller average miss</th></tr></thead><tbody>${body}</tbody></table></div>${link}`;
 }
 
 /** Stop training and Stop testing work only while that kind of job runs; otherwise they are off, with the reason under them. */

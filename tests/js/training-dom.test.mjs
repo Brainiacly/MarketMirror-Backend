@@ -401,3 +401,34 @@ test('every admin chart has a written summary and its lines differ by pattern, n
   const dashes = errs.getContext().calls.filter((c) => c[0] === 'setLineDash').map((c) => JSON.stringify(c[1]));
   assert.ok(new Set(dashes).size >= 2, 'each output has its own line pattern');
 });
+
+test('the hybrid twin: its training loss for each forecast, and its scores beside the model\'s', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { document } = page('<canvas id="twin" height="300"></canvas>');
+  const canvas = document.getElementById('twin');
+  t.drawTwin(canvas, {});
+  assert.ok(canvas.getContext().calls.some((c) => c[0] === 'fillText' && /after the model's test/.test(c[1])), 'an empty chart says when the twin trains');
+  const training = { home: [[1, 'neighbors and San Diego', 0.9, 1.0], [2, 'neighbors and San Diego', 0.7, 0.8], [3, 'fine-tuned on San Diego', 0.6, 0.75]], rent: [[1, 'San Diego', 0.5, null], [2, 'San Diego', 0.4, 0.6]] };
+  assert.equal(t.drawTwin(canvas, training), true);
+  const calls = canvas.getContext().calls;
+  assert.ok(calls.some((c) => c[0] === 'fillText' && c[1] === 'Home values (middle)') && calls.some((c) => c[0] === 'fillText' && c[1] === 'Rent'));
+  assert.ok(calls.filter((c) => c[0] === 'setLineDash' && JSON.stringify(c[1]) === '[2,3]').length >= 1, 'the switch to fine-tuning is marked');
+  assert.match(canvas.getAttribute('aria-label') || canvas.textContent || '', /Last checking loss: Home values \(middle\) 0\.75/);
+  assert.match(t.twinTable([], null), /No hybrid twin yet/);
+  const html = t.twinTable([{ key: 'home', name: 'Home <values>', periods: 6, model_passed: 4, twin_passed: 6, model_mean: 3.1, twin_mean: 2.2, unit: '%' },
+    { key: 'stock', name: 'Stock returns', periods: 6, model_passed: 0, twin_passed: 0, model_mean: null, twin_mean: 4.4, unit: 'pts' }], 'a'.repeat(32));
+  assert.match(html, /Home &lt;values&gt;/);
+  assert.match(html, /4 of 6<\/td><td>6 of 6/);
+  assert.match(html, /3\.10%<\/td><td>2\.20%<\/td><td><span class="tag ok">Hybrid twin/);
+  assert.match(html, /—<\/td><td>4\.40 pts<\/td><td>—/);
+  assert.match(html, new RegExp(`/admin/models/${'a'.repeat(32)}/evidence#twin`));
+  assert.doesNotMatch(t.twinTable([{ key: 'home', name: 'H', periods: 1 }], '../x'), /evidence/);
+});
+
+test('the loss chart runs to the fewest epochs or as far as training went, not to the most allowed', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { document } = page('<section id="lab"><canvas id="lossChart" height="300"></canvas></section>');
+  t.render(document, { epochs: [{ epoch: 10, training_loss: 1, validation_loss: 1, alpha: 0.001 }, { epoch: 999, training_loss: 0.5, validation_loss: 0.6, alpha: 0.001 }], minimum: 1000, maximum: 3000 });
+  const labels = document.getElementById('lossChart').getContext().calls.filter((c) => c[0] === 'fillText').map((c) => String(c[1]));
+  assert.ok(labels.includes('1,000') && !labels.includes('3,000'), labels.join('|'));
+});

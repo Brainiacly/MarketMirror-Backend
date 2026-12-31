@@ -246,8 +246,9 @@ def samples(rows, ts, first, last, lookback=LOOKBACK):
     return x, np.where(mask, y, 0.0), mask
 
 
-def train_corrector(train_sets, check_set, fine_sets, seed, progress=lambda _: None, stop_requested=None):
-    """Learn the misses from every training set (neighbors and San Diego), stop on San Diego's validation misses, then fine-tune on San Diego."""
+def train_corrector(train_sets, check_set, fine_sets, seed, progress=lambda _: None, stop_requested=None, report=None):
+    """Learn the misses from every training set (neighbors and San Diego), stop on San Diego's validation misses, then fine-tune on San Diego.
+    report(stage, epoch, training loss, checking loss) is called after each epoch when given."""
     torch.manual_seed(seed)
     np.random.seed(seed % (2 ** 32))
     usable = [s for s in train_sets if s is not None and s[2].any()]
@@ -271,7 +272,7 @@ def train_corrector(train_sets, check_set, fine_sets, seed, progress=lambda _: N
             a, b, c = tensors(s)
             return float((((net(a) - b) ** 2) * c).sum() / c.sum())
 
-    def run(sets, epochs, rate):
+    def run(sets, epochs, rate, stage):
         nonlocal net
         xs = np.concatenate([s[0] for s in sets])
         all_y = np.concatenate([s[1] for s in sets])
@@ -283,6 +284,7 @@ def train_corrector(train_sets, check_set, fine_sets, seed, progress=lambda _: N
             if stop_requested and stop_requested():
                 raise fs.Canceled('Hybrid twin stopped. Nothing was saved for the twin.')
             order = torch.randperm(len(a))
+            total, count = 0.0, 0.0
             for i in range(0, len(a), BATCH):
                 idx = order[i:i + BATCH]
                 opt.zero_grad()
@@ -292,7 +294,11 @@ def train_corrector(train_sets, check_set, fine_sets, seed, progress=lambda _: N
                 loss = (((net(a[idx]) - b[idx]) ** 2) * weight).sum() / weight.sum()
                 loss.backward()
                 opt.step()
+                total += float(loss) * float(weight.sum())
+                count += float(weight.sum())
             now = loss_of(check_set)
+            if report:
+                report(stage, epoch + 1, total / count if count else None, now)
             if now is None:
                 best_state = {k: v.clone() for k, v in net.state_dict().items()}
                 continue
@@ -304,10 +310,10 @@ def train_corrector(train_sets, check_set, fine_sets, seed, progress=lambda _: N
                     break
         net.load_state_dict(best_state)
 
-    run(usable, EPOCHS, 3e-3)
+    run(usable, EPOCHS, 3e-3, 'neighbors and San Diego' if len(usable) > 1 else 'San Diego')
     fine = [s for s in fine_sets if s is not None and s[2].any()]
     if fine and len(usable) > len(fine):
-        run(fine, FINE_EPOCHS, 1e-3)
+        run(fine, FINE_EPOCHS, 1e-3, 'fine-tuned on San Diego')
 
     def predict(xw):
         with torch.no_grad():
@@ -428,7 +434,7 @@ def series_growth(a, axis, j, old):
     return g, real
 
 
-def forecast_series(key, g, real, inputs, fit_end, check_end, last, seeds, neighbor_rows=(), progress=lambda _: None, stop_requested=None):
+def forecast_series(key, g, real, inputs, fit_end, check_end, last, seeds, neighbor_rows=(), progress=lambda _: None, stop_requested=None, report=None):
     """One series in one test period: the formula fitted before fit_end, the LSTM trained on misses before fit_end and checked on
     [fit_end, check_end), safety weights from those validation months, then forecasts from every origin up to last."""
     formula = fit_formula(g, fit_end, constant=(key == 'stock'))
@@ -446,7 +452,7 @@ def forecast_series(key, g, real, inputs, fit_end, check_end, last, seeds, neigh
     corrections = []
     for n, seed in enumerate(seeds, 1):
         progress(f'Hybrid twin, {NAMES[key]}: training' + (f' copy {n} of {len(seeds)}' if len(seeds) > 1 else ''))
-        predict = train_corrector(others + [train], check, [train], seed, progress, stop_requested)
+        predict = train_corrector(others + [train], check, [train], seed, progress, stop_requested, report if n == 1 else None)
         if predict is not None and windows is not None:
             corrections.append(predict(windows))
     correction = np.median(np.stack(corrections), axis=0) if corrections else np.zeros((len(every), HORIZON))
@@ -592,6 +598,16 @@ def run(repo, version, progress=print, stop_requested=None, root=None, seeds=Non
     periods = reference_periods(meta, months, tr, va)
     out = []
     most = 0
+    training = {}
+
+    def reporter(key):
+        def report(stage, epoch, train_loss, check_loss):
+            points = training.setdefault(key, [])
+            clean = [v if v is not None and math.isfinite(v) else None for v in (train_loss, check_loss)]
+            point = [len(points) + 1, stage, *clean]
+            points.append(point)
+            progress('TwinEpoch ' + json.dumps({'series': key, 'n': point[0], 'stage': stage, 'epoch': epoch, 'train': point[2], 'check': point[3]}))
+        return report
     for p_number, period in enumerate(periods, 1):
         progress(f'Hybrid twin {p_number} of {len(periods)}: {period["name"]}')
         fit_end, check_end = axis.offset + period['fit_end'], axis.offset + period['check_end']
@@ -604,7 +620,7 @@ def run(repo, version, progress=print, stop_requested=None, root=None, seeds=Non
         for key in ('home', 'rent', 'stock'):
             g, real = growth[key]
             made[key] = forecast_series(key, g, real, [nat[n] for n in INPUTS[key] if np.isfinite(nat[n]).any()], fit_end, check_end, last, seed_list,
-                                        neighbor_rows if key == 'home' else (), progress, stop_requested)
+                                        neighbor_rows if key == 'home' else (), progress, stop_requested, reporter(key) if p_number == 1 else None)
         for key in TIERS:
             g_t, _ = growth[key]
             made[key] = {'paths': tier_paths(g_t, home_g, made['home']['paths'], fit_end), 'weights': made['home']['weights'], 'formula': {'kind': 'ratio to the middle tier'}, 'copies': made['home']['copies']}
@@ -631,7 +647,8 @@ def run(repo, version, progress=print, stop_requested=None, root=None, seeds=Non
     result = {'made_at': datetime.now(timezone.utc).isoformat(), 'reference': version, 'reference_name': meta.get('display_name') or version[:8],
               'seeds': seed_list, 'neighbors_used': most, 'notes': notes, 'periods': out, 'summary': summary,
               'settings': {'lookback': LOOKBACK, 'horizon': HORIZON, 'hidden': HIDDEN, 'copies': len(seed_list), 'neighbors': NEIGHBORS, 'coverage': COVERAGE},
-              'history_starts': {k: (min(v) if v else None) for k, v in old.items()}}
+              'history_starts': {k: (min(v) if v else None) for k, v in old.items()}, 'training': training}
+    progress('TwinResult ' + json.dumps({'version': version, 'summary': summary}, default=lambda v: None))
     text = json.dumps(result, indent=1, allow_nan=False, default=lambda v: None)
     tmp = folder(root) / f'{version}.tmp'
     tmp.write_text(text, encoding='utf-8')

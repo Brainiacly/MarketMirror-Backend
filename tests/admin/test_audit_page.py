@@ -62,5 +62,32 @@ def test_score_check_shows_each_model_beside_its_hybrid_twin(client, repo, tmp_p
     one = client.get(f'/admin/models/{version}/evidence').text
     assert 'This model passed' in one and '2.10%' in one and '3.10%' in one and 'Passes' in one and 'Fails' in one and '12 of 13 (92%; aim 90%)' in one
     assert 'Los Angeles (0.91)' in one and '&lt;check&gt;' in one and '<check>' not in one and '4.40 pts' in one and 'href="#twin"' in one
+    data = client.get(f'/admin/training/data?model={version}').json()
+    assert data['twin_model'] == version and data['twin'][0]['name'] == 'Home values (middle)' and data['twin'][0]['twin_passed'] == 1 and data['twin_training'] == {}
+    assert 'Hybrid twin' in client.get('/admin/models').text and 'id="twinTrainChart"' in client.get('/admin/models').text
     testing = client.get('/admin/testing').text
+    assert 'id="twinTable"' in testing
     assert 'Hybrid twin: 1 of 2 forecasts passed every period; this model 0 of 2.' in testing and f'/admin/models/{version}/evidence#twin' in testing
+
+
+def test_the_job_log_carries_the_twins_training_and_result():
+    from marketmirror.admin.pages.training import parse_job_log, twin_view
+    log = """
+=== Model training (current settings) started 2026-12-31T00:00:00 ===
+Epoch 1/3000: training loss 1.0; validation loss 1.1
+Model testing started: abc
+Hybrid twin: training the same model the hybrid way and scoring both on the same periods
+TwinEpoch {"series": "home", "n": 1, "stage": "neighbors and San Diego", "epoch": 1, "train": 0.9, "check": 1.0}
+TwinEpoch {"series": "home", "n": 2, "stage": "fine-tuned on San Diego", "epoch": 1, "train": NaN, "check": 0.8}
+TwinEpoch not json
+TwinResult {"version": "abc", "summary": {"home": {"name": "Home values (middle)", "periods": 6, "hybrid_passed": 5, "current_passed": 4, "hybrid_mean": 2.0, "current_mean": 3.0}}}
+"""
+    parsed = parse_job_log(log)
+    assert parsed['twin_training'] == {'home': [[1, 'neighbors and San Diego', 0.9, 1.0], [2, 'fine-tuned on San Diego', None, 0.8]]}
+    assert parsed['twin_result']['version'] == 'abc' and parsed['twin_messages'][0].startswith('Hybrid twin: training')
+    assert len(parsed['epochs']) == 1, 'twin epochs never mix into the model\'s own loss chart'
+    view = twin_view({'training': {'rent': [[1, 'San Diego', 1.0, 1.0]]}, 'summary': {}}, parsed, 'zzz')
+    assert view['twin_training']['home'] and view['twin_model'] == 'abc' and view['twin'][0]['twin_passed'] == 5 and view['twin'][0]['unit'] == '%'
+    saved = twin_view({'training': {'rent': [[1, 'San Diego', 1.0, 1.0]]}, 'summary': {'stock': {'name': 'Stock returns', 'periods': 1}}}, None, 'zzz')
+    assert saved['twin_training'] == {'rent': [[1, 'San Diego', 1.0, 1.0]]} and saved['twin_model'] == 'zzz' and saved['twin'][0]['unit'] == 'pts'
+    assert twin_view(None)['twin'] == [] and twin_view(None)['twin_model'] is None

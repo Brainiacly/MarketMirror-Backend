@@ -33,8 +33,22 @@ def parse_job_log(text):
     chart, train_chart, progress_points = {}, None, []
     live_accuracy, live_downturn, live_period = None, None, None
     refits, periods = {}, []
+    twin, twin_result, twin_messages = {}, None, []
     for line in section.splitlines():
         line = line.strip()
+        if line.startswith(('TwinEpoch ', 'TwinResult ')):
+            # The hybrid twin, trained after the model's test in the same job: its loss by epoch, then its scores beside the model's.
+            try:
+                point = json.loads(line.split(' ', 1)[1])
+                if line.startswith('TwinEpoch '):
+                    twin.setdefault(str(point['series']), []).append([int(point['n']), str(point.get('stage', '')), _finite(point.get('train')), _finite(point.get('check'))])
+                else:
+                    twin_result = point
+            except (ValueError, TypeError, KeyError, AttributeError):
+                pass
+            continue
+        if line.startswith('Hybrid twin'):
+            twin_messages.append(line[:300])
         if line.startswith(('Refit ', 'TestPeriod ')):
             # Step 3 as it runs: each retrained copy's loss every 20 epochs, and each earlier period's result as soon as it is scored.
             try:
@@ -115,6 +129,7 @@ def parse_job_log(text):
         if e['alpha'] is None:
             e['alpha'] = first_alpha
     return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:], 'test_messages': test_messages[-40:], 'test_chart': chart,
+            'twin_training': twin, 'twin_result': twin_result, 'twin_messages': twin_messages[-20:],
             'train_chart': train_chart, 'train_errors': progress_points[-200:], 'live_accuracy': live_accuracy, 'live_downturn': live_downturn, 'live_period': live_period,
             'live_refits': list(refits.values()) or None, 'live_periods': periods or None}
 
@@ -276,9 +291,10 @@ def training_dashboard(ctx, request, row, start=None):
   </div>
   <details class="review"><summary>Server memory</summary>{memory_meter(ram)}</details>
   <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("training", "Training loss")}{_ring("validation", "Validation loss")}{_ring("best", "Best range average")}</div>
-  {_picker("trainView", "Training chart", (("loss", "Loss"), ("guess", "Guesses vs real"), ("errors", "Miss by output"), ("layout", "Model layout"), ("events", "What happened"), ("messages", "Messages")))}
+  {_picker("trainView", "Training chart", (("loss", "Loss"), ("twin", "Hybrid twin"), ("guess", "Guesses vs real"), ("errors", "Miss by output"), ("layout", "Model layout"), ("events", "What happened"), ("messages", "Messages")))}
   <div class="chart-views" id="trainViews">
 <article class="lab-panel wide" data-view="loss"><h3>Loss and alpha by epoch</h3><p class="lab-note">Training loss (solid cyan line) and checking loss (dashed magenta line), log scale; lower is better. Thin amber line: alpha. Shaded band: the best range, whose middle epoch is saved.</p><canvas id="lossChart" height="320" role="img" aria-label="Loss by epoch"></canvas></article>
+<article class="lab-panel wide" data-view="twin" hidden><h3>Hybrid twin training</h3><p class="lab-note">The twin trained after the model's test, on the same data and seed: training loss (solid) and checking loss (dashed) for each forecast, log scale; lower is better. Home values first learn from similar metro areas, then are fine-tuned on San Diego (the dotted line marks the switch). Each line stops when its checking loss stops improving.</p><canvas id="twinTrainChart" height="320" role="img" aria-label="Hybrid twin loss by epoch"></canvas></article>
 <article class="lab-panel wide" data-view="guess" hidden><h3>Guesses vs real, on the checking months</h3><p class="lab-note" id="trainGuessNote">Solid: what really happened each month (change in %). Dashed: the model's guess at this point in training. Shaded: the gap.</p>
 <div class="chips" id="trainSeries" role="group" aria-label="Output shown"></div><canvas id="trainGuessChart" height="300" role="img" aria-label="Real monthly changes against the model's guesses"></canvas></article>
 <article class="lab-panel wide" data-view="errors" hidden><h3>Average miss for each output, by epoch</h3><p class="lab-note">How far the guesses are from the real values on the checking months, in percentage points; each line should fall as the model learns.</p><canvas id="trainErrorChart" height="300" role="img" aria-label="Average miss for each output by epoch"></canvas></article>
@@ -287,7 +303,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=26"></script>'''
+<script type="module" src="/static/training.mjs?v=27"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -305,7 +321,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
   </div>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted (LSTM or baseline)")}{_ring("lstm", "LSTM qualified (baseline fallbacks do not count)")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <p class="message bad" id="testProblem" role="alert" hidden></p>
-  {_picker("testView", "Testing chart", (("holdout", "Guesses vs real"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("stages", "Stages"), ("messages", "Messages")))}
+  {_picker("testView", "Testing chart", (("holdout", "Guesses vs real"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("twin", "Hybrid twin"), ("stages", "Stages"), ("messages", "Messages")))}
   <div class="chart-views" id="testViews">
 <article class="lab-panel wide holdout-panel" data-view="holdout"><h3>Guesses vs real, on months the model never saw</h3><p class="lab-note" id="holdoutNote">Solid: what really happened. Dashed: the model's one-month guesses. Shaded: the gap between them. The pass and fail rules score 12-month forecasts; see Accuracy vs limits and Earlier periods.</p>
 <div class="chips" id="holdoutSeries" role="group" aria-label="Output shown"></div><canvas id="holdoutChart" height="300" role="img" aria-label="Actual held-out values against the model's predictions"></canvas>
@@ -314,11 +330,33 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="downturn" hidden><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="280" role="img" aria-label="Downturn test, LSTM against baseline"></canvas>
 <p class="lab-note">A copy of the model, started from the model's own seed and settings, is retrained only on the months before the decline. The forecast in use must pass here too: within the limit, and the LSTM below the baseline.</p></article>
 <article class="lab-panel wide" data-view="periods" hidden><h3>Earlier periods</h3><p class="lab-note" id="periodNote">The model retrained on older years from its own starting weights and tested the same way. Every period must pass (NFR-MOD-03): within the limit, and the LSTM below the baseline. Each period appears as soon as it is scored.</p><div id="periodTable"><p class="lab-note">No earlier periods scored yet.</p></div></article>
+<article class="lab-panel wide" data-view="twin" hidden><h3>The model beside its hybrid twin</h3><p class="lab-note">After the test, the same job trains the model's hybrid twin with the same data and seed and scores both on the same periods by the same rule: within the limit and better than the baseline. Every period is shown on Score check.</p><div id="twinTable"><p class="lab-note">No hybrid twin yet.</p></div></article>
 <article class="lab-panel wide" data-view="stages" hidden><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=26"></script>'''
+<script type="module" src="/static/training.mjs?v=27"></script>'''
+
+
+def twin_rows(summary):
+    """The hybrid twin's scores beside the model's, one row per forecast, for the Test page."""
+    rows = []
+    for key, s in (summary or {}).items():
+        if not isinstance(s, dict):
+            continue
+        rows.append({'key': key, 'name': s.get('name') or SERIES.get(key, key), 'periods': s.get('periods'), 'model_passed': s.get('current_passed'),
+                     'twin_passed': s.get('hybrid_passed'), 'model_mean': _finite(s.get('current_mean')), 'twin_mean': _finite(s.get('hybrid_mean')),
+                     'unit': 'pts' if key == 'stock' else '%'})
+    return rows
+
+
+def twin_view(saved, parsed=None, version=None):
+    """The twin to show: what a running job has logged so far, or the twin saved for the model."""
+    parsed = parsed or {}
+    training = parsed.get('twin_training') or (saved or {}).get('training') or {}
+    result = parsed.get('twin_result') or ({'version': version, 'summary': saved['summary']} if saved else None)
+    return {'twin_training': training, 'twin': twin_rows((result or {}).get('summary')), 'twin_model': (result or {}).get('version'),
+            'twin_messages': parsed.get('twin_messages') or []}
 
 
 def register(router, ctx):
@@ -358,6 +396,8 @@ def register(router, ctx):
                 raise HTTPException(404, 'Model not found')
             matching=[j for j in tests if j.get('model')==version]
             view=model_view(m)
+            from marketmirror.forecasting import hybrid
+            view.update(twin_view(hybrid.for_model(ctx.root, m['id']), version=m['id']))
             selected_live=dict(live,running=bool(matching),test_label=ctx.describe(matching[-1])['title'] if matching else None)
             if matching:
                 parsed=parse_job_log(ctx.read_log(matching[-1],LOG_BYTES))
@@ -367,15 +407,17 @@ def register(router, ctx):
                 if parsed['live_downturn'] is not None:
                     view.update(downturn=parsed['live_downturn'], downturn_period=parsed['live_period'])
                 view.update(refits=parsed['live_refits'] or [], periods=parsed['live_periods'] or [])
+                if parsed['twin_training'] or parsed['twin_result']:
+                    view.update(twin_view(hybrid.for_model(ctx.root, m['id']), parsed, m['id']))
             return JSONResponse({'mode': 'model', 'live': selected_live, **view}, headers={'Cache-Control': 'no-store'})
         from marketmirror.forecasting.training_settings import load_saved
         settings, fewest = load_saved(repo)
         parsed = parse_job_log(ctx.read_log(shown, LOG_BYTES) if shown else ctx.job_log('train', LOG_BYTES))
-        live_scores = {}
+        live_scores, test_log = {}, {}
         if testing:
-            tested = parse_job_log(ctx.read_log(testing, LOG_BYTES))
-            live_scores = {k: tested[k] for k in ('live_accuracy', 'live_downturn', 'live_period', 'live_refits', 'live_periods') if tested[k] is not None}
-            parsed = dict(parsed, stage=tested['stage'], test_messages=tested['test_messages'], test_chart=tested['test_chart'], events=parsed['events'] + [e for e in tested['events'] if e['kind'] == 'stage'])
+            test_log = parse_job_log(ctx.read_log(testing, LOG_BYTES))
+            live_scores = {k: test_log[k] for k in ('live_accuracy', 'live_downturn', 'live_period', 'live_refits', 'live_periods') if test_log[k] is not None}
+            parsed = dict(parsed, stage=test_log['stage'], test_messages=test_log['test_messages'], test_chart=test_log['test_chart'], events=parsed['events'] + [e for e in test_log['events'] if e['kind'] == 'stage'])
         window = settings.patience
         ranges = ranges_from(parsed['epochs'], window)
         best = min(ranges, key=lambda r: r['average']) if ranges else None
@@ -383,7 +425,13 @@ def register(router, ctx):
         tested = [m for m in repo.models() if (m.get('metadata_json') or {}).get('admin_tested')]
         latest = max(tested, key=lambda m: (m.get('metadata_json') or {}).get('tested_at', ''), default=None)
         view = model_view(latest) if latest and not testing else None
-        return JSONResponse({'mode': 'live', 'live': live, **parsed, 'ranges': ranges, 'window': window, 'minimum': fewest,
+        from marketmirror.forecasting import hybrid
+        logged = test_log if testing else parsed
+        if not (logged.get('twin_training') or logged.get('twin_result')) and (parsed.get('twin_training') or parsed.get('twin_result')):
+            logged = parsed
+        twin = twin_view(hybrid.for_model(ctx.root, latest['id']) if latest else None, logged, latest['id'] if latest else None)
+        parsed = {k: v for k, v in parsed.items() if k not in ('twin_training', 'twin_result', 'twin_messages')}
+        return JSONResponse({'mode': 'live', 'live': live, **parsed, **twin, 'ranges': ranges, 'window': window, 'minimum': fewest,
                              'maximum': parsed['maximum'] or max(fewest, settings.max_epochs or fewest),
                              'best_epoch': (best['first'] + best['last']) // 2 if best else None,
                              'accuracy': live_scores.get('live_accuracy') or (view['accuracy'] if view else []),

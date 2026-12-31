@@ -132,3 +132,27 @@ def test_horizon_diagnostics_and_downturn_window_on_real_shapes():
     assert result['seed'] == 5 and any('downturn refit epoch 100' in s for s in said) and result['series']['home']['coverage_passed']
     metrics = fs.validation_metrics(net, a, SMALL, mean, sd, tr, va)
     assert set(metrics) == set(fs.TARGETS) and metrics['home']['months'] > 0
+
+
+def test_the_model_in_use_can_be_checked_against_todays_rules_without_changing_it(setup, monkeypatch):
+    from marketmirror.operations import pipeline
+    repo, root = setup
+    version = fs.train_candidate(repo, 12, settings=SMALL, progress=lambda _: None)
+    fs.test_candidate(repo, next(m for m in repo.models() if m['id'] == version), progress=lambda _: None)
+    before = next(m for m in repo.models() if m['id'] == version)
+    folder = (root / before['artifact']).parent
+    manifest = (folder / 'metadata.json').read_text()
+    said = []
+    got = pipeline.check(repo, version, progress=said.append)
+    after = next(m for m in repo.models() if m['id'] == version)
+    assert after['metadata_json'] == before['metadata_json'] and after['state'] == before['state'], 'the model and its saved test are untouched'
+    assert (folder / 'metadata.json').read_text() == manifest
+    saved = fs.check_result(version)
+    assert saved['checked_at'] and saved['methods'] == got['methods'] and set(saved['methods']) == set(fs.TARGETS)
+    assert [m['methods'][k]['lstm_error'] for m in (saved, before['metadata_json']) for k in ('home',)][0] == before['metadata_json']['methods']['home']['lstm_error'], \
+        'same frozen weights and data, same scores'
+    assert said[0] == 'Model check started: ' + version and said[-1].startswith('Model check finished:')
+    assert fs.check_result('f' * 32) is None
+    import pytest
+    with pytest.raises(ValueError):
+        pipeline.check(repo, 'nope')

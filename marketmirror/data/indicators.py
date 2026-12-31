@@ -225,6 +225,24 @@ def choices(repo):
     return out
 
 
+def copyable(key):
+    """An input a copy of a saved model may keep, though it is not offered for new designs: a series kept for checking, or the CPI or 15-year rate."""
+    return (key in BY_KEY and BY_KEY[key].check_only and key not in RENT_INDEXES) or key in NAMES_ALSO
+
+
+def usable(repo):
+    """Every input that can be trained with now: the offered ones, plus those a copied model may keep, when they have data."""
+    install(repo)
+    from sqlalchemy import select, func
+    from marketmirror.database.read import observation_view as observations
+    out = dict(choices(repo))
+    extras = tuple(NAMES_ALSO)
+    have = {r['source'] for r in repo.rows(select(observations.c.source, func.count().label('n')).where(observations.c.source.in_(extras)).group_by(observations.c.source)) if r['n']}
+    out.update({k: NAMES_ALSO[k] for k in extras if k in have})
+    out.update({k: BY_KEY[k].name for k in available(repo) if copyable(k)})
+    return out
+
+
 def chosen(repo):
     install(repo)
     from marketmirror.operations import automation

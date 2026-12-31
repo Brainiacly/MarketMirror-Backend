@@ -224,3 +224,12 @@ def test_every_reset_box_starts_unchecked_and_the_purge_keeps_only_sign_in(repo,
     assert len(repo.rows(select(schema.admins))) == 1 and client.get('/admin/settings').status_code == 200
     events = repo.rows(select(schema.events))
     assert len(events) == 1 and 'purged the application database (backup before.sql)' in events[0]['description']
+
+
+def test_a_copied_model_keeps_an_input_that_is_now_only_kept_for_checking(repo, monkeypatch):
+    fake(monkeypatch, [FakeAdapter('yield10', [('2020-03', 1.5), ('2020-04', 0.7)])])
+    indicators.download(repo, progress=lambda _: None, backup_fn=lambda: None, force=True)
+    assert 'yield10' not in indicators.choices(repo) and indicators.usable(repo)['yield10'] == '10-year Treasury yield', 'a clone may still train with it'
+    with pytest.raises(ValueError, match='kept for reference'):
+        indicators.save_chosen(repo, ['yield10'])
+    assert indicators.copyable('cpi') and indicators.copyable('yield10') and not indicators.copyable('rent_cpi_us') and not indicators.copyable('rate30')

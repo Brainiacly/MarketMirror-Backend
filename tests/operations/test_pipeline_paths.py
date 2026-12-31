@@ -152,6 +152,7 @@ def test_missing_inputs_stop_training_and_automatic_testing_can_be_off(training,
     repo, trained = training
     from marketmirror.data import indicators
     monkeypatch.setattr(indicators, 'chosen', lambda r: ('yield10',))
+    monkeypatch.setattr(indicators, 'usable', lambda r: {})
     with pytest.raises(ValueError, match='Chosen inputs have no downloaded data'):
         pipeline.train(repo, 1000, lambda _: None)
     monkeypatch.setattr(indicators, 'chosen', lambda r: ())

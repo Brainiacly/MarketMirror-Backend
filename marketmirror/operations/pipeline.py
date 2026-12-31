@@ -202,6 +202,8 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         from marketmirror.data import indicators
         optional = tuple(once['inputs']) if settings_file and isinstance(once.get('inputs'), list) else indicators.chosen(repo)
         have = indicators.choices(repo)
+        if any(k not in have for k in optional):
+            have = indicators.usable(repo)  # a copied model may keep an input that is only kept for checking now
         missing = [k for k in optional if k not in have]
         if missing:
             raise ValueError('Chosen inputs have no downloaded data: ' + ', '.join(indicators.names(missing)) + '. Download them on Data updates, or untick them in Train > Advanced settings > Model inputs.')
@@ -311,6 +313,21 @@ def retrain(repo, progress=print, stop_requested=None):
         except ValueError as exc:
             progress(f'Retraining {step["from"][:8]} skipped: {exc}')
     return made
+
+
+def check(repo, version, progress=print, stop_requested=None):
+    """Run every test on a saved model, the one in use included, against today's rules, without changing the model or its saved scores."""
+    from marketmirror.forecasting.five_series import test_candidate
+    if not re.fullmatch(r'[0-9a-f]{32}', str(version)):
+        raise ValueError('Invalid model version')
+    row = next((m for m in repo.models() if m['id'] == version), None)
+    if row is None or row['metadata_json'].get('protocol') != 'five-v1':
+        raise ValueError('Choose a saved model to check')
+    with model_job(f'model-{version}'):
+        progress('Model check started: ' + version)
+        meta = test_candidate(repo, row, stoppable(progress, stop_requested), stop_requested, check=True)
+        progress('Model check finished: ' + ('would pass today' if meta.get('eligible') else 'would not pass today'))
+        return meta
 
 
 def test(repo, version, progress=print, stop_requested=None):

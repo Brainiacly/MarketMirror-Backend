@@ -224,8 +224,10 @@ def recipe_fields(repo, settings, epochs, inputs, exact=None, ident='clone'):
             out += ui.field(label, ui.number(name, kind, rest[0], values[name], rest[1]))
     out += ''.join(ui.field(label, ui.number(name, lo, hi, values[name], step)) for name, label, lo, hi, step in EXPERT) + '</div>'
     out += start_values.editor(settings, 5 + len(inputs), ident, exact)
-    have = indicators.choices(repo)
-    picks = ''.join(f'<li>{ui.check("input_" + k, indicators.names([k])[0], k in inputs)}</li>' for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if k in have)
+    have = indicators.usable(repo)
+    keys = list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) + [k for k in inputs if indicators.copyable(k)]
+    picks = ''.join(f'<li>{ui.check("input_" + k, indicators.names([k])[0] + ("" if k in indicators.MARKET_EXTRAS or k in indicators.ACTIVE_KEYS else " (this model\'s input, kept for checking)"), k in inputs)}</li>'
+                    for k in dict.fromkeys(keys) if k in have)
     gone = [k for k in inputs if k not in have]
     return (out + '<h3>Model inputs</h3><p class="note">The five market series are always used.'
             + (f' Not available now, so left out: {ui.escape(", ".join(indicators.names(gone)))}.' if gone else '') + '</p>'
@@ -546,6 +548,38 @@ def register(router, ctx):
         tested = m['metadata_json'].get('tested_at') or ''
         return report['error'] if str(report.get('tested_at', '')) > tested else None
 
+    def in_use_check(models, t):
+        """The model in use, checked against today's rules on its own frozen data and weights: the same test a new model gets, kept apart, so the
+        model and the scores it was approved with are never changed."""
+        from marketmirror.forecasting.five_series import check_result
+        live = next((m for m in models if m['state'] == 'approved'), None)
+        if live is None or live['metadata_json'].get('protocol') != 'five-v1':
+            return ''
+        busy = ctx.model_lock_reason() or ('This model is being checked now.' if ctx.using(live['id']) else None)
+        button = ui.form('models/check', t, 'Check it against today\'s rules', ui.hidden(version=live['id']), 'secondary', disabled_reason=busy, land='test-model')
+        got = check_result(live['id'])
+        if not got:
+            summary = '<p>Not checked yet. The check runs every test a new model gets, on this model\'s own frozen data and weights, so the answer is exact.</p>'
+        else:
+            names = {'home': 'Home values (middle)', 'home_lower': 'Home values (lower)', 'home_upper': 'Home values (upper)', 'rent': 'Rent', 'stock': 'Stock returns'}
+            plain = {'lstm': ui.status_tag('LSTM', 'ok'), 'statistical': ui.status_tag('Baseline', 'warn'), 'none': ui.status_tag('No forecast', 'bad')}
+            methods, saved = got.get('methods') or {}, live['metadata_json'].get('methods') or {}
+            down = ((got.get('downturn_evaluation') or {}).get('series')) or {}
+            past = (got.get('past_periods') or {}).get('periods') or []
+            out = []
+            for k, name in names.items():
+                m = methods.get(k) or {}
+                won = sum(1 for p in past if ((p.get('series') or {}).get(k) or {}).get('lstm_better'))
+                d = down.get(k) or {}
+                miss = f'{d["lstm"]:.1f}% vs baseline {d["statistical"]:.1f}%' if isinstance(d.get('lstm'), (int, float)) and isinstance(d.get('statistical'), (int, float)) else '—'
+                out.append([ui.escape(name), plain.get((saved.get(k) or {}).get('method'), '—'), plain.get(m.get('method'), '—'), f'{won} of {len(past)}', miss])
+            verdict = ('Would pass today\'s rules.' if got.get('eligible') else 'Would not pass today\'s rules. It keeps serving visitors as approved; nothing about it was changed.')
+            summary = (ui.message(verdict, 'ok' if got.get('eligible') else 'warn')
+                       + ui.table(['Forecast', 'Approved with', 'Today\'s rules', 'Earlier periods won', 'Downturn miss'], out, 'Model in use, checked')
+                       + f'<p class="hint">Checked {ui.when(got.get("checked_at"))}.</p>')
+        return ui.card(f'Model in use: {full_name(live)}', summary + ui.actions(button), 'in-use-check',
+                       note='Checks the model visitors see with the same tests and today\'s rules, without changing it. No clone needed: its weights and data are frozen, so the result is exact.')
+
     def result_words(m):
         """A model's test result in plain words, and the color of its tag."""
         meta = m['metadata_json']
@@ -628,6 +662,7 @@ def register(router, ctx):
                           else '<p>No new models. Train one on <a href="/admin/models">Train</a>.</p>', 'candidates',
                           note='Testing the same model again gives the same scores: its weights and data are frozen, and the test checks they still match. Train a new model to get new scores. Models that pass also show on Saved models.')
             watch = ui.card('Watch a test', testing_dashboard(ctx, request, row), 'test-model')
+            body += in_use_check(models, t)
             body += ui.tabs('testTabs', [('test-new', f'New models ({len(rows)})', new), ('test-watch', 'Watch a test', watch), ('test-rules', 'Test rules', rules)], 'Testing')
             return ctx.page('Test', body, row, active='testing')
         groups = {key: [m for m in models if section_of(m) == key] for key, _ in SECTIONS}
@@ -997,8 +1032,10 @@ def register(router, ctx):
             settings, epochs = fewest_checked(data)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        have = indicators.choices(repo)
-        inputs = [k for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if data.get('input_' + k) and k in have]
+        have = indicators.usable(repo)
+        own = (recipe_of(found['metadata_json']) or {}).get('inputs') or []
+        keys = list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) + [k for k in own if indicators.copyable(k)]
+        inputs = [k for k in dict.fromkeys(keys) if data.get('input_' + k) and k in have]
         try:
             start_values.check(settings, 5 + len(inputs))
         except ValueError as exc:
@@ -1055,6 +1092,8 @@ def register(router, ctx):
         unknown = [x for x in inputs if x not in indicators.KEYS and x not in indicators.MARKET_EXTRAS and x not in indicators.NAMES_ALSO]
         if unknown:
             raise ValueError('The file names inputs this site does not have: ' + ', '.join(unknown))
+        # Inputs kept only for checking now are not offered for new designs; the model's own Clone window still trains with them.
+        inputs = [x for x in inputs if not indicators.copyable(x)]
         missing = [x for x in inputs if x not in indicators.choices(repo)]
         if missing:
             raise ValueError('These inputs have no downloaded data yet: ' + ', '.join(indicators.names(missing)) + '. Tick them under Update data on Data updates first.')
@@ -1255,6 +1294,15 @@ def register(router, ctx):
             lines = epochs_file.read_text(encoding='utf-8').splitlines()
             body += ui.card('Training by epoch', ui.output('epochs', '\n'.join(lines[:1] + lines[-200:]), 'Training by epoch'), note='The last 200 epochs: training loss, validation loss, gradient and learning rate.')
         return body
+
+    @router.post('/admin/models/check')
+    async def model_check(request: Request):
+        _, data = await ctx.protected(request)
+        version = data.get('version', '')
+        if not re.fullmatch(r'[0-9a-f]{32}', version) or not any(m['id'] == version for m in request.app.state.repo.models()):
+            raise HTTPException(422, 'Choose a saved model.')
+        ctx.start_job(f'Model tests for {version[:8]} (check only, model unchanged)', ['check', version], stoppable=True, repo=request.app.state.repo)
+        return ctx.back('/admin/testing#test-model')
 
     @router.post('/admin/models/test')
     async def model_test(request: Request):

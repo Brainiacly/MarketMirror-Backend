@@ -712,7 +712,9 @@ def test_models_page_lists_every_model(repo, client):
     model(repo, 'b' * 32, 'retired', admin_tested=True, eligible=True)
     page = client.get('/admin/model-library').text
     assert 'In use now' in page and 'Can be used (' in page and 'Use this model' in page and '<h1 class="top-title">Saved models</h1>' in page
-    assert 'Earlier and rejected models' not in client.get('/admin/models').text and 'Model in use' not in client.get('/admin/testing').text
+    assert 'Earlier and rejected models' not in client.get('/admin/models').text
+    testing = client.get('/admin/testing').text
+    assert 'id="in-use-check"' in testing and 'New models (0)' in testing, 'the model in use is offered a check on Test, never listed as a new model'
 
 
 def test_automatic_testing_after_training_can_be_turned_off(client):

@@ -772,7 +772,7 @@ def official_checks(repo,version,net,months,a,series,features,settings,mean,sd,t
             'available':sorted(available),'inputs':inputs,'eligible':eligible,'first_test':first_test}
 
 
-def _test_candidate(repo,record,progress=print,stop_requested=None):
+def _test_candidate(repo,record,progress=print,stop_requested=None,check=False):
     from marketmirror.data import indicators as _ind;_ind.install(repo)  # a model may use a series an administrator added
     def stage(text):
         if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
@@ -797,6 +797,12 @@ def _test_candidate(repo,record,progress=print,stop_requested=None):
     methods,inputs,reproduced,downturn,compatible,eligible,stored,first_test,periods=(checks[k] for k in ('methods','inputs','reproduced','downturn','compatible','eligible','stored','first_test','past_periods'))
     meta.update(methods=methods,split_months={'first':months[va],'last':months[-1]},past_periods=periods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
     if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
+    if check:
+        # A check of a model (the one in use, say) against today's rules: the result is kept on its own and the model is not changed.
+        meta['checked_at']=meta['tested_at'];folder=ROOT/'runtime'/'checks';folder.mkdir(parents=True,exist_ok=True)
+        tmp=folder/(version+'.tmp');tmp.write_text(json.dumps(meta,indent=1,allow_nan=False,default=str),encoding='utf8');tmp.replace(folder/(version+'.json'))
+        if twin:finish_twin_checks(twin,version,meta,test,progress)
+        progress('Checked against today\'s rules; the model and its saved test are unchanged. '+meta['reason']);return meta
     with repo.engine.begin() as c:
         latest=model_store.load(c,lock=True,ident=version)
         meta.pop('display_name',None)
@@ -851,16 +857,23 @@ def finish_twin_checks(twin,version,meta,test,progress):
     return result
 
 
-def test_candidate(repo,record,progress=print,stop_requested=None):
-    try:return _test_candidate(repo,record,progress,stop_requested)
+def test_candidate(repo,record,progress=print,stop_requested=None,check=False):
+    try:return _test_candidate(repo,record,progress,stop_requested,check)
     except Canceled:raise
     except Exception as exc:
+        if check:raise
         path=model_path(ROOT,record['artifact']).parent
         if path.is_relative_to((ROOT/'runtime'/'models').resolve()) and path.is_dir() and record['id'] in path.name:
             write_report(path,'TestingSummary.txt',{'model':record['id'],'eligible':False,'error':f'{type(exc).__name__}: {exc}','tested_at':datetime.now(timezone.utc).isoformat()})
         raise
 
 
+
+
+def check_result(version):
+    """The last check of a model against today's rules, or None."""
+    try:return json.loads((ROOT/'runtime'/'checks'/(version+'.json')).read_text(encoding='utf8'))
+    except (OSError,ValueError):return None
 
 
 def delete_model(repo,version):

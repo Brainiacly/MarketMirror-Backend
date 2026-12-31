@@ -360,3 +360,27 @@ def test_a_loaded_settings_file_offers_adjust_or_go_to_training(client):
     page = client.get('/admin/models?loaded=1').text
     assert 'Settings loaded from the file.' in page and 'href="#settings-form">Adjust settings' in page and 'href="#train-model">Go to training' in page and 'id="settings-form"' in page
     assert 'Settings loaded from the file.' not in client.get('/admin/models').text
+
+
+def test_the_model_in_use_can_be_checked_from_the_test_page(client, repo, processes, monkeypatch, tmp_path):
+    import json
+    from tests.admin.test_admin_pages import model
+    from marketmirror.forecasting import five_series as fs
+    token = sign_in(client)
+    live = 'e' * 32
+    model(repo, live, 'approved')
+    page = client.get('/admin/testing').text
+    assert 'id="in-use-check"' in page and 'Not checked yet' in page and 'Check it against today' in page
+    assert client.post('/admin/models/check', data={'token': token, 'version': live}, follow_redirects=False).status_code == 303
+    assert processes[-1].args[0][-2:] == ['check', live], 'the check runs as its own job and never as a candidate test'
+    assert client.post('/admin/models/check', data={'token': token, 'version': 'z' * 32}).status_code == 422
+    monkeypatch.setattr(fs, 'ROOT', tmp_path)
+    (tmp_path / 'runtime' / 'checks').mkdir(parents=True)
+    (tmp_path / 'runtime' / 'checks' / f'{live}.json').write_text(json.dumps({
+        'checked_at': '2026-12-31T21:00:00+00:00', 'eligible': False,
+        'methods': {'home': {'method': 'none'}, 'stock': {'method': 'lstm'}},
+        'downturn_evaluation': {'series': {'home': {'lstm': 34.8, 'statistical': 5.1}}},
+        'past_periods': {'periods': [{'series': {'home': {'lstm_better': True}}}, {'series': {'home': {'lstm_better': False}}}]}}))
+    page = client.get('/admin/testing').text
+    assert 'Would not pass today' in page and 'nothing about it was changed' in page and '34.8% vs baseline 5.1%' in page and '1 of 2' in page
+    assert repo.models()[0]['metadata_json']['methods']['home']['method'] == 'lstm', 'the approved model keeps the methods it was approved with'

@@ -110,7 +110,8 @@ def test_copying_loading_and_downloading_model_settings(site, monkeypatch):
     assert load(b'not json').status_code == 422 and load(b'\xff\xfe').status_code == 422
     assert load(json.dumps({'format': 'other'}).encode()).status_code == 422
     assert 'does not have' in load(json.dumps(dict(recipe, inputs=['made_up'])).encode()).text
-    assert 'no downloaded data yet' in load(json.dumps(dict(recipe, inputs=['yield10'])).encode()).text
+    assert 'no downloaded data yet' in load(json.dumps(dict(recipe, inputs=['rate30'])).encode()).text
+    assert load(json.dumps(dict(recipe, inputs=['yield10'])).encode()).status_code == 303, 'an input now kept only for checking is left out of the draft, not refused'
     assert load(json.dumps(recipe).encode()).status_code == 303
 
 

@@ -3,9 +3,9 @@
 from fastapi import APIRouter
 from marketmirror.core import config
 from marketmirror.admin.context import Context
-from marketmirror.admin.pages import signin, dashboard, data, models, tests, recovery, alerts, settings, learn, training, messages, series, audit
+from marketmirror.admin.pages import signin, dashboard, data, models, tests, recovery, alerts, settings, learn, training, messages, series, audit, side_by_side
 
-SECTIONS = (signin, dashboard, data, models, tests, recovery, alerts, settings, learn, training, messages, series, audit)
+SECTIONS = (signin, dashboard, data, models, tests, recovery, alerts, settings, learn, training, messages, series, audit, side_by_side)
 
 
 def admin_router(root=None):

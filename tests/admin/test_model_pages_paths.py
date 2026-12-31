@@ -1,6 +1,6 @@
 # /tests/admin/test_model_pages_paths.py
 # Train, Test and Saved models pages with a real small model on disk: model files (export, import, delete, folders with no record, cleanup),
-# training settings (save, train once, presets, random, copy from a model, load and download), refusals, and the model details page.
+# training settings (save, train once, presets, copy from a model, load and download), refusals, and the model details page.
 import io
 import json
 import re
@@ -75,7 +75,7 @@ def test_a_test_that_stopped_with_a_problem_and_a_model_being_tested(site):
     assert 'Testing now' in client.get('/admin/testing').text
 
 
-def test_training_settings_save_train_once_presets_and_random(site, monkeypatch):
+def test_training_settings_save_train_once_and_presets(site, monkeypatch):
     client, repo, token, version, root = site
     from marketmirror.operations import pipeline
     monkeypatch.setattr(pipeline, 'held_message', lambda r: '1 data revision is held for review.')
@@ -91,9 +91,7 @@ def test_training_settings_save_train_once_presets_and_random(site, monkeypatch)
     assert post(client, '/admin/models/settings/preset', token, preset='nonsense').status_code == 422
     preset = re.search(r'<select name="preset"><option value="([^"]+)"', client.get('/admin/models').text).group(1)
     assert post(client, '/admin/models/settings/preset', token, preset=preset).status_code == 303
-    from marketmirror.forecasting import training_settings
-    monkeypatch.setattr(training_settings, 'random_settings', lambda *a, **k: (_ for _ in ()).throw(ValueError('No random settings fit the server; try again.')))
-    assert post(client, '/admin/models/settings/random', token).status_code == 422
+    assert post(client, '/admin/models/settings/random', token).status_code in (404, 405)
 
 
 def test_copying_loading_and_downloading_model_settings(site, monkeypatch):

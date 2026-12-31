@@ -898,7 +898,7 @@ td .actions > .btn, td .actions > form { width: auto; }
 .head-btn .head-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .head-btn .head-icon { font-size: 1.05rem; line-height: 1; }
 /* Footer: the public site's mark and note on the left, one-word links on the right. */
-/* Train new model: Train and test or Train, a Clone picker and Random, in one row that wraps on small screens. */
+/* Train new model: Train and test or Train and a Clone picker, in one row that wraps on small screens. */
 .start-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 4px; flex-basis: 100%; }
 .start-row .start-train { display: contents; }
 .start-row .settings-actions { display: flex; gap: 10px; margin: 0; }
@@ -924,7 +924,7 @@ td .actions > .btn, td .actions > form { width: auto; }
 .pick-row > select { width: auto; min-width: 14rem; max-width: 100%; min-height: 44px; margin: 0; }
 .pick-row .stop-control { align-items: center; }
 .pick-row .icon-controls .why { display: none; }
-/* Start row: Train and test, Train, Clone and Random sit on one line at the same height. */
+/* Start row: Train and test, Train and Clone sit on one line at the same height. */
 .start-row { align-items: center; }
 .start-row .btn, .start-row select { min-height: 44px; margin: 0; }
 .start-row .clone-pick select { width: auto; min-width: 9rem; }

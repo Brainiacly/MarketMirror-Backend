@@ -228,7 +228,7 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         except Exception:
             auto_test = True
         if settings_file and isinstance(once.get('auto_test'), bool):
-            auto_test = once['auto_test']  # Clone and Random models choose Train and test, or Train only, for their own runs
+            auto_test = once['auto_test']  # Clone runs choose Train and test, or Train only, for their own runs
         if not auto_test:
             progress('Automatic testing is off (Train settings). Test this model on the Test page.')
             return version
@@ -311,6 +311,19 @@ def retrain(repo, progress=print, stop_requested=None):
         except ValueError as exc:
             progress(f'Retraining {step["from"][:8]} skipped: {exc}')
     return made
+
+
+def side_by_side(repo, version, progress=print, stop_requested=None):
+    """Admin only: the hybrid forecaster tested beside a tested model on the same periods. Nothing is published or changed."""
+    from marketmirror.forecasting import hybrid
+    if not re.fullmatch(r'[0-9a-f]{32}', str(version)):
+        raise ValueError('Invalid model version')
+    with model_job(f'side-by-side-{version}'):
+        progress('Side-by-side test started: ' + version)
+        result = hybrid.run(repo, version, progress, stop_requested)
+        progress('Side-by-side test finished: ' + ', '.join(f"{s['name']} hybrid passed {s['hybrid_passed']} of {s['periods']}, current {s['current_passed']} of {s['periods']}"
+                                                            for s in result['summary'].values()))
+        return result
 
 
 def test(repo, version, progress=print, stop_requested=None):

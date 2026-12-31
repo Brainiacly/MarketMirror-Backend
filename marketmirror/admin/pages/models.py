@@ -547,9 +547,6 @@ def register(router, ctx):
             body += ui.card('1. Settings', form + files, 'train', note='The defaults work well. Training only uses verified data. '
                             'How missing months are filled is set in <a href="/admin/sources">Data updates, Sources and rules</a>.')
             body += ui.card('2. Train new model and watch', training_dashboard(ctx, request, row, start_panel(repo, models, t, request.query_params.get('clone', ''))), 'train-model')
-            body += ('<p class="page-foot-link"><a class="btn btn-secondary" href="/admin/models/finder">Settings finder results</a> '
-                     + ui.info('Settings finder results', '<p>What the settings finder on the server has tested, the best settings so far, and every run. '
-                               'Any run\'s settings can be loaded into this form.</p>') + '</p>')
             return ctx.page('Train', body, row, active='models')
         if part == 'testing':
             test_form, rules = test_settings_form(repo, t)
@@ -762,7 +759,7 @@ def register(router, ctx):
 
     @router.post('/admin/models/start')
     async def start_from(request: Request):
-        """Train new model: current, default or random settings start here; a clone choice without the script opens its window."""
+        """Train new model: current or default settings start here; a clone choice without the script opens its window."""
         _, data = await ctx.protected(request)
         from marketmirror.forecasting.training_settings import load_saved, admin_defaults, EPOCHS
         from marketmirror.operations.pipeline import held_message
@@ -771,8 +768,6 @@ def register(router, ctx):
         choice = str(data.get('from', 'current'))
         if choice.startswith('clone:'):
             return RedirectResponse(f'/admin/models?clone={choice[6:][:32]}#train-model', 303)
-        if choice == 'random':
-            return await random_runs(request, data)
         waiting = held_message(repo)
         if waiting:
             raise HTTPException(409, waiting)
@@ -797,72 +792,6 @@ def register(router, ctx):
         path = one_off(settings, epochs, inputs=inputs, auto_test=test_too, label=f'Training with the {name}')
         ctx.start_job(f'Model training ({name})', ['train', f'settings={path}'], stoppable=True, repo=repo)
         return RedirectResponse('/admin/models#train-model', 303)  # training runs first, so its charts are shown; the test follows on the Test page
-
-    @router.post('/admin/models/random-runs')
-    async def random_runs(request: Request, data=None):
-        """Random models: train (and test) a number of models, each with its own random settings and inputs, queued by job slots and memory."""
-        if data is None:
-            _, data = await ctx.protected(request)
-        import random as _random
-        from marketmirror.forecasting.training_settings import random_settings, settings_from_form, coin_inputs
-        from marketmirror.data import indicators
-        from marketmirror.operations.pipeline import held_message
-        repo = request.app.state.repo
-        try:
-            count = int(data.get('count', ''))
-        except ValueError:
-            raise HTTPException(422, 'Enter how many models, 1 to 20.') from None
-        if not 1 <= count <= 20:
-            raise HTTPException(422, 'Enter how many models, 1 to 20.')
-        waiting = held_message(repo)
-        if waiting:
-            raise HTTPException(409, waiting)
-        have = [k for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if k in indicators.choices(repo)]
-        months, _ = preset_inputs(repo)
-        test_too = data.get('then', 'train_test') != 'train'
-        queued, seeds = 0, []
-        for n in range(1, count + 1):
-            # Each random model has its own seed: it decides every random setting, each coin flip and the training itself, so the seed remakes the model.
-            seed = _random.SystemRandom().randrange(1, 2**31 - 1)
-            rng = _random.Random(seed)
-            inputs = coin_inputs(have, rng)
-            try:
-                settings, epochs = fewest_checked(random_settings(months, 2 * (5 + len(inputs)), rng))
-            except ValueError as exc:
-                raise HTTPException(422, str(exc)) from exc
-            path = one_off(settings, epochs, inputs=inputs, auto_test=test_too, seed=seed, **{'from': f'random seed {seed}'},
-                           label=f'Random model {n} of {count} (seed {seed}): training with random settings')
-            ctx.start_job(f'Model training (random {n} of {count}, seed {seed})', ['train', f'settings={path}'], stoppable=True, repo=repo)
-            queued += 1
-            seeds.append(str(seed))
-        repo.event('admin', f'{queued} random model{"s" if queued != 1 else ""} queued' + (', each tested after training' if test_too else ', training only')
-                   + f'; seeds {", ".join(seeds)}')
-        return RedirectResponse('/admin/models#train-model', 303)  # training runs first, so its charts are shown; the test follows on the Test page
-
-    @router.post('/admin/models/settings/random')
-    async def random_training_settings(request: Request):
-        """Beta: every training setting and the model inputs picked at random inside their allowed ranges (inputs only from those with
-        downloaded data), kept to a network this server can train."""
-        _, _ = await ctx.protected(request)
-        import random as _random
-        from marketmirror.forecasting.training_settings import random_settings, settings_from_form, form_value, SAVED, KEY, coin_inputs
-        from marketmirror.data import indicators
-        repo = request.app.state.repo
-        seed = _random.SystemRandom().randrange(1, 2**31 - 1)
-        rng = _random.Random(seed)  # the seed decides every value here and the next training, so the same seed fills the same form
-        have = [k for k in list(indicators.MARKET_EXTRAS) + list(indicators.ACTIVE_KEYS) if k in indicators.choices(repo)]
-        inputs = coin_inputs(have, rng)
-        months, _ = preset_inputs(repo)
-        try:
-            checked, fewest = fewest_checked(random_settings(months, 2 * (5 + len(inputs)), rng))
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        from marketmirror.operations import automation
-        automation.save(repo, KEY, {'epochs': fewest, **{k: form_value(checked, k) for k in SAVED}})
-        indicators.save_chosen(repo, inputs)
-        automation.save(repo, 'next_training_seed', {'seed': seed, 'from': f'random seed {seed}'})
-        repo.event('settings', f'Training settings and model inputs filled at random (Beta, seed {seed}); inputs: ' + (', '.join(indicators.names(inputs)) or 'the five market series only'))
-        return ctx.back('/admin/models#train')
 
     @router.post('/admin/models/test-settings')
     async def save_test_settings(request: Request):
@@ -936,8 +865,7 @@ def register(router, ctx):
         return ctx.back(f'/admin/models/{version}#name')
 
     def start_panel(repo, models, t, open_clone=''):
-        """The one place training starts: which settings (current, default, a clone of a saved model, or random), then Train and test or Train."""
-        from marketmirror.forecasting.training_settings import RANDOM_POLICY
+        """The one place training starts: which settings (current, default or a clone of a saved model), then Train and test or Train."""
         from marketmirror.operations.pipeline import held_message
         locked = held_message(repo) or ctx.model_lock_reason()
         clones = []
@@ -969,15 +897,9 @@ def register(router, ctx):
             clone = (f'<form method="post" action="/admin/models/start" class="clone-pick">{ui.hidden(token=t)}'
                      f'<select name="from" data-open-choice aria-label="Clone a saved model">{options}</select>'
                      '<noscript><button class="btn btn-secondary">Open</button></noscript></form>')
-        runs = ('<div class="fields two">' + ui.field('How many models', ui.number('count', 1, 20, 3, 1), '1 to 20. They wait in the queue for a free job slot and memory.') + '</div>'
-                + ui.hidden(**{'from': 'random'}) + '<div class="settings-actions"><button class="btn btn-primary" name="then" value="train_test">Train and test</button>'
-                '<button class="btn btn-secondary" name="then" value="train">Train</button></div>')
-        random_box = ui.dialog('Random', 'Train models with random settings', f'<form method="post" action="/admin/models/start">{ui.hidden(token=t)}{runs}</form>',
-                               intro=f'Each model gets its own seed, random settings and random inputs. Your saved settings are not changed. '
-                                     f'{ui.info("How Random picks", "<p>" + ui.escape(RANDOM_POLICY) + "</p>")}')
         help_text = ui.info('How training starts', '<p>Train and test, and Train, use the settings above as they are now, saved or not. Reset to defaults there to train with the defaults.</p>'
-                            '<p>Clone opens a saved model\'s whole recipe to change and train. Random trains several models with random settings; they wait for a free slot and memory.</p>')
-        form = f'<div class="start-row">{form}{clone}{random_box}{help_text}</div>'
+                            '<p>Clone opens a saved model\'s whole recipe to change and train.</p>')
+        form = f'<div class="start-row">{form}{clone}{help_text}</div>'
         return form + dialogs
 
     def clone_dialog(m, recipe, t, opened=False):
@@ -1127,237 +1049,6 @@ def register(router, ctx):
         body = {'format': 'market-mirror-training-settings', 'version': 1, 'epochs': epochs, 'settings': {k: getattr(settings, k) for k in SAVED},
                 'inputs': list(indicators.chosen(request.app.state.repo))}
         return JSONResponse(body, headers={'Content-Disposition': 'attachment; filename="training-settings.json"', 'Cache-Control': 'no-store'})
-
-    def finder_recipe_rows(r):
-        """A finder run's settings, named and ordered as on the Train form."""
-        from marketmirror.forecasting.training_settings import TrainingSettings, preset_of, OPTIMIZER_PRESETS
-        from marketmirror.admin.pages import finder_results as fr
-        rec = fr.recipe(r)
-        if not rec:
-            return '<p>No settings were saved for this run.</p>'
-        try:
-            preset = OPTIMIZER_PRESETS.get(preset_of(TrainingSettings(**{k: v for k, v in rec['settings'].items() if k in TrainingSettings.__dataclass_fields__})), ('Custom',))[0]
-        except (TypeError, ValueError):
-            preset = 'Custom'
-        return ui.table(['Setting', 'Value'], exact_rows(rec, preset), 'Settings of this run')
-
-    def finder_forecasts(window_list, label):
-        """One row per forecast: pass or miss, and the numbers behind it, from the window where it did worst."""
-        from marketmirror.admin.pages import finder_results as fr
-        if not window_list:
-            return '<p>No results: this run did not finish.</p>'
-        rows = []
-        for k in fr.TARGETS:
-            worst = max(window_list, key=lambda w: w['forecasts'][k].get('score', 99))
-            f = worst['forecasts'][k]
-            unit = ' pts' if k == 'stock' else '%'
-            num = lambda v: f'{v:.2f}{unit}' if isinstance(v, (int, float)) else '—'
-            down = ('—' if not k.startswith('home') else f'{num(f.get("downturn_lstm"))} vs {num(f.get("downturn_baseline"))}'
-                    if f.get('downturn_lstm') is not None else 'none found')
-            passed = all(w['forecasts'][k].get('lstm_qualified') for w in window_list)
-            months = worst.get('test_months') or ['?', '?']
-            rows.append([ui.escape(fr.NAMES[k]), ui.status_tag('Pass', 'ok') if passed else ui.status_tag('Miss', 'bad'), num(f.get('lstm_error')), num(f.get('baseline_error')),
-                         num(f.get('limit')), down, ui.escape(f'{months[0]} to {months[1]}')])
-        return ui.table(['Forecast', 'Every window', 'LSTM error', 'Baseline', 'Limit', 'Downturn (LSTM vs baseline)', 'Worst window'], rows, label)
-
-    def finder_use_buttons(r, t):
-        from marketmirror.admin.pages import finder_results as fr
-        if not fr.recipe(r):
-            return ''
-        return ui.actions(ui.form('models/finder/use', t, 'Use these settings', ui.hidden(id=r['id']), 'primary',
-                                  confirm=('Use these settings?', 'The Train form is filled with this run\'s settings and inputs. Your current Train settings are replaced; no model changes.', 'Use these settings', False)),
-                          f'<a class="btn btn-secondary" href="/admin/models/finder/settings.json?id={r["id"]}" download>Download</a>')
-
-    def finder_inputs(r, empty='none'):
-        """The run's extra inputs in plain names; — when a stopped run did not keep them."""
-        from marketmirror.data import indicators
-        if r.get('inputs_unknown'):
-            return '—'
-        return ui.escape(', '.join(indicators.names(r['input_list'])) or empty)
-
-    def finder_label(r):
-        from marketmirror.admin.pages import finder_results as fr
-        return f'{fr.STAGES.get(r["stage"], r["stage"])} run {r["trial"]}'
-
-    @router.get('/admin/models/finder')
-    def finder_page(request: Request):
-        """The settings finder's results: how much it has tested, the best settings so far, and every run."""
-        row = ctx.require(request)
-        t = row['csrf']
-        from marketmirror.admin.pages import finder_results as fr
-        from marketmirror.data import indicators
-        runs = fr.load(ctx.root)
-        body = ui.heading('Settings finder', '<a href="/admin/models">Back to Train</a> · A separate program on the server that searches for training settings '
-                          'where all five forecasts pass. It uses Bayesian optimization (each new run is chosen from the results so far) and tests every run '
-                          'the same way the Test page does. It never changes the model in use. '
-                          + ui.info('About the settings finder', '<p>It trains each choice of settings on three earlier windows (0, 12 and 24 months back) and '
-                                    'counts a forecast only if it passes in all three. A run that passes all five is checked again on the newest months, which '
-                                    'the search never sees, with fresh seeds.</p><p>Start or stop it on the server: tools/tuner/README.md.</p>'))
-        if not runs:
-            there = (fr.home(ctx.root) / 'runs.sqlite').exists()
-            body += ui.card('No results yet', '<p>' + ('The settings finder\'s results file is there but could not be read: check that the website may read runtime/tuner.'
-                                                       if there else 'The settings finder has not run on this server yet. See tools/tuner/README.md to start it.') + '</p>', 'none')
-            return ctx.page('Settings finder', body, row, active='models')
-        p = fr.progress(ctx.root, runs)
-        facts = [['Runs tested', f'{p["complete"]:,} search' + (f', {p["random"]:,} random' if p['random'] else '') + f', {p["checks"]:,} checks on the newest months'],
-                 ['Stopped early, skipped or failed', f'{p["other"]:,}'], ['Training time', f'{p["hours"]:.1f} hours'],
-                 ['Last run started', ui.when(p['last']) if p['last'] else '—'], ['Report updated', ui.when(p['report'].isoformat()) if p['report'] else '—']]
-        if p['stopping']:
-            facts.append(['Status', ui.status_tag('Stopping after its current run', 'warn')])
-        if p['older']:
-            facts.append(['Older runs', f'{p["older"]:,} scored under older rules are kept but not compared'])
-        body += ui.card('Progress', ui.table(['Item', 'Value'], facts, 'Settings finder progress'), 'progress')
-        top = fr.best(runs)
-        if top:
-            body += ui.card(f'Best settings so far: {finder_label(top)}',
-                            f'<p><strong>{top["lstm_qualified"]} of 5</strong> forecasts passed with the LSTM in every window · score {top["value"]:.3f} '
-                            f'(1.000 or less means every forecast passes) · extra inputs: {finder_inputs(top)}</p>'
-                            + finder_forecasts(top['windows'], 'Best run, each forecast') + finder_use_buttons(top, t)
-                            + f'<p><a href="/admin/models/finder/run?id={top["id"]}">See every setting and window</a></p>', 'best')
-        sort = request.query_params.get('sort', 'best')
-        show = fr.current(runs) if request.query_params.get('all') != '1' else runs
-        ordered = sorted(show, key=fr.closeness) if sort == 'best' else show
-
-        def cell(r):
-            prm = r['params'] or {}
-            lr = prm.get('learning_rate') or (prm.get('form') or {}).get('learning_rate')
-            layers = prm.get('layers', '?')
-            size = (f'{layers} layer{"" if layers == 1 else "s"} × {prm.get("hidden", "?")} units · {prm.get("lookback", "?")} months' + (f' · rate {float(lr):.6f}'.rstrip('0') if lr else ''))
-            return [f'<a href="/admin/models/finder/run?id={r["id"]}">{ui.escape(finder_label(r))}</a>', ui.when(r['started']) if r['started'] else '—',
-                    f'{r["value"]:.3f}' if r['status'] == 'complete' and r['value'] is not None else '—',
-                    f'{r["lstm_qualified"]} of 5' if r['status'] == 'complete' else '—', ui.escape(size),
-                    finder_inputs(r),
-                    ui.status_tag('Done', 'ok') if r['status'] == 'complete' else ui.status_tag(str(r['status'])[:40], 'neutral')]
-        switch = (f'<p class="note">Sorted {"closest to passing first" if sort == "best" else "newest first"}: '
-                  + (f'<a href="?sort=newest">newest first</a>' if sort == 'best' else '<a href="?sort=best">closest first</a>')
-                  + (f' · <a href="?sort={sort}&amp;all=1">include older rules</a>' if p['older'] and request.query_params.get('all') != '1' else '') + '</p>')
-        switch += '<p class="note"><a href="/admin/models/finder/log">Every test, one row per window and forecast</a></p>'
-        body += ui.card(f'All runs ({len(show):,})', switch + ui.table(['Run', 'Started', 'Score', 'Passed every window', 'Size · history · rate', 'Extra inputs', 'Status'],
-                                                                     [cell(r) for r in ordered], 'All finder runs'), 'runs',
-                        note='Score: 1.000 or less means every forecast passes. Passed every window: forecasts the LSTM passed in all three windows. Select a run for every setting and window.')
-        return ctx.page('Settings finder', body, row, active='models')
-
-    @router.get('/admin/models/finder/log')
-    def finder_log_page(request: Request):
-        """The finder's model test log (model_tests.csv) on screen: one row per run, window and forecast, filtered and in pages."""
-        row = ctx.require(request)
-        import csv as csvlib
-        from marketmirror.admin.pages import finder_results as fr
-        path = fr.home(ctx.root) / 'model_tests.csv'
-        body = ui.heading('Finder test log', '<a href="/admin/models/finder">Back to the settings finder</a> · Every test the finder ran: one row per run, test window and forecast.')
-        if not path.exists():
-            body += ui.card('No log yet', '<p>The settings finder writes this log after each run.</p>', 'none')
-            return ctx.page('Finder test log', body, row, active='models')
-        q = request.query_params
-        run, forecast, status = q.get('run', '').strip(), q.get('forecast', ''), q.get('status', '')
-        try:
-            page_no = max(1, int(q.get('page', '1')))
-        except ValueError:
-            page_no = 1
-        with path.open(encoding='utf8', newline='') as f:
-            all_rows = list(csvlib.DictReader(f))
-        from marketmirror.forecasting.evidence import NAMES as FORECAST_NAMES
-        forecasts = [k for k in FORECAST_NAMES if any(r.get('forecast') == k for r in all_rows)]
-        rows = [r for r in all_rows if (not run or r.get('run') == run) and (not forecast or r.get('forecast') == forecast) and (not status or r.get('status') == status)]
-        size = 100
-        pages = max(1, (len(rows) + size - 1) // size)
-        page_no = min(page_no, pages)
-        shown = rows[(page_no - 1) * size:page_no * size]
-        options = lambda items, chosen: ''.join(f'<option value="{ui.escape(v)}"{" selected" if v == chosen else ""}>{ui.escape(label)}</option>' for v, label in items)
-        filters = (f'<form method="get" action="/admin/models/finder/log" class="fields three">'
-                   f'<label class="field"><span class="field-label">Run</span><input type="text" name="run" value="{ui.escape(run)}" placeholder="All" inputmode="numeric"></label>'
-                   f'<label class="field"><span class="field-label">Forecast</span><select name="forecast">{options([("", "All")] + [(x, FORECAST_NAMES[x]) for x in forecasts], forecast)}</select></label>'
-                   f'<label class="field"><span class="field-label">Status</span><select name="status">{options([("", "All"), ("complete", "Done"), ("stopped early", "Stopped early")], status)}</select></label>'
-                   f'{ui.actions("<button class=\"btn btn-primary\" type=\"submit\">Show</button>", "<a class=\"btn btn-secondary\" href=\"/admin/models/finder/log\">Clear</a>")}</form>')
-        def cell(r):
-            unit = ' pts' if r.get('unit') == 'points' else ('%' if r.get('unit') else '')
-            num = lambda k: f'{float(r[k]):.4f}{unit}' if r.get(k) not in (None, '') else '—'
-            return [ui.escape(r.get('run', '')), ui.escape(r.get('stage', '')), ui.escape(r.get('window_months_back', '')), ui.escape(f'{r.get("test_first_month", "")} to {r.get("test_last_month", "")}'.strip(' to') or '—'),
-                    ui.escape(FORECAST_NAMES.get(r.get('forecast', ''), r.get('forecast', '')) or '—'), num('lstm_error'), num('baseline_error'), num('limit'),
-                    (f'{float(r["downturn_lstm_error"]):.2f}% vs {float(r["downturn_baseline_error"]):.2f}%' if r.get('downturn_lstm_error') and r.get('downturn_baseline_error') else '—'),
-                    ui.escape({'lstm': 'LSTM', 'statistical': 'Baseline', 'none': 'Not forecast'}.get(r.get('method_used', ''), r.get('method_used', '')) or r.get('status', '')), ui.status_tag('Pass', 'ok') if r.get('lstm_qualified') in ('yes', 'True') else (ui.status_tag('Miss', 'neutral') if r.get('forecast') else '—')]
-        def link(n):
-            params = '&amp;'.join(f'{k}={ui.escape(v)}' for k, v in (('run', run), ('forecast', forecast), ('status', status)) if v)
-            return f'<a href="/admin/models/finder/log?{params}{"&amp;" if params else ""}page={n}">{"Previous" if n < page_no else "Next"}</a>'
-        nav = ' · '.join(([link(page_no - 1)] if page_no > 1 else []) + [f'Page {page_no} of {pages}'] + ([link(page_no + 1)] if page_no < pages else []))
-        body += ui.card(f'Rows ({len(rows):,} of {len(all_rows):,})', filters + f'<p class="note">{nav}</p>'
-                        + ui.table(['Run', 'Stage', 'Months back', 'Test months', 'Forecast', 'LSTM error', 'Baseline', 'Limit', 'Downturn (LSTM vs baseline)', 'Used', 'LSTM'],
-                                   [cell(r) for r in shown], 'Finder test log') + f'<p class="note">{nav}</p>'
-                        + ui.actions('<a class="btn btn-secondary" href="/admin/models/finder/log.csv">Download</a>'), 'log',
-                        note='Errors are averages over each window\'s 12-month forecasts. Home values and rent in percent, stock returns in points.')
-        return ctx.page('Finder test log', body, row, active='models')
-
-    @router.get('/admin/models/finder/log.csv')
-    def finder_log_file(request: Request):
-        ctx.require(request)
-        from fastapi.responses import FileResponse
-        from marketmirror.admin.pages import finder_results as fr
-        path = fr.home(ctx.root) / 'model_tests.csv'
-        if not path.exists():
-            raise HTTPException(404, 'The finder has not written its log yet.')
-        return FileResponse(path, media_type='text/csv', filename='model_tests.csv', headers={'Cache-Control': 'no-store'})
-
-    @router.get('/admin/models/finder/run')
-    def finder_run_page(request: Request):
-        row = ctx.require(request)
-        t = row['csrf']
-        from marketmirror.admin.pages import finder_results as fr
-        from marketmirror.data import indicators
-        r = fr.one(ctx.root, request.query_params.get('id'))
-        if r is None:
-            raise HTTPException(404, 'That finder run was not found.')
-        body = ui.heading(finder_label(r), '<a href="/admin/models/finder">Back to the settings finder</a>')
-        facts = [['Status', ui.escape(str(r['status']))], ['Started', ui.when(r['started']) if r['started'] else '—'], ['Took', f'{(r["seconds"] or 0) / 60:.1f} minutes'],
-                 ['Score', f'{r["value"]:.3f} (1.000 or less means every forecast passes)' if r['value'] is not None else '—'],
-                 ['Passed with the LSTM in every window', f'{r["lstm_qualified"]} of 5'], ['Usable in every window (LSTM or baseline)', f'{r["accepted"]} of 5'],
-                 ['Extra inputs', finder_inputs(r, 'none (the five market series only)')],
-                 ['Seed', ui.escape(str(r['seed']))], ['Data version', f'<code>{ui.escape(str(r["data_version"]))}</code>'], ['Rules version', f'<code>{ui.escape(str(r["code_version"]))}</code>']]
-        body += ui.card('This run', ui.table(['Item', 'Value'], facts, 'This run') + finder_use_buttons(r, t), 'run')
-        body += ui.card('Each forecast', finder_forecasts(r['windows'], 'Each forecast'), 'forecasts',
-                        note='Every window: the LSTM passed this forecast in all of the test windows. The numbers are from the window where it did worst.')
-        for w in r['windows']:
-            rows = []
-            for k in fr.TARGETS:
-                f = w['forecasts'][k]
-                unit = ' pts' if k == 'stock' else '%'
-                num = lambda v: f'{v:.2f}{unit}' if isinstance(v, (int, float)) else '—'
-                rows.append([ui.escape(fr.NAMES[k]), ui.status_tag('Pass', 'ok') if f.get('lstm_qualified') else ui.status_tag('Miss', 'bad'), num(f.get('lstm_error')),
-                             num(f.get('baseline_error')), num(f.get('limit')),
-                             (f'{num(f.get("downturn_lstm"))} vs {num(f.get("downturn_baseline"))}' if f.get('downturn_lstm') is not None else 'none found') if k.startswith('home') else '—',
-                             ui.escape(str(f.get('reason') or ''))[:220]])
-            months = w.get('test_months') or ['?', '?']
-            title = (f'Window ending {w.get("cut")} months back' if r['stage'] != 'final' else 'The newest months') + f': test months {months[0]} to {months[1]}'
-            body += ui.card(ui.escape(title), ui.table(['Forecast', 'Result', 'LSTM error', 'Baseline', 'Limit', 'Downturn', 'Why'], rows, title), f'window-{w.get("cut")}')
-        body += ui.card('Settings', finder_recipe_rows(r), 'settings', note='Named as on the Train form. Use these settings fills the Train form with them.')
-        return ctx.page(finder_label(r), body, row, active='models')
-
-    @router.get('/admin/models/finder/settings.json')
-    def finder_settings_file(request: Request):
-        import json as _json
-        from fastapi.responses import Response
-        ctx.require(request)
-        from marketmirror.admin.pages import finder_results as fr
-        r = fr.one(ctx.root, request.query_params.get('id'))
-        rec = fr.recipe(r) if r else None
-        if rec is None:
-            raise HTTPException(404, 'That finder run has no saved settings.')
-        return Response(_json.dumps(rec, indent=2), media_type='application/json',
-                        headers={'Content-Disposition': f'attachment; filename="finder-{r["stage"]}-run-{r["trial"]}.json"'})
-
-    @router.post('/admin/models/finder/use')
-    async def finder_use(request: Request):
-        _, data = await ctx.protected(request)
-        from marketmirror.admin.pages import finder_results as fr
-        r = fr.one(ctx.root, data.get('id'))
-        rec = fr.recipe(r) if r else None
-        if rec is None:
-            raise HTTPException(404, 'That finder run has no saved settings.')
-        try:
-            apply_recipe(request.app.state.repo, rec)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        request.app.state.repo.event('settings', f'Train settings loaded from the settings finder ({finder_label(r)})')
-        return ctx.back('/admin/models#train')
 
     @router.post('/admin/models/settings/import')
     async def import_settings(request: Request):

@@ -24,8 +24,6 @@ reportlab>=4.2,<5
 pillow>=10
 cryptography>=43,<47
 
-
 segno==1.6.6
 python-multipart==0.0.32
-# Settings finder (tools/tuner): the tree-based Bayesian optimizer
-optuna==5.1.0
+

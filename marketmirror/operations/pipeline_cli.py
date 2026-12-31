@@ -1,5 +1,5 @@
 # /marketmirror/operations/pipeline_cli.py
-"""Administrator-started background job: update | indicators | publish | train [epochs] | test <version>."""
+"""Administrator-started background job: update | indicators | publish | train [epochs] | test <version> | side-by-side <version>."""
 import os
 import sys
 from pathlib import Path
@@ -38,6 +38,8 @@ def main(argv=None):
             pipeline.publish(repo, progress)
         elif action == 'test':
             pipeline.test(repo, argv[1], progress, stop)
+        elif action == 'side-by-side':
+            pipeline.side_by_side(repo, argv[1], progress, stop)
         else:
             raise ValueError('Unknown job')
     except Canceled as exc:

@@ -68,6 +68,28 @@ def test_score_check_shows_each_model_beside_its_hybrid_twin(client, repo, tmp_p
     testing = client.get('/admin/testing').text
     assert 'id="twinTable"' in testing
     assert 'Hybrid twin: 1 of 2 forecasts passed every period; this model 0 of 2.' in testing and f'/admin/models/{version}/evidence#twin' in testing
+    assert 'class="hint standing-line"' in testing and 'overall.' in testing and f'/admin/models/{version}/evidence#standing' in testing
+    page = client.get('/admin/audit').text
+    assert 'How the models compare' in page and '(hybrid twin)' in page and 'Section by section' in page and 'Missed by 2.10% on average and passed' in page
+    one = client.get(f'/admin/models/{version}/evidence').text
+    assert 'How this model compares' in one and 'Missed more than' in one and 'shared sections' in one and 'href="#standing"' in one
+
+
+def test_the_twin_test_shows_period_by_period_while_it_runs():
+    from marketmirror.admin.pages.training import parse_job_log, twin_view
+    log = '''
+=== Model testing started 2026-12-31T00:00:00 ===
+TwinPeriod {"kind": "holdout", "first": "2024-11", "last": "2026-10", "series": {"home": {"hybrid": 2.0, "passed": true}}}
+TwinPeriod {"kind": "earlier", "first": "2016-12", "last": "2018-11", "series": {"home": {"hybrid": 3.0, "passed": false}}}
+TwinPeriod {"kind": "earlier", "first": "2016-12", "last": "2018-11", "series": {"home": {"hybrid": 2.5, "passed": true}}}
+TwinPeriod broken
+'''
+    parsed = parse_job_log(log)
+    assert [p['kind'] for p in parsed['twin_live']] == ['holdout', 'earlier'] and parsed['twin_live'][1]['series']['home']['hybrid'] == 2.5, 'a repeated period keeps its newest line'
+    view = twin_view({'summary': {'home': {'name': 'old'}}, 'periods': []}, dict(parsed, twin_running=True), 'abc')
+    assert view['twin_periods'][1] == {'kind': 'earlier', 'first': '2016-12', 'last': '2018-11', 'series': {'home': {'twin': 2.5, 'passed': True}}}
+    assert view['twin'] == [], 'an older saved twin never shows while this test runs'
+    assert twin_view({'summary': {'home': {'name': 'old'}}}, {'twin_running': True}, 'abc')['twin'] == []
 
 
 def test_the_job_log_carries_the_twins_training_and_result():

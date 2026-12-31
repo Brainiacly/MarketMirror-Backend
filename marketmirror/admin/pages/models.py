@@ -280,24 +280,37 @@ def settings_form(repo, t, parts=False):
                  f'<div class="fields three">{fields}</div>' + start_values.editor(settings, 5 + len(inputs_chosen), 'train') +
                  f'<details class="review expert"><summary>Expert settings</summary><p class="note">Each optimizer constant on its own. Used when the preset is Custom.</p><div class="fields four">{expert}</div></details>'
                  f'{inputs_html}</details>')
-    from marketmirror.forecasting.training_settings import size_presets
+    from marketmirror.forecasting.training_settings import size_presets, PRESET_GROUPS, size_preset_of
     presets = size_presets(*preset_inputs(repo))
-    preset = ('<form method="post" action="/admin/models/settings/preset" class="preset-row">' + ui.hidden(token=t)
-              + '<label>Preset <select name="preset">' + ''.join(f'<option value="{k}">{ui.escape(label)}</option>' for k, (label, _, _) in presets.items())
-              + '</select></label><button class="btn btn-secondary">Use preset</button>'
-              + ui.info('Presets', '<ul class="preset-notes">' + ''.join(f'<li><strong>{ui.escape(label)}:</strong> {ui.escape(why)}</li>' for label, why, _ in presets.values()) + '</ul>')
-              + '</form>')
-    # The settings file comes first: load one and either adjust it here or go straight to step 2.
-    file_row = (f'<div class="settings-file top-file"><span class="field-label">Settings file</span><a class="btn btn-secondary" href="/admin/models/settings.json" download>Download</a>'
+    current, group = size_preset_of(settings, epochs, presets)
+    # Section 1: the settings file, folded away until needed.
+    file_box = ('<details class="review settings-section"><summary>Settings file</summary><div class="settings-file">'
+                '<a class="btn btn-secondary" href="/admin/models/settings.json" download>Download</a>'
                 f'<form method="post" action="/admin/models/settings/import" enctype="multipart/form-data" class="inline-upload">{ui.hidden(token=t)}'
                 '<label class="visually-hidden" for="settingsFile">Settings file to load</label><input id="settingsFile" type="file" name="file" accept=".json,application/json" required>'
                 '<button class="btn btn-secondary">Load</button></form>'
-                + ui.info('Settings file', '<p>Download saves every setting below as a file. Load reads one back; then adjust it here or go straight to step 2 to train.</p>') + '</div>')
-    # Step 1 only saves; every training starts in step 2, Train new model (team review). The buttons stay in view while scrolling.
+                + ui.info('Settings file', '<p>Download saves every setting as a file. Load reads one back; then adjust it below or go straight to step 2.</p>') + '</div></details>')
+    # Section 2: a preset in two steps, the kind first and then the preset of that kind. Custom means the settings below are your own.
+    kinds = ''.join(f'<option value="{g}"{" selected" if group == g else ""}>{ui.escape(name)}</option>' for g, name, _ in PRESET_GROUPS)
+    kinds += f'<option value="custom"{" selected" if group == "custom" else ""}>Custom</option>'
+    choices = ''.join(f'<optgroup label="{ui.escape(name)}" data-group="{g}">'
+                      + ''.join(f'<option value="{k}" data-group="{g}"{" selected" if current == k else ""}>{ui.escape(presets[k][0])}</option>' for k in keys if k in presets)
+                      + '</optgroup>' for g, name, keys in PRESET_GROUPS)
+    notes = '<br>'.join(f'<strong>{ui.escape(label)}:</strong> {ui.escape(why)}' for label, why, _ in presets.values())
+    shown = f'Now: {ui.escape(presets[current][0])} ({dict((g, n) for g, n, _ in PRESET_GROUPS)[group]})' if current != 'custom' else 'Now: your own settings (Custom)'
+    preset = (f'<section class="settings-section preset-box" aria-label="Preset"><h3>Preset {ui.info("Presets", notes)}</h3>'
+              '<form method="post" action="/admin/models/settings/preset" class="preset-row" data-preset-form>' + ui.hidden(token=t)
+              + f'<label class="field"><span class="field-label">Kind</span><select name="kind" data-preset-kind>{kinds}</select></label>'
+              + f'<label class="field"><span class="field-label">Preset</span><select name="preset" data-preset-pick{" disabled" if group == "custom" else ""}>{choices}</select></label>'
+              + f'<button class="btn btn-secondary" data-preset-use{" disabled" if group == "custom" else ""}>Use preset</button>'
+              + f'<p class="hint preset-now">{shown}</p></form></section>')
+    # Section 3: every setting, folded away; open it to adjust, then save or go to step 2.
     go = ('<div class="settings-actions sticky-actions"><button class="btn btn-primary" name="then" value="save">Save settings</button>'
           '<a class="btn btn-secondary" href="#train-model">Use these settings</a>'
-          + ui.info('Save or use', '<p>Save settings keeps them for every training and takes you to step 2. Use these settings goes to step 2 without saving: Train uses the settings above as they are now.</p>') + '</div>')
-    form = (file_row + preset + f'<form id="settings-form" method="post" action="/admin/models/settings" data-land="train-model">{ui.hidden(token=t)}{controls}{go}</form>')
+          + ui.info('Save or use', '<p>Save settings keeps them for every training and takes you to step 2. Use these settings goes to step 2 without saving: Train uses the settings as they are now.</p>') + '</div>')
+    adjust = (f'<details class="review settings-section adjust-box"{" open" if group == "custom" else ""}><summary>Adjust settings{" (custom)" if group == "custom" else ""}</summary>'
+              f'<form id="settings-form" method="post" action="/admin/models/settings" data-land="train-model">{ui.hidden(token=t)}{controls}{go}</form></details>')
+    form = file_box + preset + adjust
 
     return (form, values, defaults) if parts else form
 
@@ -570,6 +583,8 @@ def register(router, ctx):
         if part == 'testing':
             test_form, rules = test_settings_form(repo, t)
             candidates = [m for m in models if m['state'] == 'candidate']
+            from marketmirror.admin.pages.audit import standings_for
+            standing = standings_for(ctx.root, [m for m in models if m['metadata_json'].get('admin_tested') and m['metadata_json'].get('protocol') == 'five-v1'])
             rows = []
             for m in candidates:
                 meta = m['metadata_json']
@@ -583,6 +598,9 @@ def register(router, ctx):
                 from marketmirror.forecasting import hybrid
                 twin = hybrid.for_model(ctx.root, m['id']) if meta.get('admin_tested') else None
                 scores += hybrid_view.short(twin, m['id'])
+                mine = standing and standing['by'].get(name_of(m))
+                if mine:
+                    scores += f'<p class="hint standing-line">{ui.escape(mine["summary"])} <a href="/admin/models/{m["id"]}/evidence#standing">Section by section</a></p>'
                 buttons = ui.actions(
                     ui.form('models/test', t, 'Test again' if meta.get('admin_tested') else 'Test', ident, 'secondary', disabled_reason=job_reason, land='test-model'),
                     ui.form('models/transition', t, 'Approve', ident + ui.hidden(action='approve'), 'primary',
@@ -756,6 +774,8 @@ def register(router, ctx):
         _, data = await ctx.protected(request)
         from marketmirror.forecasting.training_settings import load_saved, settings_from_form, size_presets, form_value, SAVED, KEY
         presets = size_presets(*preset_inputs(request.app.state.repo))
+        if data.get('kind') == 'custom':
+            return ctx.back('/admin/models')
         if data.get('preset') not in presets:
             raise HTTPException(422, 'Choose one of the presets.')
         settings, epochs = load_saved(request.app.state.repo)

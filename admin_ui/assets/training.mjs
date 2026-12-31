@@ -533,7 +533,7 @@ export function periodTable(periods, twinPeriods = []) {
 export function drawTwin(canvas, training) {
   const { ctx, width, height } = setup(canvas);
   const keys = Object.keys(training).filter((k) => (training[k] || []).length);
-  if (!keys.length) { describe(canvas, "Hybrid twin training: none yet."); return empty(ctx, width, height, "The hybrid twin trains after the model's test, in the same job. Its loss appears here."); }
+  if (!keys.length) { describe(canvas, "Hybrid twin training: none yet."); return empty(ctx, width, height, "The hybrid twin trains at the same time as the model, from the same seed and starting weights. Its loss appears here."); }
   const values = keys.flatMap((k) => training[k].flatMap((p) => [p[2], p[3]])).filter((v) => Number.isFinite(v) && v > 0);
   if (!values.length) { describe(canvas, "Hybrid twin training: no losses recorded."); return empty(ctx, width, height, "No losses recorded for the hybrid twin."); }
   const [lo, hi] = logRange(values);
@@ -566,7 +566,7 @@ export function drawTwin(canvas, training) {
 
 /** The model beside its hybrid twin: forecasts passing every period, and the average 12-month miss each way. */
 export function twinTable(rows, model) {
-  if (!rows.length) return '<p class="lab-note">No hybrid twin yet. It is trained and scored after the test, in the same job.</p>';
+  if (!rows.length) return '<p class="lab-note">The hybrid twin is tested at the same time as the model. Its result shows in each chart and table above as each period finishes; the totals come when both tests are done.</p>';
   const esc = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const num = (v, u) => (Number.isFinite(v) ? `${fmt(v, 2)}${u === "pts" ? " pts" : "%"}` : "—");
   const body = rows.map((r) => {
@@ -641,7 +641,6 @@ export function renderJobPick(doc, live, kind) {
   if (pick.innerHTML !== html) { pick.innerHTML = html; if (keep) pick.value = before; }
   pick.disabled = list.length < 2 && !pick.savedHtml;
   const choices = [...(pick.options || [])].filter((o) => !o.disabled);
-  for (const arrow of doc.querySelectorAll?.("[data-job-step]") || []) arrow.disabled = choices.length < 2;
   return list.length;
 }
 
@@ -702,20 +701,29 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
         render(doc, latest, hover);
         renderMemory(doc, latest.live);
         renderJobPick(doc, latest.live, kind);
+        announce();
       }
     } catch { /* keep the last picture if the connection drops */ }
     if (request !== requestNumber) return;
     timer = schedule(tick, latest && latest.live && latest.live.running ? 2000 : 10000);
   };
-  // The arrows beside the status move through the hidden list, one step each way, wrapping around.
-  for (const arrow of doc.querySelectorAll?.("[data-job-step]") || []) arrow.addEventListener("click", () => {
-    if (!pick) return;
-    const choices = [...pick.options].filter((o) => !o.disabled);
-    if (choices.length < 2) return;
-    const at = Math.max(0, choices.findIndex((o) => o.value === pick.value));
-    pick.value = choices[(at + Number(arrow.dataset.jobStep) + choices.length) % choices.length].value;
-    pick.dispatchEvent(new (doc.defaultView?.Event || Event)("change"));
-  });
+  // The arrows under the header (the job bar) move through the hidden list, one step each way, wrapping around.
+  if (pick) {
+    const choices = () => [...pick.options].filter((o) => !o.disabled);
+    doc.mmPageSteps = {
+      total: () => choices().length,
+      where: () => { const c = choices(); return c.length > 1 ? `${Math.max(0, c.findIndex((o) => o.value === pick.value)) + 1} of ${c.length}` : ""; },
+      name: () => { const o = pick.options[pick.selectedIndex]; return o ? o.textContent.replace(/^\d+\. /, "") : ""; },
+      step: (move) => {
+        const c = choices();
+        if (c.length < 2) return;
+        const at = Math.max(0, c.findIndex((o) => o.value === pick.value));
+        pick.value = c[(at + move + c.length) % c.length].value;
+        pick.dispatchEvent(new (doc.defaultView?.Event || Event)("change"));
+      },
+    };
+  }
+  const announce = () => { const name = doc.querySelector?.("[data-job-name]"); if (name && doc.mmPageSteps) name.textContent = doc.mmPageSteps.name(); doc.dispatchEvent?.(new (doc.defaultView?.Event || Event)("pagesteps")); };
   if (pick) pick.addEventListener("change", () => {
     try { globalThis.sessionStorage?.setItem(remember, pick.value); } catch { /* storage unavailable */ }
     if (timer) clearTimeout(timer); tick();

@@ -152,7 +152,7 @@ def test_the_train_show_list_has_saved_models_and_a_saved_one_can_be_watched(rep
     sign_in(client)
     page = client.get('/admin/models').text
     assert '<select id="labJobPick" data-job-select hidden aria-hidden="true" tabindex="-1"><option value="">Last training</option>' in page
-    assert 'data-job-step="-1"' in page and 'data-job-step="1"' in page and '>Show</label>' not in page
+    assert 'data-job-name' in page and 'data-job-step' not in page and '>Show</label>' not in page, 'the arrows under the header move through the list'
     assert 'showing the last one' not in page and '<p class="note">Train uses' not in page
 
 
@@ -323,20 +323,29 @@ def test_a_large_network_does_not_put_every_starting_weight_on_the_page():
 
 def test_the_train_page_is_tidy_file_first_short_labels_more_presets_and_buttons_that_follow(client):
     from tests.admin.test_admin_pages import sign_in
-    sign_in(client)
+    token = sign_in(client)
+    custom = client.get('/admin/models').text
+    assert 'Now: your own settings (Custom)' in custom and '<summary>Adjust settings (custom)</summary>' in custom, 'saved settings that match no preset open Adjust settings'
+    assert '<select name="preset" data-preset-pick disabled>' in custom and 'data-preset-use disabled' in custom
+    assert client.post('/admin/models/settings/preset', data={'token': token, 'kind': 'custom'}, follow_redirects=False).status_code == 303, 'Custom keeps the settings as they are'
+    client.post('/admin/models/settings/preset', data={'token': token, 'kind': 'size', 'preset': 'default'}, follow_redirects=False)
     page = client.get('/admin/models').text
     one = page[page.index('1. Settings'):page.index('2. Train new model and watch')]
-    assert one.index('Settings file') < one.index('Use preset') < one.index('Fewest epochs') < one.index('Save settings')
+    assert one.index('<details class="review settings-section"><summary>Settings file</summary>') < one.index('Use preset') < one.index('<summary>Adjust settings') < one.index('Fewest epochs') < one.index('Save settings')
+    assert '<details class="review settings-section adjust-box"><summary>Adjust settings</summary>' in one, 'the default settings match a preset, so Adjust settings starts folded'
+    kinds = re.findall(r'<option value="([a-z]+)"[^>]*>([^<]+)</option>', one[one.index('data-preset-kind'):one.index('data-preset-pick')])
+    assert kinds == [('size', 'Size'), ('speed', 'Speed'), ('depth', 'Depth and memory'), ('custom', 'Custom')] or [k for k, _ in kinds] == ['size', 'speed', 'depth', 'custom'], kinds
+    assert 'Now: Default (Size)' in one, 'the chosen preset and its kind are shown'
     for short in ('Fewest epochs', 'Most epochs', 'Learning rate', 'Hidden units', 'LSTM layers', 'History months', 'Averaged passes', 'After retraining', 'Optimizer constants'):
         assert f'<span class="field-label">{short}</span>' in one, short
     assert 'Consecutive passes averaged to choose the best model' in one, 'the full wording moved behind the info button'
     assert one.index('Averaged passes') < one.index('After retraining') < one.index('Advanced settings'), 'After retraining sits next to Averaged passes'
     assert 'class="settings-actions sticky-actions"' in one and 'href="#train-model">Use these settings' in one and 'data-land="train-model"' in one
-    labels = re.findall(r'<option value="([a-z_]+)">([^<]+)</option>', one[one.index('name="preset"'):one.index('Use preset')])
+    labels = re.findall(r'<option value="([a-z_]+)" data-group="[a-z]+"[^>]*>([^<]+)</option>', one[one.index('name="preset"'):one.index('Use preset')])
     assert len(labels) == 9 and all(len(label.split()) <= 3 for _, label in labels), labels
     two = page[page.index('2. Train new model and watch'):]
     status = two[two.index('class="lab-status"'):two.index('</header>')]
-    assert 'data-job-step' in status and 'class="review lab-memory"' in status and status.index('labPill') < status.index('lab-memory'), 'memory sits right of the status'
+    assert 'data-job-name' in status and 'class="review lab-memory"' in status and status.index('labPill') < status.index('lab-memory'), 'memory sits right of the status'
     start = two[two.index('class="start-row"'):two.index('class="lab-meters"')]
     assert start.index('How training starts') < start.index('data-hold="pause_train"'), 'pause, continue and stop follow the info button'
 

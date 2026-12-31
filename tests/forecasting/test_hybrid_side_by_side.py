@@ -123,3 +123,21 @@ def test_a_model_without_a_twin_still_tests_and_a_broken_twin_never_fails_the_mo
     said = []
     other = fs.train_candidate(repo, 12, settings=SMALL, progress=said.append)
     assert other and any('Hybrid twin not trained: ValueError: twin broke' in s for s in said)
+
+
+def test_a_clone_trains_and_tests_with_its_twin_from_the_same_starting_values(setup):
+    from dataclasses import replace
+    from marketmirror.operations import pipeline
+    repo, root = setup
+    first = fs.train_candidate(repo, 12, settings=SMALL, progress=lambda _: None, seed=4242)
+    record = next(m for m in repo.models() if m['id'] == first)
+    clone = replace(SMALL, weight_mode='set', weight_scope='all', weight_value=0.05)
+    said = []
+    version = fs.train_candidate(repo, 12, settings=clone, progress=said.append, seed=record['metadata_json']['seed'])
+    folder = (root / next(m for m in repo.models() if m['id'] == version)['artifact']).parent
+    assert json.loads((folder / 'twin-training.json').read_text())['same_starting_weights'], 'hand-set starting weights are copied to the twin too'
+    assert any('seed=4242' in s and 'Starting new model' in s for s in said if s.startswith('Hybrid twin:')), 'the twin uses the clone\'s seed'
+    tested = []
+    fs.test_candidate(repo, next(m for m in repo.models() if m['id'] == version), progress=tested.append)
+    assert hy.for_model(root, version)['reference'] == version and any(s.startswith('Hybrid twin finished:') for s in tested)
+    assert 'train_candidate(' in __import__('inspect').getsource(pipeline.train), 'clones and scheduled retraining go through the same training'

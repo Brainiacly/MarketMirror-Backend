@@ -407,14 +407,14 @@ test('the hybrid twin: its training loss for each forecast, and its scores besid
   const { document } = page('<canvas id="twin" height="300"></canvas>');
   const canvas = document.getElementById('twin');
   t.drawTwin(canvas, {});
-  assert.ok(canvas.getContext().calls.some((c) => c[0] === 'fillText' && /after the model's test/.test(c[1])), 'an empty chart says when the twin trains');
+  assert.ok(canvas.getContext().calls.some((c) => c[0] === 'fillText' && /at the same time as the model/.test(c[1])), 'an empty chart says when the twin trains');
   const training = { home: [[1, 'neighbors and San Diego', 0.9, 1.0], [2, 'neighbors and San Diego', 0.7, 0.8], [3, 'fine-tuned on San Diego', 0.6, 0.75]], rent: [[1, 'San Diego', 0.5, null], [2, 'San Diego', 0.4, 0.6]] };
   assert.equal(t.drawTwin(canvas, training), true);
   const calls = canvas.getContext().calls;
   assert.ok(calls.some((c) => c[0] === 'fillText' && c[1] === 'Home values (middle)') && calls.some((c) => c[0] === 'fillText' && c[1] === 'Rent'));
   assert.ok(calls.filter((c) => c[0] === 'setLineDash' && JSON.stringify(c[1]) === '[2,3]').length >= 1, 'the switch to fine-tuning is marked');
   assert.match(canvas.getAttribute('aria-label') || canvas.textContent || '', /Last checking loss: Home values \(middle\) 0\.75/);
-  assert.match(t.twinTable([], null), /No hybrid twin yet/);
+  assert.match(t.twinTable([], null), /tested at the same time as the model/);
   const html = t.twinTable([{ key: 'home', name: 'Home <values>', periods: 6, model_passed: 4, twin_passed: 6, model_mean: 3.1, twin_mean: 2.2, unit: '%' },
     { key: 'stock', name: 'Stock returns', periods: 6, model_passed: 0, twin_passed: 0, model_mean: null, twin_mean: 4.4, unit: 'pts' }], 'a'.repeat(32));
   assert.match(html, /Home &lt;values&gt;/);
@@ -452,28 +452,36 @@ test('every chart names its lines and bars, and both models show together', asyn
   assert.match(document.getElementById('twinTable').innerHTML, /1 of 2/);
 });
 
-test('the arrows move through what the charts show, and a training that starts testing opens its test', async () => {
+test('the arrows under the header move through what the charts show, and a training that starts testing opens its test', async () => {
   const t = await import('../../admin_ui/assets/training.mjs');
-  const { window, document } = page(`<section id="lab" data-url="/admin/training/data"><span class="job-step"><button data-job-step="-1">‹</button><button data-job-step="1">›</button>
+  const admin = await import('../../admin_ui/assets/admin.mjs');
+  const { window, document } = page(`<div id="jobBar" data-url="/admin/job" hidden><span id="jobBarTitle"></span><span id="jobBarDetail"></span><span id="jobBarFill"></span>
+    <a id="jobBarLink"></a><span id="jobBarStep" hidden><button id="jobBarPrev"></button><span id="jobBarCount"></span><button id="jobBarNext"></button></span></div>
+    <section id="lab" data-url="/admin/training/data"><span class="job-step"><span data-job-name>Last training</span>
     <select id="pick" data-job-select hidden><option value="">Last training</option><optgroup label="Saved models" data-saved><option value="model:${'a'.repeat(32)}">A</option><option value="model:${'b'.repeat(32)}">B</option></optgroup></select></span>
     <span id="labPill"></span><span id="labJob"></span><canvas id="lossChart"></canvas></section>`);
   const asked = [];
-  const fetcher = async (url) => { asked.push(url); return { ok: true, json: async () => ({ epochs: [], live: { running: false, trainings: [] } }) }; };
+  const fetcher = async (url) => { asked.push(url); return { ok: true, json: async () => (url === '/admin/job' ? { running: false } : { epochs: [], live: { running: false, trainings: [] } }) }; };
   t.start(document, fetcher, () => 0);
-  await tick();
+  admin.watchJobBar(document, fetcher, () => 0, 100);
+  await tick(); await tick();
   const pick = document.getElementById('pick');
-  t.renderJobPick(document, { trainings: [] }, 'train');
-  assert.equal(document.querySelector('[data-job-step="1"]').disabled, false);
-  fire(window, document.querySelector('[data-job-step="1"]'), 'click');
+  const bar = document.getElementById('jobBar');
+  assert.equal(bar.hidden, false, 'on Train the bar under the header stays, even with nothing running');
+  assert.equal(document.getElementById('jobBarStep').hidden, false);
+  assert.equal(document.getElementById('jobBarTitle').textContent, 'Showing');
+  assert.equal(document.getElementById('jobBarCount').textContent, '1 of 3');
+  fire(window, document.getElementById('jobBarNext'), 'click');
   assert.equal(pick.value, `model:${'a'.repeat(32)}`);
-  fire(window, document.querySelector('[data-job-step="-1"]'), 'click');
-  fire(window, document.querySelector('[data-job-step="-1"]'), 'click');
+  assert.equal(document.getElementById('jobBarDetail').textContent, 'A');
+  fire(window, document.getElementById('jobBarPrev'), 'click');
+  fire(window, document.getElementById('jobBarPrev'), 'click');
   assert.equal(pick.value, `model:${'b'.repeat(32)}`, 'the arrows wrap around');
+  assert.equal(document.getElementById('jobBarCount').textContent, '3 of 3');
   await tick();
   assert.ok(asked.some((u) => u.includes(`model=${'b'.repeat(32)}`)), 'the charts follow the arrows');
-  const lone = page('<select data-job-select><option value="">Last training</option></select><button data-job-step="1">›</button>').document;
-  t.renderJobPick(lone, { trainings: [] }, 'train');
-  assert.equal(lone.querySelector('[data-job-step="1"]').disabled, true, 'nothing to move to');
+  assert.equal(document.querySelector('[data-job-name]').textContent, 'B', 'the name beside the status follows too');
+  delete document.mmPageSteps;
 
   const clicked = [];
   const doc = page('<div></div>').document;

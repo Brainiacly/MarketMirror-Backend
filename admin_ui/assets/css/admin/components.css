@@ -979,3 +979,23 @@ td > input[type="checkbox"] { display: block; margin: 2px auto 0; }
   .sticky-actions .btn { flex: 1 1 45%; min-width: 0; }
   .top-file .inline-upload { width: 100%; }
 }
+
+.standing-list { margin: 6px 0 14px; padding-left: 1.2rem; display: grid; gap: 6px; }
+.standing-list li { line-height: 1.45; }
+.standing-line { margin: 6px 0 0; }
+.settings-section { margin: 0; }
+.settings-section > summary { font-weight: 600; }
+.settings-file { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 10px; }
+.settings-file .inline-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.preset-box { padding: 12px 14px; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 12px; }
+.preset-box h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 1rem; }
+.settings-section > summary + * { margin-top: 0; }
+.settings-file { padding-bottom: 4px; }
+.preset-row { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr) auto; align-items: end; gap: 10px 12px; margin: 0; }
+.preset-row .field { margin: 0; }
+.preset-row .preset-now { grid-column: 1 / -1; margin: 0; }
+.adjust-box > form { padding-top: 10px; }
+@media (max-width: 720px) {
+  .preset-row { grid-template-columns: 1fr; }
+  .preset-row .btn { width: 100%; }
+}

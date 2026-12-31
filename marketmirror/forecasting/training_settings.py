@@ -259,6 +259,20 @@ def settings_from_form(data):
     return settings, epochs
 
 
+PRESET_GROUPS = (('size', 'Size', ('default', 'data', 'two_thirds', 'wide')), ('speed', 'Speed', ('small_fast', 'careful')),
+                 ('depth', 'Depth and memory', ('two_layers', 'three_layers', 'long_memory')))
+
+
+def size_preset_of(settings, epochs, presets):
+    """The size preset the saved settings match exactly (its key and group), or ('custom', 'custom')."""
+    for group, _, keys in PRESET_GROUPS:
+        for key in keys:
+            values = presets.get(key, (None, None, None))[2]
+            if values and all(((epochs if k == 'epochs' else getattr(settings, k, None)) == v) for k, v in values.items()):
+                return key, group
+    return 'custom', 'custom'
+
+
 def size_presets(training_months, inputs, outputs=5):
     """Size presets from rules of thumb, Default first; inputs counts each series and its "has data" flag, outputs the five forecasts."""
     clamp = lambda n: max(8, min(MOST_HIDDEN, int(round(n))))

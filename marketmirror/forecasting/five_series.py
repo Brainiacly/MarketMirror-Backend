@@ -549,6 +549,7 @@ def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test
                          'lstm_better':bool(len(lstm) and len(stat) and test.beats(float(lstm.mean()),float(stat.mean()))),'limit':test.effective_limit(key,horizon)}
         out.append({'first':months[c],'last':months[c+PERIOD_MONTHS-1],'fit_through':months[c-PERIOD_MONTHS-1],'series':series})
         if not formula:progress('TestPeriod '+json.dumps(dict(out[-1],number=n,of=min(count,len(usable)))))  # display only (not hashed)
+        else:progress('TwinPeriod '+json.dumps({'kind':'earlier','first':out[-1]['first'],'last':out[-1]['last'],'number':n,'of':min(count,len(usable)),'series':{k:{'hybrid':v['lstm'],'passed':_twin_passes(v['lstm'],v['baseline'],v['limit'],test)} for k,v in series.items()}}))  # display only (not hashed)
     return {'seed':seed,'periods':out,'beaten':{k:f"{sum(p['series'][k]['lstm_better'] for p in out)} of {sum(p['series'][k]['origins']>0 for p in out)}" for k in TARGETS}}
 
 
@@ -794,7 +795,7 @@ def _test_candidate(repo,record,progress=print,stop_requested=None):
     finally:
         if twin and not (stop_requested and stop_requested()):twin['thread'].join()  # a stopped test ends its process, and the twin with it
     methods,inputs,reproduced,downturn,compatible,eligible,stored,first_test,periods=(checks[k] for k in ('methods','inputs','reproduced','downturn','compatible','eligible','stored','first_test','past_periods'))
-    meta.update(methods=methods,past_periods=periods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
+    meta.update(methods=methods,split_months={'first':months[va],'last':months[-1]},past_periods=periods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
     if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
     with repo.engine.begin() as c:
         latest=model_store.load(c,lock=True,ident=version)
@@ -823,12 +824,19 @@ def start_twin_checks(folder,version,months,a,series,features,settings,mean,sd,t
             methods,base=score(twin,a,settings,mean,sd,tr,va,series,test=test)
             for k in TARGETS:methods[k]['range_check']=range_coverage(twin,a,settings,mean,sd,base,va,k,dict(methods[k],method='lstm'))
             box['methods']=methods
-            box['downturn']=downturn_test(a,series,months,settings,epochs,lambda _:None,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test,formula=True)
-            box['periods']=past_periods(a,months,settings,epochs,lambda _:None,va,seed=(meta.get('past_periods') or {}).get('seed'),test=test,formula=True)
+            progress('TwinPeriod '+json.dumps({'kind':'holdout','first':months[va],'last':months[-1],'series':{k:{'hybrid':m.get('lstm_error'),'passed':_twin_passes(m.get('lstm_error'),m.get('baseline_error'),m.get('error_limit'),test)} for k,m in methods.items()}},default=lambda v:None))  # display only (not hashed)
+            d=box['downturn']=downturn_test(a,series,months,settings,epochs,lambda _:None,validation_end=va,seed=(meta.get('downturn_evaluation') or {}).get('seed'),test=test,formula=True)
+            if d:progress('TwinPeriod '+json.dumps({'kind':'downturn','first':d['first'],'last':d['last'],'series':{k:{'hybrid':v.get('lstm'),'passed':_twin_passes(v.get('lstm'),v.get('statistical'),(methods.get(k) or {}).get('error_limit'),test)} for k,v in d['series'].items()}},default=lambda v:None))  # display only (not hashed)
+            box['periods']=past_periods(a,months,settings,epochs,lambda line:progress(line) if line.startswith('TwinPeriod ') else None,va,seed=(meta.get('past_periods') or {}).get('seed'),test=test,formula=True)
         except Exception as exc:box['error']=f'{type(exc).__name__}: {exc}'
     progress('Hybrid twin: testing at the same time, on the same periods')
     box['thread']=threading.Thread(target=work,name='hybrid-twin-test',daemon=True);box['thread'].start();box['folder']=folder;box['months']=months;box['va']=va
     return box
+
+
+def _twin_passes(error,base,limit,test):
+    from marketmirror.forecasting import hybrid
+    return bool(hybrid.passes(error,base,limit,test))
 
 
 def finish_twin_checks(twin,version,meta,test,progress):

@@ -89,7 +89,7 @@ def test_training_settings_save_train_once_and_presets(site, monkeypatch):
     from marketmirror.operations import automation
     assert automation.load(repo, 'training_flow') == {'auto_test': False}
     assert post(client, '/admin/models/settings/preset', token, preset='nonsense').status_code == 422
-    preset = re.search(r'<select name="preset"><option value="([^"]+)"', client.get('/admin/models').text).group(1)
+    preset = re.search(r'<select name="preset" data-preset-pick[^>]*><optgroup[^>]*><option value="([^"]+)"', client.get('/admin/models').text).group(1)
     assert post(client, '/admin/models/settings/preset', token, preset=preset).status_code == 303
     assert post(client, '/admin/models/settings/random', token).status_code in (404, 405)
 

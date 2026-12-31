@@ -113,6 +113,42 @@ def worked_example(result):
             f'The score is the average of all {len(rows)} such misses.</p>')
 
 
+def standings_for(root, models):
+    from marketmirror.forecasting import hybrid, standings
+    people = standings.entries([(m['id'], name_of(m), m['metadata_json']) for m in models], lambda i: hybrid.for_model(root, i))
+    return standings.compare(people) if people else None
+
+
+def _sections_list(me):
+    items = ''.join(f'<li><strong>{ui.escape(line["section"])}</strong> {ui.status_tag("Pass", "ok") if line["passed"] else ui.status_tag("Miss", "bad")} '
+                    f'{ui.escape(line["text"])}</li>' for line in me['lines'])
+    heads = ''.join(f'<li>{ui.escape(h["text"])}</li>' for h in me['head_to_head'])
+    return (f'<p>{ui.escape(me["summary"])}</p>'
+            + (f'<h4>Against each other model</h4><ul class="standing-list">{heads}</ul>' if heads else '')
+            + f'<h4>Section by section</h4><ul class="standing-list">{items}</ul>')
+
+
+def standings_card(result, only=None):
+    """How the models compare: the overall order, then for each model (or only one) its place in every section and against every other model."""
+    if not result or not result['order']:
+        return ''
+    rows = []
+    for name in result['order']:
+        me = result['by'][name]
+        rows.append([f'{me["overall_place"]}', ui.escape(name), f'{me["passed"]} of {me["tested"]}', f'{round(me["score"] * 100)}%', ui.escape(me['summary'])])
+    table = ui.table(['Place', 'Model', 'Sections passed', 'Beat the others', 'In plain words'], rows, 'How the models compare')
+    note = ('A section is one forecast in one test period: the newest test months, each earlier period and the housing downturn. '
+            'Models are ranked by sections passed, then by how often they missed less than the others in the same section. '
+            'Only models tested on the same months are compared in a section. A hybrid twin counts as its own entry.')
+    if only:
+        names = [n for n in result['order'] if result['by'][n]['entry']['id'] == only]
+        detail = ''.join(f'<h3>{ui.escape(n)}</h3>' + _sections_list(result['by'][n]) for n in names)
+        return ui.card('How this model compares', table + detail, 'standing', note=note)
+    detail = ''.join(f'<details class="review"><summary>{ui.escape(n)}: {result["by"][n]["overall_place"]} of {len(result["order"])}</summary>'
+                     f'{_sections_list(result["by"][n])}</details>' for n in result['order'])
+    return ui.card('How the models compare', table + detail, 'standing', note=note)
+
+
 def register(router, ctx):
 
     def tested_models(repo):
@@ -155,6 +191,7 @@ def register(router, ctx):
                          f'{lstm} of 5', ui.status_tag('All match', 'ok') if result['all_match'] else ui.status_tag(f'{len(different) or len(result["problems"])} different', 'bad'), twin])
         body += ui.card(f'Tested models ({len(rows)})', ui.table(['Model', 'Tested', 'Saved files', 'LSTM used for', 'Scores', 'Hybrid twin (forecasts passing every period)'], rows, 'Tested models')
                         if rows else '<p>No tested models yet.</p>', 'models', note='Select a model to see every forecast behind its scores and the side-by-side comparison with its hybrid twin.')
+        body += standings_card(standings_for(ctx.root, tested_models(repo)))
         return ctx.page('Score check', body, row, active='audit')
 
     @router.get('/admin/models/{version}/evidence')
@@ -162,7 +199,7 @@ def register(router, ctx):
         row = ctx.require(request)
         m = find(request.app.state.repo, version)
         result = checked(ctx.root, m)
-        body = ui.heading(f'Score check: {name_of(m)}', f'<a href="/admin/audit">All models</a> · <a href="/admin/models/{m["id"]}">Model page</a> · <a href="#twin">Side by side with the hybrid twin</a>')
+        body = ui.heading(f'Score check: {name_of(m)}', f'<a href="/admin/audit">All models</a> · <a href="/admin/models/{m["id"]}">Model page</a> · <a href="#twin">Side by side with the hybrid twin</a> · <a href="#standing">How it compares</a>')
         if result['problems']:
             body += ui.card('Saved files', ''.join(ui.message(ui.escape(p), 'error') for p in result['problems']), 'files')
         from marketmirror.admin.pages import hybrid_view
@@ -176,6 +213,7 @@ def register(router, ctx):
                         + ui.actions(f'<a class="btn btn-secondary" href="/admin/models/{m["id"]}/evidence.csv">Download</a>'), 'result',
                         note='Averages over every 12-month forecast in the test months. Home values and rent: percent miss of the price. Stock returns: miss in percentage points.')
         body += twin
+        body += standings_card(standings_for(ctx.root, tested_models(request.app.state.repo)), only=m['id'])
         split = result.get('split') or {}
         facts = [['Fit months', ' to '.join(split.get('fit', ['—']))], ['Checking months', ' to '.join(split.get('validation', ['—']))],
                  ['Test months', ' to '.join(split.get('holdout', ['—']))], ['Number precision', ui.escape(result.get('precision', '—'))],

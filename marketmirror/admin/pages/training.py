@@ -33,11 +33,20 @@ def parse_job_log(text):
     chart, train_chart, progress_points = {}, None, []
     live_accuracy, live_downturn, live_period = None, None, None
     refits, periods = {}, []
-    twin, twin_result, twin_messages = {}, None, []
+    twin, twin_result, twin_messages, twin_live = {}, None, [], []
     for line in section.splitlines():
         line = line.strip()
+        if line.startswith('TwinPeriod '):
+            # The twin's test, period by period as it finishes, so the Test page shows both tests while they run.
+            try:
+                point = json.loads(line.split(' ', 1)[1])
+                if isinstance(point, dict):
+                    twin_live = [p for p in twin_live if not (p.get('kind') == point.get('kind') and p.get('first') == point.get('first'))] + [point]
+            except ValueError:
+                pass
+            continue
         if line.startswith(('TwinEpoch ', 'TwinResult ')):
-            # The hybrid twin, trained after the model's test in the same job: its loss by epoch, then its scores beside the model's.
+            # The hybrid twin, trained at the same time as the model: its loss by epoch, then its scores beside the model's.
             try:
                 point = json.loads(line.split(' ', 1)[1])
                 if line.startswith('TwinEpoch '):
@@ -129,7 +138,7 @@ def parse_job_log(text):
         if e['alpha'] is None:
             e['alpha'] = first_alpha
     return {'title': title, 'epochs': epochs, 'events': events, 'stage': stage, 'maximum': maximum, 'messages': messages[-40:], 'test_messages': test_messages[-40:], 'test_chart': chart,
-            'twin_training': twin, 'twin_result': twin_result, 'twin_messages': twin_messages[-20:],
+            'twin_training': twin, 'twin_result': twin_result, 'twin_live': twin_live, 'twin_messages': twin_messages[-20:],
             'train_chart': train_chart, 'train_errors': progress_points[-200:], 'live_accuracy': live_accuracy, 'live_downturn': live_downturn, 'live_period': live_period,
             'live_refits': list(refits.values()) or None, 'live_periods': periods or None}
 
@@ -269,14 +278,12 @@ def _saved_options(repo, most=30):
 
 
 def _stepper(ident, first, saved, kind):
-    """The arrows beside the status: they move through what is running now, then saved models, and the charts follow. The list itself stays
-    hidden; the arrows and the name beside them replace the old Show dropdown."""
-    what = 'trainings and saved models' if kind == 'training' else 'tests'
-    return (f'<span class="job-step" role="group" aria-label="Choose what the charts show">'
-            f'<button type="button" class="step-arrow" data-job-step="-1" aria-label="Previous">‹</button>'
-            f'<button type="button" class="step-arrow" data-job-step="1" aria-label="Next">›</button>'
+    """What the charts show: its name here, and the arrows under the header (beside the job progress) move through the
+    running jobs and then the saved models. The list itself stays hidden."""
+    what = 'trainings and saved models' if kind == 'training' else 'tests and saved models'
+    return (f'<span class="job-step"><span class="job-name" data-job-name>{first}</span>'
             f'<select id="{ident}" data-job-select hidden aria-hidden="true" tabindex="-1"><option value="">{first}</option>{saved}</select>'
-            f'{ui.info("Arrows", f"<p>The arrows move through the {what}; the charts follow. Pause, continue and stop act on the running one.</p>")}</span>')
+            f'{ui.info("Arrows", f"<p>The ‹ › arrows under the header move through the {what}; the charts on this page follow. Pause, continue and stop act on the running one.</p>")}</span>')
 
 
 def _with_stop(controls, icons):
@@ -319,7 +326,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=28"></script>'''
+<script type="module" src="/static/training.mjs?v=29"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -347,7 +354,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=28"></script>'''
+<script type="module" src="/static/training.mjs?v=29"></script>'''
 
 
 def twin_rows(summary):
@@ -384,7 +391,8 @@ def twin_view(saved, parsed=None, version=None):
     """The twin to show: what a running job has logged so far, or the twin saved for the model."""
     parsed = parsed or {}
     training = parsed.get('twin_training') or (saved or {}).get('training') or {}
-    result = parsed.get('twin_result') or ({'version': version, 'summary': saved['summary'], 'periods': saved.get('periods')} if saved else None)
+    result = parsed.get('twin_result') or ({'periods': parsed['twin_live'], 'summary': {}} if parsed.get('twin_live') else None) \
+        or ({'version': version, 'summary': saved['summary'], 'periods': saved.get('periods')} if saved and not parsed.get('twin_running') else None)
     return {'twin_training': training, 'twin': twin_rows((result or {}).get('summary')), 'twin_model': (result or {}).get('version'),
             'twin_periods': twin_periods((result or {}).get('periods')), 'twin_messages': parsed.get('twin_messages') or []}
 
@@ -438,7 +446,7 @@ def register(router, ctx):
                 if parsed['live_downturn'] is not None:
                     view.update(downturn=parsed['live_downturn'], downturn_period=parsed['live_period'])
                 view.update(refits=parsed['live_refits'] or [], periods=parsed['live_periods'] or [])
-                if parsed['twin_training'] or parsed['twin_result']:
+                if parsed['twin_training'] or parsed['twin_result'] or parsed['twin_live']:
                     view.update(twin_view(hybrid.for_model(ctx.root, m['id']), parsed, m['id']))
             return JSONResponse({'mode': 'model', 'live': selected_live, **view}, headers={'Cache-Control': 'no-store'})
         from marketmirror.forecasting.training_settings import load_saved
@@ -458,10 +466,12 @@ def register(router, ctx):
         view = model_view(latest) if latest and not testing else None
         from marketmirror.forecasting import hybrid
         logged = test_log if testing else parsed
-        if not (logged.get('twin_training') or logged.get('twin_result')) and (parsed.get('twin_training') or parsed.get('twin_result')):
+        if not (logged.get('twin_training') or logged.get('twin_result') or logged.get('twin_live')) and (parsed.get('twin_training') or parsed.get('twin_result')):
             logged = parsed
+        if testing:
+            logged = dict(logged, twin_running=True)
         twin = twin_view(hybrid.for_model(ctx.root, latest['id']) if latest else None, logged, latest['id'] if latest else None)
-        parsed = {k: v for k, v in parsed.items() if k not in ('twin_training', 'twin_result', 'twin_messages')}
+        parsed = {k: v for k, v in parsed.items() if k not in ('twin_training', 'twin_result', 'twin_live', 'twin_messages')}
         return JSONResponse({'mode': 'live', 'live': live, **parsed, **twin, 'ranges': ranges, 'window': window, 'minimum': fewest,
                              'maximum': parsed['maximum'] or max(fewest, settings.max_epochs or fewest),
                              'best_epoch': (best['first'] + best['last']) // 2 if best else None,

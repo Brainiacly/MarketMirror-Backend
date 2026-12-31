@@ -237,6 +237,31 @@ export function initStartValues(doc) {
 
 // The progress bar under the top bar: on every page while a job runs, with how far it has got. With several jobs, ‹ and › step through them
 // (each shows its own progress and time), the count says which one this is and how many wait, and Watch opens that exact run.
+// Train settings, preset: the kind is picked first and the second list keeps only that kind's presets. Custom closes the presets and opens Adjust settings.
+export function initPresetKinds(doc) {
+  const kind = doc.querySelector?.('[data-preset-kind]'), pick = doc.querySelector?.('[data-preset-pick]'), use = doc.querySelector?.('[data-preset-use]');
+  if (!kind || !pick) return false;
+  const apply = (opening) => {
+    const custom = kind.value === 'custom';
+    for (const group of pick.querySelectorAll('optgroup')) {
+      const mine = group.dataset.group === kind.value;
+      group.hidden = !mine;
+      for (const o of group.querySelectorAll('option')) o.disabled = !mine;
+    }
+    pick.disabled = custom;
+    if (use) use.disabled = custom;
+    if (!custom && (!pick.selectedOptions[0] || pick.selectedOptions[0].disabled)) {
+      const first = pick.querySelector(`optgroup[data-group="${kind.value}"] option`);
+      if (first) pick.value = first.value;
+    }
+    const adjust = doc.querySelector('.adjust-box');
+    if (custom && opening && adjust) { adjust.open = true; adjust.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); }
+  };
+  kind.addEventListener('change', () => apply(true));
+  apply(false);
+  return true;
+}
+
 export function jobBarText(s, index = 0) {
   const jobs = Array.isArray(s.jobs) && s.jobs.length ? s.jobs : [{ id: '', title: s.title, phase: s.phase, progress: s.progress, seconds: s.seconds }];
   const at = Math.min(Math.max(0, index), jobs.length - 1), job = jobs[at];
@@ -256,30 +281,41 @@ export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interva
   const title = doc.getElementById('jobBarTitle'), detail = doc.getElementById('jobBarDetail'), fill = doc.getElementById('jobBarFill'), link = doc.getElementById('jobBarLink');
   const step = doc.getElementById('jobBarStep'), count = doc.getElementById('jobBarCount');
   let wasRunning = false, index = 0, last = null;
+  // On Train and Test the arrows under the header move through what that page can show (running jobs, then saved models); the page sets doc.mmPageSteps.
   const show = () => {
-    if (!last || !last.running) return;
-    const v = jobBarText(last, index);
-    index = v.at;
-    title.textContent = v.title; detail.textContent = v.detail;
-    fill.style.width = v.pct === null ? '100%' : `${Math.max(2, v.pct)}%`;
-    bar.classList.toggle('indeterminate', v.pct === null);
-    link.href = v.href;
-    if (step) { step.hidden = v.total < 2; if (count) count.textContent = v.count; }
+    const page = doc.mmPageSteps, running = Boolean(last && last.running);
+    bar.hidden = !running && !page;
+    if (running) {
+      const v = jobBarText(last, index);
+      index = v.at;
+      title.textContent = page ? 'Working' : v.title;
+      detail.textContent = page ? `${page.name()} · ${v.detail}` : v.detail;
+      fill.style.width = v.pct === null ? '100%' : `${Math.max(2, v.pct)}%`;
+      bar.classList.toggle('indeterminate', v.pct === null);
+      link.href = v.href; link.hidden = false;
+      if (step) { step.hidden = page ? page.total() < 2 : v.total < 2; if (count) count.textContent = page ? page.where() : v.count; }
+    } else if (page) {
+      title.textContent = 'Showing'; detail.textContent = page.name();
+      fill.style.width = '0%'; bar.classList.remove('indeterminate'); link.hidden = true;
+      if (step) { step.hidden = page.total() < 2; if (count) count.textContent = page.where(); }
+    }
   };
   for (const [id, move] of [['jobBarPrev', -1], ['jobBarNext', 1]]) {
-    doc.getElementById(id)?.addEventListener('click', () => { const n = (last?.jobs || []).length || 1; index = (index + move + n) % n; show(); });
+    doc.getElementById(id)?.addEventListener('click', () => {
+      if (doc.mmPageSteps) { doc.mmPageSteps.step(move); show(); return; }
+      const n = (last?.jobs || []).length || 1; index = (index + move + n) % n; show();
+    });
   }
+  doc.addEventListener?.('pagesteps', show);
   const tick = async () => {
     let wait = interval;
     try {
       const response = await fetcher(bar.dataset.url, {credentials: 'same-origin', cache: 'no-store'});
       if (response.ok) {
         const s = await response.json();
-        bar.hidden = !s.running;
         last = s;
-        if (s.running && Array.isArray(s.jobs) && s.jobs.length) show();
-        else if (s.running) show();
-        else wait = interval * 4;
+        show();
+        if (!s.running) wait = interval * 4;
         wasRunning = s.running;
       }
     } catch { /* keep the bar as it was */ }
@@ -579,6 +615,7 @@ export function start(doc, win = globalThis) {
   initArrange(doc, win.localStorage);
   initAnchors(doc);
   watchJobBar(doc);
+  initPresetKinds(doc);
   initChoiceWindows(doc);
   initStartValues(doc);
   initModelNavigation(doc, win.sessionStorage);

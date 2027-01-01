@@ -62,7 +62,43 @@ def isolated_runtime(tmp_path_factory, monkeypatch):
     root = tmp_path_factory.mktemp('root')
     for name in ('admin_ui', 'docs', 'start.py', 'marketmirror', 'scripts'):
         link_into(root / name, real / name)
-    for module in (config, api, prepared_market):
-        monkeypatch.setattr(module, 'ROOT', root)
+    import importlib
+    for name in ('marketmirror.core.config', 'marketmirror.web.api', 'marketmirror.data.prepared_market', 'marketmirror.admin.advanced',
+                 'marketmirror.forecasting.five_series', 'marketmirror.data.maintenance', 'marketmirror.data.fred_usage', 'marketmirror.operations.worker',
+                 'marketmirror.operations.backup_tools', 'marketmirror.operations.scheduled_tests', 'marketmirror.operations.pipeline', 'marketmirror.core.secrets'):
+        monkeypatch.setattr(importlib.import_module(name), 'ROOT', root)
     return root
+
+
+REAL_RUNTIME = __import__('pathlib').Path(__file__).resolve().parents[1] / 'runtime'
+
+
+@pytest.fixture(autouse=True)
+def real_runtime_is_never_deleted(monkeypatch):
+    # A test run on the server shares the checkout with the live site: its model files, backups and data live in runtime/.
+    # A Run all tests once deleted every live model's files this way, so any delete aimed inside the real runtime/ fails the test instead.
+    import os
+    import shutil
+    from pathlib import Path
+    real = REAL_RUNTIME.resolve()
+    def inside(path):
+        try:
+            return Path(os.path.abspath(os.fspath(path))).resolve().is_relative_to(real)
+        except (TypeError, ValueError, OSError):
+            return False
+    def guard(original, name):
+        def checked(path, *args, **kwargs):
+            if inside(path):
+                raise AssertionError(f'A test tried to {name} {path}, inside the real runtime folder')
+            return original(path, *args, **kwargs)
+        return checked
+    monkeypatch.setattr(shutil, 'rmtree', guard(shutil.rmtree, 'delete the folder'))
+    monkeypatch.setattr(os, 'remove', guard(os.remove, 'delete'))
+    monkeypatch.setattr(os, 'unlink', guard(os.unlink, 'delete'))
+    original_unlink = Path.unlink
+    def path_unlink(self, missing_ok=False):
+        if inside(self):
+            raise AssertionError(f'A test tried to delete {self}, inside the real runtime folder')
+        return original_unlink(self, missing_ok=missing_ok)
+    monkeypatch.setattr(Path, 'unlink', path_unlink)
 

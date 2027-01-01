@@ -896,7 +896,7 @@ def start_twin(a,settings,epochs,train_end,validation_end,seed,progress,stop_req
         if found:
             n=int(found.group(1));box['log'].append([n,'training',float(found.group(3)),float(found.group(4)),float(found.group(5)) if found.group(5) else None])
             progress('TwinEpoch '+json.dumps({'series':'twin','n':n,'stage':'training','epoch':n,'train':float(found.group(3)),'check':float(found.group(4)),'alpha':float(found.group(5)) if found.group(5) else None}))
-        elif message.startswith(('Starting new model','Stopped after','Completed all epochs','Administrator requested stop')):progress('Hybrid twin: '+message)
+        elif message.startswith(('Starting new model','Stopped after','Completed all epochs','Administrator requested stop','Start ')):progress('Hybrid twin: '+message)
     def work():
         try:box['net'],box['mean'],box['sd'],box['best']=fit_model(a,settings,epochs,train_end,validation_end,seed=seed,progress=report,stop_requested=stop_requested,diagnostics=box['diag'],months=months,formula=True,quiet=True)
         except Exception as exc:box['error']=f'{type(exc).__name__}: {exc}'

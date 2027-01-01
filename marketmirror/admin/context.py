@@ -76,6 +76,16 @@ def twin_part(line, periods):
     return None
 
 
+def start_marks(log):
+    """The newest "Start k of N" lines of the model and of its twin, wherever they are in the log, as lines the progress reader understands."""
+    lines = []
+    for pattern in (r'^Start \d+ of \d+:.*$', r'^Hybrid twin: Start \d+ of \d+:.*$'):
+        found = re.findall(pattern, log, re.M)
+        if found:
+            lines.append(found[-1])
+    return ('\n'.join(lines) + '\n') if lines else ''
+
+
 def training_part(log, done, total):
     """How far a training has got, 0 to 1. The model and its hybrid twin train side by side, so the bar follows whichever is behind;
     either one that has stopped (early or at its last epoch) counts as done, so the bar keeps moving while the other finishes."""
@@ -96,7 +106,12 @@ def training_part(log, done, total):
         epochs = [int(json.loads(t).get('epoch') or 0) for t in twins]
     except (ValueError, TypeError, AttributeError):
         return lstm
-    # The twin trains its own starts one after another; its epoch count starting again marks its next start.
+    # The twin says which of its starts it is on; its last epoch count belongs to that start.
+    twin_starts = re.findall(r'^Hybrid twin: Start (\d+) of (\d+):', training, re.M)
+    if twin_starts:
+        twin = (int(twin_starts[-1][0]) - 1 + min(1.0, epochs[-1] / max(1, total))) / count
+        return min(lstm, twin)
+    # Older logs without those lines: its epoch count starting again marks its next start.
     restarts = sum(1 for a, b in zip(epochs, epochs[1:]) if b < a)
     finished = len(re.findall(r'^Hybrid twin: (?:Stopped after|Completed all epochs)', training, re.M))
     if finished > restarts:
@@ -138,7 +153,7 @@ def progress_of(log, trained=None):
 
 # How the time of a Train and test job is really spent: the training is about a sixth; in the test, steps 1, 2, 4 and 5 take moments and step 3
 # (the downturn copy, then four earlier periods, each a full retraining) takes nearly all of it. The bar keeps its own scale; these only turn it into time.
-TRAIN_SHARE = 0.17
+TRAIN_SHARE = 0.2
 TEST_BAR = (0.0, 0.4, 0.5, 0.6, 1.0)
 TEST_TIME = (0.0, 0.02, 0.2, 0.97, 1.0)
 
@@ -792,8 +807,17 @@ class Context:
             title, phase = f'Testing model {testing[:8]}' + (f' · step {stage[-1]} of 5' if stage else ''), 'testing'
         seconds = int(time.monotonic() - job['started'])
         # The bar reads further back than the title: the twin writes a line every 20 epochs, which would push the last step line out of a short read.
-        bar = progress_of(self.read_log(job, 131072), trained=job.get('kind') == 'train')
-        left = seconds_left(bar, seconds, job.get('kind') == 'train', 'data' if job.get('kind') == 'data' else '')
+        # Which start of an average is training (the model's and the twin's) is found in the whole log, since one start writes far more than the tail holds.
+        whole = self.read_log(job, None)
+        trained = job.get('kind') == 'train'
+        bar = progress_of(start_marks(whole) + whole[-131072:], trained=trained)
+        if phase == 'testing' and 'test_started' not in job:
+            job['test_started'] = time.monotonic()
+        if trained and phase == 'testing' and bar is not None and bar > .85:
+            # A Train and test job in its test: the time left comes from the test alone, so a training that was quick or slow does not skew it.
+            left = seconds_left((bar - .85) / .15, int(time.monotonic() - job['test_started']), False)
+        else:
+            left = seconds_left(bar, seconds, trained, 'data' if job.get('kind') == 'data' else '')
         return {'id': job['id'], 'label': job['label'], 'title': title, 'phase': phase, 'progress': bar, 'seconds': seconds, 'eta_seconds': left,
                 'state': 'paused' if job.get('paused') else 'stopping' if job.get('requeue') else 'running', 'mb': job.get('mb'),
                 'stoppable': bool(job.get('marker')), 'log': mine, 'model': job.get('model')}

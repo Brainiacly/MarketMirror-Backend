@@ -338,3 +338,15 @@ def test_only_the_serving_admin_app_carries_on_saved_jobs(tmp_path, monkeypatch)
     public = create_app(r, admin=False)
     with TestClient(public):
         assert len(started) == 1, 'a visitor process never touches saved jobs'
+
+
+def test_the_bar_finds_the_start_in_use_even_when_it_has_scrolled_far_back():
+    filler = '\n'.join(f'Epoch {n}/1000: training loss 1; validation loss 1' for n in range(1, 900))
+    twin = lambda n: 'TwinEpoch {"series": "twin", "n": %d, "stage": "training", "epoch": %d, "train": 1.0, "check": 1.0, "alpha": null}' % (n, n)
+    log = 'Start 1 of 5: seed 1\nHybrid twin: Start 1 of 5: seed 1\nStopped after 1000 epochs: x\nStart 3 of 5: seed 3\nHybrid twin: Start 3 of 5: seed 3\n' + filler + '\n' + twin(950)
+    tail = log[-20000:]
+    assert 'Start 3 of 5' not in tail
+    marks = context.start_marks(log)
+    assert marks == 'Start 3 of 5: seed 3\nHybrid twin: Start 3 of 5: seed 3\n'
+    bar = context.progress_of(marks + tail)
+    assert bar == round(.85 * (2 + 899 / 1000) / 5, 4), 'start 3 of 5, the model behind its twin'

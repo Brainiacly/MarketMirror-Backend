@@ -195,7 +195,8 @@ def test_training_for_twelve_months_chains_the_model_exactly_as_the_tests_do():
     assert np.allclose(fs.errors(ours, actual[np.isfinite(actual[:, 0]), 0], 0), tested['home'][0]), 'the training chain is the tested 12-month forecast'
     stock = np.isfinite(actual[:, 2])
     assert np.allclose(np.abs(chained[stock, 2] - actual[stock, 2]) * 100, tested['stock'][0])
-    assert fs.twelve_weight(1, 900) == 0 and fs.twelve_weight(300, 900) == 0 and fs.twelve_weight(450, 900) == pytest.approx(.5) and fs.twelve_weight(900, 900) == fs.TWELVE_WEIGHT
+    assert fs.twelve_weight(1, 1500) == 0 and fs.twelve_weight(50, 1500) == 0 and fs.twelve_weight(100, 1500) == pytest.approx(.5) and fs.twelve_weight(150, 1500) == fs.TWELVE_WEIGHT == fs.twelve_weight(1400, 1500)
+    assert fs.twelve_schedule(1500) == (50, 150) and fs.twelve_schedule(12) == (4, 8), 'a short round keeps the same shape'
 
 
 def test_the_twelve_month_cost_is_small_inside_a_limit_and_steep_outside():
@@ -213,9 +214,10 @@ def test_a_model_trained_for_twelve_months_trains_tests_and_says_so(setup):
     twelve = TrainingSettings(hidden=8, lookback=6, patience=3, max_epochs=0, output_head='tanh', train_for='twelve')
     said = []
     version = fs.train_candidate(repo, 12, settings=twelve, progress=said.append)
-    assert any(s.startswith('Training for the 12-month forecast:') for s in said)
+    assert any(s.startswith('Training for the 12-month forecast:') and 'only epochs from then on can be saved' in s for s in said)
     found = next(m for m in repo.models() if m['id'] == version)
     summary = found['metadata_json']['training_summary']
+    assert summary['best_epoch'] >= fs.twelve_schedule(12)[1], 'the saved epoch comes after the 12-month score counts in full'
     assert summary['settings']['train_for'] == 'twelve'
     fs.test_candidate(repo, found, progress=lambda _: None)
     tested = next(m for m in repo.models() if m['id'] == version)

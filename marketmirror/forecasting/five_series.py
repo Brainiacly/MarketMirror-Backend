@@ -227,9 +227,12 @@ def balanced_loss(pred,target,mask):
 ALPHA_MAX=.01  # smart alpha never goes above this
 
 # Training for the 12-month forecast. Fixed before any run and never tuned on the test months:
-# the first third of the fewest epochs scores only the next month; over the next third the 12-month score blends in up to TWELVE_WEIGHT;
-# inside a Table 10 limit each forecast still costs a little (TWELVE_INSIDE), so learning does not stop just short of the limit; outside it costs steeply.
+# epochs 1-50 score only the next month; from 50 to 150 the 12-month score blends in up to TWELVE_WEIGHT, and only epochs after that can be saved.
+# The first proof run blended in over the second third of the epochs (500-1,000 of 1,500), but its checking months were best near epoch 170,
+# so every saved model was chosen before the 12-month score counted. Inside a Table 10 limit each forecast still costs a little (TWELVE_INSIDE), so learning does not stop just short of the limit; outside it costs steeply.
 TWELVE_MONTHS=12
+TWELVE_WARMUP=50
+TWELVE_FULL=150
 TWELVE_WEIGHT=1.
 TWELVE_INSIDE=.1
 TWELVE_STRIDE=3  # each epoch chains every third starting month, a different third each epoch
@@ -266,10 +269,14 @@ def twelve_month_loss(predicted,actual):
     counts=seen.sum(dim=0);totals=torch.where(seen,cost,torch.zeros_like(cost)).sum(dim=0)
     return (totals[counts>0]/counts[counts>0]).mean() if (counts>0).any() else None
 
+def twelve_schedule(epochs):
+    """When the 12-month score starts and when it counts in full: epochs 50 and 150, earlier for rounds shorter than 225 epochs (a third and two thirds)."""
+    return min(TWELVE_WARMUP,epochs/3),min(TWELVE_FULL,2*epochs/3)
+
 def twelve_weight(epoch,epochs):
-    """How much the 12-month score counts in training at this epoch: none for the first third, rising to TWELVE_WEIGHT over the second third."""
-    third=max(1,epochs/3)
-    return TWELVE_WEIGHT*min(1.,max(0.,(epoch-third)/third))
+    """How much the 12-month score counts in training at this epoch: none during the warm-up, rising to TWELVE_WEIGHT when it counts in full."""
+    start,full=twelve_schedule(epochs)
+    return TWELVE_WEIGHT*min(1.,max(0.,(epoch-start)/max(1.,full-start)))
 
 def make_optimizer(net,settings):
     """Backpropagation through time computes each weight's gradient; the optimizer decides how the weights move."""
@@ -306,7 +313,8 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
     if twelve:
         ahead=twelve_month_targets(a,ix);chain_train=np.flatnonzero(ix+TWELVE_MONTHS<=train_end);chain_valid=np.flatnonzero((ix>=train_end)&(ix+TWELVE_MONTHS<=validation_end))
         if not len(chain_train):raise ValueError('Too few training months for a 12-month chain')
-        progress(f'Training for the 12-month forecast: {len(chain_train)} training chains, {len(chain_valid)} checking chains; the 12-month score blends in from epoch {int(max(1,epochs/3))}')
+        start,full=twelve_schedule(epochs)
+        progress(f'Training for the 12-month forecast: {len(chain_train)} training chains, {len(chain_valid)} checking chains; the 12-month score blends in from epoch {int(start)}, counts in full from epoch {int(full)}, and only epochs from then on can be saved')
     def checking_score():
         """Checking loss: the next month, plus the full-weight 12-month score when training for it, so every epoch is judged the same way."""
         with torch.no_grad():
@@ -357,7 +365,7 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
         if best is None:best_epoch,best_score,best=run[-1]
         if len(run)==window:
             average=sum(r[1] for r in run)/window
-            if average<best_average:best_average=average;best_epoch,best_score,best=run[window//2];improved_at=epoch
+            if average<best_average and (not twelve or run[0][0]>=full):best_average=average;best_epoch,best_score,best=run[window//2];improved_at=epoch
         block.append(score)
         if len(block)==window:
             ranges.append({'first':epoch-window+1,'last':epoch,'average':sum(block)/window,'lowest':min(block),'highest':max(block),'alpha':float(opt.param_groups[0]['lr'])});block=[]

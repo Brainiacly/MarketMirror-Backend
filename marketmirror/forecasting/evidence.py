@@ -266,6 +266,22 @@ def downturn_passed(key, downturn, rules, stored=None):
     return downturn['lstm'] <= downturn['statistical']
 
 
+def saved_record(root, version):
+    """The newest Score check saved for a model (runtime/audit), with the test time from its file name. Its files may be gone; this copy is what is left."""
+    folder = root / 'runtime' / 'audit'
+    found = sorted(folder.glob(f'{version}-*.json')) if folder.is_dir() else []
+    for path in reversed(found):
+        try:
+            result = json.loads(path.read_text(encoding='utf8'))
+        except (OSError, ValueError):
+            continue
+        if result.get('forecasts'):
+            stamp = path.stem[len(version) + 1:].rsplit('-v', 1)[0]
+            tested = f'{stamp[:13]}:{stamp[13:15]}:{stamp[15:]}' if len(stamp) > 17 and stamp[10] == 'T' else stamp
+            return dict(result, saved_as=path.name, tested_at=tested)
+    return None
+
+
 def cached(root, record):
     """audit(), kept on disk until the model is tested again (its frozen files never change)."""
     folder = root / 'runtime' / 'audit'

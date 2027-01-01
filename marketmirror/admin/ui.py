@@ -213,11 +213,11 @@ def number(name, lo, hi, value, step=1):
     return f'<input type="number" name="{name}" min="{lo}" max="{hi}" step="{step}" value="{escape(str(value))}" required>'
 
 
-def pick_tools(group, delete_form=None, delete_label='Delete selected'):
-    """Select all and Clear for a group of checkboxes (data-pick="group"), with a count; the delete button stays off until one is ticked."""
+def pick_tools(group, delete_form=None, delete_label='Delete selected', more=''):
+    """Select all and Clear for a group of checkboxes (data-pick="group"), with a count; the delete button, and any buttons in more, stay off until one is ticked."""
     delete = f'<button class="btn btn-danger" form="{escape(delete_form)}" data-pick-needs disabled>{escape(delete_label)}</button>' if delete_form else ''
     return (f'<div class="pick-tools" data-pick-tools="{escape(group)}"><button class="btn btn-secondary" type="button" data-pick-all>Select all</button>'
-            f'<button class="btn btn-secondary" type="button" data-pick-none>Clear</button>{delete}<span class="hint" data-pick-count aria-live="polite">None selected</span></div>')
+            f'<button class="btn btn-secondary" type="button" data-pick-none>Clear</button>{more}{delete}<span class="hint" data-pick-count aria-live="polite">None selected</span></div>')
 
 
 def check(name, label, on):

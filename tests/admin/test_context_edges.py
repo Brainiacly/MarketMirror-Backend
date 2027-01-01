@@ -207,3 +207,38 @@ def test_the_bar_moves_through_each_earlier_period_retraining():
     mid = context.progress_of('\n'.join(base + ['Testing 3/5: past period 2 of 4 refit epoch 500 of 1000']))
     end = context.progress_of('\n'.join(base + ['Testing 3/5: past period 3 of 4 (2020-12 to 2022-11)']))
     assert start < mid < end and abs(mid - (start + end) / 2) < 1e-9
+
+
+def test_a_clone_in_training_does_not_mark_its_source_model_as_being_tested(ctx, monkeypatch):
+    source = '6710cf64' + 'a' * 24
+    clone = {'label': f'Model training (clone of {source[:8]})', 'kind': 'train', 'model': None}
+    monkeypatch.setattr(ctx, 'active', lambda kinds=None: [clone])
+    monkeypatch.setattr(ctx, 'testing_in_training', lambda: [])
+    ctx.queue = []
+    assert ctx.using(source) is False, 'the clone only reads its source; the source is not being tested'
+    clone['label'] = f'Model tests for {source[:8]}'
+    assert ctx.using(source) is True
+    clone['label'] = f'Model tests for {source[:8]} (check only, model unchanged)'
+    assert ctx.using(source) is True
+    ctx.queue = [{'label': 'Model tests for ' + 'b' * 8, 'model': 'b' * 32}]
+    clone['label'] = 'Data update'
+    assert ctx.using('b' * 32) is True and ctx.using(source) is False
+
+
+def test_step_three_follows_the_slower_of_the_model_and_its_twin_and_never_jumps():
+    base = ['Model testing started: x', 'Testing 1/5: s', 'Testing 2/5: g', 'Testing 3/5: independent downturn and earlier test periods (each must pass)']
+    lstm = ['Testing 3/5: downturn refit epoch 1000 of 1000', 'Testing 3/5: past period 1 of 4 (2016-12 to 2018-11)',
+            'Testing 3/5: past period 4 of 4 (2022-12 to 2024-11)', 'Testing 3/5: past period 4 of 4 refit epoch 1000 of 1000']
+    twin = [f'TwinRefit {label} [{e}, 1000, 0.3, 0.5]' for label in ('downturn', '1', '2', '3', '4') for e in (200, 600, 1000)]
+    log, seen = list(base + lstm), []
+    for line in twin:
+        log.append(line)
+        seen.append(context.progress_of('\n'.join(log), trained=False))
+    assert seen == sorted(seen), 'the bar only moves forward while the twin catches up'
+    assert seen[0] == round((2 + .5 * .2) / 5, 4), 'the model has finished step 3, so the bar shows where the twin is'
+    assert seen[-1] == round(3 / 5, 4) and context.progress_of('\n'.join(log + ['Testing 4/5: current data']), trained=False) == round(3 / 5, 4)
+    gaps = [b - a for a, b in zip(seen, seen[1:])]
+    assert max(gaps) < .05, 'small steady steps, no jump'
+    noisy = base + ['Testing 3/5: past period 2 of 4 refit epoch 500 of 1000'] + ['TwinEpoch {"epoch": 1}'] * 40
+    assert context.progress_of('\n'.join(noisy), trained=False) == round((2.5 + .5 * 1.5 / 4) / 5, 4), 'lines that are not steps are skipped, not read as progress'
+    assert context.progress_of('\n'.join(base), trained=True) == round(.85 + .4 * .15, 4), 'a test after training fills the last 15%'

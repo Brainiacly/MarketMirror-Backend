@@ -721,7 +721,9 @@ def register(router, ctx):
             return (f'<form id="del-{key}" method="post" action="/admin/models/files/delete" data-confirm-title="Delete the selected models?" '
                     f'data-confirm-template="{{n}} model(s) and their files are deleted. Their past forecasts and accuracy history are kept. This cannot be undone." '
                     f'data-confirm="The selected models and their files are deleted. This cannot be undone." data-confirm-action="Delete" data-danger>'
-                    f'<input type="hidden" name="token" value="{ui.escape(t)}">{ui.hidden(confirm_delete=1, back=key)}</form>' + ui.pick_tools(key, f'del-{key}'))
+                    f'<input type="hidden" name="token" value="{ui.escape(t)}">{ui.hidden(confirm_delete=1, back=key)}</form>'
+                    + ui.pick_tools(key, f'del-{key}', more=(f'<button class="btn btn-primary" form="del-{key}" formaction="/admin/models/test-many" data-pick-needs data-no-confirm disabled>'
+                                                           'Test selected</button>') if key == 'untested' else ''))
 
         def rows_of(key):
             return [[pick_cell(m, key), name_cell(m), kind(m) + ('' if section_of(m) == 'untested' else qualify(m['metadata_json'])), ui.when(m['metadata_json'].get('trained_at')),
@@ -1204,6 +1206,37 @@ def register(router, ctx):
                                                                  'Up to 60 characters. Leave it empty to go back to the version number. Only the name changes; the model, its tests and its forecasts stay the same.'),
                          'secondary')
         body += ui.card('Name', rename, 'name')
+        def weights_exist():
+            from marketmirror.core.config import ROOT
+            try:
+                return model_path(ROOT, m['artifact']).exists()
+            except (ValueError, OSError):
+                return False
+        files_gone = not (meta.get('artifact_sha256') or meta.get('training_data_path')) or not weights_exist()
+        if files_gone:
+            from marketmirror.forecasting import evidence
+            from marketmirror.core.config import ROOT
+            kept = evidence.saved_record(ROOT, m['id'])
+            note = ('This model\'s files are missing from the server, so its settings, training details and scores can no longer be read from them, and it cannot be tested or checked again. '
+                    'Its database record and the forecasts it made are kept' + (', so the public site keeps using them.' if state == 'approved' else '.'))
+            if kept:
+                def miss(v, unit):
+                    return f'{v:.2f}{"" if unit == "points" else "%"}' if isinstance(v, (int, float)) else '—'
+                plain = {'lstm': 'LSTM', 'statistical': 'Baseline', 'none': 'Not forecast'}
+                rows = [[ui.escape(f.get('name') or key), miss(f.get('stored_lstm'), f.get('unit')), miss(f.get('stored_baseline'), f.get('unit')), miss(f.get('limit'), f.get('unit')),
+                         plain.get(f.get('stored_method'), ui.escape(str(f.get('stored_method') or '—'))),
+                         (f'{miss(f.get("downturn_lstm"), "%")} vs {miss(f.get("downturn_baseline"), "%")}' if isinstance(f.get('downturn_lstm'), (int, float)) else '—'),
+                         (f'{(f.get("periods") or {}).get("beaten", 0)} of {(f.get("periods") or {}).get("tested", 0)}' if (f.get('periods') or {}).get('tested') else '—')]
+                        for key, f in (kept.get('forecasts') or {}).items()]
+                split = kept.get('split') or {}
+                when = ui.escape(str(kept.get('tested_at') or ''))
+                body += ui.card('Files missing: last saved test record', ui.message(note, 'warn')
+                                + (f'<p>Saved by the Score check for the test of {when}. Learned through {ui.escape(str((split.get("fit") or ["?", "?"])[1]))}, '
+                                   f'checked through {ui.escape(str((split.get("validation") or ["?", "?"])[1]))}, tested {ui.escape(" to ".join(split.get("holdout") or []))}.</p>')
+                                + ui.table(['Forecast', 'LSTM miss', 'Baseline miss', 'Allowed', 'Used', 'Downturn (LSTM vs baseline)', 'Earlier periods won'], rows, 'Last saved test record'),
+                                'files-missing', note='Numbers as the test saved them. Rebuilding the model means training a new one from the same settings.')
+            else:
+                body += ui.card('Files missing', ui.message(note + ' No saved test record was found for it either.', 'warn'), 'files-missing')
         recipe = recipe_of(meta)
         if recipe:
             from marketmirror.forecasting.training_settings import preset_of, TrainingSettings, OPTIMIZER_PRESETS
@@ -1316,6 +1349,26 @@ def register(router, ctx):
             raise HTTPException(422, 'Choose a saved candidate.')
         ctx.start_job(f'Model tests for {version[:8]}', ['test', version], stoppable=True, repo=request.app.state.repo)
         return ctx.back('/admin/testing?model=' + version)
+
+    @router.post('/admin/models/test-many')
+    async def models_test_many(request: Request):
+        """Saved models > Not tested yet > Test selected: one test job for each ticked model; jobs past the free slots wait their turn."""
+        _, data = await ctx.protected(request)
+        repo = request.app.state.repo
+        versions = [v for v in picked(data) if re.fullmatch(r'[0-9a-f]{32}', v)]
+        if not versions:
+            raise HTTPException(422, 'Select at least one model to test.')
+        known = {m['id']: m for m in repo.models()}
+        missing = [v[:8] for v in versions if v not in known]
+        if missing:
+            raise HTTPException(404, 'These models are not saved: ' + ', '.join(missing))
+        busy = [v[:8] for v in versions if ctx.using(v)]
+        if busy:
+            raise HTTPException(409, 'A running job is already using ' + ', '.join(busy) + '. Untick it and try again.')
+        for version in versions:
+            ctx.start_job(f'Model tests for {version[:8]}', ['test', version], stoppable=True, repo=repo)
+        repo.event('admin', f'Tests started for {len(versions)} model(s): ' + ', '.join(v[:8] for v in versions))
+        return ctx.back('/admin/model-library#section-untested')
 
     @router.post('/admin/models/transition')
     async def model_transition(request: Request):

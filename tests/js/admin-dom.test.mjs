@@ -68,6 +68,26 @@ test('confirm box: asks first, Continue sends the form, Cancel keeps everything'
   assert.equal(admin.initConfirm(page('').document), false);
 });
 
+test('a safe second button on a delete form skips the delete question and keeps its own address', () => {
+  const { window, document } = page(`<form id="del-untested" data-confirm="2 model(s) and their files are deleted." data-danger></form>
+    <div data-pick-tools="untested"><button type="button" data-pick-all>Select all</button><button type="button" data-pick-none>Clear</button>
+    <button id="test" form="del-untested" formaction="/admin/models/test-many" data-pick-needs data-no-confirm disabled>Test selected</button>
+    <button id="del" form="del-untested" data-pick-needs disabled>Delete selected</button><span data-pick-count></span></div>
+    <input type="checkbox" data-pick="untested" id="a">
+    <dialog id="confirmDialog"><h2 id="confirmTitle"></h2><p id="confirmText"></p><button id="confirmOk"></button><button id="confirmCancel"></button></dialog>`);
+  admin.initConfirm(document);
+  admin.initPick(document);
+  const test = document.getElementById('test'), del = document.getElementById('del');
+  assert.deepEqual([test.disabled, del.disabled], [true, true], 'both wait for a tick');
+  document.querySelector('[data-pick-all]').click();
+  assert.deepEqual([test.disabled, del.disabled], [false, false], 'both follow the ticks');
+  const form = document.getElementById('del-untested');
+  assert.equal(fire(window, form, 'submit', { submitter: test }).defaultPrevented, false, 'Test selected goes straight through');
+  assert.equal(document.getElementById('confirmDialog').hasAttribute('open'), false);
+  assert.equal(fire(window, form, 'submit', { submitter: del }).defaultPrevented, true, 'Delete selected still asks first');
+  assert.equal(document.getElementById('confirmDialog').hasAttribute('open'), true);
+});
+
 test('copy and clear: copy the output, say when it cannot, and clear the view only', async () => {
   const { window, document } = page('<pre id="out">log text</pre><button data-copy="out">Copy</button><button data-clear="out">Clear</button><button data-clear="nothing">Clear</button><p id="x">x</p>');
   const copied = [];

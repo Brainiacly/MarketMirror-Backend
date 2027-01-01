@@ -51,6 +51,8 @@ export function initConfirm(doc) {
   let pending = null;
   doc.addEventListener('submit', event => {
     const form = event.target;
+    // A second button on the same form that does something safe (Test selected next to Delete selected) skips the delete question.
+    if (event.submitter && 'noConfirm' in (event.submitter.dataset || {})) return;
     if (!form.dataset?.confirm || form.dataset.confirmed === 'yes') return;
     if (!form.checkValidity?.()) return;
     event.preventDefault();
@@ -79,7 +81,7 @@ export function initPick(doc) {
     const group = bar.dataset.pickTools;
     const boxes = () => [...doc.querySelectorAll(`input[type=checkbox][data-pick="${group}"]`)].filter(box => !box.disabled);
     const count = bar.querySelector('[data-pick-count]');
-    const needs = bar.querySelector('[data-pick-needs]');
+    const needs = bar.querySelector('[data-pick-needs]'), buttons = [...bar.querySelectorAll('[data-pick-needs]')];
     const update = () => {
       const open = boxes(), n = open.filter(box => box.checked).length;
       if (count) count.textContent = n ? `${n} selected` : 'None selected';
@@ -87,8 +89,8 @@ export function initPick(doc) {
       const all = bar.querySelector('[data-pick-all]'), none = bar.querySelector('[data-pick-none]');
       if (all) all.disabled = open.length === 0 || n === open.length;
       if (none) none.disabled = n === 0;
+      for (const button of buttons) button.disabled = n === 0;
       if (needs) {
-        needs.disabled = n === 0;
         const form = needs.form || doc.getElementById(needs.getAttribute('form'));
         if (form?.dataset?.confirmTemplate) form.dataset.confirm = form.dataset.confirmTemplate.replace('{n}', String(n));
       }

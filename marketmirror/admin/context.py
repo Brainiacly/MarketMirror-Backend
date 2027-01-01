@@ -1,6 +1,7 @@
 # /marketmirror/admin/context.py
 """What every administrator page needs: the signed-in session, form fields with the CSRF check, the page frame, and the background job runner (data updates alone; training and testing side by side within the job limit and the memory ceiling)."""
 import os
+import json
 import re
 import secrets
 import subprocess
@@ -57,13 +58,43 @@ def testing_part(line):
     return None
 
 
-def progress_of(log):
-    """How far the running job has got, 0 to 1, from the last numbered line in its log (Epoch 120/1000, Testing 2/5, Step 3 of 7); None when the log has no numbered lines yet."""
-    trained = 'Epoch ' in log.split('Model testing started')[0]
+def twin_part(line, periods):
+    """How far the hybrid twin's step-3 retraining has got, on the same scale as testing_part: its downturn copy fills the first half, its earlier periods the second."""
+    if not line.startswith('TwinRefit '):
+        return None
+    try:
+        _, label, data = line.split(' ', 2)
+        epoch, total = json.loads(data)[:2]
+        inside = min(1.0, int(epoch) / max(1, int(total)))
+    except (ValueError, TypeError):
+        return None
+    if label == 'downturn':
+        return (2 + .5 * inside) / 5
+    if label.isdigit():
+        return (2.5 + .5 * (int(label) - 1 + inside) / max(1, periods)) / 5
+    return None
+
+
+def progress_of(log, trained=None):
+    """How far the running job has got, 0 to 1, from the last numbered line in its log (Epoch 120/1000, Testing 2/5, Step 3 of 7); None when the log has no numbered lines yet.
+    In test step 3 the model and its hybrid twin retrain side by side; the bar follows whichever is behind, so it moves steadily and never jumps when the slower one finishes.
+    trained says whether this job trained a model before testing it (the test then fills the last 15%); left out, the log is read for training epochs."""
+    if trained is None:
+        trained = bool(re.search(r'^Epoch \d+/\d+:', log.split('Model testing started')[0], re.M))
+    twin, periods = None, 4
+    found = re.findall(r'^Testing 3/5: past period \d+ of (\d+)', log, re.M)
+    if found:
+        periods = int(found[-1])
+    stage_start = log.rfind('Testing 3/5')
     for line in reversed(log.splitlines()):
         line = line.strip()
+        if twin is None and line.startswith('TwinRefit '):
+            twin = twin_part(line, periods)
+            continue
         test = testing_part(line)
         if test is not None:
+            if twin is not None and 2 / 5 <= test <= 3 / 5 and stage_start >= 0 and log.find('Testing 4/5', stage_start) < 0:
+                test = min(test, twin)
             return round(.85 + test * .15, 4) if trained else round(test, 4)
         m = PROGRESS.match(line)
         if not m:
@@ -276,7 +307,9 @@ class Context:
     def using(self, version):
         """True when a running or queued job works on this model, including the automatic test at the end of a training."""
         jobs = self.active(('train', 'test')) + self.queue
-        return (any(j.get('model') == version or version[:8] in str(j.get('label', '')) for j in jobs)
+        # A test names its model in its label ("Model tests for 6710cf64"); a clone names the model it was copied from ("clone of 6710cf64"), which it only reads.
+        tested = lambda label: label.startswith(f'Model tests for {version[:8]}') or label.startswith(f'Testing model {version[:8]}')
+        return (any(j.get('model') == version or tested(str(j.get('label', ''))) for j in jobs)
                 or any(v == version for _, v in self.testing_in_training()))
 
     def model_lock_reason(self):
@@ -569,7 +602,8 @@ class Context:
             stage = re.findall(r'^Testing (\d)/5', mine, re.M)
             title, phase = f'Testing model {testing[:8]}' + (f' · step {stage[-1]} of 5' if stage else ''), 'testing'
         seconds = int(time.monotonic() - job['started'])
-        return {'id': job['id'], 'label': job['label'], 'title': title, 'phase': phase, 'progress': progress_of(mine), 'seconds': seconds,
+        # The bar reads further back than the title: the twin writes a line every 20 epochs, which would push the last step line out of a short read.
+        return {'id': job['id'], 'label': job['label'], 'title': title, 'phase': phase, 'progress': progress_of(self.read_log(job, 131072), trained=job.get('kind') == 'train'), 'seconds': seconds,
                 'state': 'paused' if job.get('paused') else 'stopping' if job.get('requeue') else 'running', 'mb': job.get('mb'),
                 'stoppable': bool(job.get('marker')), 'log': mine, 'model': job.get('model')}
 

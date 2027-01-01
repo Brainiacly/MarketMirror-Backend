@@ -412,3 +412,50 @@ def test_a_model_replaced_in_the_last_90_days_is_kept(client, repo):
         mf.delete_many(repo, ['b' * 32])
     assert 'd' * 32 in mf.protected(repo.models()), 'the newest replaced model is the previous approved one and is always kept'
     assert mf.delete_many(repo, ['c' * 32]) == ['c' * 32]
+
+
+def test_untested_models_can_be_tested_together_from_their_checkboxes(client, repo, processes):
+    from tests.admin.test_admin_pages import model
+    token = sign_in(client)
+    first, second, tested = 'a' * 32, 'b' * 32, 'c' * 32
+    for ident in (first, second):
+        model(repo, ident, 'candidate', methods={})
+    model(repo, tested, 'candidate')
+    page = client.get('/admin/model-library').text
+    section = page[page.index('id="section-untested"'):]
+    section = section[:section.index('</details>')]
+    assert 'formaction="/admin/models/test-many" data-pick-needs data-no-confirm disabled>Test selected</button>' in section
+    assert section.index('Test selected') < section.index('Delete selected'), 'the safe button comes first'
+    assert 'test-many' not in page[page.index('id="section-failed"'):] if 'id="section-failed"' in page else True
+    before = len(processes)
+    done = client.post('/admin/models/test-many', data={'token': token, f'pick_{first}': '1', f'pick_{second}': '1', 'confirm_delete': '1'}, follow_redirects=False)
+    assert done.status_code == 303 and done.headers['location'].endswith('#section-untested')
+    started = [p.args[0][-2:] for p in processes[before:]]
+    assert started == [['test', first], ['test', second]], 'one test job per ticked model'
+    assert {m['id'] for m in repo.models()} == {first, second, tested}, 'the delete fields riding along on the same form never delete anything'
+    assert client.post('/admin/models/test-many', data={'token': token}).status_code == 422
+    assert client.post('/admin/models/test-many', data={'token': token, 'pick_' + 'd' * 32: '1'}).status_code == 404
+    assert client.post('/admin/models/test-many', data={f'pick_{first}': '1'}).status_code == 403
+
+
+def test_a_model_whose_files_are_gone_says_so_and_shows_its_last_saved_test(client, repo, monkeypatch, tmp_path):
+    import json
+    from tests.admin.test_admin_pages import model
+    from marketmirror.core import config
+    sign_in(client)
+    lost = '6710cf64' + 'f' * 24
+    model(repo, lost, 'approved')
+    repo.candidate  # the record stays; its files were never written in this test
+    page = client.get(f'/admin/models/{lost}').text
+    assert 'Files missing' in page and 'files are missing from the server' in page and 'public site keeps using them' in page and 'No saved test record' in page
+    folder = config.ROOT / 'runtime' / 'audit'
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f'{lost}-2026-12-28T211848.301511+0000-v2.json').write_text(json.dumps({
+        'split': {'fit': ['2003-03', '2021-10'], 'validation': ['2021-11', '2023-10'], 'holdout': ['2023-11', '2025-10']},
+        'forecasts': {'home': {'name': 'Home values (middle)', 'unit': '%', 'stored_lstm': 2.345, 'stored_baseline': 3.1, 'limit': 5.0, 'stored_method': 'lstm',
+                               'downturn_lstm': 7.9, 'downturn_baseline': 4.2, 'periods': {'beaten': 1, 'tested': 4}},
+                      'stock': {'name': 'Stock returns', 'unit': 'points', 'stored_lstm': 3.0, 'stored_baseline': 2.5, 'limit': 4.0, 'stored_method': 'statistical'}}}))
+    (folder / f'{lost}-2026-12-01T000000.000000+0000-v2.json').write_text('not json')
+    page = client.get(f'/admin/models/{lost}').text
+    assert 'Files missing: last saved test record' in page and '2026-12-28T21:18:48' in page and 'Learned through 2021-10' in page and 'tested 2023-11 to 2025-10' in page
+    assert '2.35%' in page and '7.90% vs 4.20%' in page and '1 of 4' in page and '3.00</td>' in page and 'Baseline' in page

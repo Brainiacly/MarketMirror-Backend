@@ -213,7 +213,7 @@ test('job bar: steps through jobs, says how many wait, and slows down when idle'
   assert.equal(admin.watchJobBar(document, fetcher, (fn, ms) => { waits.push(ms); next = fn; }, 100), true);
   await tick();
   assert.equal(document.getElementById('jobBarTitle').textContent, 'Model training');
-  assert.equal(document.getElementById('jobBarDetail').textContent, '50% · 1 min 15 s · 1 waiting');
+  assert.equal(document.getElementById('jobBarDetail').textContent, '50% · 1 min 15 s · 2 running: 1 training, 1 test · 1 waiting');
   assert.equal(document.getElementById('jobBarCount').textContent, '1 of 2');
   assert.equal(document.getElementById('jobBarStep').hidden, false);
   fire(window, document.getElementById('jobBarNext'), 'click');

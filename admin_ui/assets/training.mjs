@@ -211,6 +211,111 @@ function drawBars(canvas, rows, emptyText) {
   });
 }
 
+/** One forecast's verdict in every test: the newest held-out months, the housing downturn and each earlier period.
+    Each row holds this model's LSTM, its hybrid twin and the baseline, the limit, and whether each passed; a missing score stays null. */
+export function scoreRows(data, key) {
+  const num = (v) => (Number.isFinite(v) ? v : null);
+  const twinFor = (match) => { const t = (data.twin_periods || []).find(match); const s = t && t.series ? t.series[key] : null; return s ? { twin: num(s.twin), passed: Boolean(s.passed) } : { twin: null, passed: null }; };
+  const a = (data.accuracy || []).find((r) => r.key === key) || null;
+  const limit = a ? num(a.allowance || a.limit) : null;
+  const unit = a && a.unit === "pts" ? "pts" : key === "stock" ? "pts" : "%";
+  const rows = [];
+  if (a && num(a.lstm) !== null) {
+    const t = twinFor((p) => p.kind === "holdout");
+    rows.push({ label: "Newest held-out months", short: "Newest", lstm: num(a.lstm), baseline: num(a.baseline), limit, twin: t.twin, lstmPass: a.method === "lstm", twinPass: t.passed });
+  }
+  const d = (data.downturn || []).find((r) => r.key === key && r.covered);
+  if (d && num(d.lstm) !== null) {
+    const t = twinFor((p) => p.kind === "downturn");
+    const span = data.downturn_period && data.downturn_period[0] ? ` ${data.downturn_period[0]} to ${data.downturn_period[1]}` : "";
+    rows.push({ label: `Downturn${span}`, short: "Downturn", lstm: num(d.lstm), baseline: num(d.baseline), limit, twin: t.twin,
+                lstmPass: num(d.baseline) !== null && d.lstm < d.baseline && (limit === null || d.lstm <= limit), twinPass: t.passed });
+  }
+  for (const p of data.periods || []) {
+    const s = (p.series || []).find((x) => x.key === key);
+    if (!s || num(s.lstm) === null) continue;
+    const lim = num(s.limit) ?? limit;
+    const t = twinFor((x) => x.first === p.first);
+    rows.push({ label: `${p.first} to ${p.last}`, short: `${String(p.first).slice(0, 4)}–${String(p.last).slice(0, 4)}`, lstm: num(s.lstm), baseline: num(s.baseline), limit: lim, twin: t.twin,
+                lstmPass: Boolean(s.better) && (lim === null || s.lstm <= lim), twinPass: t.passed });
+  }
+  return { rows, unit };
+}
+
+/** The scorecard: for one forecast, a row per test. Left of the limit line is a pass; a dot left of the baseline's ring beats the simple method.
+    The right column says which of the two models passed that test, so the whole verdict reads down one column. */
+export function drawScorecard(canvas, card, name) {
+  const { ctx, width, height } = setup(canvas);
+  const rows = (card && card.rows) || [];
+  if (!rows.length) { describe(canvas, `${name}: no test scores yet.`); return empty(ctx, width, height, "The scorecard fills in as each test is scored: the newest months, the housing downturn, then each earlier period."); }
+  const u = card.unit === "pts" ? " pts" : "%";
+  const twin = rows.some((r) => r.twin !== null);
+  const passed = (k) => rows.filter((r) => r[k] === true).length;
+  describe(canvas, `${name}: this model passed ${passed("lstmPass")} of ${rows.length} tests` + (twin ? `, the hybrid twin ${passed("twinPass")} of ${rows.length}` : "") + ". "
+    + rows.map((r) => `${r.label}: LSTM ${fmt(r.lstm, 2)}${u}${twin ? `, twin ${fmt(r.twin, 2)}${u}` : ""}, baseline ${fmt(r.baseline, 2)}${u}${r.limit !== null ? `, limit ${fmt(r.limit, 2)}${u}` : ""}.`).join(" "));
+  const keyItems = [{ label: "This model (LSTM)", color: COLORS.lstm, kind: "box" }, ...(twin ? [{ label: "Hybrid twin", color: COLORS.twin, kind: "box" }] : []),
+    { label: "Baseline (ring)", color: COLORS.baseline, kind: "box" }, { label: "Limit", color: COLORS.limit, kind: "tick" }, { label: "Pass zone", color: COLORS.best, kind: "box" }];
+  const keyHeight = legend(ctx, keyItems, 12, 2, width - 10);
+  const narrow = width < 560;
+  ctx.font = "12px system-ui, sans-serif";
+  const labelOf = (r) => (narrow ? r.short || r.label : r.label);
+  const widest = Math.max(...rows.map((r) => ctx.measureText(labelOf(r)).width || labelOf(r).length * 6.5));
+  const pad = { l: Math.min(narrow ? 96 : 240, widest + 16), r: narrow ? 84 : 128, t: 30 + keyHeight, b: 26 }, W = Math.max(40, width - pad.l - pad.r), H = height - pad.t - pad.b;
+  // One huge miss would squeeze every other row against the left edge, so the scale stops at three times the largest limit or baseline
+  // and a miss past it is written at the right edge with an arrow.
+  const raw = Math.max(...rows.flatMap((r) => [r.lstm, r.twin, r.baseline, r.limit].filter((v) => v !== null)), 0.5) * 1.12;
+  const anchor = Math.max(...rows.flatMap((r) => [r.limit, r.baseline].filter((v) => v !== null)), 0);
+  const top = anchor ? Math.min(raw, anchor * 3) : raw;
+  const X = (v) => pad.l + Math.min(1, v / top) * W, rowH = H / rows.length;
+  ctx.font = "12px system-ui, sans-serif";
+  ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1; ctx.fillStyle = COLORS.muted; ctx.textAlign = "center";
+  for (let k = 0; k <= 4; k += 1) { const v = (top * k) / 4, x = X(v); ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + H); ctx.stroke(); ctx.fillText(`${fmt(v, 1)}${u}`, x, height - 8); }
+  // The verdict columns carry their own headings, so a tick is never read without knowing whose it is.
+  const colLstm = width - pad.r + (narrow ? 22 : 34), colTwin = colLstm + (narrow ? 40 : 56);
+  ctx.font = "bold 12px system-ui, sans-serif"; ctx.fillStyle = COLORS.text; ctx.textAlign = "center";
+  ctx.fillText("LSTM", colLstm, pad.t - 10); if (twin) ctx.fillText("Twin", colTwin, pad.t - 10);
+  ctx.font = "12px system-ui, sans-serif";
+  rows.forEach((r, i) => {
+    const y = pad.t + i * rowH, mid = y + rowH / 2;
+    if (i % 2) { ctx.fillStyle = COLORS.grid; ctx.fillRect(pad.l, y, W, rowH); }
+    if (r.limit !== null) {
+      ctx.fillStyle = COLORS.best; ctx.fillRect(pad.l, y + 3, X(r.limit) - pad.l, rowH - 6);
+      ctx.strokeStyle = COLORS.limit; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(r.limit), y + 3); ctx.lineTo(X(r.limit), y + rowH - 3); ctx.stroke();
+    }
+    ctx.fillStyle = COLORS.text; ctx.textAlign = "right"; ctx.fillText(labelOf(r), pad.l - 8, mid + 4);
+    const spread = twin ? rowH * 0.2 : 0;
+    if (r.baseline !== null) { ctx.strokeStyle = COLORS.baseline; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(X(r.baseline), mid, 7, 0, 2 * Math.PI); ctx.stroke(); }
+    const dot = (v, color, dy, square) => {
+      if (v === null) return;
+      ctx.fillStyle = color; ctx.beginPath();
+      if (square) ctx.rect(X(v) - 5, mid + dy - 5, 10, 10); else ctx.arc(X(v), mid + dy, 5.5, 0, 2 * Math.PI);
+      ctx.fill();
+      if (v > top) { ctx.fillStyle = COLORS.muted; ctx.textAlign = "right"; ctx.fillText(`${fmt(v, 1)} →`, pad.l + W - 8, mid + dy - 7); }
+    };
+    dot(r.lstm, COLORS.lstm, -spread, false);
+    if (twin) dot(r.twin, COLORS.twin, spread, true);
+    const mark = (ok) => (ok === true ? "✓" : ok === false ? "✗" : "–");
+    ctx.textAlign = "center"; ctx.font = "bold 15px system-ui, sans-serif";
+    ctx.fillStyle = r.lstmPass ? COLORS.pass : COLORS.fail; ctx.fillText(mark(r.lstmPass), colLstm, mid + 4);
+    if (twin) { ctx.fillStyle = r.twinPass ? COLORS.pass : r.twinPass === false ? COLORS.fail : COLORS.muted; ctx.fillText(mark(r.twinPass), colTwin, mid + 4); }
+    ctx.font = "12px system-ui, sans-serif";
+  });
+  return true;
+}
+
+/** Which forecasts passed every test, each way: the one line that says whether any model is ready. */
+export function scoreSummary(data) {
+  const keys = (data.accuracy || []).map((a) => a.key);
+  if (!keys.length) return "Scores appear as each test is done.";
+  const parts = keys.map((k) => {
+    const { rows } = scoreRows(data, k);
+    if (!rows.length) return null;
+    const lstm = rows.filter((r) => r.lstmPass).length, twinRows = rows.filter((r) => r.twin !== null), twin = twinRows.filter((r) => r.twinPass).length;
+    return `${SERIES_NAMES[k] || k}: LSTM ${lstm} of ${rows.length}` + (twinRows.length ? `, twin ${twin} of ${twinRows.length}` : "");
+  }).filter(Boolean);
+  return parts.length ? `Tests passed. ${parts.join(" · ")}. A forecast can be used only when it passes every test.` : "Scores appear as each test is done.";
+}
+
 export const SERIES_NAMES = Object.freeze({ home: "Home values (middle)", rent: "Rent", stock: "Stock returns", home_lower: "Home values (lower)", home_upper: "Home values (upper)" });
 
 /** Testing's live chart: actual held-out values (solid) against the model's one-month predictions (dashed) for the chosen output.
@@ -430,6 +535,16 @@ export function render(doc, data, hover = null) {
   const twinIn = (kind) => ((data.twin_periods || []).find((p) => p.kind === kind) || { series: {} }).series;
   const withTwin = (rows, kind) => rows.map((r) => ({ ...r, twin: (twinIn(kind)[r.key] || {}).twin }));
   if (doc.getElementById("accuracyChart")) drawBars(doc.getElementById("accuracyChart"), withTwin(accuracy, "holdout"), "Accuracy appears when a model has been tested.");
+  const score = doc.getElementById("scoreChart");
+  if (score) {
+    const forecasts = Object.fromEntries(accuracy.map((a) => [a.key, true]));
+    const chosen = holdoutChips(doc, forecasts, "scoreSeries");
+    if (!score.closest("[hidden]")) drawScorecard(score, scoreRows(data, chosen), SERIES_NAMES[chosen] || chosen || "This forecast");
+    setText(doc, "scoreSummary", scoreSummary(data));
+    const now = (data.refits || []).at(-1), twinNow = (data.twin_refits || []).at(-1);
+    const epochOf = (run) => (run && run.points && run.points.length ? `epoch ${Number(run.points.at(-1)[0]).toLocaleString("en-US")} of ${Number(run.total || 0).toLocaleString("en-US")}` : "");
+    setText(doc, "scoreNow", testing && now ? `Retraining now: ${now.label}, this model at ${epochOf(now)}${twinNow ? `, the twin at ${epochOf(twinNow)}` : ""}. Its row appears when it is scored.` : "");
+  }
   const holdout = doc.getElementById("holdoutChart");
   if (holdout) {
     const chosen = holdoutChips(doc, data.test_chart);
@@ -590,6 +705,22 @@ export function twinTable(rows, model) {
   return `<div class="table-wrap" tabindex="0" role="region" aria-label="Model and hybrid twin"><table><thead><tr><th scope="col">Forecast</th><th scope="col">This model passed</th><th scope="col">Hybrid twin passed</th><th scope="col">This model average miss</th><th scope="col">Hybrid twin average miss</th><th scope="col">Smaller average miss</th></tr></thead><tbody>${body}</tbody></table></div>${link}`;
 }
 
+/** What is running, by kind, and which of this page's kind is on screen: "2 running: 2 tests · showing test 1 of 2". */
+export function jobMixText(live, kind) {
+  const jobs = (live && live.jobs) || [], queue = (live && live.queue) || [];
+  const kindOf = (j) => (j.phase === "testing" || /^testing model/i.test(j.title || "") ? "test" : j.phase === "data" ? "data" : "training");
+  const counts = { training: 0, test: 0, data: 0 };
+  for (const j of jobs) counts[kindOf(j)] += 1;
+  const names = { training: ["training", "trainings"], test: ["test", "tests"], data: ["data update", "data updates"] };
+  const parts = Object.entries(counts).filter(([, n]) => n).map(([k, n]) => `${n} ${names[k][n === 1 ? 0 : 1]}`);
+  const waiting = queue.length ? ` · ${queue.length} waiting` : "";
+  if (!jobs.length) return queue.length ? `${queue.length} waiting` : "Nothing running";
+  const mine = (kind === "test" ? live.tests : live.trainings) || [];
+  const at = mine.findIndex((j) => j.id === (kind === "test" ? live.test : live.job));
+  const showing = mine.length > 1 && at >= 0 ? ` · showing ${kind === "test" ? "test" : "training"} ${at + 1} of ${mine.length}` : "";
+  return `${jobs.length} running: ${parts.join(", ")}${waiting}${showing}`;
+}
+
 /** Stop training and Stop testing work only while that kind of job runs; otherwise they are off, with the reason under them. */
 export function syncStop(doc, live) {
   const state = (live && live.stop) || {};
@@ -740,12 +871,23 @@ export function start(doc = document, fetcher = fetch, schedule = setTimeout) {
       },
     };
   }
-  const announce = () => { const name = doc.querySelector?.("[data-job-name]"); if (name && doc.mmPageSteps) name.textContent = doc.mmPageSteps.name(); doc.dispatchEvent?.(new (doc.defaultView?.Event || Event)("pagesteps")); };
+  const announce = () => {
+    const name = doc.querySelector?.("[data-job-name]"); if (name && doc.mmPageSteps) name.textContent = doc.mmPageSteps.name();
+    // The arrows beside the name step through the same list as the arrows under the header, and the line under it says what is running.
+    const arrows = doc.querySelector?.("[data-job-arrows]");
+    if (arrows && doc.mmPageSteps) { arrows.hidden = doc.mmPageSteps.total() < 2; const where = arrows.querySelector("[data-job-where]"); if (where) where.textContent = doc.mmPageSteps.where(); }
+    const mix = doc.querySelector?.("[data-job-mix]");
+    if (mix) mix.textContent = latest && latest.live ? jobMixText(latest.live, kind) : "";
+    doc.dispatchEvent?.(new (doc.defaultView?.Event || Event)("pagesteps"));
+  };
+  for (const button of doc.querySelectorAll?.("[data-job-move]") || []) {
+    button.addEventListener("click", () => { if (doc.mmPageSteps) { doc.mmPageSteps.step(Number(button.dataset.jobMove) || 1); announce(); } });
+  }
   if (pick) pick.addEventListener("change", () => {
     try { globalThis.sessionStorage?.setItem(remember, pick.value); } catch { /* storage unavailable */ }
     if (timer) clearTimeout(timer); tick();
   });
-  for (const id of ["holdoutSeries", "trainSeries"]) {
+  for (const id of ["holdoutSeries", "trainSeries", "scoreSeries"]) {
     const chips = doc.getElementById(id);
     if (chips) chips.addEventListener("click", (event) => { const b = event.target.closest("button[data-key]"); if (!b) return; chips.dataset.chosen = b.dataset.key; if (latest) render(doc, latest, hover); });
   }

@@ -146,3 +146,11 @@
   .lab-top .lab-memory { margin: 0; flex-basis: auto; width: 100%; }
   .lab-top .lab-memory > summary { text-align: left; }
 }
+.lab-verdict { margin: .4rem 0 .6rem; padding: .55rem .8rem; border-radius: 10px; background: var(--surface-2, rgba(148, 163, 184, .1)); font-weight: 600; line-height: 1.4; }
+#scoreSeries { margin-bottom: .5rem; }
+.job-step-arrows { display: inline-flex; align-items: center; gap: .25rem; margin-left: .4rem; }
+.job-step-arrows[hidden] { display: none; }
+.job-step-arrows button { min-width: 32px; height: 32px; padding: 0 .4rem; border-radius: 8px; border: 1px solid var(--border, rgba(148, 163, 184, .35)); background: transparent; color: inherit; font-size: 1.05rem; line-height: 1; cursor: pointer; }
+.job-step-arrows button:focus-visible { outline: 2px solid var(--focus, #22d3ee); outline-offset: 2px; }
+.job-step-where { font-size: .85rem; min-width: 3.2rem; text-align: center; }
+.lab-mix { display: block; width: 100%; font-size: .85rem; opacity: .85; margin-top: .2rem; }

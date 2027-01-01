@@ -109,3 +109,23 @@ test('Stop training and Stop testing turn on only while that kind of job runs, w
   syncStop(doc, null);
   assert.equal(train.button.disabled, true);
 });
+
+test('the scorecard lists every test for one forecast with each model\'s verdict', async () => {
+  const { scoreRows, scoreSummary, jobMixText } = await import('../../admin_ui/assets/training.mjs');
+  const data = {
+    accuracy: [{ key: 'home', lstm: 3.2, baseline: 1.3, limit: 5, method: 'statistical', unit: '%' }],
+    downturn: [{ key: 'home', lstm: 19, baseline: 5, covered: true }], downturn_period: ['2022-07', '2023-06'],
+    periods: [{ first: '2010-01', last: '2011-12', series: [{ key: 'home', lstm: 4, baseline: 6, limit: 5, better: true }] }],
+    twin_periods: [{ kind: 'holdout', series: { home: { twin: 1.1, passed: true } } }, { kind: 'downturn', series: { home: { twin: 4.5, passed: true } } },
+      { kind: 'period', first: '2010-01', series: { home: { twin: 7, passed: false } } }],
+  };
+  const { rows, unit } = scoreRows(data, 'home');
+  assert.equal(unit, '%');
+  assert.deepEqual(rows.map((r) => [r.label, r.lstmPass, r.twinPass]), [
+    ['Newest held-out months', false, true], ['Downturn 2022-07 to 2023-06', false, true], ['2010-01 to 2011-12', true, false]]);
+  assert.equal(rows[1].limit, 5, 'the downturn is held to the same limit');
+  assert.match(scoreSummary(data), /Home values \(middle\): LSTM 1 of 3, twin 2 of 3/);
+  assert.equal(scoreRows({}, 'home').rows.length, 0);
+  const live = { jobs: [{ phase: 'testing', title: 'Testing model a' }, { phase: 'testing', title: 'Testing model b' }], queue: [], tests: [{ id: 'x' }, { id: 'y' }], test: 'y' };
+  assert.equal(jobMixText(live, 'test'), '2 running: 2 tests · showing test 2 of 2');
+});

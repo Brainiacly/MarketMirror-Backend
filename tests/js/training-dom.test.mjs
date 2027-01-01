@@ -501,3 +501,19 @@ test('the arrows under the header move through what the charts show, and a train
   assert.deepEqual(clicked, ['/admin/testing?test=7#test-model']);
   assert.equal(t.followTest(doc, { shown_testing: '7' }, { value: '' }), false, 'only once per test');
 });
+
+test('the scorecard draws one row per test, with a tick or cross for each model, and fits a phone', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { document } = page('<canvas id="score" height="300"></canvas>');
+  const canvas = document.getElementById('score');
+  t.drawScorecard(canvas, { rows: [], unit: '%' }, 'Rent');
+  assert.match(canvas.getAttribute('aria-label'), /no test scores yet/);
+  const card = { unit: '%', rows: [
+    { label: 'Newest held-out months', lstm: 3, baseline: 2, limit: 6, twin: 1.5, lstmPass: false, twinPass: true },
+    { label: 'Housing downturn 2022-07 to 2023-06', lstm: 40, baseline: 5, limit: 6, twin: null, lstmPass: false, twinPass: null }] };
+  assert.equal(t.drawScorecard(canvas, card, 'Rent'), true);
+  const texts = canvas.getContext().calls.filter((c) => c[0] === 'fillText').map((c) => c[1]);
+  assert.ok(texts.includes('LSTM') && texts.includes('Twin') && texts.includes('✗') && texts.includes('✓') && texts.includes('–'));
+  assert.ok(texts.some((x) => /40\.0 →/.test(x)), 'a miss past the scale is written at the edge instead of running off it');
+  assert.match(canvas.getAttribute('aria-label'), /this model passed 0 of 2 tests, the hybrid twin 1 of 2/);
+});

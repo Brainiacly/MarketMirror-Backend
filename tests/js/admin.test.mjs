@@ -222,9 +222,17 @@ test('the job bar steps through several jobs, counts the waiting ones and opens 
     { id: 'a1', title: 'Model training (new candidate)', phase: 'training', progress: 0.42, seconds: 5154 },
     { id: 'b2', title: 'Testing model b45a91a2', phase: 'testing', progress: null, seconds: 9 }] };
   const first = jobBarText(s, 0);
-  assert.equal(first.count, '1 of 2'); assert.equal(first.detail, '42% · 85 min 54 s · 1 waiting'); assert.equal(first.href, '/admin/models?job=a1#train-model');
+  assert.equal(first.count, '1 of 2'); assert.equal(first.detail, '42% · 85 min 54 s · 2 running: 1 training, 1 test · 1 waiting'); assert.equal(first.href, '/admin/models?job=a1#train-model');
   const second = jobBarText(s, 5);
-  assert.equal(second.at, 1); assert.equal(second.detail, 'Starting… · 9 s · 1 waiting'); assert.equal(second.href, '/admin/testing?test=b2#test-model');
+  assert.equal(second.at, 1); assert.equal(second.detail, 'Starting… · 9 s · 2 running: 1 training, 1 test · 1 waiting'); assert.equal(second.href, '/admin/testing?test=b2#test-model');
   const one = jobBarText({ running: true, title: 'Data update', phase: 'data', progress: 0.5, seconds: 61 });
   assert.equal(one.count, ''); assert.equal(one.href, '/admin/data#job'); assert.equal(one.detail, '50% · 1 min 1 s');
+});
+
+test('the job mix names how many of each kind are running', async () => {
+  const { jobMix } = await import('../../admin_ui/assets/admin.mjs');
+  assert.equal(jobMix([{ phase: 'testing', title: 'Testing model a' }, { phase: 'testing', title: 'Testing model b' }]), '2 running: 2 tests');
+  assert.equal(jobMix([{ phase: 'training', title: 'Model training' }, { phase: 'data', title: 'Data update' }, { phase: 'testing' }], [{}, {}]), '3 running: 1 training, 1 test, 1 data update · 2 waiting');
+  assert.equal(jobMix([], [{}]), '1 waiting');
+  assert.equal(jobMix([]), 'Nothing running');
 });

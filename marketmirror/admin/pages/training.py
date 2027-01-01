@@ -312,8 +312,11 @@ def _stepper(ident, first, saved, kind):
     running jobs and then the saved models. The list itself stays hidden."""
     what = 'trainings and saved models' if kind == 'training' else 'tests and saved models'
     return (f'<span class="job-step"><span class="job-name" data-job-name>{first}</span>'
+            f'<span class="job-step-arrows" data-job-arrows hidden><button type="button" data-job-move="-1" aria-label="Show the previous one">‹</button>'
+            f'<span class="job-step-where" data-job-where></span><button type="button" data-job-move="1" aria-label="Show the next one">›</button></span>'
             f'<select id="{ident}" data-job-select hidden aria-hidden="true" tabindex="-1"><option value="">{first}</option>{saved}</select>'
-            f'{ui.info("Arrows", f"<p>The ‹ › arrows under the header move through the {what}; the charts on this page follow. Pause, continue and stop act on the running one.</p>")}</span>')
+            f'{ui.info("Arrows", f"<p>The ‹ › arrows here and under the header move through the {what}; the charts on this page follow. Pause, continue and stop act on the one shown.</p>")}'
+            f'<span class="lab-mix" data-job-mix aria-live="polite"></span></span>')
 
 
 def _with_stop(controls, icons):
@@ -352,7 +355,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=33"></script>'''
+<script type="module" src="/static/training.mjs?v=34"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -367,19 +370,21 @@ def testing_dashboard(ctx, request, row, settings_html=''):
   </header>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted", "by the LSTM or the baseline")}{_ring("lstm", "LSTM qualified", "baseline fallbacks do not count")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <p class="message bad" id="testProblem" role="alert" hidden></p>
-  {_picker("testView", "Testing chart", (("retrain", "Retraining now"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("stages", "Stages"), ("messages", "Messages")))}
+  {_picker("testView", "Testing chart", (("score", "Scorecard"), ("periods", "Every test in numbers"), ("stages", "Stages"), ("messages", "Messages")))}
   <div class="chart-views" id="testViews">
-<article class="lab-panel wide" data-view="retrain"><h3>This model: the copy being retrained now</h3><p class="lab-note">Step 3 retrains copies on older years and on the months before the housing downturn. Solid: training loss. Dashed: checking loss, every 20 epochs. It moves while the test runs.</p><canvas id="refitChart" height="280" role="img" aria-label="The model's retrained copy, loss by epoch"></canvas>
-<h3>Hybrid twin: its copy being retrained now</h3><p class="lab-note">The twin retrains the same periods at the same time, the same way.</p><canvas id="twinRefitChart" height="280" role="img" aria-label="The hybrid twin's retrained copy, loss by epoch"></canvas></article>
-<article class="lab-panel wide" data-view="accuracy" hidden><h3>This model and its hybrid twin against the limits</h3><p class="lab-note">Average 12-month miss on the newest held-out months: percent for home values and rent, points for stock returns. The key above the chart names each bar.</p><canvas id="accuracyChart" height="320" role="img" aria-label="Average miss: this model, its hybrid twin and the baseline"></canvas><h3>Every test period, both ways</h3><div id="twinTable"><p class="lab-note">No hybrid twin yet.</p></div></article>
-<article class="lab-panel wide" data-view="downturn" hidden><h3>Housing downturn test</h3><p class="lab-note" id="downturnNote">Errors during a real housing decline the model never saw.</p><canvas id="downturnChart" height="280" role="img" aria-label="Downturn test, LSTM against baseline"></canvas>
-<p class="lab-note">A copy of the model, started from the model's own seed and settings, is retrained only on the months before the decline. The forecast in use must pass here too: within the limit, and the LSTM below the baseline.</p></article>
-<article class="lab-panel wide" data-view="periods" hidden><h3>Earlier periods</h3><p class="lab-note" id="periodNote">The model retrained on older years from its own starting weights and tested the same way. Every period must pass (NFR-MOD-03): within the limit, and the LSTM below the baseline. Each period appears as soon as it is scored; the hybrid twin result for the same months shows under it once the twin is made.</p><div id="periodTable"><p class="lab-note">No earlier periods scored yet.</p></div></article>
+<article class="lab-panel wide" data-view="score"><h3>Scorecard: did it pass every test?</h3>
+<p class="lab-note">One row per test: the newest held-out months, the housing downturn the model never saw, and each earlier period. A dot inside the green zone is within the limit; a dot left of the ring beats the simple baseline. A forecast needs both, in every row (NFR-MOD-03).</p>
+<p class="lab-verdict" id="scoreSummary" aria-live="polite">Scores appear as each test is done.</p>
+<div class="chips" id="scoreSeries" role="group" aria-label="Forecast shown"></div>
+<canvas id="scoreChart" height="300" role="img" aria-label="Scorecard for the chosen forecast"></canvas>
+<p class="lab-note" id="scoreNow"></p></article>
+<article class="lab-panel wide" data-view="periods" hidden><h3>Every test in numbers</h3><p class="lab-note" id="periodNote">Each earlier period: the model retrained on older years from its own starting weights and tested the same way, with the hybrid twin's result for the same months under it.</p><div id="periodTable"><p class="lab-note">No earlier periods scored yet.</p></div>
+<h3>This model and its hybrid twin across all tests</h3><div id="twinTable"><p class="lab-note">No hybrid twin yet.</p></div></article>
 <article class="lab-panel wide" data-view="stages" hidden><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=33"></script>'''
+<script type="module" src="/static/training.mjs?v=34"></script>'''
 
 
 def twin_rows(summary):
@@ -459,7 +464,7 @@ def register(router, ctx):
         status = ctx.job_status()
         label = (ctx.describe(shown)['title'] if shown else ctx.describe(testing)['title'] if testing else status['label'])
         live = {'running': bool(trains or tests), 'label': label, 'elapsed': int(time.monotonic() - job['started']) if job else None,
-                'test_label': ctx.describe(testing)['title'] if testing else None, 'ram': status['ram'], 'jobs': [{k: j[k] for k in ('id', 'title', 'state', 'mb', 'seconds')} for j in status['jobs']],
+                'test_label': ctx.describe(testing)['title'] if testing else None, 'ram': status['ram'], 'jobs': [{k: j.get(k) for k in ('id', 'title', 'state', 'mb', 'seconds', 'phase')} for j in status['jobs']],
                 'queue': status['queue'], 'job': str(shown['id']) if shown else None,
                 'trainings': [{'id': str(j['id']), 'title': ctx.describe(j)['title'], 'seconds': int(time.monotonic() - j['started']), 'model': model_of(j)} for j in trains],
                 'stop': ctx.stop_state(), 'test': str(testing['id']) if testing else None,

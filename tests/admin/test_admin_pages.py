@@ -508,7 +508,7 @@ def test_training_center(repo, client, processes):
     assert testing.status_code == 200 and 'Advanced settings' not in testing.text and 'lossChart' not in testing.text
     both = page.text + testing.text
     assert 'Watch training</h2>' not in client.get('/admin/models').text, 'the card is already called Train and watch'
-    for text in ('lossChart', 'accuracyChart', 'downturnChart', 'Train new model',
+    for text in ('lossChart', 'scoreChart', 'periodTable', 'Train new model',
                  'data-job-select', 'Advanced settings', 'Default (recommended)', '/static/training.mjs', 'Test rules'):
         assert text in both, text
     from marketmirror.admin.pages import training
@@ -584,7 +584,7 @@ def test_training_and_testing_are_separate(client):
     assert 'Test rules' not in training and 'accuracyChart' not in training and 'Save test settings' not in training
     # Three tabs: the models to test first, then the live test, then the rules.
     assert testing.index('>New models (') < testing.index('>Watch a test</button>') < testing.index('>Test rules</button>')
-    assert testing.index('id="test-new"') < testing.index('id="test-watch"') < testing.index('refitChart') < testing.index('id="test-rules"') < testing.index('Start from a preset')
+    assert testing.index('id="test-new"') < testing.index('id="test-watch"') < testing.index('scoreChart') < testing.index('id="test-rules"') < testing.index('Start from a preset')
     assert 'Advanced settings' not in testing and 'lossChart' not in testing and 'Default values' in testing
     assert '/static/training.mjs' in testing and 'href="/admin/testing"' in training
     assert client.post('/admin/models/test-settings', data={'token': token, 'limit_home_12': '4.5', 'limit_home_24': '9', 'margin': '0', 'tolerance': '0',
@@ -1049,7 +1049,7 @@ def test_test_buttons_show_testing_now_and_land_on_the_test_charts(repo, client,
     sign_in(client)
     model(repo, 'b' * 32, 'candidate', admin_tested=True, eligible=True)
     page = client.get('/admin/testing').text
-    assert 'data-land="test-model"' in page and 'id="testView"' in page and 'Accuracy vs limits' in page
+    assert 'data-land="test-model"' in page and 'id="testView"' in page and 'Scorecard' in page
     from unittest.mock import patch
     from marketmirror.admin.context import Context
     with patch.object(Context, 'using', lambda self, v: v == 'b' * 32):

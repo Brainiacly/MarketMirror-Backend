@@ -517,3 +517,15 @@ test('the scorecard draws one row per test, with a tick or cross for each model,
   assert.ok(texts.some((x) => /40\.0 →/.test(x)), 'a miss past the scale is written at the edge instead of running off it');
   assert.match(canvas.getAttribute('aria-label'), /this model passed 0 of 2 tests, the hybrid twin 1 of 2/);
 });
+
+test('the Train rings show the start in use, the losses and the time left with its finishing time', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { document } = page(`<section id="lab">${['progress', 'training', 'validation'].map((m) => `<figure data-meter="${m}"><svg><circle class="value"></circle></svg><strong></strong></figure>`).join('')}
+    <figure data-meter="eta"><svg><circle class="value"></circle></svg><figcaption><strong></strong><span>Time left<span class="visually-hidden"> (estimate)</span></span></figcaption></figure></section>`);
+  t.render(document, { epochs: [{ epoch: 1, training_loss: 2, validation_loss: 2 }, { epoch: 300, training_loss: 1, validation_loss: 1.5 }], maximum: 3000,
+    messages: ['Start 1 of 5: seed 1', 'Start 2 of 5: seed 2'], live: { running: true, label: 'Model training (x)', job: 'j1', jobs: [{ id: 'j1', seconds: 3600, eta_seconds: 7200 }] } });
+  assert.equal(document.querySelector('[data-meter="progress"] strong').textContent, '300 / 3,000 · start 2 of 5');
+  assert.equal(document.querySelector('[data-meter="eta"] strong').textContent, '2 h');
+  assert.match(document.querySelector('[data-meter="eta"] figcaption span').textContent, /^Time left · done .+ \(estimate\)$/);
+  assert.equal(document.querySelector('[data-meter="training"] strong').textContent, '1.00000');
+});

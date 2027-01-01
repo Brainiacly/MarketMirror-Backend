@@ -316,7 +316,8 @@ def launch(ctx, repo, state, again=None):
     from marketmirror.data import indicators
     base, epochs = load_saved(repo)
     if again is not None:
-        values, why = dict(again['values']), f'rerun of trial {again["n"]} after a server restart'
+        origin = again.get('origin', again['n'])
+        values, why = dict(again['values']), f'trial {origin} again, after a server restart'
         settings = settings_for(base, values, state['config'])
         again['rerun'] = True
     else:
@@ -337,6 +338,8 @@ def launch(ctx, repo, state, again=None):
                                 'name': name, 'label': f'Settings search trial {n} of {state["config"]["trials"]} ({why})'}), encoding='utf-8')
     ctx.start_job(LABEL.format(n=n), ['train', f'settings={path}'], stoppable=True, repo=repo)
     trial = {'n': n, 'name': name, 'values': values, 'why': why, 'job': ctx.last_job_id, 'status': 'queued', 'objective': None, 'started_at': time.time()}
+    if again is not None:
+        trial['origin'] = again.get('origin', again['n'])
     state['trials'].append(trial)
     return trial
 

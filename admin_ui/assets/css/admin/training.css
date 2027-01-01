@@ -165,3 +165,19 @@
 .score-table .linkish[aria-pressed="true"] { text-decoration: none; }
 .score-table .linkish:focus-visible { outline: 2px solid var(--focus, #22d3ee); outline-offset: 3px; border-radius: 4px; }
 .score-table .tag { white-space: nowrap; }
+
+/* The lab header: the job's name gets a whole line (with its arrows), then the state pill, what it is doing, and what else is running.
+   Nothing squeezes the name into a narrow column, and everything keeps room to breathe. */
+.lab-top { gap: 14px 24px; padding-bottom: 4px; }
+.lab-top .lab-status { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px 14px; flex: 1 1 420px; font-size: .92rem; }
+.lab-top .lab-status .job-step { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.lab-top .lab-status .job-name { font-weight: 700; font-size: 1.05rem; color: var(--text, #0f172a); line-height: 1.3; }
+:root[data-theme="dark"] .lab-top .lab-status .job-name { color: #f1f5f9; }
+.lab-top .lab-status .lab-mix { flex-basis: 100%; margin-top: 0; }
+.lab-top .lab-status .lab-pill { justify-self: start; }
+.lab-controls { margin: 14px 0 18px; }
+.lab-meters { gap: 14px; margin: 6px 0 22px; }
+.meter { padding: 16px 10px 14px; }
+.meter strong { line-height: 1.3; }
+@media (max-width: 1100px) { .lab-meters { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .lab-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .lab-top .lab-status { grid-template-columns: 1fr; } }

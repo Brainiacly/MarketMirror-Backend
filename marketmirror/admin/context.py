@@ -158,7 +158,7 @@ def time_done(bar, trained):
 def seconds_left(bar, seconds, trained, phase=''):
     """A rough time to finish from how long the job has run and how far it has got; None until there is enough to go on."""
     share = bar if phase == 'data' else time_done(bar, trained)
-    if share is None or share < .01 or seconds < 20:
+    if share is None or share < .003 or seconds < 60:
         return None
     return max(0, int(seconds * (1 - share) / share))
 

@@ -104,6 +104,8 @@ def trials_table(state, left=None, each=None):
     top = search.best(state)
     rows = []
     for t in reversed(state['trials']):
+        if t.get('status') == 'lost':
+            continue  # a trial a restart stopped runs again as a new row; the old row would only repeat it
         label, kind = STATUS.get(t.get('status'), (t.get('status', '—'), 'neutral'))
         d = t.get('details') or {}
         if t.get('objective') is not None:
@@ -123,7 +125,9 @@ def trials_table(state, left=None, each=None):
             finish = '—'
         rows.append([f'{t["n"]}{mark}', ui.escape(settings_text(t.get('values') or {})), ui.escape(t.get('why', '—')), ui.status_tag(label, kind), finish,
                      earlier if t.get('objective') is None else ui.escape(earlier), '—' if t.get('objective') is None else f'{t["objective"]:.1f}', model])
-    return ui.table(['Trial', 'Settings tried', 'Why these', 'Status', 'Done around', 'Earlier periods (what the search chooses on)', 'Score', 'Model'], rows, 'Settings search trials')
+    lost = len([t for t in state['trials'] if t.get('status') == 'lost'])
+    restarted = f'<p class="hint">{lost} trial run{"s" if lost != 1 else ""} stopped by a server restart ran again from the start; they do not count toward the trials.</p>' if lost else ''
+    return restarted + ui.table(['Trial', 'Settings tried', 'Why these', 'Status', 'Done around', 'Earlier periods (what the search chooses on)', 'Score', 'Model'], rows, 'Settings search trials')
 
 
 def final_check(state, repo, token):

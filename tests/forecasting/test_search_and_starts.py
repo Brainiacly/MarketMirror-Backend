@@ -223,7 +223,7 @@ def test_a_trial_stopped_by_a_server_restart_runs_again_without_using_up_a_trial
     search.advance(restarted, repo)
     state = search.load(tmp_path)
     assert [t['status'] for t in state['trials']] == ['lost', 'lost', 'queued', 'queued']
-    assert state['trials'][2]['values'] == before[0]['values'] and 'rerun of trial 1' in state['trials'][2]['why']
+    assert state['trials'][2]['values'] == before[0]['values'] and 'trial 1 again' in state['trials'][2]['why']
     assert search.used(state) == 2, 'the restarted trials do not count toward the 4'
 
 

@@ -552,7 +552,17 @@ export function render(doc, data, hover = null) {
   setText(doc, "testJob", testing ? (data.live.test_label || data.live.label) : saved || (data.latest_model ? `No test running. Last test: model ${data.latest_model.slice(0, 8)}` : "No test has run yet. Pick a model on New models and press Test."));
   syncStop(doc, data.live);
   const maximum = data.maximum || last.epoch || 0;
-  meter(root, "progress", maximum ? (last.epoch || 0) / maximum : 0, last.epoch ? `${last.epoch.toLocaleString()} / ${maximum.toLocaleString()}` : "—", COLORS.training);
+  // With an average of starts, the epochs belong to one start; the caption says which.
+  const startLine = [...(data.messages || [])].reverse().find((m) => /^Start \d+ of \d+:/.test(m));
+  const startNow = startLine ? /^Start (\d+) of (\d+)/.exec(startLine) : null;
+  meter(root, "progress", maximum ? (last.epoch || 0) / maximum : 0, last.epoch ? `${last.epoch.toLocaleString()} / ${maximum.toLocaleString()}${startNow ? ` · start ${startNow[1]} of ${startNow[2]}` : ""}` : "—", COLORS.training);
+  const shownJob = ((data.live && data.live.jobs) || []).find((j) => j.id === (data.live.job || data.live.test)) || null;
+  const left = shownJob && Number.isFinite(shownJob.eta_seconds) ? shownJob.eta_seconds : null;
+  const ran = shownJob ? Number(shownJob.seconds) || 0 : 0;
+  const etaParts = left !== null ? /^about (.+) left, done around (.+)$/.exec(etaWords(left)) : null;
+  meter(root, "eta", left !== null && ran + left > 0 ? ran / (ran + left) : 0, etaParts ? etaParts[1] : running ? "Working it out…" : "—", COLORS.alpha);
+  const etaCaption = root.ownerDocument.querySelector('[data-meter="eta"] figcaption span');
+  if (etaCaption) etaCaption.firstChild.textContent = etaParts ? `Time left · done ${etaParts[2]}` : "Time left";
   meter(root, "alpha", last.alpha ? (Math.log10(last.alpha) + 6) / 4 : 0, fmt(last.alpha, 6), COLORS.alpha);
   const improve = (key) => (first[key] && last[key] ? 1 - last[key] / first[key] : 0);
   meter(root, "training", improve("training_loss"), fmt(last.training_loss, 5), COLORS.training);

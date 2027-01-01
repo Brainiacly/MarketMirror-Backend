@@ -346,7 +346,7 @@ def training_dashboard(ctx, request, row, start=None):
   <div class="lab-controls">
 <div class="lab-buttons">{_with_stop(controls, icons)}</div>
   </div>
-  <div class="lab-meters">{_ring("progress", "Epochs")}{_ring("alpha", "Alpha (learning rate)")}{_ring("best", "Best range average")}</div>
+  <div class="lab-meters">{_ring("progress", "Epochs", "this start's epochs so far against its most; with an average of starts, the start number shows beside it")}{_ring("alpha", "Alpha", "the learning rate now; smart alpha lowers it when checking loss gets worse")}{_ring("best", "Best range", "the lowest average checking loss over a run of epochs the model could save; its middle epoch is kept")}{_ring("training", "Training loss", "the loss on the training months now; the ring fills as it falls from where it started")}{_ring("validation", "Checking loss", "the loss on the checking months now; when it rises while training loss falls, the model is memorizing")}{_ring("eta", "Time left", "an estimate from how long the job has run and how far it has got; it firms up as the job goes on")}</div>
   {_picker("trainView", "Training chart", (("loss", "Loss"), ("errors", "Miss by output"), ("messages", "Messages")))}
   <div class="chart-views" id="trainViews">
 <article class="lab-panel wide" data-view="loss"><h3>This model: loss and alpha by epoch</h3><p class="lab-note">The key above the chart names every line. Lower loss is better; when checking loss rises while training loss keeps falling, the model is memorizing. The shaded band is the best range, whose middle epoch is saved.</p><canvas id="lossChart" height="340" role="img" aria-label="Loss by epoch"></canvas>
@@ -355,7 +355,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=36"></script>'''
+<script type="module" src="/static/training.mjs?v=37"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -382,7 +382,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=36"></script>'''
+<script type="module" src="/static/training.mjs?v=37"></script>'''
 
 
 def twin_rows(summary):

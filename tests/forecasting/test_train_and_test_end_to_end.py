@@ -177,3 +177,49 @@ def test_derived_inputs_are_worked_out_from_their_series_and_kept_frozen():
     _, b, frozen, _ = fs.prepare(again, features[5:])
     assert np.allclose(a, b, equal_nan=True), 'a frozen copy (no CPI or rate rows) reads back exactly the same'
     assert any(v < 0 for v in fs.derive('rate30_change12', {'rate30': {'2020-01': 4.0, '2021-01': 3.0}}).values()), 'a falling rate stays negative'
+
+
+def test_training_for_twelve_months_chains_the_model_exactly_as_the_tests_do():
+    import torch
+    months, a, series, features = fs.prepare(market())
+    tr, va = fs.split(a, 6)
+    net, mean, sd, _ = fs.fit_model(a[:va], SMALL, 6, tr, va, seed=11)
+    x, y, mask, _, _, ix = fs.fitting_data(a, 6, tr, va)
+    with torch.no_grad():
+        chained = fs.twelve_month_chain(net, x, a.shape[1], mean, sd).numpy()
+    actual = fs.twelve_month_targets(a, ix)
+    base = fs.baseline(a, tr)
+    tested = fs.recursive_errors(net, a, SMALL, mean, sd, base, 6, len(a), 12)
+    ours = chained[np.isfinite(actual[:, 0]), 0]
+    assert len(ours) == len(tested['home'][0])
+    assert np.allclose(fs.errors(ours, actual[np.isfinite(actual[:, 0]), 0], 0), tested['home'][0]), 'the training chain is the tested 12-month forecast'
+    stock = np.isfinite(actual[:, 2])
+    assert np.allclose(np.abs(chained[stock, 2] - actual[stock, 2]) * 100, tested['stock'][0])
+    assert fs.twelve_weight(1, 900) == 0 and fs.twelve_weight(300, 900) == 0 and fs.twelve_weight(450, 900) == pytest.approx(.5) and fs.twelve_weight(900, 900) == fs.TWELVE_WEIGHT
+
+
+def test_the_twelve_month_cost_is_small_inside_a_limit_and_steep_outside():
+    import torch
+    real = np.zeros((1, 5))
+    cost = lambda pct: float(fs.twelve_month_loss(torch.tensor([[pct / 100, 0., 0., 0., 0.]], dtype=torch.float64), real))
+    assert cost(0) == 0 and 0 < cost(4) < cost(5) and cost(5) == pytest.approx(fs.TWELVE_INSIDE / 5)
+    assert cost(10) - cost(5) > 10 * (cost(5) - cost(0)), 'past the limit it climbs far faster'
+    gaps = np.full((1, 5), np.nan)
+    assert fs.twelve_month_loss(torch.zeros((1, 5), dtype=torch.float64), gaps) is None, 'nothing real to score'
+
+
+def test_a_model_trained_for_twelve_months_trains_tests_and_says_so(setup):
+    repo, root = setup
+    twelve = TrainingSettings(hidden=8, lookback=6, patience=3, max_epochs=0, output_head='tanh', train_for='twelve')
+    said = []
+    version = fs.train_candidate(repo, 12, settings=twelve, progress=said.append)
+    assert any(s.startswith('Training for the 12-month forecast:') for s in said)
+    found = next(m for m in repo.models() if m['id'] == version)
+    summary = found['metadata_json']['training_summary']
+    assert summary['settings']['train_for'] == 'twelve'
+    fs.test_candidate(repo, found, progress=lambda _: None)
+    tested = next(m for m in repo.models() if m['id'] == version)
+    assert set(tested['metadata_json']['methods']) == set(fs.TARGETS)
+    with pytest.raises(ValueError):
+        TrainingSettings(train_for='forever')
+    assert TrainingSettings(**{k: v for k, v in summary['settings'].items() if k != 'train_for'}).train_for == 'month', 'models saved before this keep training for the next month'

@@ -109,6 +109,7 @@ def guide(ctx):
         ['Dense layer activation', 'Adds one layer after the LSTM with this function: Direct linear (no extra layer), ReLU, Leaky ReLU, Tanh or GELU.', 'Advanced settings'],
         ['Backpropagation through time (BPTT)', 'How the model finds out which weights caused an error: the error is traced back through every month in the lookback.', 'Learn'],
         ['Optimizer (weight update method)', 'How the weights move once backpropagation has found the gradients: Adam (default), AdamW, Nadam, RMSprop or SGD with momentum.', 'Advanced settings'],
+        ['Train for (the 12-month forecast)', 'Next month only (default), or also the model\'s own 12-month forecast: after a warm-up on the next month, training runs the same 12-month chain the tests run and scores it against the Table 10 limits (5% home, 6% rent, 4 points stock). Inside a limit an error costs a little, outside it costs steeply. Only training months are scored. About three to four times slower.', 'Advanced settings'],
         ['Smart alpha (adaptive learning rate)', 'Raises alpha when progress stalls and lowers it when results get worse.', 'Advanced settings'],
         ['Beta 1 (β₁, momentum)', f'How much each step keeps the direction of earlier steps. Default {d.adam_beta1:g}. Used as momentum by RMSprop and SGD.', 'Advanced settings'],
         ['Beta 2 (β₂)', f'How much each step remembers earlier step sizes. Default {d.adam_beta2:g}. RMSprop uses it as its smoothing constant.', 'Advanced settings'],
@@ -122,7 +123,7 @@ def guide(ctx):
         '<p><strong>No data leakage.</strong> The average and spread used for scaling come from the training months only. Validation and test months are never used to fit '
         'or scale the model, the downturn test refits on earlier data only, and estimated values are never training or test targets.</p>'
         '<p><strong>Why longer forecasts are harder.</strong> The model learns to predict one month ahead, but it is tested 12 months ahead by feeding its own predictions back in, '
-        'so small errors add up. The lower and upper home tiers move more than the middle tier, so they usually show larger errors.</p>'), 'prepare')
+        'so small errors add up. Training for the 12-month forecast (Advanced settings) closes that gap by scoring the same chain during training. The lower and upper home tiers move more than the middle tier, so they usually show larger errors.</p>'), 'prepare')
     body += ui.card('Testing and accuracy', (
         '<p>Testing measures each series on the held-back test months and compares the LSTM with a simple <strong>baseline</strong> forecast. '
         'Beating the baseline is the main test. A series uses the LSTM only if it beats the baseline and is within the 12-month limit. Otherwise it uses the baseline if that is within the limit, or it is not forecast. '

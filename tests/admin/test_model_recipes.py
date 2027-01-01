@@ -82,6 +82,10 @@ def test_clone_opens_the_whole_recipe_in_train_new_model_and_trains_from_it(repo
     assert test_too.status_code == 303 and test_too.headers['location'] == '/admin/models#train-model'
     once = json.loads(open(processes[-1].args[0][-1].split('settings=', 1)[1]).read())
     assert once['settings']['hidden'] == 64 and once['seed'] == 8_123_456_789_012_345_678 and once['auto_test'] is True and once['from'] == ident
+    assert once['settings']['train_for'] == 'month' and 'name="train_for"' in window and 'its own 12-month forecast' in window
+    twelve = client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'then': 'train_test', **form, 'train_for': 'twelve'}, follow_redirects=False)
+    assert twelve.status_code == 303 and json.loads(open(processes[-1].args[0][-1].split('settings=', 1)[1]).read())['settings']['train_for'] == 'twelve'
+    assert client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', **form, 'train_for': 'forever'}).status_code == 422
     only = client.post(f'/admin/models/{ident}/clone', data={'token': token, 'epochs': '1200', 'then': 'train', **form}, follow_redirects=False)
     assert only.headers['location'] == '/admin/models#train-model'
     assert client.post(f'/admin/models/{"9" * 32}/clone', data={'token': token, 'epochs': '1200'}).status_code == 404

@@ -248,6 +248,7 @@ training_settings = Table('training_settings', metadata,
     Column('output_head', String(12), nullable=False), Column('weight_min', Double, nullable=False), Column('weight_max', Double, nullable=False),
     Column('bias_min', Double, nullable=False), Column('bias_max', Double, nullable=False), Column('optimizer', String(12), nullable=False),
     Column('start_from', String(12), nullable=False, server_default='zero'),
+    Column('train_for', String(8), nullable=False, server_default='month'),
     # Starting weights and biases set by hand: random (within the ranges) or set for all, by node or each one; the values themselves as JSON.
     Column('weight_mode', String(6), nullable=False, server_default='random'), Column('weight_scope', String(4), nullable=False, server_default='all'),
     Column('weight_value', Double, nullable=False, server_default='0'), Column('weight_nodes', Text),

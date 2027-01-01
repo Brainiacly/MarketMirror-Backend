@@ -226,6 +226,51 @@ def balanced_loss(pred,target,mask):
 
 ALPHA_MAX=.01  # smart alpha never goes above this
 
+# Training for the 12-month forecast. Fixed before any run and never tuned on the test months:
+# the first third of the fewest epochs scores only the next month; over the next third the 12-month score blends in up to TWELVE_WEIGHT;
+# inside a Table 10 limit each forecast still costs a little (TWELVE_INSIDE), so learning does not stop just short of the limit; outside it costs steeply.
+TWELVE_MONTHS=12
+TWELVE_WEIGHT=1.
+TWELVE_INSIDE=.1
+TWELVE_STRIDE=3  # each epoch chains every third starting month, a different third each epoch
+TWELVE_CLIP=.5   # a 12-month chain sums many steps' errors, so one step may move the weights half as far
+
+def twelve_month_targets(a,ix):
+    """For each window's first forecast month: the real 12-month change of each series (the month-12 return for stock), NaN where a month is missing."""
+    a=np.asarray(a,dtype=np.float64);out=np.full((len(ix),5),np.nan)
+    for k,i in enumerate(ix):
+        if i+TWELVE_MONTHS>len(a):continue
+        block=a[i:i+TWELVE_MONTHS,:5]
+        with np.errstate(invalid='ignore'):out[k]=np.prod(1+block,axis=0)-1
+        out[k,2]=block[-1,2]
+    return out
+
+def twelve_month_chain(net,x,features,mean,sd):
+    """The model's own 12-month chain from each window, kept differentiable: each guess becomes the newest month, the extra inputs keep their last value,
+    just as the tests run it. Returns the 12-month change of each series (the month-12 return for stock), in real units."""
+    m=torch.as_tensor(mean[:5],dtype=x.dtype);s=torch.as_tensor(sd[:5],dtype=x.dtype);last=x[:,-1,:];steps=[]
+    hist=x
+    for _ in range(TWELVE_MONTHS):
+        out=net(hist);steps.append(out*s+m)
+        row=torch.cat((out,last[:,5:features],torch.ones_like(out),last[:,features+5:]),dim=1)
+        hist=torch.cat((hist[:,1:,:],row[:,None,:]),dim=1)
+    raw=torch.stack(steps,dim=1);change=torch.prod(1+raw,dim=1)-1
+    return torch.cat((change[:,:2],raw[:,-1,2:3],change[:,3:]),dim=1)
+
+def twelve_month_loss(predicted,actual):
+    """The 12-month score under the Table 10 limits: each error as a share of its limit r; cost TWELVE_INSIDE*r^2, plus (r-1)^2 past the limit."""
+    real=torch.as_tensor(actual,dtype=predicted.dtype);seen=torch.isfinite(real);real=torch.nan_to_num(real)
+    gap=(predicted-real).abs()*100;gap=torch.cat((gap[:,:2]/torch.clamp(1+real[:,:2],min=1e-6),gap[:,2:3],gap[:,3:]/torch.clamp(1+real[:,3:],min=1e-6)),dim=1)
+    limit=torch.as_tensor([ACCEPTANCE[k][1] for k in TARGETS],dtype=predicted.dtype);r=gap/limit
+    cost=TWELVE_INSIDE*r.square()+torch.relu(r-1).square()
+    counts=seen.sum(dim=0);totals=torch.where(seen,cost,torch.zeros_like(cost)).sum(dim=0)
+    return (totals[counts>0]/counts[counts>0]).mean() if (counts>0).any() else None
+
+def twelve_weight(epoch,epochs):
+    """How much the 12-month score counts in training at this epoch: none for the first third, rising to TWELVE_WEIGHT over the second third."""
+    third=max(1,epochs/3)
+    return TWELVE_WEIGHT*min(1.,max(0.,(epoch-third)/third))
+
 def make_optimizer(net,settings):
     """Backpropagation through time computes each weight's gradient; the optimizer decides how the weights move."""
     p=net.parameters();lr=settings.learning_rate;b=(settings.adam_beta1,settings.adam_beta2);eps=settings.adam_epsilon;wd=settings.weight_decay
@@ -257,6 +302,19 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
         for group in opt.param_groups:group['lr']=settings.learning_rate  # the current alpha applies to the new round
     train=ix<train_end;valid=(ix>=train_end)&(ix<validation_end)
     if not mask[train].any() or not mask[valid].any():raise ValueError('No verified fitting or validation targets')
+    twelve=getattr(settings,'train_for','month')=='twelve';features=a.shape[1]
+    if twelve:
+        ahead=twelve_month_targets(a,ix);chain_train=np.flatnonzero(ix+TWELVE_MONTHS<=train_end);chain_valid=np.flatnonzero((ix>=train_end)&(ix+TWELVE_MONTHS<=validation_end))
+        if not len(chain_train):raise ValueError('Too few training months for a 12-month chain')
+        progress(f'Training for the 12-month forecast: {len(chain_train)} training chains, {len(chain_valid)} checking chains; the 12-month score blends in from epoch {int(max(1,epochs/3))}')
+    def checking_score():
+        """Checking loss: the next month, plus the full-weight 12-month score when training for it, so every epoch is judged the same way."""
+        with torch.no_grad():
+            output=net(x[valid]);value=float(balanced_loss(output,y[valid],mask[valid]))
+            if twelve and len(chain_valid):
+                extra=twelve_month_loss(twelve_month_chain(net,x[chain_valid],features,mean,sd),ahead[chain_valid])
+                if extra is not None:value+=TWELVE_WEIGHT*float(extra)
+        return output,value
     # Training always runs every epoch (no early stopping).
     window=max(1,min(settings.patience,epochs));run=collections.deque(maxlen=window);best_average=float('inf')
     best=None;best_score=float('inf');best_epoch=0;recent=[];ranked=[];history=[];started=time.monotonic();reason='Completed all epochs'
@@ -273,20 +331,23 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
             out['series'][k]={'actual':[round(float(v)*100,4) if s else None for v,s in zip(real[:,j],seen[:,j])],'predicted':[round(float(v)*100,4) for v in guess[:,j]]}
         return 'TrainChart '+json.dumps(out,allow_nan=False)
     if initial_optimizer is not None:
-        net.eval()
-        with torch.no_grad():best_score=float(balanced_loss(net(x[valid]),y[valid],mask[valid]))
+        net.eval();best_score=checking_score()[1]
         best=copy.deepcopy(net.state_dict())
         if checkpoint_folder:
             checkpoint_folder.mkdir(parents=True,exist_ok=True);p=checkpoint_folder/'epoch-000000.pt';torch.save({'model':best,'optimizer':opt.state_dict(),'epoch':0,'validation':best_score},p);ranked=[(best_score,0,p)]
     for epoch in range(1,maximum+1):
         if stop_requested and stop_requested():reason='Administrator requested stop';break
         net.train();opt.zero_grad();pred=net(x[train]);loss=balanced_loss(pred,y[train],mask[train]);grad=float('nan')
+        weight=twelve_weight(epoch,epochs) if twelve else 0.
+        if weight>0:
+            chosen=chain_train[chain_train%TWELVE_STRIDE==epoch%TWELVE_STRIDE]
+            if not len(chosen):chosen=chain_train
+            extra=twelve_month_loss(twelve_month_chain(net,x[chosen],features,mean,sd),ahead[chosen])
+            if extra is not None:loss=loss+weight*extra
         if torch.isfinite(loss):
-            loss.backward();grad=float(torch.nn.utils.clip_grad_norm_(net.parameters(),1.))
+            loss.backward();grad=float(torch.nn.utils.clip_grad_norm_(net.parameters(),TWELVE_CLIP if twelve else 1.))
             if math.isfinite(grad):opt.step()
-        net.eval()
-        with torch.no_grad():
-            output=net(x[valid]);score=float(balanced_loss(output,y[valid],mask[valid]))
+        net.eval();output,score=checking_score()
         if not (torch.isfinite(loss) and math.isfinite(grad) and math.isfinite(score)):
             if not settings.automatic or not run:raise ValueError('Nonfinite training loss, gradient or validation loss')
             net.load_state_dict(run[-1][2]);lr=float(opt.param_groups[0]['lr']);new=max(1e-6,lr*settings.recovery_factor)
@@ -330,7 +391,7 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
     if best is None:raise ValueError('Training stopped before any candidate could be saved')
     net.load_state_dict(best);net.eval()
     if diagnostics is not None:
-        diagnostics.update(output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else f'independent uniform five-decimal grid: weights [{settings.weight_min:g}, {settings.weight_max:g}], biases [{settings.bias_min:g}, {settings.bias_max:g}]',initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
+        diagnostics.update(train_for=getattr(settings,'train_for','month'),output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else f'independent uniform five-decimal grid: weights [{settings.weight_min:g}, {settings.weight_max:g}], biases [{settings.bias_min:g}, {settings.bias_max:g}]',initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
     progress(f'{reason}; chosen epoch {best_epoch} (middle of the best {window} consecutive epochs, average validation loss {best_average:.6f}); its validation loss {best_score:.6f}')
     return net,mean,sd,best_epoch
 

@@ -8,6 +8,7 @@ import math
 OPTIMIZERS={"adam":"Adam (recommended)", "adamw":"AdamW (Adam with decoupled weight decay)", "nadam":"Nadam (Adam with Nesterov momentum)", "rmsprop":"RMSprop", "sgd":"SGD with momentum"}
 OUTPUT_HEADS={"linear":"Direct linear", "relu":"ReLU", "leaky_relu":"Leaky ReLU", "tanh":"Tanh", "gelu":"GELU"}
 START_FROM={"zero":"Zero (the network learns the whole forecast)", "baseline":"The simple baseline (the network learns only the difference)"}
+TRAIN_FOR={"month":"The next month only", "twelve":"The next month, then its own 12-month forecast held to the Table 10 limits"}
 # Optimizer presets: a few labeled sets of the optimizer constants, instead of raw fields. Each shows its exact values; Expert settings may override them.
 OPTIMIZER_PRESETS = {
     'recommended': ('Recommended', 'Standard Adam constants. Steady and well tested.', dict(adam_beta1=.9, adam_beta2=.999, adam_epsilon=1e-8, weight_decay=0.0)),
@@ -80,6 +81,9 @@ class TrainingSettings:
     bias_max: float = 0.18
     optimizer: str = 'adam'  # how backpropagated gradients update the weights
     start_from: str = 'zero'  # 'baseline': forecasts start as the simple baseline and the network learns only the difference
+    # 'twelve': after a warm-up on the next month, training also runs the model's own 12-month chain and scores it against the Table 10 limits,
+    # the same way the tests judge it. Only training months are scored; the checking months choose the saved epoch the same way.
+    train_for: str = 'month'
     # Starting weights and biases: 'random' draws each within its range; 'set' gives them chosen values, for all, by node, or each one.
     weight_mode: str = 'random'
     weight_scope: str = 'all'
@@ -108,6 +112,7 @@ class TrainingSettings:
                 raise ValueError(f'{name} must be an integer between {low} and {high}')
         if self.optimizer not in OPTIMIZERS:raise ValueError('Unknown optimizer')
         if self.start_from not in START_FROM:raise ValueError('Unknown starting point')
+        if self.train_for not in TRAIN_FOR:raise ValueError('Unknown training target')
         for kind in ('weight','bias'):
             if getattr(self,kind+'_mode') not in ('random','set'):raise ValueError(f'Starting {kind}s must be random or set')
             if getattr(self,kind+'_scope') not in ('all','node','each'):raise ValueError(f'Set {kind}s for all, by node or each one')
@@ -153,7 +158,7 @@ class TrainingSettings:
                 nodes=json.dumps([float(data[f'{kind}_node_{i}']) for i in range(count)])
             hand[kind+'_nodes']=nodes
             hand[kind+'_each']=data.get(kind+'_each','')
-        return cls(**hand,start_from=data.get('start_from',defaults.start_from),output_head=data.get('output_head',defaults.output_head),optimizer=data.get('optimizer',defaults.optimizer),automatic=automatic=='true',learning_rate=float(data.get('learning_rate', defaults.learning_rate)),
+        return cls(**hand,start_from=data.get('start_from',defaults.start_from),train_for=data.get('train_for',defaults.train_for),output_head=data.get('output_head',defaults.output_head),optimizer=data.get('optimizer',defaults.optimizer),automatic=automatic=='true',learning_rate=float(data.get('learning_rate', defaults.learning_rate)),
                    hidden=int(data.get('hidden', defaults.hidden)),
                    layers=int(data.get('layers', defaults.layers)),
                    lookback=int(data.get('lookback', defaults.lookback)),
@@ -169,7 +174,7 @@ class TrainingSettings:
 
     def train_kwargs(self, epochs):
         result = asdict(self)
-        for key in ('weight_mode','weight_scope','weight_value','weight_nodes','weight_each','bias_mode','bias_scope','bias_value','bias_nodes','bias_each','start_from','checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head','weight_min','weight_max','bias_min','bias_max','adam_beta1','adam_beta2','adam_epsilon','weight_decay','optimizer'):result.pop(key)
+        for key in ('weight_mode','weight_scope','weight_value','weight_nodes','weight_each','bias_mode','bias_scope','bias_value','bias_nodes','bias_each','start_from','train_for','checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head','weight_min','weight_max','bias_min','bias_max','adam_beta1','adam_beta2','adam_epsilon','weight_decay','optimizer'):result.pop(key)
         result['min_epochs'] = min(self.min_epochs, epochs)
         if not self.automatic:result.pop('automatic')
         return result
@@ -190,6 +195,7 @@ FIELDS = (('epochs', 'Fewest epochs per round (at least 1,000)', MIN_EPOCHS, MAX
 
 # Shown under "Advanced settings" on the Models page; the defaults suit most data.
 ADVANCED = (('start_from', 'Forecasts start from: zero, or the simple baseline (the network learns only the difference)', 'choice', START_FROM),
+            ('train_for', 'Train for: the next month, or also its own 12-month forecast (slower: about three to four times as long)', 'choice', TRAIN_FOR),
             ('optimizer', 'Weight update method (optimizer)', 'choice', OPTIMIZERS), ('output_head', 'Activation function (output layer after the LSTM; the LSTM gates use sigmoid and tanh)', 'choice', OUTPUT_HEADS), ('automatic', 'Smart alpha: raise it when validation stops improving, lower it when it gets worse', 'yesno', None),
             ('recovery_factor', 'Alpha multiplier when lowered (it doubles when raised)', .1, .9, 'any'),
             ('bias', 'Use biases', 'yesno', None))
@@ -199,7 +205,7 @@ RANGES = (('weight_min', 'Lowest', -10, 10, 'any'), ('weight_max', 'Highest', -1
 EXPERT = (('adam_beta1', 'Beta 1 (momentum)', 0, .9999, 'any'), ('adam_beta2', 'Beta 2 (step-size memory)', 0, .99999, 'any'), ('adam_epsilon', 'Epsilon', 1e-12, 1e-3, 'any'),
           ('weight_decay', 'Weight decay (0 = off)', 0, .1, 'any'))
 HAND_SET = ('weight_mode', 'weight_scope', 'weight_value', 'weight_nodes', 'weight_each', 'bias_mode', 'bias_scope', 'bias_value', 'bias_nodes', 'bias_each')
-SAVED = HAND_SET + ('max_epochs', 'start_from', 'optimizer', 'learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'output_head', 'automatic', 'recovery_factor', 'adam_beta1', 'adam_beta2',
+SAVED = HAND_SET + ('max_epochs', 'start_from', 'train_for', 'optimizer', 'learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'output_head', 'automatic', 'recovery_factor', 'adam_beta1', 'adam_beta2',
          'adam_epsilon', 'weight_decay', 'bias', 'weight_min', 'weight_max', 'bias_min', 'bias_max')
 
 

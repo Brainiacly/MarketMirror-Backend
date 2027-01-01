@@ -235,7 +235,7 @@ def recipe_fields(repo, settings, epochs, inputs, exact=None, ident='clone'):
 
 
 SHORT = {'epochs': 'Fewest epochs', 'max_epochs': 'Most epochs', 'learning_rate': 'Learning rate', 'hidden': 'Hidden units', 'layers': 'LSTM layers',
-         'lookback': 'History months', 'patience': 'Averaged passes', 'start_from': 'Starting point', 'optimizer': 'Optimizer', 'output_head': 'Activation',
+         'lookback': 'History months', 'patience': 'Averaged passes', 'start_from': 'Starting point', 'train_for': 'Trained for', 'optimizer': 'Optimizer', 'output_head': 'Activation',
          'automatic': 'Smart alpha', 'recovery_factor': 'Alpha multiplier', 'bias': 'Use biases', 'adam_beta1': 'Beta 1', 'adam_beta2': 'Beta 2',
          'adam_epsilon': 'Epsilon', 'weight_decay': 'Weight decay', 'auto_test': 'After retraining', 'optimizer_preset': 'Optimizer constants'}
 

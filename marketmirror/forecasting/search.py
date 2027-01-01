@@ -271,8 +271,8 @@ def advance(ctx, repo):
                 t['status'] = now
                 changed = True
             continue
-        if queued:
-            continue
+        if queued or (job and job['process'].poll() == 4):
+            continue  # waiting for a slot, or saved for a server restart and about to carry on
         version = t.get('version') or version_in(text) or next((i for i, m in models.items() if (m['metadata_json'] or {}).get('display_name') == t['name']), None)
         record = models.get(version) if version else None
         meta = (record or {}).get('metadata_json') or {}

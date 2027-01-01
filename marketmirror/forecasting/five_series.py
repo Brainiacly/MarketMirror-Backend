@@ -27,6 +27,37 @@ class Canceled(RuntimeError):
     """An administrator stopped the job. Training leaves nothing behind; testing leaves the trained model as it was."""
 
 
+class Suspended(RuntimeError):
+    """The server is about to restart: the job saved where it was and stopped. After the restart it starts again and carries on from there."""
+
+
+def resume_folder():
+    """Where this job keeps what it needs to carry on after a restart (set by the website for every Train and Test job), or None."""
+    import os
+    value=os.getenv('MM_RESUME_DIR','')
+    return Path(value) if value else None
+
+
+def suspending():
+    """True once the website asked every job to save and stop for a restart."""
+    import os
+    value=os.getenv('MM_SUSPEND_FILE','')
+    return bool(value) and Path(value).exists()
+
+
+def fit_key(a,settings,epochs,train_end,validation_end,seed,formula):
+    """One retraining's name inside a job: the same data, settings, epochs, split, seed and kind always get the same name, so after a restart
+    each retraining finds its own saved state and a finished one is not trained again."""
+    from dataclasses import asdict as _asdict
+    finite=np.where(np.isfinite(a),a,0.0)
+    text=json.dumps([_asdict(settings),int(epochs),int(train_end),int(validation_end),int(seed),bool(formula),list(a.shape),round(float(finite.sum()),6)],default=str,sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:24]
+
+
+def _save_atomic(obj,path):
+    path.parent.mkdir(parents=True,exist_ok=True);tmp=path.with_suffix('.tmp');torch.save(obj,tmp);tmp.replace(path)
+
+
 def _discard(folder):
     import shutil
     root=(ROOT/'runtime'/'models').resolve()
@@ -370,6 +401,14 @@ def fit_single(a,settings,epochs,train_end,validation_end,seed=None,progress=lam
         for group in opt.param_groups:group['lr']=settings.learning_rate  # the current alpha applies to the new round
     train=ix<train_end;valid=(ix>=train_end)&(ix<validation_end)
     if not mask[train].any() or not mask[valid].any():raise ValueError('No verified fitting or validation targets')
+    keep_at=resume_folder() if initial is None and initial_optimizer is None else None
+    key=fit_key(a,settings,epochs,train_end,validation_end,seed,formula) if keep_at else None
+    if keep_at and (keep_at/f'{key}.done.pt').exists():
+        done=torch.load(keep_at/f'{key}.done.pt',map_location='cpu',weights_only=False)
+        net.load_state_dict(done['model']);net.eval()
+        if diagnostics is not None:diagnostics.update(done.get('diagnostics') or {})
+        progress(f"Already finished before the server restarted: chosen epoch {done['best_epoch']}")
+        return net,mean,sd,done['best_epoch']
     twelve=getattr(settings,'train_for','month')=='twelve';features=a.shape[1]
     if twelve:
         ahead=twelve_month_targets(a,ix);chain_train=np.flatnonzero(ix+TWELVE_MONTHS<=train_end);chain_valid=np.flatnonzero((ix>=train_end)&(ix+TWELVE_MONTHS<=validation_end))
@@ -404,8 +443,24 @@ def fit_single(a,settings,epochs,train_end,validation_end,seed=None,progress=lam
         best=copy.deepcopy(net.state_dict())
         if checkpoint_folder:
             checkpoint_folder.mkdir(parents=True,exist_ok=True);p=checkpoint_folder/'epoch-000000.pt';torch.save({'model':best,'optimizer':opt.state_dict(),'epoch':0,'validation':best_score},p);ranked=[(best_score,0,p)]
-    for epoch in range(1,maximum+1):
+    first_epoch=1
+    if keep_at and (keep_at/f'{key}.part.pt').exists():
+        saved=torch.load(keep_at/f'{key}.part.pt',map_location='cpu',weights_only=False)
+        net.load_state_dict(saved['model']);opt.load_state_dict(saved['optimizer'])
+        run=collections.deque([(e,v,st) for e,v,st in saved['run']],maxlen=window)
+        best=saved['best'];best_score=saved['best_score'];best_epoch=saved['best_epoch'];best_average=saved['best_average']
+        history=saved['history'];ranges=saved['ranges'];block=saved['block'];last_check=saved['last_check'];since_check=saved['since_check'];improved_at=saved['improved_at']
+        first_epoch=saved['epoch']+1
+        progress(f'Carrying on after the server restart from epoch {first_epoch:,}')
+    def save_for_restart(epoch):
+        _save_atomic({'model':net.state_dict(),'optimizer':opt.state_dict(),'run':list(run),'best':best,'best_score':best_score,'best_epoch':best_epoch,'best_average':best_average,
+                      'history':history,'ranges':ranges,'block':block,'last_check':last_check,'since_check':since_check,'improved_at':improved_at,'epoch':epoch},keep_at/f'{key}.part.pt')
+    for epoch in range(first_epoch,maximum+1):
         if stop_requested and stop_requested():reason='Administrator requested stop';break
+        if keep_at and suspending():
+            save_for_restart(epoch-1)
+            progress(f'Saved at epoch {epoch-1:,} for the server restart')
+            raise Suspended('Saved for the server restart; it carries on after the restart')
         net.train();opt.zero_grad();pred=net(x[train]);loss=balanced_loss(pred,y[train],mask[train]);grad=float('nan')
         weight=twelve_weight(epoch,epochs) if twelve else 0.
         if weight>0:
@@ -459,9 +514,13 @@ def fit_single(a,settings,epochs,train_end,validation_end,seed=None,progress=lam
             except (ValueError,TypeError):pass
     if best is None:raise ValueError('Training stopped before any candidate could be saved')
     net.load_state_dict(best);net.eval()
+    finished_here=keep_at is not None and reason!='Administrator requested stop'
     if diagnostics is not None:
         diagnostics.update(train_for=getattr(settings,'train_for','month'),output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else (f'Xavier (Glorot) uniform weights sized to each layer on the five-decimal grid, biases [{settings.bias_min:g}, {settings.bias_max:g}]' if getattr(settings,'weight_mode','random')=='xavier' else f'independent uniform five-decimal grid: weights [{settings.weight_min:g}, {settings.weight_max:g}], biases [{settings.bias_min:g}, {settings.bias_max:g}]'),initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
     progress(f'{reason}; chosen epoch {best_epoch} (middle of the best {window} consecutive epochs, average validation loss {best_average:.6f}); its validation loss {best_score:.6f}')
+    if finished_here:
+        _save_atomic({'model':net.state_dict(),'best_epoch':best_epoch,'diagnostics':dict(diagnostics) if diagnostics is not None else {}},keep_at/f'{key}.done.pt')
+        (keep_at/f'{key}.part.pt').unlink(missing_ok=True)
     return net,mean,sd,best_epoch
 
 def predict_rows(net,a,lookback,mean,sd):
@@ -799,8 +858,12 @@ def train_candidate(repo,epochs=1000,optional=(),settings=None,progress=print,st
         net,mean,sd,best=fit_model(a[:va],settings,epochs,tr,va,seed=seed,progress=progress,stop_requested=stop_requested,checkpoint_folder=folder/'checkpoints',diagnostics=diag,months=months)
     except Exception as exc:
         if not (stop_requested and stop_requested()):twin['thread'].join()
+        if isinstance(exc,Suspended):
+            _discard(folder);raise  # the restarted job makes its own folder; the retrainings carry on from their saved state
         write_report(folder,'TrainingSummary.txt',{'error':f'{type(exc).__name__}: {exc}','settings':str(settings),'data':split_report(a,months,features,settings.lookback,tr,va)});raise
     twin['thread'].join()
+    if str(twin.get('error') or '').startswith('Suspended') and suspending():
+        _discard(folder);raise Suspended('Saved for the server restart; the training carries on after the restart')  # the twin stopped to save: keep both together
     if stop_requested and stop_requested():
         _discard(folder);raise Canceled('Training canceled. The partial model and its checkpoints were deleted; no candidate was saved and no test will run.')
     if not diag['history']:
@@ -966,6 +1029,8 @@ def _test_candidate(repo,record,progress=print,stop_requested=None,check=False):
     try:checks=official_checks(repo,version,net,months,a,series,features,settings,mean,sd,tr,va,data['epochs'],weights,meta,stored,first_test_of(meta,stored),test,stage,progress)
     finally:
         if twin and not (stop_requested and stop_requested()):twin['thread'].join()  # a stopped test ends its process, and the twin with it
+    if twin and str(twin.get('error') or '').startswith('Suspended') and suspending():
+        raise Suspended('Saved for the server restart; the test carries on after the restart')  # the twin stopped to save: the whole test waits for it
     methods,inputs,reproduced,downturn,compatible,eligible,stored,first_test,periods=(checks[k] for k in ('methods','inputs','reproduced','downturn','compatible','eligible','stored','first_test','past_periods'))
     meta.update(methods=methods,split_months={'first':months[va],'last':months[-1]},past_periods=periods,input_tests=inputs,test_settings=_asdict(test),admin_tested=True,artifact_reproduced=reproduced,downturn_evaluation=downturn,compatibility_passed=compatible,eligible=eligible,reason='Required prototype holdout, downturn, input and compatibility checks passed; administrator approval required.' if eligible else ('Candidate not eligible: a chosen input has no data in the holdout months or in today\'s data. Download it on Data updates > Economic indicators, or train a new model without it.' if not inputs['passed'] else 'Candidate not eligible: no qualifying outputs or missing independent evidence / frozen forecast reproduction.'),tested_at=datetime.now(timezone.utc).isoformat())
     if stop_requested and stop_requested():raise Canceled('Testing canceled. No score was saved; the model is kept as it was and can be tested again.')
@@ -1032,7 +1097,7 @@ def finish_twin_checks(twin,version,meta,test,progress):
 
 def test_candidate(repo,record,progress=print,stop_requested=None,check=False):
     try:return _test_candidate(repo,record,progress,stop_requested,check)
-    except Canceled:raise
+    except (Canceled,Suspended):raise
     except Exception as exc:
         if check:raise
         path=model_path(ROOT,record['artifact']).parent

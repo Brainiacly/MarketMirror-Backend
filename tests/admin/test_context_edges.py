@@ -1,5 +1,6 @@
 # /tests/admin/test_context_edges.py
 """The job manager's rarer paths: memory pause, safe stop and resume, the watcher loop, old logs, unreadable logs and failed lookups."""
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
@@ -268,3 +269,50 @@ def test_time_left_weighs_the_test_as_most_of_a_train_and_test_job():
     assert context.TRAIN_SHARE < halfway < .7, 'two of four earlier periods done is well past the middle of the test'
     assert context.seconds_left(.5, 100, False, 'data') == 100, 'a data update is taken as steady'
     assert context.time_done(1.0, False) == 1.0 and context.time_done(0.0, False) == 0.0
+
+
+class SavingProc:
+    def __init__(self, code):
+        self.code, self.returncode, self.pid = code, None, None
+
+    def poll(self):
+        if self.returncode is None:
+            self.returncode = self.code
+        return self.returncode
+
+
+def test_save_for_restart_writes_down_every_job_and_the_restart_queues_them_again(tmp_path, monkeypatch):
+    c = context.Context(tmp_path)
+    c.closed = True
+    c.reports = tmp_path / 'quality'
+    c.jobs['a1'] = {'id': 'a1', 'process': SavingProc(4), 'label': 'Model training (search trial 1)', 'args': ['train', 'settings=x.json'], 'stoppable': True,
+                    'kind': 'train', 'model': None, 'resume_dir': str(tmp_path / 'runtime' / 'resume' / 'a1'), 'paused': False, 'started': 0, 'log': tmp_path / 'a1.log'}
+    proc = c.jobs['a1']['process']
+    looks = []
+
+    def poll():
+        # Still running until it has been asked to save and has had a moment to do it.
+        looks.append(1)
+        if (tmp_path / 'runtime' / 'restart' / 'suspend.flag').exists() and len(looks) > 3:
+            proc.returncode = 4
+        return proc.returncode
+    proc.poll = poll
+    c.queue.append({'id': 'q1', 'label': 'Testing model b', 'args': ['test', 'b' * 32], 'stoppable': True, 'kind': 'test', 'model': 'b' * 32, 'resume_dir': None})
+    result = c.save_for_restart(timeout=5)
+    assert result == {'ok': True, 'saved': 1, 'finished': 0, 'late': 0, 'waiting': 1} and c.saving
+    saved = json.loads((tmp_path / 'runtime' / 'restart' / 'resume.json').read_text())
+    assert [j['id'] for j in saved['jobs']] == ['a1', 'q1'] and saved['jobs'][0]['saved'] is True
+    after = context.Context(tmp_path)
+    after.closed = True
+    assert [q['id'] for q in after.queue] == ['a1', 'q1'] and after.queue[0]['resume_dir'].endswith('a1')
+    assert after.queue[0]['reason'] == 'Carrying on after the server restart.'
+    assert not (tmp_path / 'runtime' / 'restart' / 'suspend.flag').exists() and not (tmp_path / 'runtime' / 'restart' / 'resume.json').exists()
+
+
+def test_save_for_restart_waits_for_a_data_update():
+    import tempfile, pathlib
+    root = pathlib.Path(tempfile.mkdtemp())
+    c = context.Context(root)
+    c.closed = True
+    c.jobs['d'] = {'id': 'd', 'process': type('P', (), {'poll': lambda self: None, 'returncode': None})(), 'kind': 'data', 'label': 'Data update'}
+    assert c.save_for_restart(timeout=1)['ok'] is False and not c.saving

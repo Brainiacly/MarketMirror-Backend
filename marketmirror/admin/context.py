@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from contextvars import ContextVar
+from pathlib import Path
 from threading import RLock, Thread
 from urllib.parse import parse_qs
 from fastapi import HTTPException
@@ -178,10 +179,12 @@ def stop_button(token, title, job=None):
 
 
 DEFAULT_PARALLEL = 2
+SAVED_WAIT = 900  # seconds a saved website waits for its restart before it carries on by itself
 MAX_PARALLEL = 32  # the 85% RAM ceiling still holds extra jobs in the queue, however many slots are allowed
 
 
 class Context:
+    SAVED_WAIT = SAVED_WAIT
     def __init__(self, root):
         self.root = root
         self.reports = root / 'runtime' / 'quality'
@@ -194,6 +197,9 @@ class Context:
         self.memory = None
         self.closed = False
         self.last_job_id = None
+        self.saving = False  # True from "save and restart" until the website restarts: nothing new starts
+        self.resume_saved()
+        self.watch_restarts()
         ui.job_running = lambda: bool(self.active())  # the job bar is drawn already showing while a job runs
 
     def close(self):
@@ -241,6 +247,9 @@ class Context:
         row = self.session(request)
         if not row:
             raise HTTPException(401, 'Administrator sign-in required')
+        # The job watcher needs the database to carry on a settings search after a restart; any signed-in page hands it over.
+        if self.repo is None:
+            self.repo = getattr(getattr(request.app, 'state', None), 'repo', None)
         # How many revisions wait for a decision: the sidebar shows Held revisions only then.
         try:
             from sqlalchemy import select, func
@@ -418,10 +427,106 @@ class Context:
                     f'would pass the {resources.CEILING:.0f}% ceiling.')
         return None
 
-    def launch(self, label, args, stoppable, kind, model, ident=None):
+    def forget_place(self, folder):
+        import shutil
+        path = Path(folder).resolve()
+        base = (self.root / 'runtime' / 'resume').resolve()
+        if path != base and path.is_relative_to(base):
+            shutil.rmtree(path, ignore_errors=True)
+
+    def save_for_restart(self, timeout=300):
+        """Save and restart, step 1: ask every Train and Test job to save its place and stop, wait for them, and write down every job (running or
+        waiting) so the website starts them again after it restarts. A data update is not stopped: the restart waits for it to finish."""
+        import json
+        from marketmirror.operations import resources
+        folder = self.restart_folder()
+        folder.mkdir(parents=True, exist_ok=True)
+        with self.lock:
+            self.reap()
+            if self.active(('data',)):
+                return {'ok': False, 'reason': 'A data update is running. Wait for it to finish (it takes minutes), then restart.'}
+            self.saving = True
+            self.saving_since = time.monotonic()
+            (folder / 'suspend.flag').write_text('save and stop', encoding='utf-8')
+            running = list(self.active(('train', 'test')))
+            for job in running:
+                if job.get('paused'):
+                    resources.resume(job['process'].pid)  # a job paused for memory has to run to save its place
+                    job['paused'] = False
+            waiting = [dict(q) for q in self.queue]
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and any(j['process'].poll() is None for j in running):
+            time.sleep(1)
+        saved = [j for j in running if j['process'].poll() is not None]
+        late = [j for j in running if j['process'].poll() is None]
+        entries = [{'label': j['label'], 'args': j['args'], 'stoppable': j['stoppable'], 'kind': j['kind'], 'model': j['model'], 'id': j['id'],
+                    'resume_dir': j.get('resume_dir'), 'saved': j['process'].returncode == 4} for j in running if j['process'].poll() in (4, None)]
+        entries += [{k: q.get(k) for k in ('label', 'args', 'stoppable', 'kind', 'model', 'id', 'resume_dir')} for q in waiting]
+        tmp = folder / 'resume.tmp'
+        tmp.write_text(json.dumps({'at': automation.utcnow().isoformat(), 'jobs': entries}, indent=1), encoding='utf-8')
+        tmp.replace(folder / 'resume.json')
+        return {'ok': True, 'saved': len([j for j in saved if j['process'].returncode == 4]), 'finished': len([j for j in saved if j['process'].returncode != 4]),
+                'late': len(late), 'waiting': len(waiting)}
+
+    def resume_saved(self):
+        """Save and restart, step 2 (right after the restart): put every saved job back in the queue with its own folder, so each carries on
+        from where it saved. The watcher starts them as slots and memory allow."""
+        import json
+        folder = self.restart_folder()
+        (folder / 'suspend.flag').unlink(missing_ok=True)
+        path = folder / 'resume.json'
+        try:
+            saved = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return 0
+        path.replace(folder / f'resumed-{int(time.time())}.json')
+        for entry in saved.get('jobs') or []:
+            if entry.get('kind') not in ('train', 'test') or not entry.get('args'):
+                continue
+            self.queue.append({'label': entry['label'], 'args': entry['args'], 'stoppable': entry.get('stoppable', True), 'kind': entry['kind'],
+                               'model': entry.get('model'), 'id': entry.get('id') or secrets.token_hex(6), 'queued_at': time.monotonic(),
+                               'resume_dir': entry.get('resume_dir'), 'reason': 'Carrying on after the server restart.'})
+        if self.queue:
+            self.watch()
+        return len(self.queue)
+
+    def watch_restarts(self):
+        """Listens for the server's save-and-restart command (python3 -m marketmirror.operations.safe_restart), which asks through a file:
+        saves every job, answers with what was saved, and then starts nothing new until the restart."""
+        import json
+        folder = self.restart_folder()
+
+        def loop():
+            while not self.closed:
+                time.sleep(2)
+                request = folder / 'request.json'
+                if not request.exists():
+                    continue
+                try:
+                    request.unlink()
+                    result = self.save_for_restart()
+                except Exception as exc:  # the command is told, so the restart can still go ahead
+                    result = {'ok': False, 'reason': f'{type(exc).__name__}: {exc}'}
+                try:
+                    tmp = folder / 'ready.tmp'
+                    tmp.write_text(json.dumps(dict(result, at=time.time())), encoding='utf-8')
+                    tmp.replace(folder / 'ready.json')
+                except OSError:
+                    pass
+        Thread(target=loop, name='restart-listener', daemon=True).start()
+
+    def restart_folder(self):
+        return self.root / 'runtime' / 'restart'
+
+    def launch(self, label, args, stoppable, kind, model, ident=None, resume_dir=None):
         self.reports.mkdir(parents=True, exist_ok=True)
         ident = ident or secrets.token_hex(6)
         env = dict(os.environ, PYTHONUNBUFFERED='1', PYTHONIOENCODING='utf-8')
+        if kind in ('train', 'test'):
+            # Save and restart: every model job keeps its place in its own folder and watches one shared flag that asks it to save and stop.
+            resume_dir = resume_dir or str(self.root / 'runtime' / 'resume' / ident)
+            env['MM_RESUME_DIR'] = resume_dir
+            env['MM_SUSPEND_FILE'] = str(self.restart_folder() / 'suspend.flag')
         marker = None
         if stoppable:
             marker = self.reports / f'stop-{secrets.token_hex(8)}.flag'
@@ -433,7 +538,7 @@ class Context:
             process = subprocess.Popen([sys.executable, '-u', '-m', 'marketmirror.operations.pipeline_cli', *args],
                                        cwd=self.root, env=env, stdout=out, stderr=subprocess.STDOUT)
         self.jobs[ident] = {'id': ident, 'process': process, 'label': label, 'started': time.monotonic(), 'marker': marker, 'kind': kind,
-                            'model': model, 'args': args, 'stoppable': stoppable, 'log': log, 'peak_mb': 0, 'paused': False, 'requeue': False}
+                            'model': model, 'args': args, 'stoppable': stoppable, 'log': log, 'peak_mb': 0, 'paused': False, 'requeue': False, 'resume_dir': resume_dir}
         return ident
 
     def reap(self):
@@ -452,9 +557,12 @@ class Context:
             if job['peak_mb'] and not job['requeue']:
                 resources.remember_peak(self.root, job['kind'], job['peak_mb'])
             self.last = job
+            if job['process'].returncode == 0 and job.get('resume_dir'):
+                self.forget_place(job['resume_dir'])
             if job['requeue']:
                 self.queue.insert(0, {'label': job['label'], 'args': job['args'], 'stoppable': job['stoppable'], 'kind': job['kind'], 'model': job['model'],
-                                      'id': job['id'], 'queued_at': time.monotonic(), 'reason': 'Stopped safely because server memory reached the ceiling; it starts again when memory allows.'})
+                                      'id': job['id'], 'queued_at': time.monotonic(), 'resume_dir': job.get('resume_dir'),
+                                      'reason': 'Stopped safely because server memory reached the ceiling; it starts again when memory allows.'})
         finished = sorted((j for j in self.jobs.values() if isinstance(j, dict) and j.get('reaped')), key=lambda j: j['started'])
         for old in finished[:-self.KEEP_JOB_LOGS]:
             self.jobs.pop(old['id'], None)
@@ -494,17 +602,21 @@ class Context:
                 if paused and resources.resume(paused[0]['process'].pid):
                     paused[0]['paused'] = False
                     self.note(paused[0], f'Server memory at {mem["percent"]:.0f}%: resumed.')
-            while self.queue and not self.closed and not self.active(('data',)) and not self.data_lane_locked():
+            if self.saving and time.monotonic() - getattr(self, 'saving_since', time.monotonic()) > self.SAVED_WAIT:
+                # Saved for a restart that never came: carry on here instead of waiting for ever.
+                self.saving = False
+                self.resume_saved()
+            while self.queue and not self.closed and not self.saving and not self.active(('data',)) and not self.data_lane_locked():
                 first = self.queue[0]
                 reason = self.wait_reason(first['kind'], mem)
                 if reason:
                     first['reason'] = reason
                     break
                 self.queue.pop(0)
-                self.launch(first['label'], first['args'], first['stoppable'], first['kind'], first['model'], first['id'])
+                self.launch(first['label'], first['args'], first['stoppable'], first['kind'], first['model'], first['id'], first.get('resume_dir'))
                 mem = resources.ram()
             searching = False
-            if self.repo is not None and not self.closed:
+            if self.repo is not None and not self.closed and not self.saving:
                 from marketmirror.forecasting import search
                 try:
                     searching = search.advance(self, self.repo)

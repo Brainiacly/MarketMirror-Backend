@@ -225,3 +225,17 @@ def test_a_trial_stopped_by_a_server_restart_runs_again_without_using_up_a_trial
     assert [t['status'] for t in state['trials']] == ['lost', 'lost', 'queued', 'queued']
     assert state['trials'][2]['values'] == before[0]['values'] and 'rerun of trial 1' in state['trials'][2]['why']
     assert search.used(state) == 2, 'the restarted trials do not count toward the 4'
+
+
+def test_a_trial_saved_for_a_restart_is_not_counted_as_failed(tmp_path, monkeypatch):
+    from marketmirror.data import indicators
+    monkeypatch.setattr(indicators, 'chosen', lambda repo: [])
+    from marketmirror.forecasting import training_settings
+    monkeypatch.setattr(training_settings, 'load_saved', lambda repo: (TrainingSettings(max_epochs=3000), 1000))
+    ctx, repo = FakeCtx(tmp_path), FakeRepo()
+    search.start(tmp_path, {'trials': '4', 'parallel': '1', 'starts': '1', 'init': 'random'})
+    search.advance(ctx, repo)
+    ctx.jobs['job1']['process'].code = 4
+    search.advance(ctx, repo)
+    state = search.load(tmp_path)
+    assert [t['status'] for t in state['trials']] == ['queued'] and len(ctx.started) == 1

@@ -6,9 +6,10 @@ from pathlib import Path
 from marketmirror.core.config import database_url
 from marketmirror.database.repository import Repository
 from marketmirror.operations import pipeline
-from marketmirror.forecasting.five_series import Canceled
+from marketmirror.forecasting.five_series import Canceled, Suspended
 
 CANCELED = 3
+SUSPENDED = 4  # saved for a server restart; the website starts it again after the restart and it carries on
 
 
 def main(argv=None):
@@ -42,6 +43,13 @@ def main(argv=None):
             pipeline.check(repo, argv[1], progress, stop)
         else:
             raise ValueError('Unknown job')
+    except Suspended as exc:
+        import threading
+        for thread in threading.enumerate():
+            if thread.name.startswith('hybrid-twin'):
+                thread.join(timeout=180)  # let the twin finish saving its own place before the job ends
+        progress(f'Suspended: {exc}')
+        return SUSPENDED
     except Canceled as exc:
         progress(f'Canceled: {exc}')
         repo.event('admin', f'Administrator job {argv[0] if argv else ""} canceled')

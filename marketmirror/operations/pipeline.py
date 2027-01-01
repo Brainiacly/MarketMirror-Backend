@@ -220,11 +220,35 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
             automation.save(repo, 'next_training_seed', {})
             progress(f"Starting from the same weights as model {str(exact.get('from', ''))[:8]}")
         same_start = {'seed': exact['seed']} if exact.get('seed') is not None else {}
-        version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested, **same_start)
+        # After a server restart this job carries on: it keeps the seed it started with, and a training that already finished goes straight to its test.
+        import json as _json
+        from marketmirror.forecasting.five_series import resume_folder, new_seed
+        keep = resume_folder()
+        done_before = None
+        if keep:
+            keep.mkdir(parents=True, exist_ok=True)
+            try:
+                remembered = _json.loads((keep / 'job.json').read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                remembered = {}
+            if remembered.get('seed') is None:
+                remembered['seed'] = int(same_start.get('seed', new_seed()))
+                (keep / 'job.json').write_text(_json.dumps(remembered), encoding='utf-8')
+            else:
+                progress('Carrying on after the server restart')
+            same_start = {'seed': int(remembered['seed'])}
+            done_before = remembered.get('version') if any(m['id'] == remembered.get('version') for m in repo.models()) else None
+        if done_before:
+            version = done_before
+            progress('Training had already finished before the server restart: candidate ' + version)
+        else:
+            version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested, **same_start)
+            if keep:
+                (keep / 'job.json').write_text(_json.dumps({'seed': same_start['seed'], 'version': version}), encoding='utf-8')
         progress('Training finished: candidate ' + version)
         if settings_file:
             Path(settings_file).unlink(missing_ok=True)
-        if settings_file and once.get('name'):
+        if settings_file and once.get('name') and not done_before:
             try:
                 repo.rename_model(version, str(once['name']))
             except (ValueError, AttributeError):

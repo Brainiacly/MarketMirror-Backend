@@ -251,3 +251,19 @@ def test_stop_works_during_the_testing_retrains():
         report('Refit downturn [40, 1000, 0.9, 1.0]')
     assert five_series._REFIT is None and len(seen) == 1
 
+
+
+def test_after_a_restart_a_training_keeps_its_seed_and_a_finished_one_goes_straight_to_its_test(training, tmp_path, monkeypatch):
+    repo, trained = training
+    monkeypatch.setenv('MM_RESUME_DIR', str(tmp_path / 'place'))
+    said = []
+    pipeline.train(repo, 1000, said.append)
+    first = json.loads((tmp_path / 'place' / 'job.json').read_text())
+    assert trained[-1][2] == first['seed'] and first['version'] == 'a' * 32
+    again = []
+    pipeline.train(repo, 1000, again.append)
+    assert len(trained) == 1, 'a training that finished before the restart is not trained again'
+    assert 'Training had already finished before the server restart: candidate ' + 'a' * 32 in again and again[-1].startswith('Model testing finished')
+    (tmp_path / 'place' / 'job.json').write_text(json.dumps({'seed': 77}))
+    pipeline.train(repo, 1000, said.append)
+    assert trained[-1][2] == 77, 'a training stopped mid-way starts again from the same seed'

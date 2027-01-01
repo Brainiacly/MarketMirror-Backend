@@ -800,6 +800,16 @@ export function syncStop(doc, live) {
   }
 }
 
+/** "about 2 h 10 min left, done around 3:40 PM", with the day when it is not today; empty until the server has an estimate. */
+export function etaWords(seconds, now = new Date()) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  const mins = Math.max(1, Math.round(seconds / 60));
+  const left = mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ""}` : `${mins} min`;
+  const at = new Date(now.getTime() + seconds * 1000);
+  const day = at.toDateString() === now.toDateString() ? "" : `${at.toLocaleDateString("en-US", { weekday: "short" })} `;
+  return `about ${left} left, done around ${day}${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+}
+
 /** Live server RAM against the ceiling, the slots in use, and each running or waiting job. */
 export function renderMemory(doc, live) {
   const box = doc.getElementById("memoryMeter"); const ram = live && live.ram;
@@ -813,7 +823,7 @@ export function renderMemory(doc, live) {
   const list = doc.getElementById("memoryJobs");
   if (list) {
     const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-    const rows = (live.jobs || []).map((j) => `<li>${esc(j.title)}${j.state !== "running" ? ` · ${esc(j.state)} for memory` : ""}${j.mb ? ` · ${Number(j.mb).toLocaleString("en-US")} MB` : ""}</li>`)
+    const rows = (live.jobs || []).map((j) => `<li>${esc(j.title)}${j.state !== "running" ? ` · ${esc(j.state)} for memory` : ""}${j.mb ? ` · ${Number(j.mb).toLocaleString("en-US")} MB` : ""}${etaWords(j.eta_seconds) ? ` · ${etaWords(j.eta_seconds)}` : ""}</li>`)
       .concat((live.queue || []).map((q) => `<li>Waiting #${q.position}: ${esc(q.label)} · ${esc(q.reason)}</li>`));
     list.innerHTML = rows.join("");
   }

@@ -135,6 +135,33 @@ def progress_of(log, trained=None):
     return None
 
 
+# How the time of a Train and test job is really spent: the training is about a sixth; in the test, steps 1, 2, 4 and 5 take moments and step 3
+# (the downturn copy, then four earlier periods, each a full retraining) takes nearly all of it. The bar keeps its own scale; these only turn it into time.
+TRAIN_SHARE = 0.17
+TEST_BAR = (0.0, 0.4, 0.5, 0.6, 1.0)
+TEST_TIME = (0.0, 0.02, 0.2, 0.97, 1.0)
+
+
+def time_done(bar, trained):
+    """The share of a job's running time already spent, from its progress bar value (0 to 1)."""
+    import numpy as np
+    if bar is None:
+        return None
+    if not trained:
+        return float(np.interp(bar, TEST_BAR, TEST_TIME))
+    if bar <= .85:
+        return TRAIN_SHARE * bar / .85
+    return TRAIN_SHARE + (1 - TRAIN_SHARE) * float(np.interp((bar - .85) / .15, TEST_BAR, TEST_TIME))
+
+
+def seconds_left(bar, seconds, trained, phase=''):
+    """A rough time to finish from how long the job has run and how far it has got; None until there is enough to go on."""
+    share = bar if phase == 'data' else time_done(bar, trained)
+    if share is None or share < .01 or seconds < 20:
+        return None
+    return max(0, int(seconds * (1 - share) / share))
+
+
 def stop_button(token, title, job=None):
     """The Stop button, named for what it stops, with the consequence in the confirm box. With several jobs running, it names the job it stops."""
     text = title.lower()
@@ -646,7 +673,9 @@ class Context:
             title, phase = f'Testing model {testing[:8]}' + (f' · step {stage[-1]} of 5' if stage else ''), 'testing'
         seconds = int(time.monotonic() - job['started'])
         # The bar reads further back than the title: the twin writes a line every 20 epochs, which would push the last step line out of a short read.
-        return {'id': job['id'], 'label': job['label'], 'title': title, 'phase': phase, 'progress': progress_of(self.read_log(job, 131072), trained=job.get('kind') == 'train'), 'seconds': seconds,
+        bar = progress_of(self.read_log(job, 131072), trained=job.get('kind') == 'train')
+        left = seconds_left(bar, seconds, job.get('kind') == 'train', 'data' if job.get('kind') == 'data' else '')
+        return {'id': job['id'], 'label': job['label'], 'title': title, 'phase': phase, 'progress': bar, 'seconds': seconds, 'eta_seconds': left,
                 'state': 'paused' if job.get('paused') else 'stopping' if job.get('requeue') else 'running', 'mb': job.get('mb'),
                 'stoppable': bool(job.get('marker')), 'log': mine, 'model': job.get('model')}
 
@@ -668,7 +697,9 @@ class Context:
         if now:
             lead = now[-1]
             more = f' and {len(now) - 1} more' if len(now) > 1 else ''
-            label = f"In progress: {lead['title']} ({lead['seconds']} seconds so far){more}" + (f'; {len(queue)} waiting' if queue else '')
+            left = lead.get('eta_seconds')
+            eta = '' if left is None else f", about {max(1, round(left / 60)) // 60} h {max(1, round(left / 60)) % 60} min left" if left >= 3600 else f', about {max(1, round(left / 60))} min left'
+            label = f"In progress: {lead['title']} ({lead['seconds']} seconds so far{eta}){more}" + (f'; {len(queue)} waiting' if queue else '')
             return dict(info, running=True, label=label, log=lead['log'], title=lead['title'] + more, phase=lead['phase'], progress=lead['progress'], seconds=lead['seconds'])
         last = self.last
         label = 'No job is running.'

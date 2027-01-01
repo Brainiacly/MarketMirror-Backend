@@ -24,7 +24,10 @@ SPACE = (
     ('patience', 'int', 20, 100),
     ('weight_decay', 'choice', (0.0, 1e-5, 1e-4, 1e-3)),
     ('start_from', 'choice', ('zero', 'baseline')),
+    ('output_head', 'choice', ('linear', 'tanh')),
 )
+# What a setting was when a trial did not search it (a search started before the setting was added): used to place that trial in the space.
+UNSEARCHED = {'output_head': 'linear', 'weight_mode': 'random'}
 INIT_CHOICES = {'random': 'Random in a range (as today)', 'xavier': 'Sized to each layer (Xavier)', 'both': 'Let the search try both'}
 WARMUP = 6            # the first trials are spread evenly over the space; the Gaussian process takes over after them
 CANDIDATES = 4000     # settings scored by the Gaussian process before each trial; the best expected improvement is trained
@@ -70,7 +73,9 @@ def encode(values, space):
     """Settings as a point in the unit cube, one axis per searched setting (log scale for the learning rate)."""
     out = []
     for name, kind, *rest in space:
-        v = values[name]
+        v = values.get(name, UNSEARCHED.get(name))
+        if v is None:
+            v = rest[0][0] if kind == 'choice' else rest[0]
         if kind == 'int':
             low, high = rest
             out.append((v - low) / (high - low))
@@ -275,18 +280,22 @@ def advance(ctx, repo):
             score, details = objective(meta)
             t.update(version=version, status='scored' if score is not None else 'failed', objective=score, details=details if score is not None else {'reason': details},
                      finished_at=time.time())
+        elif job is None:
+            # The job is gone without a trace: the server restarted under it. It does not use up a trial; the same settings run again.
+            t.update(version=version, status='lost', finished_at=time.time(), details={'reason': 'stopped by a server restart; the same settings run again'})
         else:
-            t.update(version=version, status='failed', finished_at=time.time(), details={'reason': 'the job ended before its test finished (stopped, failed or the server restarted)'})
+            t.update(version=version, status='failed', finished_at=time.time(), details={'reason': 'the job ended before its test finished (stopped or failed)'})
         changed = True
     active = [t for t in state['trials'] if t.get('status') in ('queued', 'training', 'testing')]
     if state['status'] == 'running':
-        while len(state['trials']) < state['config']['trials'] and len(active) < state['config']['parallel']:
-            trial = launch(ctx, repo, state)
+        while used(state) < state['config']['trials'] and len(active) < state['config']['parallel']:
+            again = next((t for t in state['trials'] if t.get('status') == 'lost' and not t.get('rerun')), None)
+            trial = launch(ctx, repo, state, again)
             if trial is None:
                 break
             active.append(trial)
             changed = True
-    if not active and (state['status'] == 'stopping' or len(state['trials']) >= state['config']['trials']):
+    if not active and (state['status'] == 'stopping' or used(state) >= state['config']['trials']):
         state['status'] = 'done' if state['status'] == 'running' else 'stopped'
         state['finished_at'] = time.time()
         changed = True
@@ -295,19 +304,30 @@ def advance(ctx, repo):
     return state['status'] in ('running', 'stopping')
 
 
-def launch(ctx, repo, state):
-    """Train and test one trial: propose settings, write a one-off settings file, and start the job (it waits in the queue if no slot is free)."""
+def used(state):
+    """Trials that count toward the total: every one except those a server restart stopped (they run again)."""
+    return len([t for t in state['trials'] if t.get('status') != 'lost'])
+
+
+def launch(ctx, repo, state, again=None):
+    """Train and test one trial: propose settings (or rerun a trial a restart stopped), write a one-off settings file, and start the job
+    (it waits in the queue if no slot is free)."""
     from marketmirror.forecasting.training_settings import load_saved, size_estimate
     from marketmirror.data import indicators
     base, epochs = load_saved(repo)
-    for _ in range(20):
-        values, why = propose(state)
+    if again is not None:
+        values, why = dict(again['values']), f'rerun of trial {again["n"]} after a server restart'
         settings = settings_for(base, values, state['config'])
-        if not size_estimate(settings.hidden, settings.layers, settings.lookback, epochs=max(epochs, settings.max_epochs or epochs))['too_big']:
-            break
-        state['trials'].append({'n': len(state['trials']) + 1, 'values': values, 'status': 'skipped', 'details': {'reason': 'too big for this server'}, 'objective': None})
+        again['rerun'] = True
     else:
-        return None
+        for _ in range(20):
+            values, why = propose(state)
+            settings = settings_for(base, values, state['config'])
+            if not size_estimate(settings.hidden, settings.layers, settings.lookback, epochs=max(epochs, settings.max_epochs or epochs))['too_big']:
+                break
+            state['trials'].append({'n': len(state['trials']) + 1, 'values': values, 'status': 'skipped', 'details': {'reason': 'too big for this server'}, 'objective': None})
+        else:
+            return None
     n = len(state['trials']) + 1
     name = f'Search {state["id"]} trial {n}'
     jobs = Path(ctx.root) / 'runtime' / 'jobs'
@@ -324,6 +344,31 @@ def launch(ctx, repo, state):
 def best(state):
     scored = [t for t in (state or {}).get('trials', []) if t.get('objective') is not None]
     return max(scored, key=lambda t: t['objective']) if scored else None
+
+
+def estimate(state, running_left, one_trial_hours=None):
+    """When each running trial and the whole search should finish, in seconds from now.
+    running_left: {trial number: seconds left} from the running jobs. A trial's length comes from the finished trials, else from the running
+    ones (time so far plus time left), else from how long recent jobs took times the starts. Returns (seconds per trial, seconds to finish)."""
+    done = [t for t in state['trials'] if t.get('finished_at') and t.get('started_at') and t.get('status') == 'scored']
+    if done:
+        each = sum(t['finished_at'] - t['started_at'] for t in done) / len(done)
+    else:
+        projected = [time.time() - t['started_at'] + running_left[t['n']] for t in state['trials'] if t['n'] in running_left and t.get('started_at')]
+        each = (sum(projected) / len(projected)) if projected else ((one_trial_hours or 0) * 3600 * int(state['config'].get('starts', 1)) or None)
+    if not each:
+        return None, None
+    parallel = max(1, int(state['config']['parallel']))
+    finished = len([t for t in state['trials'] if t.get('status') in ('scored', 'failed', 'skipped')])
+    active = [t for t in state['trials'] if t.get('status') in ('queued', 'training', 'testing')]
+    waiting = max(0, int(state['config']['trials']) - finished - len(active)) if state.get('status') == 'running' else 0
+    lanes = sorted(running_left.get(t['n'], each) for t in active)
+    lanes += [0] * max(0, parallel - len(lanes))
+    lanes = lanes[:parallel] if len(lanes) > parallel else lanes
+    for _ in range(waiting):
+        lanes.sort()
+        lanes[0] += each
+    return each, (max(lanes) if lanes else 0)
 
 
 def hours_left(state):

@@ -194,3 +194,34 @@ def test_stopping_lets_running_trials_finish(tmp_path, monkeypatch):
     for bad in ({'trials': '2'}, {'trials': '10', 'parallel': '9'}, {'trials': '10', 'starts': '0'}, {'trials': '10', 'init': 'odd'}):
         with pytest.raises(ValueError):
             search.start(tmp_path, {'trials': '10', 'parallel': '1', 'starts': '1', 'init': 'random', **bad})
+
+
+def test_the_finish_estimate_fills_the_lanes_with_the_waiting_trials():
+    now = __import__('time').time()
+    state = {'status': 'running', 'config': {'trials': 6, 'parallel': 2, 'starts': 5},
+             'trials': [{'n': 1, 'status': 'scored', 'started_at': now - 7200, 'finished_at': now - 3600},
+                        {'n': 2, 'status': 'training', 'started_at': now - 600}, {'n': 3, 'status': 'testing', 'started_at': now - 600}]}
+    each, total = search.estimate(state, {2: 1800, 3: 600})
+    assert each == 3600 and total == 600 + 3600 + 3600, 'three waiting trials share two lanes after the running ones'
+    fresh = {'status': 'running', 'config': {'trials': 4, 'parallel': 2, 'starts': 5}, 'trials': [{'n': 1, 'status': 'queued'}]}
+    each, total = search.estimate(fresh, {}, one_trial_hours=0.8)
+    assert each == 0.8 * 3600 * 5 and total == 2 * each
+    assert search.estimate({'status': 'running', 'config': {'trials': 4, 'parallel': 2, 'starts': 1}, 'trials': []}, {}) == (None, None)
+
+
+def test_a_trial_stopped_by_a_server_restart_runs_again_without_using_up_a_trial(tmp_path, monkeypatch):
+    from marketmirror.data import indicators
+    monkeypatch.setattr(indicators, 'chosen', lambda repo: [])
+    from marketmirror.forecasting import training_settings
+    monkeypatch.setattr(training_settings, 'load_saved', lambda repo: (TrainingSettings(max_epochs=3000), 1000))
+    ctx, repo = FakeCtx(tmp_path), FakeRepo()
+    search.start(tmp_path, {'trials': '4', 'parallel': '2', 'starts': '5', 'init': 'both'})
+    search.advance(ctx, repo)
+    before = search.load(tmp_path)['trials']
+    restarted = FakeCtx(tmp_path)
+    restarted.started = [None, None]
+    search.advance(restarted, repo)
+    state = search.load(tmp_path)
+    assert [t['status'] for t in state['trials']] == ['lost', 'lost', 'queued', 'queued']
+    assert state['trials'][2]['values'] == before[0]['values'] and 'rerun of trial 1' in state['trials'][2]['why']
+    assert search.used(state) == 2, 'the restarted trials do not count toward the 4'

@@ -236,3 +236,13 @@ test('the job mix names how many of each kind are running', async () => {
   assert.equal(jobMix([], [{}]), '1 waiting');
   assert.equal(jobMix([]), 'Nothing running');
 });
+
+test('the job bar says how long is left and when the job should finish', async () => {
+  const { etaText, jobBarText } = await import('../../admin_ui/assets/admin.mjs');
+  const now = new Date(2027, 0, 1, 9, 0, 0);
+  assert.equal(etaText(90 * 60, now), 'about 1 h 30 min left, done around 10:30 AM');
+  assert.equal(etaText(20 * 3600, now), 'about 20 h left, done around Sat 5:00 AM');
+  assert.equal(etaText(null, now), '');
+  const v = jobBarText({ running: true, jobs: [{ id: 'a', title: 'Model training', phase: 'training', progress: 0.5, seconds: 60, eta_seconds: 120 }] });
+  assert.match(v.detail, /^50% · 1 min 0 s · about 2 min left, done around /);
+});

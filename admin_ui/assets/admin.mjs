@@ -278,6 +278,17 @@ export function jobMix(jobs, queue = []) {
   return `${list.length} running: ${parts.join(", ")}` + (waiting ? ` · ${waiting} waiting` : "");
 }
 
+/** "about 2 h 10 min left, done around 3:40 PM" (with the day when it is not today), from the server's estimate in seconds. */
+export function etaText(seconds, now = new Date()) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  const mins = Math.max(1, Math.round(seconds / 60));
+  const left = mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `${mins} min`;
+  const at = new Date(now.getTime() + seconds * 1000);
+  const clock = at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const day = at.toDateString() === now.toDateString() ? '' : `${at.toLocaleDateString('en-US', { weekday: 'short' })} `;
+  return `about ${left} left, done around ${day}${clock}`;
+}
+
 export function jobBarText(s, index = 0) {
   const jobs = Array.isArray(s.jobs) && s.jobs.length ? s.jobs : [{ id: '', title: s.title, phase: s.phase, progress: s.progress, seconds: s.seconds }];
   const at = Math.min(Math.max(0, index), jobs.length - 1), job = jobs[at];
@@ -287,7 +298,8 @@ export function jobBarText(s, index = 0) {
   const id = encodeURIComponent(job.id || '');
   const href = job.phase === 'data' ? '/admin/data#job' : job.phase === 'testing' ? `/admin/testing${id ? `?test=${id}` : ''}#test-model` : `/admin/models${id ? `?job=${id}` : ''}#train-model`;
   return { at, total: jobs.length, title: job.title || 'Working', pct, href,
-           detail: `${pct === null ? 'Starting…' : `${pct}%`} · ${mins ? `${mins} min ` : ''}${secs % 60} s` + (jobs.length > 1 || waiting ? ` · ${jobMix(jobs, s.queue)}` : ''),
+           detail: `${pct === null ? 'Starting…' : `${pct}%`} · ${mins ? `${mins} min ` : ''}${secs % 60} s`
+             + (etaText(job.eta_seconds) ? ` · ${etaText(job.eta_seconds)}` : '') + (jobs.length > 1 || waiting ? ` · ${jobMix(jobs, s.queue)}` : ''),
            count: jobs.length > 1 ? `${at + 1} of ${jobs.length}` : '' };
 }
 

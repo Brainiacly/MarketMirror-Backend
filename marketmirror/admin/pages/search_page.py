@@ -10,9 +10,9 @@ from marketmirror.admin import ui
 from marketmirror.forecasting import search
 
 VALUE_NAMES = (('hidden', 'Units'), ('layers', 'Layers'), ('lookback', 'Months back'), ('learning_rate', 'Alpha'), ('patience', 'Range'),
-               ('weight_decay', 'Decay'), ('start_from', 'Starts from'), ('weight_mode', 'Weights'))
+               ('weight_decay', 'Decay'), ('start_from', 'Starts from'), ('output_head', 'Output layer'), ('weight_mode', 'Weights'))
 STATUS = {'queued': ('Waiting for a slot', 'neutral'), 'training': ('Training', 'warn'), 'testing': ('Testing', 'warn'), 'scored': ('Scored', 'ok'),
-          'failed': ('Did not finish', 'bad'), 'skipped': ('Skipped', 'neutral')}
+          'failed': ('Did not finish', 'bad'), 'skipped': ('Skipped', 'neutral'), 'lost': ('Stopped by a restart: runs again', 'neutral')}
 
 
 def settings_text(values):
@@ -29,6 +29,8 @@ def settings_text(values):
             v = 'baseline' if v == 'baseline' else 'zero'
         elif key == 'weight_mode':
             v = 'Xavier' if v == 'xavier' else 'range'
+        elif key == 'output_head':
+            v = 'straight' if v == 'linear' else 'tanh layer'
         parts.append(f'{label} {v}')
     return ', '.join(parts)
 
@@ -54,8 +56,9 @@ def recent_hours(repo):
 
 def start_form(token, repo, state):
     each = recent_hours(repo)
+    example = (f' For example, 24 trials with 5 starts, 2 at once: about {24 * each * 5 / 2:.0f} hours, finishing around {clock_in(24 * each * 5 / 2 * 3600)}.' if each else '')
     guess = (f'Lately one Train and test job took about {each:.1f} hours with one start. ' if each else '') + \
-        'A trial with more starts takes that many times as long. Time to finish is roughly trials × hours per trial × starts ÷ trials at once.'
+        'A trial with more starts takes that many times as long. Time to finish is roughly trials × hours per trial × starts ÷ trials at once.' + example
     choices = ''.join(f'<label class="seg-pick"><input type="radio" name="init" value="{k}"{" checked" if k == "random" else ""}> {ui.escape(v)}</label>'
                       for k, v in search.INIT_CHOICES.items())
     fields = ('<div class="fields two">'
@@ -71,7 +74,33 @@ def start_form(token, repo, state):
     return ui.form('search/start', token, 'Start search', fields, confirm=confirm, disabled_reason=locked)
 
 
-def trials_table(state):
+def clock_in(seconds):
+    """The local date and time that is this many seconds from now."""
+    from datetime import datetime, timedelta, timezone
+    return ui.when((datetime.now(timezone.utc) + timedelta(seconds=int(seconds))).isoformat())
+
+
+def length(seconds):
+    mins = max(1, round(seconds / 60))
+    return f'{mins // 60} h {mins % 60} min' if mins >= 60 else f'{mins} min'
+
+
+def running_left(ctx, state):
+    """Seconds left for each trial that is training or testing now, from its job's progress."""
+    out = {}
+    for t in state['trials']:
+        if t.get('status') not in ('training', 'testing') or not t.get('job'):
+            continue
+        job = ctx.find_job(t['job'])
+        if job and job['process'].poll() is None:
+            left = ctx.describe(job).get('eta_seconds')
+            if left is not None:
+                out[t['n']] = left
+    return out
+
+
+def trials_table(state, left=None, each=None):
+    left = left or {}
     top = search.best(state)
     rows = []
     for t in reversed(state['trials']):
@@ -84,9 +113,17 @@ def trials_table(state):
             earlier = ui.escape(d.get('reason', '—')) if d else '—'
         mark = ' <span class="tag ok">★ Best so far</span>' if top is not None and t is top else ''
         model = f'<a href="/admin/models/{t["version"]}/evidence">{t["version"][:8]}</a>' if t.get('version') else '—'
-        rows.append([f'{t["n"]}{mark}', ui.escape(settings_text(t.get('values') or {})), ui.escape(t.get('why', '—')), ui.status_tag(label, kind),
+        if t['n'] in left:
+            finish = f'{clock_in(left[t["n"]])}<br><small>about {length(left[t["n"]])} left</small>'
+        elif t.get('status') == 'queued' and each:
+            finish = f'<small>about {length(each)} once it starts</small>'
+        elif t.get('finished_at'):
+            finish = f'<small>took {length(t["finished_at"] - t.get("started_at", t["finished_at"]))}</small>'
+        else:
+            finish = '—'
+        rows.append([f'{t["n"]}{mark}', ui.escape(settings_text(t.get('values') or {})), ui.escape(t.get('why', '—')), ui.status_tag(label, kind), finish,
                      earlier if t.get('objective') is None else ui.escape(earlier), '—' if t.get('objective') is None else f'{t["objective"]:.1f}', model])
-    return ui.table(['Trial', 'Settings tried', 'Why these', 'Status', 'Earlier periods (what the search chooses on)', 'Score', 'Model'], rows, 'Settings search trials')
+    return ui.table(['Trial', 'Settings tried', 'Why these', 'Status', 'Done around', 'Earlier periods (what the search chooses on)', 'Score', 'Model'], rows, 'Settings search trials')
 
 
 def final_check(state, repo, token):
@@ -138,13 +175,15 @@ def register(router, ctx):
             words = {'running': ('Running', 'warn'), 'stopping': ('Stopping: running trials finish', 'warn'), 'done': ('Finished', 'ok'), 'stopped': ('Stopped', 'neutral')}.get(status, (status, 'neutral'))
             c = state['config']
             done = len([x for x in state['trials'] if x.get('status') in ('scored', 'failed', 'skipped')])
-            left = search.hours_left(state) if status == 'running' else None
+            left = running_left(ctx, state)
+            each, total = search.estimate(state, left, recent_hours(repo)) if status in ('running', 'stopping') else (None, None)
+            finish = (f'<p><strong>Estimated finish: {clock_in(total)}</strong> (about {length(total)} from now; one trial takes about {length(each)}). '
+                      'Estimates firm up as trials finish.</p>') if total else ''
             summary = (f'<p>{done} of {c["trials"]} trials done · {c["parallel"]} at once · {c["starts"]} start{"s" if c["starts"] > 1 else ""} averaged in each · '
-                       f'starting weights: {ui.escape(search.INIT_CHOICES.get(c["init"], c["init"]))}'
-                       + (f' · about {left:.0f} hours to go' if left else '') + '. <a href="/admin/search">Reload</a> to see the latest.</p>')
+                       f'starting weights: {ui.escape(search.INIT_CHOICES.get(c["init"], c["init"]))}. <a href="/admin/search">Reload</a> to see the latest.</p>' + finish)
             controls = ui.form('search/stop', t, 'Stop search', style='danger', confirm=('Stop the settings search?', 'No new trials start. Trials already training or testing '
                                                                                         'finish and are scored.', 'Stop search', True)) if status == 'running' else ''
-            body += ui.card('This search', summary + controls + trials_table(state), 'search-now', status=words)
+            body += ui.card('This search', summary + controls + trials_table(state, left, each), 'search-now', status=words)
             if status in ('done', 'stopped'):
                 body += ui.card('Final check of the winner', final_check(state, repo, t), 'search-final',
                                 note='Shown only now: the search never looked at these months when it chose.')

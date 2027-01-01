@@ -258,3 +258,13 @@ def test_training_bar_follows_the_twin_after_the_model_stops_early():
 
 def test_training_bar_without_a_twin_is_the_plain_epoch_count():
     assert context.progress_of('Epoch 250/1000: training loss 1; validation loss 1') == round(.25 * .85, 4)
+
+
+def test_time_left_weighs_the_test_as_most_of_a_train_and_test_job():
+    assert context.seconds_left(None, 100, True) is None and context.seconds_left(.5, 10, True) is None, 'no estimate until there is enough to go on'
+    trained = context.seconds_left(.85, 600, True)
+    assert abs(trained - 600 * (1 - context.TRAIN_SHARE) / context.TRAIN_SHARE) <= 1, 'training done is about a sixth of the whole job'
+    halfway = context.time_done(.85 + .15 * .55, True)
+    assert context.TRAIN_SHARE < halfway < .7, 'two of four earlier periods done is well past the middle of the test'
+    assert context.seconds_left(.5, 100, False, 'data') == 100, 'a data update is taken as steady'
+    assert context.time_done(1.0, False) == 1.0 and context.time_done(0.0, False) == 0.0

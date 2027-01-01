@@ -355,7 +355,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=35"></script>'''
+<script type="module" src="/static/training.mjs?v=36"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -382,7 +382,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=35"></script>'''
+<script type="module" src="/static/training.mjs?v=36"></script>'''
 
 
 def twin_rows(summary):
@@ -462,7 +462,7 @@ def register(router, ctx):
         status = ctx.job_status()
         label = (ctx.describe(shown)['title'] if shown else ctx.describe(testing)['title'] if testing else status['label'])
         live = {'running': bool(trains or tests), 'label': label, 'elapsed': int(time.monotonic() - job['started']) if job else None,
-                'test_label': ctx.describe(testing)['title'] if testing else None, 'ram': status['ram'], 'jobs': [{k: j.get(k) for k in ('id', 'title', 'state', 'mb', 'seconds', 'phase')} for j in status['jobs']],
+                'test_label': ctx.describe(testing)['title'] if testing else None, 'ram': status['ram'], 'jobs': [{k: j.get(k) for k in ('id', 'title', 'state', 'mb', 'seconds', 'phase', 'eta_seconds')} for j in status['jobs']],
                 'queue': status['queue'], 'job': str(shown['id']) if shown else None,
                 'trainings': [{'id': str(j['id']), 'title': ctx.describe(j)['title'], 'seconds': int(time.monotonic() - j['started']), 'model': model_of(j)} for j in trains],
                 'stop': ctx.stop_state(), 'test': str(testing['id']) if testing else None,

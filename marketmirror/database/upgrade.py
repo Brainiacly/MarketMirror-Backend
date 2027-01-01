@@ -17,6 +17,7 @@ ADDED_COLUMNS = (('site_images', 'alt_text', "VARCHAR(250) NOT NULL DEFAULT ''",
                  ('held_backfills', 'reason', "VARCHAR(250) NOT NULL DEFAULT ''", "VARCHAR(250) NOT NULL DEFAULT ''"),
                  ('training_settings', 'start_from', "VARCHAR(12) NOT NULL DEFAULT 'zero'", "VARCHAR(12) NOT NULL DEFAULT 'zero'"),
                  ('training_settings', 'train_for', "VARCHAR(8) NOT NULL DEFAULT 'month'", "VARCHAR(8) NOT NULL DEFAULT 'month'"),
+                 ('site_settings', 'admin_sidebar', "VARCHAR(8) NOT NULL DEFAULT 'both'", "VARCHAR(8) NOT NULL DEFAULT 'both'"),
                  ('job_settings', 'next_training_seed', 'BIGINT NULL', 'BIGINT NULL'), ('job_settings', 'next_seed_from', 'VARCHAR(32) NULL', 'VARCHAR(32) NULL'))
 # Starting weights and biases set by hand (Train, Advanced). TEXT columns cannot have a default in MySQL, so empty values are stored as NULL.
 ADDED_COLUMNS += tuple(('training_settings', f'{kind}_{name}', mysql, sqlite) for kind in ('weight', 'bias') for name, mysql, sqlite in (

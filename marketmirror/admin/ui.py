@@ -8,9 +8,12 @@ from marketmirror.core.display_dates import display_dates
 
 # The sidebar is the Dashboard and the eight windows of the report's Figure 30, in the same order (Figure 34).
 # A window with more than one page shows them as tabs across its top. Every page keeps its own address.
-SECTIONS = (('dashboard', '/admin', 'Dashboard', '▦'), ('data', '/admin/data', 'Data updates', '⇅'),
-            ('workflow', '/admin/models', 'Models', '◈'), ('tests', '/admin/tests', 'System tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', '!'),
-            ('settings', '/admin/settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', '☺'), ('backups', '/admin/backups', 'Backup and restore', '⟲'))
+# Each item: (key, address, short sidebar label of one or two words, the window's full name shown on hover and as its page title, icon).
+SECTIONS = (('dashboard', '/admin', 'Dashboard', 'Dashboard', '▦'), ('data', '/admin/data', 'Data', 'Data updates', '⇅'),
+            ('workflow', '/admin/models', 'Models', 'Models', '◈'), ('tests', '/admin/tests', 'Tests', 'System tests and logs', '✓'), ('alerts', '/admin/alerts', 'Alerts', 'Alerts', '!'),
+            ('settings', '/admin/settings', 'Settings', 'Settings', '⚙'), ('accounts', '/admin/accounts', 'Accounts', 'Accounts', '☺'), ('backups', '/admin/backups', 'Backups', 'Backup and restore', '⟲'))
+# Settings > Site look > Admin sidebar: what each sidebar item shows.
+SIDEBAR_SHOWS = {'both': 'Icons and words', 'words': 'Words only', 'icons': 'Icons only'}
 # The tabs inside Models, in order: (key, address, label, None: unnumbered).
 WORKFLOW = (('models', '/admin/models', 'Train', None), ('testing', '/admin/testing', 'Test', None), ('library', '/admin/model-library', 'Saved models', None), ('audit', '/admin/audit', 'Score check', None))
 STEPS = {key: n for key, _, _, n in WORKFLOW}
@@ -45,14 +48,14 @@ def job_running():
     return False
 
 
-def page(root, title, body, row=None, status=200, active=None, logo=None):
+def page(root, title, body, row=None, status=200, active=None, logo=None, sidebar_shows='both'):
     template = Template((root / 'admin_ui' / 'templates' / 'shell.html').read_text(encoding='utf-8'))
     if row:
         current = SECTION_OF.get(active, active)
         held = int(row.get('held') or 0) if hasattr(row, 'get') else 0
-        links = ''.join(f'<a href="{href}" title="{label}"{" aria-current=\"page\"" if key == current else ""}><span class="icon" aria-hidden="true">{icon}</span>'
+        links = ''.join(f'<a href="{href}" title="{name}" aria-label="{name}"{" aria-current=\"page\"" if key == current else ""}><span class="icon" aria-hidden="true">{icon}</span>'
                         f'<span class="label">{label}</span>' + (f'<span class="nav-count"><span aria-hidden="true">{held}</span><span class="visually-hidden">{held} held revisions waiting</span></span>' if key == 'data' and held else '') + '</a>'
-                        for key, href, label, icon in SECTIONS)
+                        for key, href, label, name, icon in SECTIONS)
         sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
                    f'<nav id="sidebarNav" aria-label="Administration">{links}</nav></aside>')
@@ -62,7 +65,7 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
                    f'<span class="who" title="Signed in"><span class="avatar" aria-hidden="true">{escape(name[:1].upper())}</span>'
                    f'<span class="visually-hidden">Signed in as </span><span class="who-name">{escape(name[:1].upper() + name[1:])}</span></span>'
                    + form('logout', row['csrf'], 'Logout', style='secondary'))
-        layout = 'with-sidebar'
+        layout = 'with-sidebar' + ('' if sidebar_shows not in ('words', 'icons') else f' side-{sidebar_shows}')
     else:
         sidebar, layout = '', 'no-sidebar'
         account = f'<a class="top-link" href="{escape(public_site())}" data-keep-theme title="Open the public site"><span aria-hidden="true">⌂</span>&nbsp;Site</a>'
@@ -85,7 +88,7 @@ def page(root, title, body, row=None, status=200, active=None, logo=None):
     if row and active in SECTION_OF:
         # The pages of this window as tabs across the top.
         section = SECTION_OF[active]
-        name = next(label for key, _, label, _ in SECTIONS if key == section)
+        name = next(full for key, _, _, full, _ in SECTIONS if key == section)
         strip = ''.join(f'<span class="wf-tab"><a href="{href}" class="wf-step"{" aria-current=\"page\"" if key == active else ""}>{escape(label)}</a></span>'
                         for key, href, label in GROUPS[section])
         body = f'<nav class="workflow-tabs" aria-label="{escape(name)}">{strip}</nav>' + body

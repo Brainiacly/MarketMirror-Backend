@@ -198,8 +198,10 @@ forecast_settings = Table('forecast_settings', metadata,
 site_settings = Table('site_settings', metadata,
     Column('settings_id', Integer, primary_key=True, autoincrement=False), Column('public_view', String(12), nullable=False), Column('default_theme', String(12), nullable=False),
     Column('beta_layout', Boolean, nullable=False), Column('title_align', String(6), nullable=False),
+    Column('admin_sidebar', String(8), nullable=False, server_default='both'),
     CheckConstraint('settings_id = 1', name='ck_site_settings_one_row'), CheckConstraint("title_align IN ('left','center','right')", name='ck_title_align'),
-    CheckConstraint("default_theme IN ('day','night','comfort')", name='ck_default_theme'))
+    CheckConstraint("default_theme IN ('day','night','comfort')", name='ck_default_theme'),
+    CheckConstraint("admin_sidebar IN ('both','words','icons')", name='ck_admin_sidebar'))
 # Added: each calculation value (closing costs, insurance, mortgage insurance and so on) with its unit, allowed range and default.
 calculation_values = Table('calculation_values', metadata,
     Column('name', String(CODE), primary_key=True), Column('category', String(20), nullable=False), Column('label', String(100), nullable=False),

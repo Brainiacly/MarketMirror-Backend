@@ -188,12 +188,21 @@ def test_frame_sidebar_and_errors(repo, client):
     sign_in(client)
     page = client.get('/admin').text
     labels = [l for l in __import__('re').findall(r'<span class="label">([^<]+)</span>', page) if l != 'Collapse sidebar']
-    assert labels == ['Dashboard', 'Data updates', 'Models', 'System tests and logs', 'Alerts', 'Settings', 'Accounts', 'Backup and restore'], \
-        'the Dashboard and the windows of the report, in its order; Held revisions is a tab of Data updates (team review)'
+    assert labels == ['Dashboard', 'Data', 'Models', 'Tests', 'Alerts', 'Settings', 'Accounts', 'Backups'], \
+        'the Dashboard and the windows of the report, in its order, one word each; Held revisions is a tab of Data updates (team review)'
+    for full in ('Data updates', 'System tests and logs', 'Backup and restore'):
+        assert f'title="{full}" aria-label="{full}"' in page, 'the full window name on hover and for screen readers'
+    assert 'class="with-sidebar"' in page, 'icons and words by default'
+    t = sign_in(client)
+    assert 'name="show" value="both" checked' in client.get('/admin/settings').text
+    for show, cls in (('words', 'with-sidebar side-words'), ('icons', 'with-sidebar side-icons'), ('both', 'with-sidebar')):
+        assert client.post('/admin/settings/sidebar', data={'token': t, 'show': show}, follow_redirects=False).status_code == 303
+        assert f'<body class="{cls}">' in client.get('/admin').text
+    assert client.post('/admin/settings/sidebar', data={'token': t, 'show': 'giant'}).status_code == 422
     data = client.get('/admin/held').text
     strip = data[data.index('class="workflow-tabs"'):]
     assert strip.index('>Update data</a>') < strip.index('>Held revisions</a>') < strip.index('>Sources and rules</a>')
-    assert 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data updates</span>' in data
+    assert 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data</span>' in data
     tabs = client.get('/admin/messages').text
     assert 'aria-label="Alerts"' in tabs and '>Alerts</a>' in tabs and '>Visitor reports</a>' in tabs
     footer = page[page.index('class="site-footer admin-footer"'):]
@@ -677,7 +686,7 @@ def test_models_has_unnumbered_tabs_and_data_and_held_are_their_own_pages(client
     sign_in(client)
     page = client.get('/admin/models').text
     assert page.count('<span class="label">Models</span>') == 1 and 'aria-current="page"><span class="icon" aria-hidden="true">◈</span><span class="label">Models</span>' in page
-    assert '<span class="label">Data updates</span>' in page and '<span class="label">Held revisions</span>' not in page and '>Held revisions</a>' in client.get('/admin/data').text
+    assert '<span class="label">Data</span>' in page and '<span class="label">Held revisions</span>' not in page and '>Held revisions</a>' in client.get('/admin/data').text
     tabs = page[page.index('class="workflow-tabs"'):page.index('</nav>', page.index('class="workflow-tabs"'))]
     at = 0
     for label in ('Train', 'Test', 'Saved models'):
@@ -690,7 +699,7 @@ def test_models_has_unnumbered_tabs_and_data_and_held_are_their_own_pages(client
     from marketmirror.data.maintenance import hold
     hold(repo, [dict(source='home', month='2020-01', old_value=1., new_value=9.)])
     page = client.get('/admin/models').text
-    assert '<span class="label">Data updates</span><span class="nav-count"><span aria-hidden="true">1</span><span class="visually-hidden">1 held revisions waiting</span></span>' in page
+    assert '<span class="label">Data</span><span class="nav-count"><span aria-hidden="true">1</span><span class="visually-hidden">1 held revisions waiting</span></span>' in page
 
 
 def test_fred_key_is_status_only_on_settings(client, monkeypatch, tmp_path):
@@ -749,7 +758,7 @@ def test_settings_are_grouped_in_tabs_and_steps_show_the_workflow(client):
     assert 'name="page_logo"' in site, 'pictures, charts and the logo are with the site look'
     assert 'How the public site looks' in page and page.index('How the public site looks') < page.index('id="items"') if 'id="items"' in page else True
     data = client.get('/admin/data').text
-    assert 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data updates</span>' in data and 'Last check:' in data
+    assert 'aria-current="page"><span class="icon" aria-hidden="true">⇅</span><span class="label">Data</span>' in data and 'Last check:' in data
     assert 'class="workflow-tabs"' not in client.get('/admin/settings').text
 
 

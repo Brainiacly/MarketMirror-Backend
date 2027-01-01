@@ -116,7 +116,14 @@ class Context:
     # ---------- pages ----------
     def page(self, title, body, row=None, status=200, active=None):
         from marketmirror.web import page_items
-        return ui.page(self.root, title, body, row, status, active, logo=page_items.logo(self.repo) if self.repo is not None else None)
+        shows = 'both'
+        if row and self.repo is not None:
+            try:
+                from marketmirror.operations import automation
+                shows = (automation.load(self.repo, 'admin_sidebar') or {}).get('show', 'both')
+            except Exception:
+                shows = 'both'
+        return ui.page(self.root, title, body, row, status, active, logo=page_items.logo(self.repo) if self.repo is not None else None, sidebar_shows=shows)
 
     @staticmethod
     def same_site(request, fallback):

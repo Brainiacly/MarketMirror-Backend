@@ -265,3 +265,14 @@ html:not(.mm-ready) .content { visibility: hidden; animation: mm-reveal 0s linea
 #jobBarDetail { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-bar-step, #jobBarLink { flex: none; }
 @media (max-width: 600px) { #jobBarTitle { display: none; } }
+
+/* Settings > Site look > Admin sidebar. Words only: short labels, no icons, a narrower column. Icons only: the narrow icon column on every screen. */
+.with-sidebar.side-words .frame { grid-template-columns: 132px minmax(0, 1fr); }
+.side-words .sidebar .icon { display: none; }
+.side-words .sidebar .label { display: inline; }
+.side-words .sidebar a { justify-content: flex-start; padding: 0 12px; }
+.side-words .sidebar-toggle, .side-icons .sidebar-toggle { display: none; }
+.with-sidebar.side-icons .frame { grid-template-columns: 64px minmax(0, 1fr); }
+.side-icons .sidebar .label { display: none; }
+.side-icons .sidebar a { justify-content: center; padding: 0; position: relative; }
+.side-icons .sidebar .nav-count { position: absolute; top: 2px; right: 2px; }

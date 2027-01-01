@@ -222,10 +222,12 @@ CREATE TABLE site_settings (
 	default_theme VARCHAR(12) NOT NULL, 
 	beta_layout BOOL NOT NULL, 
 	title_align VARCHAR(6) NOT NULL, 
+	admin_sidebar VARCHAR(8) NOT NULL DEFAULT 'both', 
 	PRIMARY KEY (settings_id), 
 	CONSTRAINT ck_site_settings_one_row CHECK (settings_id = 1), 
 	CONSTRAINT ck_title_align CHECK (title_align IN ('left','center','right')), 
-	CONSTRAINT ck_default_theme CHECK (default_theme IN ('day','night','comfort'))
+	CONSTRAINT ck_default_theme CHECK (default_theme IN ('day','night','comfort')), 
+	CONSTRAINT ck_admin_sidebar CHECK (admin_sidebar IN ('both','words','icons'))
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE survey_responses (
@@ -972,10 +974,12 @@ CREATE TABLE site_settings (
 	default_theme VARCHAR(12) NOT NULL, 
 	beta_layout BOOL NOT NULL, 
 	title_align VARCHAR(6) NOT NULL, 
+	admin_sidebar VARCHAR(8) NOT NULL DEFAULT 'both', 
 	PRIMARY KEY (settings_id), 
 	CONSTRAINT ck_site_settings_one_row CHECK (settings_id = 1), 
 	CONSTRAINT ck_title_align CHECK (title_align IN ('left','center','right')), 
-	CONSTRAINT ck_default_theme CHECK (default_theme IN ('day','night','comfort'))
+	CONSTRAINT ck_default_theme CHECK (default_theme IN ('day','night','comfort')), 
+	CONSTRAINT ck_admin_sidebar CHECK (admin_sidebar IN ('both','words','icons'))
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 
 CREATE TABLE survey_responses (

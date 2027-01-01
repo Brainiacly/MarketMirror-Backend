@@ -128,3 +128,12 @@
   .stack-on-phone tbody tr { border-bottom: 1px solid var(--line); }
   .stack-on-phone tbody td:last-child { grid-column: 1 / -1; border-top: 0; padding-top: 0; }
 }
+
+@media (min-width: 900px) {
+  .with-sidebar.side-words .frame, .with-sidebar.side-words.collapsed .frame { grid-template-columns: 150px minmax(0, 1fr); }
+  .side-words.collapsed .sidebar .label { display: inline; }
+  .side-words.collapsed .sidebar a { justify-content: flex-start; padding: 0 12px; }
+  .with-sidebar.side-icons .frame { grid-template-columns: 64px minmax(0, 1fr); }
+  .side-icons .sidebar .label { display: none; }
+  .side-icons .sidebar a { justify-content: center; padding: 0; }
+}

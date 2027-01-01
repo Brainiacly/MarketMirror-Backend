@@ -116,8 +116,8 @@ INSERT IGNORE INTO `site_fonts` (`font_group`, `family`, `size`, `weight`) VALUE
   ('header', 'site', 16, 600),
   ('sidebar', 'site', 15, 600);
 
-INSERT IGNORE INTO `site_settings` (`settings_id`, `public_view`, `default_theme`, `beta_layout`, `title_align`) VALUES
-  (1, 'modern', 'day', 0, 'center');
+INSERT IGNORE INTO `site_settings` (`settings_id`, `public_view`, `default_theme`, `beta_layout`, `title_align`, `admin_sidebar`) VALUES
+  (1, 'modern', 'day', 0, 'center', 'both');
 
 INSERT IGNORE INTO `system_settings` (`settings_id`, `refresh_day`, `weekly_test_day`, `weekly_test_time`, `gap_limit_months`, `email_enabled`, `time_zone`, `refresh_time`, `auto_download`, `train_after_new_data`, `gap_method`, `revision_share`, `revision_stock_points`, `calculation_preset`, `active_market`, `last_checked_at`, `last_trained_at`, `weekly_slot`, `weekly_completed_at`, `weekly_exit_code`, `weekly_observations`) VALUES
   (1, 20, 6, '00:00', 2, 0, 'America/Los_Angeles', '00:00', 1, 1, 'linear', 0.5, 0.1, 'report', NULL, NULL, NULL, NULL, NULL, NULL, NULL);

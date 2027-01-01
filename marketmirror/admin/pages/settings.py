@@ -313,6 +313,11 @@ def register(router, ctx):
         groups['site'] += ui.card('How the public site looks', settings_form('settings/view', t, 'Save', pick) + preview, 'view',
                                   note='Pick a look and where the page links go. The preview shows it before you save. Every calculation is the same in every look.')
         groups['site'] += '<script type="module" src="/static/site_preview.mjs?v=2"></script>'
+        shows = (_auto.load(repo, 'admin_sidebar') or {}).get('show', 'both')
+        side_pick = ''.join(f'<label class="seg-pick"><input type="radio" name="show" value="{k}"{" checked" if shows == k else ""}> {name}</label>' for k, name in ui.SIDEBAR_SHOWS.items())
+        groups['site'] += ui.card('Admin sidebar', settings_form('settings/sidebar', t, 'Save',
+                                  f'<fieldset class="seg-field"><legend>Each item in the admin sidebar shows</legend><div class="seg-row">{side_pick}</div></fieldset>'), 'sidebar',
+                                  note='Icons and words is the default. Every item keeps its full name when you point at it, and screen readers read the full name.')
         groups['pictures'] = pictures_card(repo, t) + charts_card(repo, t)
         from marketmirror.core import secrets as _secrets
         groups['calc'] += calculations_card(repo, t)
@@ -557,6 +562,17 @@ def register(router, ctx):
         site_layout.save(request.app.state.repo, dict(site_layout.load(request.app.state.repo), beta=view == 'sidebar'))
         request.app.state.repo.event('settings', f'Public site view set to {view}')
         return ctx.back('/admin/settings#view')
+
+    @router.post('/admin/settings/sidebar')
+    async def save_sidebar(request: Request):
+        _, data = await ctx.protected(request)
+        show = data.get('show', '')
+        if show not in ui.SIDEBAR_SHOWS:
+            raise HTTPException(422, 'Choose icons and words, words only or icons only.')
+        from marketmirror.operations import automation as _auto
+        _auto.save(request.app.state.repo, 'admin_sidebar', {'show': show})
+        request.app.state.repo.event('settings', f'Admin sidebar set to {ui.SIDEBAR_SHOWS[show].lower()}')
+        return ctx.back('/admin/settings#sidebar')
 
     @router.post('/admin/settings/items')
     async def save_items(request: Request):

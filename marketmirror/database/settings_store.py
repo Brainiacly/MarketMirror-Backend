@@ -162,6 +162,17 @@ def _save_view(c, v):
     _set(c, d.site_settings, public_view=v.get('view', 'modern'))
 
 
+def _sidebar(c):
+    return {'show': _row(c, d.site_settings).get('admin_sidebar') or 'both'}
+
+
+def _save_sidebar(c, v):
+    show = v.get('show', 'both')
+    if show not in ('both', 'words', 'icons'):
+        raise ValueError('Choose icons and words, words only or icons only.')
+    _set(c, d.site_settings, admin_sidebar=show)
+
+
 def _layout(c):
     r = _row(c, d.site_settings)
     items = c.execute(select(d.layout_items).where(d.layout_items.c.page.in_(('header', 'sidebar'))).order_by(d.layout_items.c.position)).mappings().all()
@@ -344,7 +355,7 @@ KEYS = {
     'email_alerts': (_email, _save_email), 'job_limits': (_jobs, _save_jobs), 'training_flow': (_flow, _save_flow), 'next_training_seed': (_next_seed, _save_next_seed),
     'model_cleanup': (_cleanup, _save_cleanup), 'revision_limits': (_revisions, _save_revisions), 'historical_gap_limits': (_gaps, _save_gaps),
     'forecast_limit': (_forecast, _save_forecast), 'national_values': (_national, _save_national), 'calculation_sources': (_sources, _save_sources),
-    'site_view': (_view, _save_view), 'site_layout': (_layout, _save_layout), 'calculation_settings': (_calculations, _save_calculations),
+    'site_view': (_view, _save_view), 'admin_sidebar': (_sidebar, _save_sidebar), 'site_layout': (_layout, _save_layout), 'calculation_settings': (_calculations, _save_calculations),
     'training_settings': (_training, _save_training), 'test_settings': (_test, _save_test), 'training_inputs': (_inputs, _save_inputs),
     'loan_terms': (_terms, _save_terms), 'prepared_market_active': (_market, _save_market), 'dashboard_dismissed': (_dismissed, _save_dismissed),
 }

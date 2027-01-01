@@ -168,7 +168,11 @@ def exact_rows(recipe, preset):
         if kind == 'bias' and values.get('bias') is False:
             continue
         low, high = values.get(f'{kind}_min'), values.get(f'{kind}_max')
-        hand = values.get(f'{kind}_mode') not in (None, 'random')
+        mode = values.get(f'{kind}_mode')
+        if mode == 'xavier':
+            rows.append([title, 'Sized to each layer (Xavier)'])
+            continue
+        hand = mode not in (None, 'random')
         rows.append([title, ui.escape(('Set by hand' if hand else 'Random') + (f' between {show(low)} and {show(high)}' if low is not None and high is not None else ''))])
     used |= set(HAND_SET) | {r[0] for r in RANGES}
     rows.append(['Extra inputs', ui.escape(', '.join(indicators.names(recipe['inputs'])) or 'none (the five market series only)')])
@@ -624,7 +628,11 @@ def register(router, ctx):
             test_form, rules = test_settings_form(repo, t)
             candidates = [m for m in models if m['state'] == 'candidate']
             from marketmirror.admin.pages.audit import standings_for
-            standing = standings_for(ctx.root, [m for m in models if m['metadata_json'].get('admin_tested') and m['metadata_json'].get('protocol') == 'five-v1'])
+            standing = standings_for(ctx.root, [m for m in models if m['metadata_json'].get('admin_tested') and m['metadata_json'].get('protocol') == 'five-v1'],
+                                     next((m for m in models if m['state'] == 'approved'), None))
+            marks = (standing or {}).get('marks') or {}
+            # A model better than the one in use comes first: ** is the candidate for replacement, * the runner-up.
+            candidates.sort(key=lambda m: {'**': 0, '*': 1}.get(marks.get(name_of(m)), 2))
             rows = []
             for m in candidates:
                 meta = m['metadata_json']
@@ -652,7 +660,10 @@ def register(router, ctx):
                 problem = test_problem(m)
                 why = (f'<br><small>{ui.escape(problem)}. The scores below are from the test before.</small>' if problem
                        else f'<br><small>{ui.escape(meta.get("reason", ""))}</small>' if meta.get('admin_tested') and not meta.get('eligible') and meta.get('reason') else '')
-                rows.append([f'<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>', ui.when(meta.get('trained_at')),
+                mark = marks.get(name_of(m))
+                flag = (f'<strong class="replace-mark" title="{"Candidate for replacement" if mark == "**" else "Runner-up"}">{mark}</strong> ' if mark else '')
+                flag_note = (f'<br><small>{"Candidate for replacement: better than the model in use" if mark == "**" else "Runner-up: also better than the model in use"}</small>' if mark else '')
+                rows.append([f'{flag}<a href="/admin/models/{ui.escape(m["id"])}">{ui.escape(name_of(m))}</a>{flag_note}', ui.when(meta.get('trained_at')),
                              ui.status_tag(words, kind) + two_scores(meta) + when + why + scores, buttons])
             body = ui.heading('Test', 'Every new model is checked on months it never saw. Approve one that passes to use it for the forecasts. '
                               '<a href="/admin/learn#accuracy">How testing works</a>')

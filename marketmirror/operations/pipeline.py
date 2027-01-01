@@ -193,7 +193,7 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         from marketmirror.forecasting.training_settings import TrainingSettings
         path = Path(settings_file)
         once = json.loads(path.read_text(encoding='utf-8'))
-        path.unlink(missing_ok=True)
+        # Kept until the training finishes: a job stopped for memory starts again from the queue and reads it again.
         settings, saved_epochs = TrainingSettings(**once['settings']), int(once['epochs'])
         progress(once.get('label') or 'Training with settings that were not saved')
     epochs = epochs or saved_epochs
@@ -222,6 +222,8 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         same_start = {'seed': exact['seed']} if exact.get('seed') is not None else {}
         version = train_candidate(repo, epochs, optional=optional, settings=settings, progress=progress, stop_requested=stop_requested, **same_start)
         progress('Training finished: candidate ' + version)
+        if settings_file:
+            Path(settings_file).unlink(missing_ok=True)
         if settings_file and once.get('name'):
             try:
                 repo.rename_model(version, str(once['name']))

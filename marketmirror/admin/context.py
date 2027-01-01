@@ -79,18 +79,30 @@ def training_part(log, done, total):
     """How far a training has got, 0 to 1. The model and its hybrid twin train side by side, so the bar follows whichever is behind;
     either one that has stopped (early or at its last epoch) counts as done, so the bar keeps moving while the other finishes."""
     training = log.split('Model testing started')[0]
-    lstm_done = bool(re.search(r'^(Stopped after|Completed all epochs)', training, re.M))
-    lstm = 1.0 if lstm_done else min(1.0, done / max(1, total))
+    # With an average of starts the model trains once per start ("Start 2 of 5"), so each start fills its share of the bar.
+    starts = re.findall(r'^Start (\d+) of (\d+):', training, re.M)
+    count = int(starts[-1][1]) if starts else 1
+    before = int(starts[-1][0]) - 1 if starts else 0
+    current = training[training.rfind(f'Start {before + 1} of {count}:'):] if starts else training
+    lstm_done = bool(re.search(r'^(Stopped after|Completed all epochs)', current, re.M)) or 'Average of ' in training and ' starts ready' in training
+    lstm = (before + (1.0 if lstm_done else min(1.0, done / max(1, total)))) / count
     twins = re.findall(r'^TwinEpoch (\{.*\})\s*$', training, re.M)
     if not twins:
         return lstm
-    if re.search(r'^Hybrid twin: (Stopped after|Completed all epochs|Administrator requested stop)', training, re.M) or 'Hybrid twin trained' in training or 'Hybrid twin not trained' in training:
+    if 'Hybrid twin trained' in training or 'Hybrid twin not trained' in training or (count == 1 and re.search(r'^Hybrid twin: (Stopped after|Completed all epochs|Administrator requested stop)', training, re.M)):
         return lstm
     try:
-        twin_epoch = int(json.loads(twins[-1]).get('epoch') or 0)
+        epochs = [int(json.loads(t).get('epoch') or 0) for t in twins]
     except (ValueError, TypeError, AttributeError):
         return lstm
-    return min(lstm, min(1.0, twin_epoch / max(1, total)))
+    # The twin trains its own starts one after another; its epoch count starting again marks its next start.
+    restarts = sum(1 for a, b in zip(epochs, epochs[1:]) if b < a)
+    finished = len(re.findall(r'^Hybrid twin: (?:Stopped after|Completed all epochs)', training, re.M))
+    if finished > restarts:
+        twin = min(finished, count) / count
+    else:
+        twin = (restarts + min(1.0, epochs[-1] / max(1, total))) / count
+    return min(lstm, twin)
 
 
 def progress_of(log, trained=None):
@@ -154,6 +166,7 @@ class Context:
         self.watcher = None
         self.memory = None
         self.closed = False
+        self.last_job_id = None
         ui.job_running = lambda: bool(self.active())  # the job bar is drawn already showing while a job runs
 
     def close(self):
@@ -354,6 +367,7 @@ class Context:
             if model and self.model_busy(model):
                 raise HTTPException(409, 'A job is already running or waiting for this model.')
             entry = {'label': label, 'args': args, 'stoppable': stoppable, 'kind': kind, 'model': model, 'id': secrets.token_hex(6), 'queued_at': time.monotonic()}
+            self.last_job_id = entry['id']  # the settings search keeps this to follow its trial from queue to finish
             reason = self.wait_reason(kind)
             if reason or self.queue:
                 entry['reason'] = reason or 'Waiting for the jobs queued before it.'
@@ -413,7 +427,7 @@ class Context:
             self.last = job
             if job['requeue']:
                 self.queue.insert(0, {'label': job['label'], 'args': job['args'], 'stoppable': job['stoppable'], 'kind': job['kind'], 'model': job['model'],
-                                      'id': secrets.token_hex(6), 'queued_at': time.monotonic(), 'reason': 'Stopped safely because server memory reached the ceiling; it starts again when memory allows.'})
+                                      'id': job['id'], 'queued_at': time.monotonic(), 'reason': 'Stopped safely because server memory reached the ceiling; it starts again when memory allows.'})
         finished = sorted((j for j in self.jobs.values() if isinstance(j, dict) and j.get('reaped')), key=lambda j: j['started'])
         for old in finished[:-self.KEEP_JOB_LOGS]:
             self.jobs.pop(old['id'], None)
@@ -462,7 +476,18 @@ class Context:
                 self.queue.pop(0)
                 self.launch(first['label'], first['args'], first['stoppable'], first['kind'], first['model'], first['id'])
                 mem = resources.ram()
-            return bool(self.active() or self.queue)
+            searching = False
+            if self.repo is not None and not self.closed:
+                from marketmirror.forecasting import search
+                try:
+                    searching = search.advance(self, self.repo)
+                except Exception as exc:  # a search problem is written down and never stops the watcher looking after the other jobs
+                    try:
+                        with (self.reports / 'search.log').open('a', encoding='utf-8') as out:
+                            out.write(f'{automation.utcnow().isoformat()} search step failed: {type(exc).__name__}: {exc}\n')
+                    except OSError:
+                        pass
+            return bool(self.active() or self.queue or searching)
 
     def note(self, job, message):
         try:
@@ -632,6 +657,9 @@ class Context:
                     in_use=len(self.active(('train', 'test'))))
 
     def job_status(self):
+        from marketmirror.forecasting import search
+        if search.running(self.root) or (search.load(self.root) or {}).get('status') == 'stopping':
+            self.watch()  # after a restart the search carries on as soon as any admin page asks how the jobs are doing
         with self.lock:
             self.reap()
             now = [self.describe(j) for j in self.active()]

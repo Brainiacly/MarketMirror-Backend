@@ -173,3 +173,38 @@ def compare(people):
                          + (f' Ahead of {ahead} of the {len(heads)} others it shares sections with.' if heads else ' No other model shares its test months yet.')
                          + ('' if me['tested'] and me['passed'] == me['tested'] else ' A forecast is only used when it passes every one of its sections, so the ones it missed would fall back to the baseline or not be shown.'))
     return {'order': order, 'by': by}
+
+
+def qualifying(meta):
+    """How many forecasts a model can serve with its LSTM (they passed their test); the model in use is judged the same way."""
+    return sum(1 for r in ((meta or {}).get('methods') or {}).values() if isinstance(r, dict) and r.get('method') == 'lstm')
+
+
+def replacement_marks(result, metas, in_use):
+    """Which models beat the model in use, best first: ** for the candidate for replacement, * for the runner-up. A model beats it when more of
+    its forecasts qualify, or as many qualify and its overall rating is higher (when the model in use is rated on the same tests). Hybrid twins
+    are compared too but never marked, because a twin is not a model that can be put in use. The marked models move to the top of the order."""
+    if not result or not in_use:
+        return result
+    mine = metas.get(in_use, {})
+    base_q = qualifying(mine)
+    base_rating = next((me['overall'] for me in result['by'].values() if me['entry']['id'] == in_use and not me['entry']['twin']), None)
+    better = []
+    for name in result['order']:
+        me = result['by'][name]
+        entry = me['entry']
+        if entry['twin'] or entry['id'] == in_use:
+            continue
+        q = qualifying(metas.get(entry['id'], {}))
+        if q > base_q or (q == base_q and base_rating is not None and me['overall'] > base_rating):
+            better.append((q, me['overall'], name))
+    better.sort(key=lambda b: (-b[0], -b[1]))
+    marks = {}
+    for i, (_, _, name) in enumerate(better[:2]):
+        marks[name] = '**' if i == 0 else '*'
+        result['by'][name]['mark'] = marks[name]
+        result['by'][name]['summary'] = ('Candidate for replacement: better than the model in use. ' if i == 0 else 'Runner-up: also better than the model in use. ') + result['by'][name]['summary']
+    result['marks'] = marks
+    result['in_use_rated'] = base_rating is not None
+    result['order'] = [n for _, _, n in better[:2]] + [n for n in result['order'] if n not in marks]
+    return result

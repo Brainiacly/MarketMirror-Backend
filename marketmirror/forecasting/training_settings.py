@@ -57,6 +57,9 @@ def preset_of(settings):
     return 'custom'
 
 
+MOST_STARTS = 5
+
+
 @dataclass(frozen=True)
 class TrainingSettings:
     learning_rate: float = .0001  # low alpha: slow, steady learning over at least 1,000 epochs
@@ -99,6 +102,8 @@ class TrainingSettings:
     adam_beta2: float = .999     # Adam: how much each step keeps of the previous step sizes
     adam_epsilon: float = 1e-8   # Adam: keeps steps finite when gradients are tiny
     weight_decay: float = 0.0    # Adam: pulls weights toward zero (0 = off)
+    # Average of starts: the same settings trained from this many different seeds; the model's forecast is their average (1 = one model).
+    starts: int = 1
 
     def __post_init__(self):
         for low,high in ((self.weight_min,self.weight_max),(self.bias_min,self.bias_max)):
@@ -110,11 +115,12 @@ class TrainingSettings:
             value = getattr(self, name)
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f'{name} must be an integer between {low} and {high}')
+        if not isinstance(self.starts,int) or isinstance(self.starts,bool) or not 1<=self.starts<=MOST_STARTS:raise ValueError(f'Average of starts must be a whole number from 1 to {MOST_STARTS}')
         if self.optimizer not in OPTIMIZERS:raise ValueError('Unknown optimizer')
         if self.start_from not in START_FROM:raise ValueError('Unknown starting point')
         if self.train_for not in TRAIN_FOR:raise ValueError('Unknown training target')
         for kind in ('weight','bias'):
-            if getattr(self,kind+'_mode') not in ('random','set'):raise ValueError(f'Starting {kind}s must be random or set')
+            if getattr(self,kind+'_mode') not in (('random','set','xavier') if kind=='weight' else ('random','set')):raise ValueError(f'Starting {kind}s must be random, sized to each layer or set' if kind=='weight' else f'Starting {kind}s must be random or set')
             if getattr(self,kind+'_scope') not in ('all','node','each'):raise ValueError(f'Set {kind}s for all, by node or each one')
             v=getattr(self,kind+'_value')
             if not isinstance(v,(int,float)) or not math.isfinite(v) or not -10<=v<=10:raise ValueError(f'Starting {kind} values must be from -10 to 10')
@@ -170,11 +176,12 @@ class TrainingSettings:
                    checkpoint_best=int(data.get('checkpoint_best',defaults.checkpoint_best)),
                    recovery_attempts=int(data.get('recovery_attempts',defaults.recovery_attempts)),
                    recovery_factor=float(data.get('recovery_factor',defaults.recovery_factor)),
+                   starts=int(data.get('starts',defaults.starts)),
                    **{k:float(data.get(k,getattr(defaults,k))) for k in ("weight_min","weight_max","bias_min","bias_max","adam_beta1","adam_beta2","adam_epsilon","weight_decay")})
 
     def train_kwargs(self, epochs):
         result = asdict(self)
-        for key in ('weight_mode','weight_scope','weight_value','weight_nodes','weight_each','bias_mode','bias_scope','bias_value','bias_nodes','bias_each','start_from','train_for','checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head','weight_min','weight_max','bias_min','bias_max','adam_beta1','adam_beta2','adam_epsilon','weight_decay','optimizer'):result.pop(key)
+        for key in ('weight_mode','weight_scope','weight_value','weight_nodes','weight_each','bias_mode','bias_scope','bias_value','bias_nodes','bias_each','start_from','train_for','checkpoint_recent','checkpoint_best','recovery_attempts','recovery_factor','output_head','weight_min','weight_max','bias_min','bias_max','adam_beta1','adam_beta2','adam_epsilon','weight_decay','optimizer','starts'):result.pop(key)
         result['min_epochs'] = min(self.min_epochs, epochs)
         if not self.automatic:result.pop('automatic')
         return result
@@ -198,6 +205,7 @@ ADVANCED = (('start_from', 'Forecasts start from: zero, or the simple baseline (
             ('train_for', 'Train for: the next month, or also its own 12-month forecast (slower: about three to four times as long)', 'choice', TRAIN_FOR),
             ('optimizer', 'Weight update method (optimizer)', 'choice', OPTIMIZERS), ('output_head', 'Activation function (output layer after the LSTM; the LSTM gates use sigmoid and tanh)', 'choice', OUTPUT_HEADS), ('automatic', 'Smart alpha: raise it when validation stops improving, lower it when it gets worse', 'yesno', None),
             ('recovery_factor', 'Alpha multiplier when lowered (it doubles when raised)', .1, .9, 'any'),
+            ('starts', 'Average of starts: train from this many seeds and forecast with their average (each start adds a full training)', 1, MOST_STARTS, 1),
             ('bias', 'Use biases', 'yesno', None))
 # The starting ranges live in the Starting weights and Starting biases windows, beside the values set by hand.
 RANGES = (('weight_min', 'Lowest', -10, 10, 'any'), ('weight_max', 'Highest', -10, 10, 'any'), ('bias_min', 'Lowest', -10, 10, 'any'), ('bias_max', 'Highest', -10, 10, 'any'))
@@ -205,7 +213,7 @@ RANGES = (('weight_min', 'Lowest', -10, 10, 'any'), ('weight_max', 'Highest', -1
 EXPERT = (('adam_beta1', 'Beta 1 (momentum)', 0, .9999, 'any'), ('adam_beta2', 'Beta 2 (step-size memory)', 0, .99999, 'any'), ('adam_epsilon', 'Epsilon', 1e-12, 1e-3, 'any'),
           ('weight_decay', 'Weight decay (0 = off)', 0, .1, 'any'))
 HAND_SET = ('weight_mode', 'weight_scope', 'weight_value', 'weight_nodes', 'weight_each', 'bias_mode', 'bias_scope', 'bias_value', 'bias_nodes', 'bias_each')
-SAVED = HAND_SET + ('max_epochs', 'start_from', 'train_for', 'optimizer', 'learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'output_head', 'automatic', 'recovery_factor', 'adam_beta1', 'adam_beta2',
+SAVED = HAND_SET + ('starts', 'max_epochs', 'start_from', 'train_for', 'optimizer', 'learning_rate', 'hidden', 'layers', 'lookback', 'patience', 'output_head', 'automatic', 'recovery_factor', 'adam_beta1', 'adam_beta2',
          'adam_epsilon', 'weight_decay', 'bias', 'weight_min', 'weight_max', 'bias_min', 'bias_max')
 
 

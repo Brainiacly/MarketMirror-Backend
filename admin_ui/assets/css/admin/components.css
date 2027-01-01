@@ -1025,3 +1025,6 @@ td > input[type="checkbox"] { display: block; margin: 2px auto 0; }
 :root[data-vision="safe"][data-theme="dark"] .tag.ok { color: #7de8c6; background: rgba(0, 158, 115, .18); border-color: #2fd3a0; }
 :root[data-vision="safe"][data-theme="dark"] .tag.warn { color: #f7ef8a; background: rgba(240, 228, 66, .14); border-color: #f0e442; }
 :root[data-vision="safe"][data-theme="dark"] .tag.bad { color: #ffb48a; background: rgba(213, 94, 0, .2); border-color: #ff8a4c; }
+
+/* ** candidate for replacement, * runner-up: gold and a little larger, with the words beside them so the stars never carry the meaning alone. */
+.replace-mark { color: var(--gold, #b8860b); font-size: 1.1em; letter-spacing: .05em; }

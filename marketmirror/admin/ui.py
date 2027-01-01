@@ -15,7 +15,7 @@ SECTIONS = (('dashboard', '/admin', 'Dashboard', 'Dashboard', '▦'), ('data', '
 # Settings > Site look > Admin sidebar: what each sidebar item shows.
 SIDEBAR_SHOWS = {'both': 'Icons and words', 'words': 'Words only', 'icons': 'Icons only'}
 # The tabs inside Models, in order: (key, address, label, None: unnumbered).
-WORKFLOW = (('models', '/admin/models', 'Train', None), ('testing', '/admin/testing', 'Test', None), ('library', '/admin/model-library', 'Saved models', None), ('audit', '/admin/audit', 'Score check', None))
+WORKFLOW = (('models', '/admin/models', 'Train', None), ('testing', '/admin/testing', 'Test', None), ('search', '/admin/search', 'Search', None), ('library', '/admin/model-library', 'Saved models', None), ('audit', '/admin/audit', 'Score check', None))
 STEPS = {key: n for key, _, _, n in WORKFLOW}
 # Each section's tabs: section -> ((page key, address, label), ...). A section with one page has no tab strip.
 GROUPS = {'data': (('data', '/admin/data', 'Update data'), ('held', '/admin/held', 'Held revisions'), ('sources', '/admin/sources', 'Sources and rules')),

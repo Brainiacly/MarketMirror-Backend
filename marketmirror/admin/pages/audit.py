@@ -113,10 +113,20 @@ def worked_example(result):
             f'The score is the average of all {len(rows)} such misses.</p>')
 
 
-def standings_for(root, models):
+def standings_for(root, models, in_use=None):
+    """The comparison of the tested models. in_use: the record of the model in use, so models that beat it are marked and brought to the top."""
     from marketmirror.forecasting import hybrid, standings
     people = standings.entries([(m['id'], name_of(m), m['metadata_json']) for m in models], lambda i: hybrid.for_model(root, i))
-    return standings.compare(people) if people else None
+    result = standings.compare(people) if people else None
+    if result and in_use:
+        metas = {m['id']: m['metadata_json'] for m in models}
+        metas[in_use['id']] = in_use['metadata_json']
+        result = standings.replacement_marks(result, metas, in_use['id'])
+    return result
+
+
+def in_use_of(repo):
+    return next((m for m in repo.models() if m['state'] == 'approved'), None)
 
 
 def _sections_list(me):
@@ -137,12 +147,16 @@ def standings_card(result, only=None):
         me = result['by'][name]
         r = me['ratings']
         cell = lambda v: '—' if v is None else f'{v}'
-        rows.append([f'{me["overall_place"]}', ui.escape(name), f'<strong>{me["overall"]}</strong>', cell(r['holdout']), cell(r['earlier']), cell(r['downturn']),
+        mark = me.get('mark')
+        label = (f'<strong class="replace-mark" title="{"Candidate for replacement" if mark == "**" else "Runner-up"}">{mark}</strong> ' if mark else '') + ui.escape(name)
+        rows.append([f'{me["overall_place"]}', label, f'<strong>{me["overall"]}</strong>', cell(r['holdout']), cell(r['earlier']), cell(r['downturn']),
                      f'{me["passed"]} of {me["tested"]}', ui.escape(me['summary'])])
     table = ui.table(['Place', 'Model', 'Overall (0–100)', 'Newest test', 'Earlier periods', 'Downturn', 'Sections passed', 'In plain words'], rows, 'How the models compare')
     note = ('A section is one forecast in one test period: the newest test months, each earlier period and the housing downturn. '
             'Each category is rated 0 to 100: half for passing its sections, half for missing less than the other models in them. Overall is the average of the three, and sets the order. '
-            'Only models tested on the same months are compared in a section. A hybrid twin counts as its own entry.')
+            'Only models tested on the same months are compared in a section. A hybrid twin counts as its own entry. '
+            '** marks the candidate for replacement and * the runner-up: models better than the one in use (more forecasts that qualify, or as many and a higher overall rating). '
+            'They are listed first. A hybrid twin is never marked, because it cannot be put in use.')
     if only:
         names = [n for n in result['order'] if result['by'][n]['entry']['id'] == only]
         detail = ''.join(f'<h3>{ui.escape(n)}</h3>' + _sections_list(result['by'][n]) for n in names)
@@ -194,7 +208,7 @@ def register(router, ctx):
                          f'{lstm} of 5', ui.status_tag('All match', 'ok') if result['all_match'] else ui.status_tag(f'{len(different) or len(result["problems"])} different', 'bad'), twin])
         body += ui.card(f'Tested models ({len(rows)})', ui.table(['Model', 'Tested', 'Saved files', 'LSTM used for', 'Scores', 'Hybrid twin (forecasts passing every period)'], rows, 'Tested models')
                         if rows else '<p>No tested models yet.</p>', 'models', note='Select a model to see every forecast behind its scores and the side-by-side comparison with its hybrid twin.')
-        body += standings_card(standings_for(ctx.root, tested_models(repo)))
+        body += standings_card(standings_for(ctx.root, tested_models(repo), in_use_of(repo)))
         return ctx.page('Score check', body, row, active='audit')
 
     @router.get('/admin/models/{version}/evidence')
@@ -216,7 +230,7 @@ def register(router, ctx):
                         + ui.actions(f'<a class="btn btn-secondary" href="/admin/models/{m["id"]}/evidence.csv">Download</a>'), 'result',
                         note='Averages over every 12-month forecast in the test months. Home values and rent: percent miss of the price. Stock returns: miss in percentage points.')
         body += twin
-        body += standings_card(standings_for(ctx.root, tested_models(request.app.state.repo)), only=m['id'])
+        body += standings_card(standings_for(ctx.root, tested_models(request.app.state.repo), in_use_of(request.app.state.repo)), only=m['id'])
         split = result.get('split') or {}
         facts = [['Fit months', ' to '.join(split.get('fit', ['—']))], ['Checking months', ' to '.join(split.get('validation', ['—']))],
                  ['Test months', ' to '.join(split.get('holdout', ['—']))], ['Number precision', ui.escape(result.get('precision', '—'))],

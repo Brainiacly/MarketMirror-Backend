@@ -106,6 +106,7 @@ def apply_initial(net,settings):
     """Starting weights and biases an administrator set (Train, Advanced, Starting weights and biases): all one value, one value per node,
     or each value by hand. Random ones keep their seeded draw."""
     hidden=net.lstm.hidden_size
+    if getattr(settings,'weight_mode','random')=='xavier':xavier_weights(net)
     with torch.no_grad():
         for kind in ('weight','bias'):
             if getattr(settings,kind+'_mode','random')!='set':continue
@@ -130,6 +131,22 @@ def apply_initial(net,settings):
     return net
 
 
+def xavier_weights(net):
+    """Starting weights sized to each layer (Xavier/Glorot uniform): each weight matrix draws from plus or minus sqrt(6/(fan_in+fan_out)),
+    so wider layers start with smaller weights. Each gate of an LSTM is its own layer here (a quarter of the stacked rows). The draw uses the
+    model's own seed, so the same seed gives the same start, and values stay on the 0.00001 grid like every other start. Biases are left as drawn."""
+    seed=net.initialization_seed if net.initialization_seed is not None else 0
+    generator=torch.Generator(device='cpu').manual_seed((int(seed)*2654435761+97)%(2**63))
+    with torch.no_grad():
+        for name,p in net.named_parameters():
+            if 'bias' in name or p.dim()<2:continue
+            rows=p.shape[0]//4 if name.startswith('lstm.') else p.shape[0]
+            bound=math.sqrt(6.0/(rows+p.shape[1]))
+            draw=(torch.rand(p.shape,generator=generator,dtype=torch.float64)*2-1)*bound
+            p.copy_((torch.round(draw*100000)/100000).to(dtype=p.dtype))
+    return net
+
+
 def initial_values(features,settings,seed):
     """The exact starting weights and biases a training with this seed and these settings begins from: {'weight'|'bias': {name: nested list}}."""
     net=FiveOutputNet(features,settings.hidden,settings.layers,settings.bias,settings.bias_init,settings.output_head,seed=seed,weight_min=settings.weight_min,
@@ -141,6 +158,11 @@ def initial_values(features,settings,seed):
 
 
 def restore_net(features,settings,state):
+    # An average of starts keeps each member under members.<k>.; each is restored on its own and averaged again.
+    if any(k.startswith('members.') for k in state):
+        count=1+max(int(k.split('.')[1]) for k in state if k.startswith('members.'))
+        parts=[restore_net(features,settings,{k[len(f'members.{i}.'):]:v for k,v in state.items() if k.startswith(f'members.{i}.')}) for i in range(count)]
+        averaged=AveragedNet(parts);averaged.eval();return averaged
     # Old direct-linear float32 weights retain their original architecture and precision.
     dtype=state['lstm.weight_ih_l0'].dtype
     formula=tuple(state[k].numpy() for k in ('formula_params','formula_const','formula_mean','formula_sd')) if 'formula_params' in state else None
@@ -288,7 +310,46 @@ def make_optimizer(net,settings):
     if name=='sgd':return torch.optim.SGD(p,lr=lr,momentum=settings.adam_beta1,nesterov=settings.adam_beta1>0,weight_decay=wd)
     return torch.optim.Adam(p,lr=lr,betas=b,eps=eps,weight_decay=wd)
 
+class AveragedNet(nn.Module):
+    """Average of starts: the same settings trained from several seeds. Every forecast is the plain average of the members' forecasts, so
+    everything that uses a model (testing, the earlier periods, the downturn, the published forecasts) uses the average without knowing it."""
+    def __init__(self,members):
+        super().__init__()
+        self.members=nn.ModuleList(members)
+        self.initialization_seed=getattr(members[0],'initialization_seed',None)
+    def forward(self,x):
+        return torch.stack([m(x) for m in self.members]).mean(dim=0)
+
+
+def start_seed(seed,k):
+    """The seed of start k in an average of starts: start 0 uses the model's own seed; the others follow from it, so one seed rebuilds them all."""
+    return int(seed) if k==0 else (int(seed)*6364136223846793005+1442695040888963407*k)%(2**63)
+
+
 def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lambda _:None,stop_requested=None,initial=None,checkpoint_folder=None,diagnostics=None,torch_threads=1,initial_optimizer=None,months=None,formula=False,quiet=False):
+    """Trains one model, or with an average of starts (settings.starts above 1) that many from seeds that follow from the first, and returns
+    their average. Restored weights always continue one model."""
+    starts=int(getattr(settings,'starts',1) or 1)
+    if starts<=1 or initial is not None:
+        return fit_single(a,settings,epochs,train_end,validation_end,seed,progress,stop_requested,initial,checkpoint_folder,diagnostics,torch_threads,initial_optimizer,months,formula,quiet)
+    seed=resolve_seed(seed);members=[];best=[];first=None
+    for k in range(starts):
+        if stop_requested and stop_requested():raise Canceled('Training canceled. The partial model and its checkpoints were deleted; no candidate was saved and no test will run.')
+        tell=progress if not (_REFIT is not None and not quiet) else _REFIT
+        tell(f'Start {k+1} of {starts}: seed {start_seed(seed,k)}')
+        found={} if diagnostics is not None else None
+        net,mean,sd,chosen=fit_single(a,settings,epochs,train_end,validation_end,start_seed(seed,k),progress,stop_requested,None,(checkpoint_folder/f'start-{k+1}') if checkpoint_folder else None,found,torch_threads,None,months,formula,quiet)
+        members.append(net);best.append(chosen)
+        if k==0:first=found
+    if diagnostics is not None and first is not None:
+        diagnostics.update(first);diagnostics.update(starts=starts,start_seeds=[start_seed(seed,k) for k in range(starts)],start_best_epochs=best,seed=seed)
+    tell=progress if not (_REFIT is not None and not quiet) else _REFIT
+    tell(f'Average of {starts} starts ready: chosen epochs {", ".join(str(b) for b in best)}')
+    averaged=AveragedNet(members);averaged.eval()
+    return averaged,mean,sd,best[0]
+
+
+def fit_single(a,settings,epochs,train_end,validation_end,seed=None,progress=lambda _:None,stop_requested=None,initial=None,checkpoint_folder=None,diagnostics=None,torch_threads=1,initial_optimizer=None,months=None,formula=False,quiet=False):
     """formula=True trains the hybrid twin: the same network, same seed and same settings, whose forecast is the formula's guess plus the network."""
     if _REFIT is not None and not quiet:progress=_REFIT  # display only (not hashed)
     torch.set_num_threads(max(1,int(torch_threads)));seed=resolve_seed(seed) if initial is None else seed;x,y,mask,mean,sd,ix=fitting_data(a,settings.lookback,train_end,validation_end)
@@ -399,7 +460,7 @@ def fit_model(a,settings,epochs,train_end,validation_end,seed=None,progress=lamb
     if best is None:raise ValueError('Training stopped before any candidate could be saved')
     net.load_state_dict(best);net.eval()
     if diagnostics is not None:
-        diagnostics.update(train_for=getattr(settings,'train_for','month'),output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else f'independent uniform five-decimal grid: weights [{settings.weight_min:g}, {settings.weight_max:g}], biases [{settings.bias_min:g}, {settings.bias_max:g}]',initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
+        diagnostics.update(train_for=getattr(settings,'train_for','month'),output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else (f'Xavier (Glorot) uniform weights sized to each layer on the five-decimal grid, biases [{settings.bias_min:g}, {settings.bias_max:g}]' if getattr(settings,'weight_mode','random')=='xavier' else f'independent uniform five-decimal grid: weights [{settings.weight_min:g}, {settings.weight_max:g}], biases [{settings.bias_min:g}, {settings.bias_max:g}]'),initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
     progress(f'{reason}; chosen epoch {best_epoch} (middle of the best {window} consecutive epochs, average validation loss {best_average:.6f}); its validation loss {best_score:.6f}')
     return net,mean,sd,best_epoch
 

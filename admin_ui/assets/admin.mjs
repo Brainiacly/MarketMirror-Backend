@@ -13,6 +13,7 @@ export function initSidebar(doc, storage) {
     doc.body.classList.toggle('collapsed', collapsed);
     toggle.setAttribute('aria-expanded', String(!collapsed));
     toggle.querySelector('.label').textContent = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    toggle.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
     toggle.querySelector('.icon').textContent = collapsed ? '»' : '«';
     try { storage?.setItem('mm-admin-sidebar', collapsed ? 'collapsed' : 'open'); } catch { /* storage unavailable */ }
   };

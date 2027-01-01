@@ -276,3 +276,8 @@ html:not(.mm-ready) .content { visibility: hidden; animation: mm-reveal 0s linea
 .side-icons .sidebar .label { display: none; }
 .side-icons .sidebar a { justify-content: center; padding: 0; position: relative; }
 .side-icons .sidebar .nav-count { position: absolute; top: 2px; right: 2px; }
+
+/* Collapse sidebar is a symbol only: « to collapse, » to expand. Its words stay for screen readers and on hover. */
+.sidebar-toggle .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sidebar-toggle { justify-content: flex-end; padding: 0 14px; font-size: 1.15rem; }
+.collapsed .sidebar-toggle { justify-content: center; }

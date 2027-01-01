@@ -231,9 +231,12 @@ def model_view(m):
             'total_epochs': meta.get('total_epochs', meta.get('epochs')), 'duration': summary.get('duration_seconds')}
 
 
-def _ring(name, label):
-    return (f'<figure class="meter" data-meter="{name}"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/>'
-            f'<circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>{label}</span></figcaption></figure>')
+def _ring(name, label, detail=''):
+    """A meter: a short label under the ring, and the longer explanation on hover and for screen readers."""
+    tip = f' title="{label}: {detail}"' if detail else ''
+    more = f'<span class="visually-hidden"> ({detail})</span>' if detail else ''
+    return (f'<figure class="meter" data-meter="{name}"{tip}><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/>'
+            f'<circle class="value" cx="60" cy="60" r="50"/></svg><figcaption><strong>—</strong><span>{label}{more}</span></figcaption></figure>')
 
 
 def _picker(ident, label, views):
@@ -345,7 +348,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <div class="lab-status" aria-live="polite">{_stepper("testJobPick", "Last test", "", "test")}<span class="lab-pill" id="testPill" data-state="loading">Loading</span><span id="testJob">Checking…</span></div>
 <div class="lab-buttons">{icons}</div>
   </header>
-  <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted (LSTM or baseline)")}{_ring("lstm", "LSTM qualified (baseline fallbacks do not count)")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
+  <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted", "by the LSTM or the baseline")}{_ring("lstm", "LSTM qualified", "baseline fallbacks do not count")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <p class="message bad" id="testProblem" role="alert" hidden></p>
   {_picker("testView", "Testing chart", (("retrain", "Retraining now"), ("accuracy", "Accuracy vs limits"), ("downturn", "Housing downturn"), ("periods", "Earlier periods"), ("stages", "Stages"), ("messages", "Messages")))}
   <div class="chart-views" id="testViews">

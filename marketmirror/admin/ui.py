@@ -56,7 +56,7 @@ def page(root, title, body, row=None, status=200, active=None, logo=None, sideba
         links = ''.join(f'<a href="{href}" title="{name}" aria-label="{name}"{" aria-current=\"page\"" if key == current else ""}><span class="icon" aria-hidden="true">{icon}</span>'
                         f'<span class="label">{label}</span>' + (f'<span class="nav-count"><span aria-hidden="true">{held}</span><span class="visually-hidden">{held} held revisions waiting</span></span>' if key == 'data' and held else '') + '</a>'
                         for key, href, label, name, icon in SECTIONS)
-        sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav">'
+        sidebar = ('<aside class="sidebar" id="sidebar"><button class="sidebar-toggle" type="button" id="sidebarToggle" aria-expanded="true" aria-controls="sidebarNav" title="Collapse sidebar">'
                    '<span class="icon" aria-hidden="true">«</span><span class="label">Collapse sidebar</span></button>'
                    f'<nav id="sidebarNav" aria-label="Administration">{links}</nav></aside>')
         name = str(row['username'])

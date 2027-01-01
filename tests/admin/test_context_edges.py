@@ -242,3 +242,19 @@ def test_step_three_follows_the_slower_of_the_model_and_its_twin_and_never_jumps
     noisy = base + ['Testing 3/5: past period 2 of 4 refit epoch 500 of 1000'] + ['TwinEpoch {"epoch": 1}'] * 40
     assert context.progress_of('\n'.join(noisy), trained=False) == round((2.5 + .5 * 1.5 / 4) / 5, 4), 'lines that are not steps are skipped, not read as progress'
     assert context.progress_of('\n'.join(base), trained=True) == round(.85 + .4 * .15, 4), 'a test after training fills the last 15%'
+
+
+def test_training_bar_follows_the_twin_after_the_model_stops_early():
+    twin = lambda n: 'TwinEpoch {"series": "twin", "n": %d, "stage": "training", "epoch": %d, "train": 1.0, "check": 1.0, "alpha": null}' % (n, n)
+    running = '\n'.join(['Epoch 500/1000: training loss 1; validation loss 1', twin(400)])
+    assert context.progress_of(running) == round(.4 * .85, 4), 'with both running the bar follows the one behind'
+    stopped = '\n'.join(['Epoch 480/1000: training loss 1; validation loss 1', 'Stopped after 480 epochs: past the minimum', twin(700)])
+    assert context.progress_of(stopped) == round(.7 * .85, 4), 'once the model stops early the twin carries the bar on'
+    later = stopped + '\n' + twin(900)
+    assert context.progress_of(later) > context.progress_of(stopped), 'the bar keeps moving while the twin finishes'
+    both = later + '\nHybrid twin: Stopped after 900 epochs'
+    assert context.progress_of(both) == .85
+
+
+def test_training_bar_without_a_twin_is_the_plain_epoch_count():
+    assert context.progress_of('Epoch 250/1000: training loss 1; validation loss 1') == round(.25 * .85, 4)

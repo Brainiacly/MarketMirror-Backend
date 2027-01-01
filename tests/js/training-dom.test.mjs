@@ -470,14 +470,14 @@ test('the arrows under the header move through what the charts show, and a train
   assert.equal(bar.hidden, false, 'on Train the bar under the header stays, even with nothing running');
   assert.equal(document.getElementById('jobBarStep').hidden, false);
   assert.equal(document.getElementById('jobBarTitle').textContent, 'Showing');
-  assert.equal(document.getElementById('jobBarCount').textContent, '1 of 3');
+  assert.equal(document.getElementById('jobBarCount').textContent, 'view 1 of 3');
   fire(window, document.getElementById('jobBarNext'), 'click');
   assert.equal(pick.value, `model:${'a'.repeat(32)}`);
   assert.equal(document.getElementById('jobBarDetail').textContent, 'A');
   fire(window, document.getElementById('jobBarPrev'), 'click');
   fire(window, document.getElementById('jobBarPrev'), 'click');
   assert.equal(pick.value, `model:${'b'.repeat(32)}`, 'the arrows wrap around');
-  assert.equal(document.getElementById('jobBarCount').textContent, '3 of 3');
+  assert.equal(document.getElementById('jobBarCount').textContent, 'view 3 of 3');
   await tick();
   assert.ok(asked.some((u) => u.includes(`model=${'b'.repeat(32)}`)), 'the charts follow the arrows');
   assert.equal(document.querySelector('[data-job-name]').textContent, 'B', 'the name beside the status follows too');

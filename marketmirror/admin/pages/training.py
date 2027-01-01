@@ -162,8 +162,23 @@ def _finite(value):
     return number if number == number and abs(number) != float('inf') else None
 
 
-def ranges_from(epochs, window):
+def savable_from(text=None, settings=None, fewest=None):
+    """The first epoch a run may save: 1, or for a model trained for the 12-month forecast the epoch its 12-month score counts in full.
+    Read from the job's log line when there is one, else from the saved settings."""
+    found = re.search(r'counts in full from epoch (\d+)', text or '')
+    if found:
+        return int(found.group(1))
+    if settings and (settings.get('train_for') if isinstance(settings, dict) else getattr(settings, 'train_for', 'month')) == 'twelve' and fewest:
+        from marketmirror.forecasting.five_series import twelve_schedule
+        return int(twelve_schedule(int(fewest))[1])
+    return 1
+
+
+def ranges_from(epochs, window, earliest=1):
+    """Consecutive ranges of epochs and their average checking loss. Ranges that start before earliest cannot be saved, so they are left out:
+    the best range shown is always one the run could really save."""
     out = []
+    epochs = [e for e in epochs if (e.get('epoch') or 0) >= earliest]
     for i in range(0, len(epochs) - window + 1, window):
         block = [e['validation_loss'] for e in epochs[i:i + window] if e['validation_loss'] is not None]
         if len(block) == window:
@@ -219,8 +234,10 @@ def model_view(m):
     down = [{'key': k, 'name': SERIES.get(k, k), 'lstm': v.get('lstm'), 'baseline': v.get('statistical'), 'covered': bool(v.get('coverage_passed'))}
             for k, v in ((meta.get('downturn_evaluation') or {}).get('series') or {}).items()]
     window = int(summary.get('stable_window') or 20)
-    return {'id': m['id'], 'state': m['state'], 'trained_at': meta.get('trained_at'), 'epochs': epochs, 'events': events,
-            'ranges': summary.get('ranges') or ranges_from(epochs, window), 'best_epoch': summary.get('best_epoch', meta.get('best_epoch')),
+    earliest = savable_from(settings=summary.get('settings'), fewest=meta.get('epochs'))
+    kept = [r for r in (summary.get('ranges') or []) if (r.get('first') or 0) >= earliest]
+    return {'id': m['id'], 'state': m['state'], 'trained_at': meta.get('trained_at'), 'epochs': epochs, 'events': events, 'savable_from': earliest,
+            'ranges': kept or ranges_from(epochs, window, earliest), 'best_epoch': summary.get('best_epoch', meta.get('best_epoch')),
             'window': window, 'minimum': meta.get('epochs'), 'maximum': summary.get('maximum_epochs'), 'stop_reason': summary.get('stop_reason'),
             'eligible': meta.get('eligible'), 'tested': bool(meta.get('admin_tested')), 'reason': meta.get('reason'), 'accuracy': accuracy, 'downturn': down,
             'downturn_period': [(meta.get('downturn_evaluation') or {}).get('first'), (meta.get('downturn_evaluation') or {}).get('last')],
@@ -330,12 +347,12 @@ def training_dashboard(ctx, request, row, start=None):
   {_picker("trainView", "Training chart", (("loss", "Loss"), ("errors", "Miss by output"), ("messages", "Messages")))}
   <div class="chart-views" id="trainViews">
 <article class="lab-panel wide" data-view="loss"><h3>This model: loss and alpha by epoch</h3><p class="lab-note">The key above the chart names every line. Lower loss is better; when checking loss rises while training loss keeps falling, the model is memorizing. The shaded band is the best range, whose middle epoch is saved.</p><canvas id="lossChart" height="340" role="img" aria-label="Loss by epoch"></canvas>
-<h3>Hybrid twin: loss by epoch</h3><p class="lab-note">Trained at the same time as this model, from the same data, seed and starting weights; it learns what the formula misses. One color per forecast; solid is training loss, dashed is checking loss.</p><canvas id="twinTrainChart" height="320" role="img" aria-label="Hybrid twin loss by epoch"></canvas></article>
+<h3>Hybrid twin: loss by epoch</h3><p class="lab-note">Trained at the same time as this model, from the same data, seed and starting weights; it learns what the formula misses. Solid is training loss, dashed is checking loss; alpha is on the right scale, and the shaded band is the best range, whose middle epoch is saved.</p><canvas id="twinTrainChart" height="320" role="img" aria-label="Hybrid twin loss by epoch"></canvas></article>
 <article class="lab-panel wide" data-view="errors" hidden><h3>Average miss for each output, by epoch</h3><p class="lab-note">How far the guesses are from the real values on the checking months, in percentage points; each line should fall as the model learns.</p><canvas id="trainErrorChart" height="300" role="img" aria-label="Average miss for each output by epoch"></canvas></article>
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=32"></script>'''
+<script type="module" src="/static/training.mjs?v=33"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -362,7 +379,7 @@ def testing_dashboard(ctx, request, row, settings_html=''):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=32"></script>'''
+<script type="module" src="/static/training.mjs?v=33"></script>'''
 
 
 def twin_rows(summary):
@@ -377,11 +394,11 @@ def twin_rows(summary):
     return rows
 
 
-def twin_loss(training, window=20):
-    """The twin's training drawn like the model's own chart: training and checking loss, alpha, and its best range of epochs."""
+def twin_loss(training, window=20, earliest=1):
+    """The twin's training drawn like the model's own chart: training and checking loss, alpha, and its best range of epochs (one it could save)."""
     points = next((v for v in (training or {}).values() if isinstance(v, list) and v), [])
     epochs = [{'epoch': p[0], 'training_loss': p[2], 'validation_loss': p[3], 'alpha': p[4] if len(p) > 4 else None} for p in points if isinstance(p, list) and len(p) >= 4]
-    ranges = ranges_from(epochs, window) if window else []
+    ranges = ranges_from(epochs, window, earliest) if window else []
     best = min(ranges, key=lambda r: r['average']) if ranges else None
     return {'epochs': epochs, 'ranges': ranges, 'best_epoch': (best['first'] + best['last']) // 2 if best else None}
 
@@ -404,13 +421,13 @@ def twin_periods(periods):
     return out
 
 
-def twin_view(saved, parsed=None, version=None, window=20):
+def twin_view(saved, parsed=None, version=None, window=20, earliest=1):
     """The twin to show: what a running job has logged so far, or the twin saved for the model."""
     parsed = parsed or {}
     training = parsed.get('twin_training') or (saved or {}).get('training') or {}
     result = parsed.get('twin_result') or ({'periods': parsed['twin_live'], 'summary': {}} if parsed.get('twin_live') else None) \
         or ({'version': version, 'summary': saved['summary'], 'periods': saved.get('periods')} if saved and not parsed.get('twin_running') else None)
-    return {'twin_training': training, 'twin_loss': twin_loss(training, window), 'twin': twin_rows((result or {}).get('summary')), 'twin_model': (result or {}).get('version'),
+    return {'twin_training': training, 'twin_loss': twin_loss(training, window, earliest), 'twin': twin_rows((result or {}).get('summary')), 'twin_model': (result or {}).get('version'),
             'twin_periods': twin_periods((result or {}).get('periods')), 'twin_messages': parsed.get('twin_messages') or []}
 
 
@@ -480,7 +497,9 @@ def register(router, ctx):
             live_scores = {k: test_log[k] for k in ('live_accuracy', 'live_downturn', 'live_period', 'live_refits', 'live_periods', 'live_twin_refits') if test_log[k] is not None}
             parsed = dict(parsed, stage=test_log['stage'], test_messages=test_log['test_messages'], test_chart=test_log['test_chart'], events=parsed['events'] + [e for e in test_log['events'] if e['kind'] == 'stage'])
         window = settings.patience
-        ranges = ranges_from(parsed['epochs'], window)
+        raw = ctx.read_log(shown, LOG_BYTES) if shown else ctx.job_log('train', LOG_BYTES)
+        earliest = savable_from(raw)
+        ranges = ranges_from(parsed['epochs'], window, earliest)
         best = min(ranges, key=lambda r: r['average']) if ranges else None
         # With no test running, the Test page shows the last test that finished, whatever else (a training) is running.
         tested = [m for m in repo.models() if (m.get('metadata_json') or {}).get('admin_tested')]
@@ -492,9 +511,9 @@ def register(router, ctx):
             logged = parsed
         if testing:
             logged = dict(logged, twin_running=True)
-        twin = twin_view(hybrid.for_model(ctx.root, latest['id']) if latest else None, logged, latest['id'] if latest else None, window)
+        twin = twin_view(hybrid.for_model(ctx.root, latest['id']) if latest else None, logged, latest['id'] if latest else None, window, earliest)
         parsed = {k: v for k, v in parsed.items() if k not in ('twin_training', 'twin_result', 'twin_live', 'twin_messages')}
-        return JSONResponse({'mode': 'live', 'live': live, **parsed, **twin, 'ranges': ranges, 'window': window, 'minimum': fewest,
+        return JSONResponse({'mode': 'live', 'live': live, **parsed, **twin, 'ranges': ranges, 'window': window, 'minimum': fewest, 'savable_from': earliest,
                              'maximum': parsed['maximum'] or max(fewest, settings.max_epochs or fewest),
                              'best_epoch': (best['first'] + best['last']) // 2 if best else None,
                              'accuracy': live_scores.get('live_accuracy') or (view['accuracy'] if view else []),

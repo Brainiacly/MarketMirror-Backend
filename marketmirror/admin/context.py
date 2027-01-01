@@ -75,6 +75,24 @@ def twin_part(line, periods):
     return None
 
 
+def training_part(log, done, total):
+    """How far a training has got, 0 to 1. The model and its hybrid twin train side by side, so the bar follows whichever is behind;
+    either one that has stopped (early or at its last epoch) counts as done, so the bar keeps moving while the other finishes."""
+    training = log.split('Model testing started')[0]
+    lstm_done = bool(re.search(r'^(Stopped after|Completed all epochs)', training, re.M))
+    lstm = 1.0 if lstm_done else min(1.0, done / max(1, total))
+    twins = re.findall(r'^TwinEpoch (\{.*\})\s*$', training, re.M)
+    if not twins:
+        return lstm
+    if re.search(r'^Hybrid twin: (Stopped after|Completed all epochs|Administrator requested stop)', training, re.M) or 'Hybrid twin trained' in training or 'Hybrid twin not trained' in training:
+        return lstm
+    try:
+        twin_epoch = int(json.loads(twins[-1]).get('epoch') or 0)
+    except (ValueError, TypeError, AttributeError):
+        return lstm
+    return min(lstm, min(1.0, twin_epoch / max(1, total)))
+
+
 def progress_of(log, trained=None):
     """How far the running job has got, 0 to 1, from the last numbered line in its log (Epoch 120/1000, Testing 2/5, Step 3 of 7); None when the log has no numbered lines yet.
     In test step 3 the model and its hybrid twin retrain side by side; the bar follows whichever is behind, so it moves steadily and never jumps when the slower one finishes.
@@ -101,7 +119,7 @@ def progress_of(log, trained=None):
             continue
         done, total = int(m.group(2)), max(1, int(m.group(3)))
         part = min(1.0, done / total)
-        return round(part * .85, 4) if m.group(1) == 'Epoch' else round(part, 4)
+        return round(training_part(log, done, total) * .85, 4) if m.group(1) == 'Epoch' else round(part, 4)
     return None
 
 

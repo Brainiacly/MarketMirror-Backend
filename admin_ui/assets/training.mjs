@@ -275,23 +275,21 @@ export function drawErrors(canvas, points) {
   const keys = Object.keys(list[0].errors);
   describe(canvas, `Average miss on the checking months for each output, epoch ${list[0].epoch.toLocaleString("en-US")} to ${list.at(-1).epoch.toLocaleString("en-US")}. Now: `
     + keys.map((k) => `${SERIES_NAMES[k] || k} ${fmt(list.at(-1).errors[k], 2)}`).join(", ") + ".");
-  const pad = { l: 52, r: 16, t: 14, b: 54 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
+  // The key sits across the top, like the other charts, so the names never overlap the lines or the epoch labels.
+  const keyHeight = legend(ctx, keys.map((k, i) => ({ label: SERIES_NAMES[k] || k, color: LINE_COLORS[i % LINE_COLORS.length], dash: LINE_DASHES[i % LINE_DASHES.length] })), 52, 2, width - 10);
+  const pad = { l: 52, r: 16, t: keyHeight + 10, b: 28 }, W = width - pad.l - pad.r, H = height - pad.t - pad.b;
   const values = list.flatMap((p) => keys.map((k) => p.errors[k])).filter(Number.isFinite);
   const hi = Math.max(...values, 0.0001), lo = 0;
   const first = list[0].epoch, last = list.at(-1).epoch;
   const X = (e) => pad.l + (last === first ? 0 : ((e - first) / (last - first)) * W), Y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * H;
   ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1; ctx.fillStyle = COLORS.muted; ctx.textAlign = "right";
   for (let k = 0; k <= 4; k += 1) { const v = (hi * k) / 4, y = Y(v); ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(width - pad.r, y); ctx.stroke(); ctx.fillText(fmt(v, 2), pad.l - 6, y + 4); }
-  ctx.textAlign = "center"; ctx.fillText(`epoch ${first.toLocaleString("en-US")}`, pad.l + 30, height - 36); ctx.fillText(`epoch ${last.toLocaleString("en-US")}`, width - pad.r - 40, height - 36);
+  ctx.textAlign = "center"; ctx.fillText(`epoch ${first.toLocaleString("en-US")}`, pad.l + 30, height - 8); ctx.fillText(`epoch ${last.toLocaleString("en-US")}`, width - pad.r - 40, height - 8);
   keys.forEach((k, i) => {
     ctx.strokeStyle = LINE_COLORS[i % LINE_COLORS.length]; ctx.lineWidth = 2; ctx.setLineDash(LINE_DASHES[i % LINE_DASHES.length]); ctx.beginPath();
     let started = false;
     for (const p of list) { const v = p.errors[k]; if (!Number.isFinite(v)) continue; started ? ctx.lineTo(X(p.epoch), Y(v)) : ctx.moveTo(X(p.epoch), Y(v)); started = true; }
-    ctx.stroke();
-    const x = pad.l + (i % 3) * Math.max(120, W / 3), y = height - 16 + Math.floor(i / 3) * 0;
-    // The key shows each line's pattern as well as its color.
-    ctx.strokeStyle = LINE_COLORS[i % LINE_COLORS.length]; ctx.beginPath(); ctx.moveTo(x, height - 18); ctx.lineTo(x + 14, height - 18); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = COLORS.muted; ctx.textAlign = "left"; ctx.fillText(SERIES_NAMES[k] || k, x + 16, y - 10 + (i >= 3 ? 14 : 0));
+    ctx.stroke(); ctx.setLineDash([]);
   });
   return true;
 }
@@ -394,7 +392,10 @@ export function render(doc, data, hover = null) {
   const pill = doc.getElementById("labPill");
   const afterTraining = running && /^testing model/i.test(label);
   if (pill) { pill.textContent = trainingNow ? "Training" : afterTraining ? "Testing (after training)" : saved ? "Saved model" : "Idle"; pill.dataset.state = trainingNow ? "running" : "idle"; }
-  setText(doc, "labJob", saved ? `${saved}${data.stop_reason ? ` · ${data.stop_reason}` : ""}` : trainingNow ? data.live.label : "No training is running.");
+  // The job's name is already shown beside the arrows; this line says how far it has got instead of repeating the name.
+  const named = (root.querySelector("[data-job-name]")?.textContent || "").trim();
+  const progressLine = last.epoch ? `Epoch ${Number(last.epoch).toLocaleString("en-US")}${data.minimum ? ` of at least ${Number(data.minimum).toLocaleString("en-US")}` : ""}` : "Starting…";
+  setText(doc, "labJob", saved ? `${saved}${data.stop_reason ? ` · ${data.stop_reason}` : ""}` : trainingNow ? (named === label ? progressLine : label) : "No training is running.");
   const tpill = doc.getElementById("testPill");
   if (tpill) { tpill.textContent = testing ? "Testing" : data.tested ? (data.eligible ? "Passed" : "Not eligible") : saved ? "Not tested" : "Idle"; tpill.dataset.state = testing ? "running" : data.tested && !data.eligible ? "bad" : "idle"; }
   setText(doc, "testJob", testing ? (data.live.test_label || data.live.label) : saved || (data.latest_model ? `No test running. Last test: model ${data.latest_model.slice(0, 8)}` : "No test has run yet. Pick a model on New models and press Test."));

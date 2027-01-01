@@ -296,11 +296,12 @@ export function watchJobBar(doc, fetcher = fetch, schedule = setTimeout, interva
       fill.style.width = v.pct === null ? '100%' : `${Math.max(2, v.pct)}%`;
       bar.classList.toggle('indeterminate', v.pct === null);
       link.href = v.href; link.hidden = false;
-      if (step) { step.hidden = page ? page.total() < 2 : v.total < 2; if (count) count.textContent = page ? page.where() : v.count; }
+      // On Train and Test the arrows step through what the page can show (running jobs, then saved models), so the count says "view", not "job".
+      if (step) { step.hidden = page ? page.total() < 2 : v.total < 2; if (count) count.textContent = page ? `view ${page.where()}` : v.count; }
     } else if (page) {
       title.textContent = 'Showing'; detail.textContent = page.name();
       fill.style.width = '0%'; bar.classList.remove('indeterminate'); link.hidden = true;
-      if (step) { step.hidden = page.total() < 2; if (count) count.textContent = page.where(); }
+      if (step) { step.hidden = page.total() < 2; if (count) count.textContent = `view ${page.where()}`; }
     }
   };
   for (const [id, move] of [['jobBarPrev', -1], ['jobBarNext', 1]]) {

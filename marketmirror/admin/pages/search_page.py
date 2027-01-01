@@ -185,8 +185,13 @@ def register(router, ctx):
                       'Estimates firm up as trials finish.</p>') if total else ''
             summary = (f'<p>{done} of {c["trials"]} trials done · {c["parallel"]} at once · {c["starts"]} start{"s" if c["starts"] > 1 else ""} averaged in each · '
                        f'starting weights: {ui.escape(search.INIT_CHOICES.get(c["init"], c["init"]))}. <a href="/admin/search">Reload</a> to see the latest.</p>' + finish)
-            controls = ui.form('search/stop', t, 'Stop search', style='danger', confirm=('Stop the settings search?', 'No new trials start. Trials already training or testing '
-                                                                                        'finish and are scored.', 'Stop search', True)) if status == 'running' else ''
+            failed = len([x for x in state['trials'] if x.get('status') == 'failed'])
+            retry = ui.form('search/retry', t, f'Run the {failed} unfinished trial{"s" if failed != 1 else ""} again', style='secondary',
+                            confirm=('Run the unfinished trials again?', 'Each trial that did not finish runs again and does not use up a trial. '
+                                     'If its training had finished, only its test runs.', 'Run again', False)) if failed else ''
+            stop = ui.form('search/stop', t, 'Stop search', style='danger', confirm=('Stop the settings search?', 'No new trials start. Trials already training or testing '
+                                                                                  'finish and are scored.', 'Stop search', True)) if status == 'running' else ''
+            controls = f'<div class="actions">{retry}{stop}</div>' if retry or stop else ''
             body += ui.card('This search', summary + controls + trials_table(state, left, each), 'search-now', status=words)
             if status in ('done', 'stopped'):
                 body += ui.card('Final check of the winner', final_check(state, repo, t), 'search-final',
@@ -203,6 +208,20 @@ def register(router, ctx):
             raise HTTPException(422, str(exc) if str(exc) else 'Check the search settings.') from exc
         ctx.repo = request.app.state.repo
         request.app.state.repo.event('admin', f'Settings search {state["id"]} started: {state["config"]["trials"]} trials')
+        with ctx.lock:
+            search.advance(ctx, request.app.state.repo)
+        ctx.watch()
+        return ctx.back('/admin/search#search-now', stay=False)
+
+    @router.post('/admin/search/retry')
+    async def search_retry(request: Request):
+        _, _data = await ctx.protected(request)
+        try:
+            count = search.retry_failed(ctx.root)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        ctx.repo = request.app.state.repo
+        request.app.state.repo.event('admin', f'Settings search: {count} unfinished trial(s) run again')
         with ctx.lock:
             search.advance(ctx, request.app.state.repo)
         ctx.watch()

@@ -192,7 +192,18 @@ def train(repo, epochs=None, progress=print, stop_requested=None, settings_file=
         from pathlib import Path
         from marketmirror.forecasting.training_settings import TrainingSettings
         path = Path(settings_file)
-        once = json.loads(path.read_text(encoding='utf-8'))
+        # A copy is kept in the job's own save folder: after a restart the job reads it there, even once the one-off file is gone.
+        from marketmirror.forecasting.five_series import resume_folder as _resume_folder
+        kept = _resume_folder() / 'settings.json' if _resume_folder() else None
+        if path.exists():
+            once = json.loads(path.read_text(encoding='utf-8'))
+            if kept is not None:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_text(json.dumps(once), encoding='utf-8')
+        elif kept is not None and kept.exists():
+            once = json.loads(kept.read_text(encoding='utf-8'))
+        else:
+            once = json.loads(path.read_text(encoding='utf-8'))
         # Kept until the training finishes: a job stopped for memory starts again from the queue and reads it again.
         settings, saved_epochs = TrainingSettings(**once['settings']), int(once['epochs'])
         progress(once.get('label') or 'Training with settings that were not saved')

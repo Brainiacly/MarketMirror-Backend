@@ -46,3 +46,18 @@ def test_a_finished_search_shows_the_winner_and_trains_it_with_five_starts(repo,
     path = made[-1].args[0][-1].split('=', 1)[1]
     sent = json.loads(open(path, encoding='utf-8').read())
     assert sent['settings']['starts'] == 5 and sent['settings']['weight_mode'] == 'xavier' and sent['settings']['hidden'] == 16 and 'winner, 5 starts' in sent['name']
+
+
+def test_unfinished_trials_can_be_run_again_from_the_search_tab(repo, client, made, roomy, monkeypatch):
+    from marketmirror.data import indicators
+    monkeypatch.setattr(indicators, 'chosen', lambda r: [])
+    token = sign_in(client)
+    ctx = client.app.state.admin
+    values = {'hidden': 16, 'layers': 1, 'lookback': 24, 'learning_rate': 0.0001, 'patience': 20, 'weight_decay': 0.0, 'start_from': 'zero'}
+    search.save(ctx.root, {'id': 'abcd', 'seed': 1, 'status': 'running', 'config': {'trials': 4, 'parallel': 1, 'starts': 1, 'init': 'random'},
+                           'trials': [{'n': 1, 'name': 'Search abcd trial 1', 'values': values, 'status': 'failed', 'objective': None, 'details': {'reason': 'x'}}]})
+    page = client.get('/admin/search').text
+    assert 'Run the 1 unfinished trial again' in page
+    assert client.post('/admin/search/retry', data={'token': token}, follow_redirects=False).status_code == 303
+    state = search.load(ctx.root)
+    assert state['trials'][0]['status'] == 'lost' and state['trials'][1]['why'].startswith('trial 1 again') and len(made) == 1

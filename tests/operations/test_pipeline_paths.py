@@ -267,3 +267,15 @@ def test_after_a_restart_a_training_keeps_its_seed_and_a_finished_one_goes_strai
     (tmp_path / 'place' / 'job.json').write_text(json.dumps({'seed': 77}))
     pipeline.train(repo, 1000, said.append)
     assert trained[-1][2] == 77, 'a training stopped mid-way starts again from the same seed'
+
+
+def test_a_restarted_job_reads_its_settings_from_its_save_folder_once_the_one_off_file_is_gone(training, tmp_path, monkeypatch):
+    repo, trained = training
+    monkeypatch.setenv('MM_RESUME_DIR', str(tmp_path / 'place'))
+    once = tmp_path / 'once.json'
+    once.write_text(json.dumps({'settings': {'hidden': 24}, 'epochs': 1200}), encoding='utf-8')
+    pipeline.train(repo, None, lambda _: None, settings_file=str(once))
+    assert not once.exists() and (tmp_path / 'place' / 'settings.json').exists()
+    said = []
+    pipeline.train(repo, None, said.append, settings_file=str(once))
+    assert any('already finished before the server restart' in m for m in said), 'no FileNotFoundError: the kept copy is used'

@@ -239,3 +239,28 @@ def test_a_trial_saved_for_a_restart_is_not_counted_as_failed(tmp_path, monkeypa
     search.advance(ctx, repo)
     state = search.load(tmp_path)
     assert [t['status'] for t in state['trials']] == ['queued'] and len(ctx.started) == 1
+
+
+def test_unfinished_trials_run_again_and_a_trained_one_only_reruns_its_test(tmp_path, monkeypatch):
+    from marketmirror.data import indicators
+    monkeypatch.setattr(indicators, 'chosen', lambda repo: [])
+    from marketmirror.forecasting import training_settings
+    monkeypatch.setattr(training_settings, 'load_saved', lambda repo: (TrainingSettings(max_epochs=3000), 1000))
+    ctx, repo = FakeCtx(tmp_path), FakeRepo()
+    search.start(tmp_path, {'trials': '4', 'parallel': '1', 'starts': '1', 'init': 'random'})
+    search.advance(ctx, repo)
+    ctx.jobs['job1']['process'].log = 'Candidate ' + 'd' * 32 + ' saved. Independent testing required.\nModel testing started: x'
+    ctx.jobs['job1']['process'].code = 1
+    repo.rows.append({'id': 'd' * 32, 'metadata_json': {}})
+    search.advance(ctx, repo)
+    assert search.load(tmp_path)['trials'][0]['status'] == 'failed'
+    assert search.retry_failed(tmp_path) == 1
+    ctx.jobs['job2']['process'].code = 1
+    search.advance(ctx, repo)
+    state = search.load(tmp_path)
+    tested = [t for t in state['trials'] if t.get('test_only')]
+    assert len(tested) == 1 and tested[0]['version'] == 'd' * 32 and ctx.started[-1][1] == ['test', 'd' * 32]
+    assert 'only its test runs' in tested[0]['why'] and state['trials'][0]['status'] == 'lost'
+    ctx.jobs[tested[0]['job']]['process'].log = 'Model testing started: ' + 'd' * 32
+    search.advance(ctx, repo)
+    assert [t for t in search.load(tmp_path)['trials'] if t.get('test_only')][0]['status'] == 'testing'

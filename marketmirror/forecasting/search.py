@@ -266,7 +266,7 @@ def advance(ctx, repo):
         text = ctx.read_log(job, None) if job else ''
         if job and job['process'].poll() is None:
             t['version'] = t.get('version') or version_in(text)
-            now = 'testing' if 'Model testing started' in text else 'training'
+            now = 'testing' if t.get('test_only') or 'Model testing started' in text else 'training'
             if now != t['status']:
                 t['status'] = now
                 changed = True
@@ -304,6 +304,22 @@ def advance(ctx, repo):
     return state['status'] in ('running', 'stopping')
 
 
+def retry_failed(root):
+    """Trials that did not finish (a stopped, failed or restarted job) run again: each goes back as a restarted trial, so it does not use up
+    a trial. One whose training had finished only has its test run again. Returns how many will run again."""
+    state = load(root)
+    if not state:
+        raise ValueError('There is no settings search.')
+    failed = [t for t in state['trials'] if t.get('status') == 'failed']
+    for t in failed:
+        t['status'] = 'lost'
+        t['details'] = {'reason': 'did not finish; running again'}
+    if failed and state.get('status') in ('done', 'stopped'):
+        state['status'] = 'running'
+    save(root, state)
+    return len(failed)
+
+
 def used(state):
     """Trials that count toward the total: every one except those a server restart stopped (they run again)."""
     return len([t for t in state['trials'] if t.get('status') != 'lost'])
@@ -320,6 +336,16 @@ def launch(ctx, repo, state, again=None):
         values, why = dict(again['values']), f'trial {origin} again, after a server restart'
         settings = settings_for(base, values, state['config'])
         again['rerun'] = True
+        trained = again.get('version') if again.get('version') and any(m['id'] == again['version'] for m in repo.models()) else None
+        if trained:
+            # Its training had finished before the restart: only the test runs again, on the model it already trained.
+            n = len(state['trials']) + 1
+            ctx.start_job(f'Testing model {trained[:8]} (settings search, trial {n})', ['test', trained], stoppable=True, repo=repo)
+            trial = {'n': n, 'name': again.get('name') or f'Search {state["id"]} trial {n}', 'values': values, 'job': ctx.last_job_id, 'status': 'queued',
+                     'objective': None, 'started_at': time.time(), 'version': trained, 'test_only': True, 'origin': origin,
+                     'why': f'trial {origin} again: its training had finished, so only its test runs'}
+            state['trials'].append(trial)
+            return trial
     else:
         for _ in range(20):
             values, why = propose(state)

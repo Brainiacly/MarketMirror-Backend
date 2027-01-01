@@ -281,3 +281,8 @@ html:not(.mm-ready) .content { visibility: hidden; animation: mm-reveal 0s linea
 .sidebar-toggle .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .sidebar-toggle { justify-content: flex-end; padding: 0 14px; font-size: 1.15rem; }
 .collapsed .sidebar-toggle { justify-content: center; }
+
+/* Color-blind charts switch: the eye with a half-filled iris. Pressed, it wears a ring so on and off differ by shape, not only by color. */
+.vision-toggle { margin-left: 6px; }
+.vision-toggle[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--gold, #d4a017); }
+.vision-toggle[aria-pressed="true"] svg { transform: scale(1.08); }

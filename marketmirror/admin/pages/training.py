@@ -355,7 +355,7 @@ def training_dashboard(ctx, request, row, start=None):
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Training messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="labLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="labLog">Clear</button></span></div><pre class="lab-log" id="labLog" tabindex="0" role="region" aria-label="Training messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=34"></script>'''
+<script type="module" src="/static/training.mjs?v=35"></script>'''
 
 
 def testing_dashboard(ctx, request, row, settings_html=''):
@@ -370,21 +370,19 @@ def testing_dashboard(ctx, request, row, settings_html=''):
   </header>
   <div class="lab-meters">{_ring("stage", "Testing stage")}{_ring("passing", "Forecasts accepted", "by the LSTM or the baseline")}{_ring("lstm", "LSTM qualified", "baseline fallbacks do not count")}{_ring("home", "Home value error")}{_ring("rent", "Rent error")}{_ring("stock", "Stock error")}</div>
   <p class="message bad" id="testProblem" role="alert" hidden></p>
-  {_picker("testView", "Testing chart", (("score", "Scorecard"), ("periods", "Every test in numbers"), ("stages", "Stages"), ("messages", "Messages")))}
+  <div class="score-pick" id="scoreSeries" aria-live="polite"><p class="lab-note">Scores appear as each test is done.</p></div>
+  {_picker("testView", "Testing chart", (("score", "Chart"), ("periods", "Numbers"), ("stages", "Stages"), ("messages", "Messages")))}
   <div class="chart-views" id="testViews">
-<article class="lab-panel wide" data-view="score"><h3>Scorecard: did it pass every test?</h3>
-<p class="lab-note">One row per test: the newest held-out months, the housing downturn the model never saw, and each earlier period. A dot inside the green zone is within the limit; a dot left of the ring beats the simple baseline. A forecast needs both, in every row (NFR-MOD-03).</p>
-<p class="lab-verdict" id="scoreSummary" aria-live="polite">Scores appear as each test is done.</p>
-<div class="chips" id="scoreSeries" role="group" aria-label="Forecast shown"></div>
-<canvas id="scoreChart" height="300" role="img" aria-label="Scorecard for the chosen forecast"></canvas>
+<article class="lab-panel wide" data-view="score"><h3 id="scoreTitle">Scorecard</h3>
+<p class="lab-note">Each row is one test. ● is this model, ■ its hybrid twin, ○ the simple baseline. A forecast passes a test when its mark is in the green zone (within the limit) and left of the ○ (better than the baseline). It can be used only if it passes every row.</p>
+<canvas id="scoreChart" height="320" role="img" aria-label="Scorecard for the chosen forecast"></canvas>
 <p class="lab-note" id="scoreNow"></p></article>
-<article class="lab-panel wide" data-view="periods" hidden><h3>Every test in numbers</h3><p class="lab-note" id="periodNote">Each earlier period: the model retrained on older years from its own starting weights and tested the same way, with the hybrid twin's result for the same months under it.</p><div id="periodTable"><p class="lab-note">No earlier periods scored yet.</p></div>
-<h3>This model and its hybrid twin across all tests</h3><div id="twinTable"><p class="lab-note">No hybrid twin yet.</p></div></article>
+<article class="lab-panel wide" data-view="periods" hidden><h3 id="detailTitle">Every test in numbers</h3><div id="detailTable"><p class="lab-note">No scores yet.</p></div></article>
 <article class="lab-panel wide" data-view="stages" hidden><h3>Test stages</h3><p class="lab-note">Each of the five testing stages and its result.</p><ol class="lab-events" id="labEvents"><li>Nothing yet.</li></ol></article>
 <article class="lab-panel wide" data-view="messages" hidden><div class="lab-panel-head"><h3>Testing messages</h3><span class="output-buttons"><button class="btn btn-secondary" type="button" data-copy="testLog">Copy</button><button class="btn btn-secondary" type="button" data-clear="testLog">Clear</button></span></div><pre class="lab-log" id="testLog" tabindex="0" role="region" aria-label="Testing messages">Waiting…</pre></article>
   </div>
 </section>
-<script type="module" src="/static/training.mjs?v=34"></script>'''
+<script type="module" src="/static/training.mjs?v=35"></script>'''
 
 
 def twin_rows(summary):

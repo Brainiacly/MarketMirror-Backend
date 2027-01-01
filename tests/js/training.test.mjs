@@ -129,3 +129,35 @@ test('the scorecard lists every test for one forecast with each model\'s verdict
   const live = { jobs: [{ phase: 'testing', title: 'Testing model a' }, { phase: 'testing', title: 'Testing model b' }], queue: [], tests: [{ id: 'x' }, { id: 'y' }], test: 'y' };
   assert.equal(jobMixText(live, 'test'), '2 running: 2 tests · showing test 2 of 2');
 });
+
+test('the score tables put each forecast and each test in its own row, with columns for each model', async () => {
+  const { scoreTable, detailTable, scoreRows } = await import('../../admin_ui/assets/training.mjs');
+  const data = {
+    accuracy: [{ key: 'home', lstm: 3, baseline: 1, limit: 5, method: 'none', unit: '%' }, { key: 'rent', lstm: 1, baseline: 2, limit: 6, method: 'lstm', unit: '%' }],
+    twin_periods: [{ kind: 'holdout', series: { home: { twin: 1.1, passed: true } } }],
+  };
+  const table = scoreTable(data, 'rent');
+  assert.match(table, /<th scope="col">This model \(LSTM\): tests passed<\/th>/);
+  assert.match(table, /data-key="home" aria-pressed="false">Home values \(middle\)/);
+  assert.match(table, /<tr class="is-picked"><th scope="row"><button[^>]*data-key="rent" aria-pressed="true"/);
+  assert.match(table, /✓ Yes, the LSTM/);
+  assert.match(table, /No: the baseline stays/);
+  const detail = detailTable(scoreRows(data, 'home'));
+  assert.match(detail, /<th scope="row">Newest held-out months<\/th><td class="num">3\.00%<\/td><td class="num">1\.10%<\/td><td class="num">1\.00%<\/td><td class="num">5\.00%<\/td><td><span class="tag bad">✗ Fail<\/span><\/td><td><span class="tag ok">✓ Pass<\/span><\/td>/);
+  assert.match(detailTable({ rows: [] }), /No scores/);
+  assert.match(scoreTable({}, ''), /Scores appear/);
+});
+
+test('color-blind charts swap to colors that stay apart and back again', async () => {
+  const t = await import('../../admin_ui/assets/training.mjs');
+  const { page } = await import('./dom.mjs');
+  const { document } = page('<canvas id="score" height="300"></canvas>');
+  const card = { unit: '%', rows: [{ label: 'Newest held-out months', lstm: 3, baseline: 2, limit: 6, twin: 1.5, lstmPass: false, twinPass: true }] };
+  const fills = (canvas) => canvas.getContext().calls.filter((c) => c[0] === 'fillStyle' || c[0] === 'set:fillStyle').map((c) => c[1]);
+  document.documentElement.dataset.theme = 'light';
+  document.documentElement.dataset.vision = 'safe';
+  t.render(document, { epochs: [] });
+  t.drawScorecard(document.getElementById('score'), card, 'Rent');
+  const label = document.getElementById('score').getAttribute('aria-label');
+  assert.match(label, /this model passed 0 of 1 tests, the hybrid twin 1 of 1/);
+});

@@ -66,7 +66,7 @@ def test_score_check_shows_each_model_beside_its_hybrid_twin(client, repo, tmp_p
     assert data['twin_model'] == version and data['twin'][0]['name'] == 'Home values (middle)' and data['twin'][0]['twin_passed'] == 1 and data['twin_training'] == {}
     assert 'Hybrid twin' in client.get('/admin/models').text and 'id="twinTrainChart"' in client.get('/admin/models').text
     testing = client.get('/admin/testing').text
-    assert 'id="twinTable"' in testing
+    assert 'id="detailTable"' in testing and 'id="scoreSeries"' in testing
     assert 'Hybrid twin: 1 of 2 forecasts passed every period; this model 0 of 2.' in testing and f'/admin/models/{version}/evidence#twin' in testing
     assert 'class="hint standing-line"' in testing and 'overall.' in testing and f'/admin/models/{version}/evidence#standing' in testing
     page = client.get('/admin/audit').text

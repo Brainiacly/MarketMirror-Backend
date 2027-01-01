@@ -161,7 +161,7 @@ def test_testing_page_charts_actual_against_predicted_with_the_settings_right_be
     assert not any(m.startswith('Chart {"step"') for m in parsed['test_messages'])
     sign_in(client)
     page = client.get('/admin/testing').text
-    assert page.index('Test rules') < page.index('id="scoreChart"') < page.index('id="periodTable"') and 'holdoutChart' not in page
+    assert page.index('Test rules') < page.index('id="scoreSeries"') < page.index('id="scoreChart"') < page.index('id="detailTable"') and 'holdoutChart' not in page
     assert 'Scorecard' in page and 'data-job-select' in page and 'data-job-arrows' in page, 'the one-month guesses chart is gone: it looked good even when 12-month forecasts failed'
     for gone in ('refitChart', 'twinRefitChart', 'accuracyChart', 'downturnChart', 'Retraining now'):
         assert gone not in page, f'{gone}: a chart that did not help decide anything was removed'

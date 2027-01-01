@@ -1016,3 +1016,12 @@ td > input[type="checkbox"] { display: block; margin: 2px auto 0; }
 .in-use-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .in-use-actions form { margin: 0; }
 .icon-btn-text span[aria-hidden] { font-size: 1rem; margin-right: 4px; }
+
+/* Color-blind charts switch on: status tags differ by border pattern as well as color (solid for good, dotted for a warning,
+   thick dashed for a failure), in colors that stay apart for red-green color blindness. */
+:root[data-vision="safe"] .tag.ok { color: #005a43; background: #e0f4ee; border: 2px solid #009e73; }
+:root[data-vision="safe"] .tag.warn { color: #5c5400; background: #fbf6cf; border: 2px dotted #8a7f00; }
+:root[data-vision="safe"] .tag.bad { color: #8a3200; background: #fde7da; border: 2px dashed #d55e00; }
+:root[data-vision="safe"][data-theme="dark"] .tag.ok { color: #7de8c6; background: rgba(0, 158, 115, .18); border-color: #2fd3a0; }
+:root[data-vision="safe"][data-theme="dark"] .tag.warn { color: #f7ef8a; background: rgba(240, 228, 66, .14); border-color: #f0e442; }
+:root[data-vision="safe"][data-theme="dark"] .tag.bad { color: #ffb48a; background: rgba(213, 94, 0, .2); border-color: #ff8a4c; }

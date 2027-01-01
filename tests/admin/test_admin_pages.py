@@ -508,7 +508,7 @@ def test_training_center(repo, client, processes):
     assert testing.status_code == 200 and 'Advanced settings' not in testing.text and 'lossChart' not in testing.text
     both = page.text + testing.text
     assert 'Watch training</h2>' not in client.get('/admin/models').text, 'the card is already called Train and watch'
-    for text in ('lossChart', 'scoreChart', 'periodTable', 'Train new model',
+    for text in ('lossChart', 'scoreChart', 'detailTable', 'Train new model',
                  'data-job-select', 'Advanced settings', 'Default (recommended)', '/static/training.mjs', 'Test rules'):
         assert text in both, text
     from marketmirror.admin.pages import training

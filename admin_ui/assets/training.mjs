@@ -7,10 +7,18 @@ const NIGHT = Object.freeze({
 // Day mode: the same colors, deepened so they read on a light panel.
 const DAY = Object.freeze({ ...NIGHT, training: "#0891b2", validation: "#db2777", alpha: "#d97706", best: "rgba(16, 185, 129, 0.16)", bestLine: "#059669",
   grid: "rgba(100, 116, 139, 0.2)", text: "#334155", muted: "#64748b", lstm: "#0891b2", baseline: "#7c3aed", limit: "#0f172a", pass: "#059669", fail: "#dc2626", warn: "#d97706", twin: "#ea580c" });
+// Color-blind charts (the eye switch): Okabe–Ito colors, which stay apart for red-green and blue-yellow color blindness.
+// The model is blue, the twin orange, the baseline reddish purple; pass is bluish green and fail vermillion, and every mark also differs by shape or dash.
+const SAFE_NIGHT = Object.freeze({ ...NIGHT, training: "#56b4e9", validation: "#e69f00", alpha: "#f0e442", best: "rgba(0, 158, 115, 0.2)", bestLine: "#2fd3a0",
+  lstm: "#56b4e9", baseline: "#cc79a7", twin: "#e69f00", pass: "#2fd3a0", fail: "#ff8a4c", warn: "#f0e442" });
+const SAFE_DAY = Object.freeze({ ...DAY, training: "#0072b2", validation: "#c46f00", alpha: "#8a7f00", best: "rgba(0, 158, 115, 0.16)", bestLine: "#009e73",
+  lstm: "#0072b2", baseline: "#a8447f", twin: "#c46f00", pass: "#007a59", fail: "#c24e00", warn: "#8a7f00" });
 const COLORS = { ...NIGHT };
 function usePalette(doc) {
-  const dark = (doc?.documentElement?.dataset?.theme || "dark") === "dark";
-  Object.assign(COLORS, dark ? NIGHT : DAY);
+  const root = doc?.documentElement?.dataset || {};
+  const dark = (root.theme || "dark") === "dark", safe = root.vision === "safe";
+  Object.assign(COLORS, safe ? (dark ? SAFE_NIGHT : SAFE_DAY) : dark ? NIGHT : DAY);
+  LINE_COLORS.splice(0, LINE_COLORS.length, ...(safe ? (dark ? ["#56b4e9", "#e69f00", "#2fd3a0", "#cc79a7", "#f0e442"] : ["#0072b2", "#c46f00", "#009e73", "#a8447f", "#8a7f00"]) : BASE_LINE_COLORS));
 }
 const RING = 2 * Math.PI * 50;
 
@@ -253,14 +261,14 @@ export function drawScorecard(canvas, card, name) {
   const passed = (k) => rows.filter((r) => r[k] === true).length;
   describe(canvas, `${name}: this model passed ${passed("lstmPass")} of ${rows.length} tests` + (twin ? `, the hybrid twin ${passed("twinPass")} of ${rows.length}` : "") + ". "
     + rows.map((r) => `${r.label}: LSTM ${fmt(r.lstm, 2)}${u}${twin ? `, twin ${fmt(r.twin, 2)}${u}` : ""}, baseline ${fmt(r.baseline, 2)}${u}${r.limit !== null ? `, limit ${fmt(r.limit, 2)}${u}` : ""}.`).join(" "));
-  const keyItems = [{ label: "This model (LSTM)", color: COLORS.lstm, kind: "box" }, ...(twin ? [{ label: "Hybrid twin", color: COLORS.twin, kind: "box" }] : []),
-    { label: "Baseline (ring)", color: COLORS.baseline, kind: "box" }, { label: "Limit", color: COLORS.limit, kind: "tick" }, { label: "Pass zone", color: COLORS.best, kind: "box" }];
+  const keyItems = [{ label: "● This model (LSTM)", color: COLORS.lstm, kind: "box" }, ...(twin ? [{ label: "■ Hybrid twin", color: COLORS.twin, kind: "box" }] : []),
+    { label: "○ Baseline", color: COLORS.baseline, kind: "box" }, { label: "Limit", color: COLORS.limit, kind: "tick" }];
   const keyHeight = legend(ctx, keyItems, 12, 2, width - 10);
   const narrow = width < 560;
   ctx.font = "12px system-ui, sans-serif";
   const labelOf = (r) => (narrow ? r.short || r.label : r.label);
   const widest = Math.max(...rows.map((r) => ctx.measureText(labelOf(r)).width || labelOf(r).length * 6.5));
-  const pad = { l: Math.min(narrow ? 96 : 240, widest + 16), r: narrow ? 84 : 128, t: 30 + keyHeight, b: 26 }, W = Math.max(40, width - pad.l - pad.r), H = height - pad.t - pad.b;
+  const pad = { l: Math.min(narrow ? 96 : 240, widest + 16), r: narrow ? 84 : 128, t: 30 + keyHeight, b: 44 }, W = Math.max(40, width - pad.l - pad.r), H = height - pad.t - pad.b;
   // One huge miss would squeeze every other row against the left edge, so the scale stops at three times the largest limit or baseline
   // and a miss past it is written at the right edge with an arrow.
   const raw = Math.max(...rows.flatMap((r) => [r.lstm, r.twin, r.baseline, r.limit].filter((v) => v !== null)), 0.5) * 1.12;
@@ -269,7 +277,10 @@ export function drawScorecard(canvas, card, name) {
   const X = (v) => pad.l + Math.min(1, v / top) * W, rowH = H / rows.length;
   ctx.font = "12px system-ui, sans-serif";
   ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1; ctx.fillStyle = COLORS.muted; ctx.textAlign = "center";
-  for (let k = 0; k <= 4; k += 1) { const v = (top * k) / 4, x = X(v); ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + H); ctx.stroke(); ctx.fillText(`${fmt(v, 1)}${u}`, x, height - 8); }
+  for (let k = 0; k <= 4; k += 1) { const v = (top * k) / 4, x = X(v); ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, pad.t + H); ctx.stroke(); ctx.fillText(`${fmt(v, 1)}${u}`, x, height - 26); }
+  ctx.fillStyle = COLORS.text; ctx.fillText(`Average miss in ${card.unit === "pts" ? "points" : "percent"}: further left is better`, pad.l + W / 2, height - 6);
+  const firstLimit = rows.find((r) => r.limit !== null);
+  if (firstLimit) { ctx.fillStyle = COLORS.pass; ctx.textAlign = "left"; ctx.fillText(narrow ? "within limit" : "within the limit", pad.l + 4, pad.t - 10); }
   // The verdict columns carry their own headings, so a tick is never read without knowing whose it is.
   const colLstm = width - pad.r + (narrow ? 22 : 34), colTwin = colLstm + (narrow ? 40 : 56);
   ctx.font = "bold 12px system-ui, sans-serif"; ctx.fillStyle = COLORS.text; ctx.textAlign = "center";
@@ -277,7 +288,6 @@ export function drawScorecard(canvas, card, name) {
   ctx.font = "12px system-ui, sans-serif";
   rows.forEach((r, i) => {
     const y = pad.t + i * rowH, mid = y + rowH / 2;
-    if (i % 2) { ctx.fillStyle = COLORS.grid; ctx.fillRect(pad.l, y, W, rowH); }
     if (r.limit !== null) {
       ctx.fillStyle = COLORS.best; ctx.fillRect(pad.l, y + 3, X(r.limit) - pad.l, rowH - 6);
       ctx.strokeStyle = COLORS.limit; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X(r.limit), y + 3); ctx.lineTo(X(r.limit), y + rowH - 3); ctx.stroke();
@@ -301,6 +311,41 @@ export function drawScorecard(canvas, card, name) {
     ctx.font = "12px system-ui, sans-serif";
   });
   return true;
+}
+
+/** The forecast picker and the totals in one table: a row per forecast, with how many tests the LSTM and the twin passed and whether
+    it can be used. The forecast names are buttons; the chart and the numbers below follow the one picked. */
+export function scoreTable(data, chosen) {
+  const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const keys = (data.accuracy || []).map((a) => a.key);
+  const body = keys.map((k) => {
+    const { rows } = scoreRows(data, k);
+    const lstm = rows.filter((r) => r.lstmPass).length, twinRows = rows.filter((r) => r.twin !== null), twin = twinRows.filter((r) => r.twinPass).length;
+    const all = rows.length && lstm === rows.length;
+    const count = (n, of) => (of ? `<span class="tag ${n === of ? "ok" : "bad"}">${n === of ? "✓" : "✗"} ${n} of ${of}</span>` : "—");
+    const ready = !rows.length ? "Not tested" : all ? '<span class="tag ok">✓ Yes, the LSTM</span>' : '<span class="tag warn">No: the baseline stays</span>';
+    return `<tr${k === chosen ? ' class="is-picked"' : ""}><th scope="row"><button type="button" class="linkish" data-key="${esc(k)}" aria-pressed="${k === chosen}">${esc(SERIES_NAMES[k] || k)}</button></th>`
+      + `<td>${count(lstm, rows.length)}</td><td>${count(twin, twinRows.length)}</td><td>${ready}</td></tr>`;
+  }).join("");
+  if (!body) return '<p class="lab-note">Scores appear as each test is done.</p>';
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Tests passed by each forecast"><table class="score-table"><thead><tr><th scope="col">Forecast (pick one)</th>`
+    + `<th scope="col">This model (LSTM): tests passed</th><th scope="col">Hybrid twin: tests passed</th><th scope="col">Can it be used?</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+/** Every test for the picked forecast, in columns: the miss of each model and the baseline, the limit, and each model's result. */
+export function detailTable(card) {
+  const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const rows = (card && card.rows) || [];
+  if (!rows.length) return '<p class="lab-note">No scores for this forecast yet.</p>';
+  const u = card.unit === "pts" ? " pts" : "%";
+  const v = (x) => (x === null ? "—" : `${fmt(x, 2)}${u}`);
+  const verdict = (ok) => (ok === true ? '<span class="tag ok">✓ Pass</span>' : ok === false ? '<span class="tag bad">✗ Fail</span>' : "—");
+  const body = rows.map((r) => `<tr><th scope="row">${esc(r.label)}</th><td class="num">${v(r.lstm)}</td><td class="num">${v(r.twin)}</td><td class="num">${v(r.baseline)}</td>`
+    + `<td class="num">${v(r.limit)}</td><td>${verdict(r.lstmPass)}</td><td>${verdict(r.twinPass)}</td></tr>`).join("");
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="Every test in numbers"><table class="score-table"><thead><tr><th scope="col">Test</th>`
+    + `<th scope="col" class="num">LSTM miss</th><th scope="col" class="num">Twin miss</th><th scope="col" class="num">Baseline miss</th><th scope="col" class="num">Limit</th>`
+    + `<th scope="col">LSTM</th><th scope="col">Twin</th></tr></thead><tbody>${body}</tbody></table></div>`
+    + '<p class="lab-note">A pass needs a miss within the limit and smaller than the baseline\'s.</p>';
 }
 
 /** Which forecasts passed every test, each way: the one line that says whether any model is ready. */
@@ -368,7 +413,8 @@ export function trainGuesses(trainChart) {
   return Object.fromEntries(Object.entries(trainChart.series).map(([k, s]) => [k, { months: trainChart.months, actual: s.actual, predicted: s.predicted }]));
 }
 
-const LINE_COLORS = ["#22d3ee", "#f472b6", "#fbbf24", "#a78bfa", "#34d399"];
+const BASE_LINE_COLORS = Object.freeze(["#22d3ee", "#f472b6", "#fbbf24", "#a78bfa", "#34d399"]);
+const LINE_COLORS = [...BASE_LINE_COLORS];
 // Each output also has its own line pattern, so the lines can be told apart without color.
 const LINE_DASHES = [[], [8, 4], [2, 3], [10, 3, 2, 3], [4, 4]];
 
@@ -537,10 +583,16 @@ export function render(doc, data, hover = null) {
   if (doc.getElementById("accuracyChart")) drawBars(doc.getElementById("accuracyChart"), withTwin(accuracy, "holdout"), "Accuracy appears when a model has been tested.");
   const score = doc.getElementById("scoreChart");
   if (score) {
-    const forecasts = Object.fromEntries(accuracy.map((a) => [a.key, true]));
-    const chosen = holdoutChips(doc, forecasts, "scoreSeries");
-    if (!score.closest("[hidden]")) drawScorecard(score, scoreRows(data, chosen), SERIES_NAMES[chosen] || chosen || "This forecast");
-    setText(doc, "scoreSummary", scoreSummary(data));
+    const box = doc.getElementById("scoreSeries");
+    const keys = accuracy.map((a) => a.key);
+    const chosen = box && keys.includes(box.dataset.chosen) ? box.dataset.chosen : keys[0] || "";
+    if (box) { box.dataset.chosen = chosen; box.innerHTML = scoreTable(data, chosen); }
+    const name = SERIES_NAMES[chosen] || chosen || "This forecast";
+    const card = scoreRows(data, chosen);
+    if (!score.closest("[hidden]")) drawScorecard(score, card, name);
+    setText(doc, "scoreTitle", chosen ? `${name}: how far off each model was, test by test` : "Scorecard");
+    setText(doc, "detailTitle", chosen ? `${name}: every test in numbers` : "Every test in numbers");
+    const detail = doc.getElementById("detailTable"); if (detail) detail.innerHTML = detailTable(card);
     const now = (data.refits || []).at(-1), twinNow = (data.twin_refits || []).at(-1);
     const epochOf = (run) => (run && run.points && run.points.length ? `epoch ${Number(run.points.at(-1)[0]).toLocaleString("en-US")} of ${Number(run.total || 0).toLocaleString("en-US")}` : "");
     setText(doc, "scoreNow", testing && now ? `Retraining now: ${now.label}, this model at ${epochOf(now)}${twinNow ? `, the twin at ${epochOf(twinNow)}` : ""}. Its row appears when it is scored.` : "");

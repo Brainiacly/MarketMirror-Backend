@@ -154,3 +154,14 @@
 .job-step-arrows button:focus-visible { outline: 2px solid var(--focus, #22d3ee); outline-offset: 2px; }
 .job-step-where { font-size: .85rem; min-width: 3.2rem; text-align: center; }
 .lab-mix { display: block; width: 100%; font-size: .85rem; opacity: .85; margin-top: .2rem; }
+.score-pick { margin: .6rem 0 .8rem; }
+.score-table { width: 100%; border-collapse: collapse; }
+.score-table th, .score-table td { padding: .5rem .7rem; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border, rgba(148, 163, 184, .3)); }
+.score-table thead th { font-size: .82rem; font-weight: 700; }
+.score-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.score-table tr.is-picked { background: var(--surface-2, rgba(148, 163, 184, .14)); }
+.score-table tr.is-picked th { box-shadow: inset 4px 0 0 var(--gold, #d4a017); }
+.score-table .linkish { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
+.score-table .linkish[aria-pressed="true"] { text-decoration: none; }
+.score-table .linkish:focus-visible { outline: 2px solid var(--focus, #22d3ee); outline-offset: 3px; border-radius: 4px; }
+.score-table .tag { white-space: nowrap; }

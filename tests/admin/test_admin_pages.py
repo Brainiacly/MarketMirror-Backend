@@ -1380,3 +1380,11 @@ def test_query_values_never_come_back_as_markup(client, repo):
     attack = '"><script>alert(91)</script>'
     for path in ('/admin/tests?log=', '/admin/tests?runs_shown=', '/admin/models?clone=', '/admin/testing?test=', '/admin/models?job=', '/admin/models?loaded='):
         assert '<script>alert(91)' not in client.get(path + attack).text, path
+
+
+def test_buttons_are_a_standard_size_and_never_stretch():
+    from pathlib import Path
+    css = Path('admin_ui/assets/css/admin/components.css').read_text(encoding='utf-8')
+    tail = css[css.index('/* Standard buttons'):]
+    assert '{ width: auto; flex: 0 0 auto; }' in tail and '.btn { min-width: 7.5rem; height: 40px;' in tail
+    assert 'td .btn { min-width: 6rem; height: 36px;' in tail, 'buttons in a row of a table are one even size'

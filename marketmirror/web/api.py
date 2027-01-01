@@ -67,6 +67,11 @@ def create_app(repo=None, admin=True):
         from marketmirror.web import public_api
         from datetime import datetime, timezone
         public_api.STARTED=datetime.now(timezone.utc)
+        if admin and getattr(app.state,'admin',None) is not None:
+            # Only the admin website that is actually serving carries on saved jobs and answers the save-and-restart command.
+            # The visitor processes import this module too (it also builds this app), and must never do either.
+            app.state.admin.repo=app.state.repo
+            app.state.admin.start_background()
         if not admin:
             # Each visitor process reads the published data once at start, so the first comparisons are as quick as the rest.
             import threading

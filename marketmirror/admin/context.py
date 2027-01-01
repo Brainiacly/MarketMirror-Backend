@@ -198,8 +198,6 @@ class Context:
         self.closed = False
         self.last_job_id = None
         self.saving = False  # True from "save and restart" until the website restarts: nothing new starts
-        self.resume_saved()
-        self.watch_restarts()
         ui.job_running = lambda: bool(self.active())  # the job bar is drawn already showing while a job runs
 
     def close(self):
@@ -426,6 +424,15 @@ class Context:
             return (f'Server memory is at {mem["percent"]:.0f}%; starting this job (about {resources.expected_mb(self.root, kind):,} MB) '
                     f'would pass the {resources.CEILING:.0f}% ceiling.')
         return None
+
+    def start_background(self):
+        """Started by the admin website when it really starts serving (not when the module is merely imported, as the visitor processes do):
+        put back the jobs saved before a restart, and listen for the next save-and-restart command."""
+        if getattr(self, 'background_started', False):
+            return
+        self.background_started = True
+        self.resume_saved()
+        self.watch_restarts()
 
     def forget_place(self, folder):
         import shutil

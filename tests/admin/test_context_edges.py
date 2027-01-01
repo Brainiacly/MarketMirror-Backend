@@ -304,6 +304,8 @@ def test_save_for_restart_writes_down_every_job_and_the_restart_queues_them_agai
     assert [j['id'] for j in saved['jobs']] == ['a1', 'q1'] and saved['jobs'][0]['saved'] is True
     after = context.Context(tmp_path)
     after.closed = True
+    assert after.queue == [], 'merely building a Context (as the visitor processes do when they import the app) puts nothing back'
+    after.resume_saved()
     assert [q['id'] for q in after.queue] == ['a1', 'q1'] and after.queue[0]['resume_dir'].endswith('a1')
     assert after.queue[0]['reason'] == 'Carrying on after the server restart.'
     assert not (tmp_path / 'runtime' / 'restart' / 'suspend.flag').exists() and not (tmp_path / 'runtime' / 'restart' / 'resume.json').exists()
@@ -316,3 +318,23 @@ def test_save_for_restart_waits_for_a_data_update():
     c.closed = True
     c.jobs['d'] = {'id': 'd', 'process': type('P', (), {'poll': lambda self: None, 'returncode': None})(), 'kind': 'data', 'label': 'Data update'}
     assert c.save_for_restart(timeout=1)['ok'] is False and not c.saving
+
+
+
+def test_only_the_serving_admin_app_carries_on_saved_jobs(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from marketmirror.web.api import create_app
+    started = []
+    monkeypatch.setattr(context.Context, 'start_background', lambda self: started.append(self))
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    from marketmirror.database.repository import Repository
+    r = Repository(create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool))
+    r.initialize()
+    app = create_app(r)
+    assert started == [], 'building the app starts nothing'
+    with TestClient(app):
+        assert started == [app.state.admin] and app.state.admin.repo is r
+    public = create_app(r, admin=False)
+    with TestClient(public):
+        assert len(started) == 1, 'a visitor process never touches saved jobs'

@@ -76,13 +76,14 @@ def fit_formula(g, fit_end, constant=False):
     return {'kind': 'damped', 'alpha': best[1], 'beta': best[2], 'phi': best[3]}
 
 
-def passes(error, base, limit, test):
-    return error is not None and base is not None and limit is not None and error <= limit and test.beats(error, base)
+def passes(error, base, limit, test, ties=True):
+    """The hybrid's rule: within the limit and no worse than the baseline (a tie passes). The model in use keeps the strict rule (ties=False)."""
+    return error is not None and base is not None and limit is not None and error <= limit and test.beats(error, base, ties=ties)
 
 
 def _row(key, twin, model, base, model_base, limit, origins, test, rng=None):
     return {'name': NAMES[key], 'hybrid': twin, 'baseline': base, 'current': model, 'current_baseline': model_base, 'limit': limit, 'origins': origins,
-            'hybrid_passed': bool(passes(twin, base, limit, test)), 'current_passed': bool(passes(model, model_base, limit, test)),
+            'hybrid_passed': bool(passes(twin, base, limit, test)), 'current_passed': bool(passes(model, model_base, limit, test, ties=False)),
             'unit': 'points' if key == 'stock' else '%', 'weights': [], 'range': rng}
 
 

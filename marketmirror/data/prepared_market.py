@@ -172,6 +172,10 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None,years=
                     width=q/100*(1 if k=='stock' else math.sqrt(h))
                     entry.update(low=max(-.999,v-width) if k=='stock' else max(0.,v*(1-width)),high=v+width if k=='stock' else v*(1+width))
                 projections[k][m]=entry
+    # Warning signs (a rate shock, a payment squeeze) widen the housing ranges only; every forecast value stays as tested.
+    from marketmirror.forecasting import warning_signs
+    signs=warning_signs.check(data);warning_signs.widen(projections,signs)
+    if signs['signs']:progress('Warning signs: '+'; '.join(s['name'] for s in signs['signs'])+f" (ranges widened {signs['widen']:g}x)")
     # Explicit financial assumptions from verified data, prepared once, not presented as LSTM output.
     for k in ('rate15','rate30','cpi'):
         if not data[k]:continue
@@ -181,7 +185,7 @@ def forecast(data,estimates,record,progress=print,horizon=None,extra=None,years=
             v=last_value*(1+basis[0])**((pd.Period(m,'M').ordinal-pd.Period(end,'M').ordinal)/12) if basis else last_value
             projections[k][m]={'value':v,'method':'Ten-year published CPI average assumption' if basis else 'Last published rate assumption','model':None,'as_of':end,'generated_at':stamp}
     progress(f'Prepared {horizon} months after {latest}; no user assumptions used')
-    return projections,{'methods':methods,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':f'Forecasts run {years} years past the last verified data using the methods that qualified in testing. Uncertainty grows with distance; the range widens with the square root of the horizon.'}
+    return projections,{'methods':methods,'warning_signs':signs,'fallbacks':switches,'unavailable_outputs':failed,'cumulative_holdout':back,'annual_stress_screen':stress,'horizon_months':horizon,'policy':policy,'published_through':str(last+horizon),'notice':f'Forecasts run {years} years past the last verified data using the methods that qualified in testing. Uncertainty grows with distance; the range widens with the square root of the horizon.'}
 
 def preflight_candidate(repo,record,progress=print):
     """Read-only check of the actual publication pipeline before changing model state."""

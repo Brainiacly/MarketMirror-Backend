@@ -240,6 +240,8 @@ def compare(repo,scenario):
         notice.append(f'{len(used_estimates)} {"value is" if len(used_estimates) == 1 else "values are"} estimated, not published: {"it is" if len(used_estimates) == 1 else "they are"} labeled and never used to train the model.')
     if used_forecasts:
         notice.append('Future values are forecasts from the approved LSTM model or its baseline, not guarantees. Uncertainty increases over longer forecast periods. Future inflation uses the ten-year CPI growth rate and the mortgage rate stays at the last published rate.')
+        widened=max((float(f.get('widened') or 1) for f in used_forecasts),default=1.0)
+        if widened>1:notice.append(f'Warning signs are showing in the housing market (a fast rise in mortgage rates or payments high against prices), so the likely ranges for home values and rent are {widened:g} times wider than usual. The forecasts themselves are unchanged.')
         # NFR-MOD-03: with no downturn in the rent history, the results notice says that rents could also fall when home values do.
         if any(f.get('series')=='rent' for f in used_forecasts) and not has_downturn(data.get('rent') or {}):notice.append(RENT_DOWNTURN_NOTICE)
         if estimate_months:notice.append(f'{len(estimate_months)} forecast {"month is" if len(estimate_months) == 1 else "months are"} past the period the model was tested on (up to two years past the data), so {"it is" if len(estimate_months) == 1 else "they are"} a predictive estimate, compared with the standard baseline; treat {"it" if len(estimate_months) == 1 else "them"} as rough.')

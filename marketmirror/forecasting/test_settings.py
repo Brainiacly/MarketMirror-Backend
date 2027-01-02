@@ -85,12 +85,15 @@ class TestSettings:
     def acceptance(self, key):
         return QUALIFYING_HORIZON, self.limit(key)
 
-    def beats(self, lstm_error, baseline_error):
-        """The baseline rule: below the baseline, or within the margin when the margin option is on."""
+    def beats(self, lstm_error, baseline_error, ties=False):
+        """The baseline rule: below the baseline, or within the margin when the margin option is on. With ties (the hybrid's rule),
+        no worse than the baseline is enough, so a hybrid whose trust dial fell to 0 and equals the baseline still counts."""
         if lstm_error is None or baseline_error is None:
             return False
         if self.margin > 0:
             return lstm_error <= baseline_error * (1 + self.margin / 100)
+        if ties:
+            return lstm_error <= baseline_error + 1e-9
         return lstm_error < baseline_error
 
     def rule_text(self):

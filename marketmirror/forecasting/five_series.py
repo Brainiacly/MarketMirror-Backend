@@ -95,6 +95,9 @@ class FiveOutputNet(nn.Module):
             params,const,fmean,fsd=(np.asarray(v,dtype=np.float64) for v in formula)
             self.register_buffer('formula_params',torch.as_tensor(params,dtype=dtype));self.register_buffer('formula_const',torch.as_tensor(const,dtype=dtype))
             self.register_buffer('formula_mean',torch.as_tensor(fmean,dtype=dtype));self.register_buffer('formula_sd',torch.as_tensor(fsd,dtype=dtype))
+            # The trust dial: for each forecast, how much of the network's correction is added to the formula (1 = all of it, 0 = the formula alone).
+            # It is 1 while training and is set on the checking months afterwards (choose_trust).
+            self.register_buffer('trust',torch.ones(5,dtype=dtype))
         else:self.formula_params=None
         self.features=features
         # Start from the baseline: the forecast is the simple baseline plus what the network learns, so a network that learned nothing equals the baseline.
@@ -108,6 +111,12 @@ class FiveOutputNet(nn.Module):
         self.head=nn.Linear(hidden,5,bias=bias,dtype=dtype)
         self.output_head=output_head
         self.initialization_seed=random_initial_parameters(self,seed,weight_min,weight_max,bias_min,bias_max) if initialize else None
+    def load_state_dict(self,state,strict=True,**kw):
+        # A hybrid saved before the trust dial existed (or mid-training after an upgrade) keeps its dial where it is now.
+        if self.formula_params is not None:
+            state={k:v for k,v in state.items() if k!='trust_base'}
+            if 'trust' not in state:state=dict(state,trust=self.trust.detach().clone())
+        return super().load_state_dict(state,strict=strict,**kw)
     def formula_guess(self,x):
         """The formula's one-month guess for each forecast from the input months alone, in the network's scaled units."""
         values=x[:,:,:5]*self.formula_sd+self.formula_mean;seen=x[:,:,self.features:self.features+5]>.5
@@ -122,7 +131,7 @@ class FiveOutputNet(nn.Module):
         return (guess-self.formula_mean)/self.formula_sd
     def forward(self,x):
         out=self.head(self.projection(self.lstm(x)[0][:,-1,:]))
-        if self.formula_params is not None:out=out+self.formula_guess(x)
+        if self.formula_params is not None:out=self.formula_guess(x)+self.trust*out
         return out if self.anchor is None else out+self.anchor
 
 
@@ -322,6 +331,55 @@ def twelve_month_loss(predicted,actual):
     counts=seen.sum(dim=0);totals=torch.where(seen,cost,torch.zeros_like(cost)).sum(dim=0)
     return (totals[counts>0]/counts[counts>0]).mean() if (counts>0).any() else None
 
+TRUST_GRID=tuple(i/10 for i in range(11))
+TRUST_PROOF=0.05
+
+
+def series_misses(predicted,actual):
+    """The mean 12-month miss of each forecast as a share of its Table 10 limit (NaN where nothing can be checked)."""
+    real=np.asarray(actual,dtype=np.float64);guess=np.asarray(predicted,dtype=np.float64);seen=np.isfinite(real)
+    gap=np.abs(guess-np.nan_to_num(real))*100
+    for j in (0,1,3,4):gap[:,j]=gap[:,j]/np.clip(1+np.nan_to_num(real[:,j]),1e-6,None)
+    limit=np.array([ACCEPTANCE[k][1] for k in TARGETS],dtype=np.float64)
+    out=np.full(5,np.nan)
+    for j in range(5):
+        if seen[:,j].any():out[j]=float((gap[seen[:,j],j]/limit[j]).mean())
+    return out
+
+
+def choose_trust(net,a,settings,train_end,validation_end,mean,sd,progress=lambda _:None):
+    """The trust dial of a hybrid, set on its checking months with the same 12-month chains the tests use. For each forecast it tries 0, 0.1 ... 1
+    of the network's correction and keeps the smallest setting whose miss is within 5% of the best. The correction counts only if it beats the
+    formula alone there by at least 5%; without that proof the hybrid is the damped-trend formula. Returns the dial, or None for a model that is not a hybrid."""
+    parts=list(net.members) if isinstance(net,AveragedNet) else [net]
+    if any(getattr(p,'formula_params',None) is None for p in parts):return None
+    x,y,mask,_,_,ix=fitting_data(a,settings.lookback,train_end,validation_end)
+    rows=np.flatnonzero((ix>=train_end)&(ix+TWELVE_MONTHS<=validation_end))
+    if len(rows)<3:rows=np.flatnonzero((ix>=max(0,train_end-24))&(ix+TWELVE_MONTHS<=validation_end))
+    if len(rows)<3:
+        for p in parts:p.trust.fill_(0.0)
+        progress('Trust dial: too few checking months for 12-month chains; the hybrid uses the formula alone')
+        return [0.0]*5
+    ahead=twelve_month_targets(a,ix)[rows];xs=x[rows];features=a.shape[1]
+    def misses(dial):
+        for p in parts:p.trust.copy_(torch.as_tensor(dial,dtype=p.trust.dtype))
+        with torch.no_grad():return series_misses(twelve_month_chain(net,xs,features,mean,sd).numpy(),ahead)
+    dial=np.zeros(5)
+    for _ in range(2):
+        for j in range(5):
+            tried=[]
+            for w in TRUST_GRID:
+                d=dial.copy();d[j]=w;tried.append((w,misses(d)[j]))
+            ok=[(w,m) for w,m in tried if np.isfinite(m)]
+            if not ok:dial[j]=0.0;continue
+            best=min(m for _,m in ok)
+            if best>ok[0][1]*(1-TRUST_PROOF):dial[j]=0.0;continue
+            dial[j]=min(w for w,m in ok if m<=best*(1+TRUST_PROOF))
+    misses(dial)
+    progress('Trust dial: '+', '.join(f'{k} {w:.1f}' for k,w in zip(TARGETS,dial)))
+    return [float(w) for w in dial]
+
+
 def twelve_schedule(epochs):
     """When the 12-month score starts and when it counts in full: epochs 50 and 150, earlier for rounds shorter than 225 epochs (a third and two thirds)."""
     return min(TWELVE_WARMUP,epochs/3),min(TWELVE_FULL,2*epochs/3)
@@ -518,6 +576,9 @@ def fit_single(a,settings,epochs,train_end,validation_end,seed=None,progress=lam
     if diagnostics is not None:
         diagnostics.update(train_for=getattr(settings,'train_for','month'),output_head=settings.output_head,precision=str(next(net.parameters()).dtype),initialization='restored weights' if initial is not None else (f'Xavier (Glorot) uniform weights sized to each layer on the five-decimal grid, biases [{settings.bias_min:g}, {settings.bias_max:g}]' if getattr(settings,'weight_mode','random')=='xavier' else f'independent uniform five-decimal grid: weights [{settings.weight_min:g}, {settings.weight_max:g}], biases [{settings.bias_min:g}, {settings.bias_max:g}]'),initialization_seed=seed,initial_parameter_sha256=initial_checksum,epochs_completed=len(history),maximum_epochs=maximum,minimum_epochs=epochs,best_epoch=best_epoch,best_validation_loss=best_score,stable_window=window,stable_window_average=best_average,ranges=ranges,stop_reason=reason,duration_seconds=time.monotonic()-started,weights=sum(p.numel() for n,p in net.named_parameters() if 'bias' not in n),biases=sum(p.numel() for n,p in net.named_parameters() if 'bias' in n),history=history)
     progress(f'{reason}; chosen epoch {best_epoch} (middle of the best {window} consecutive epochs, average validation loss {best_average:.6f}); its validation loss {best_score:.6f}')
+    if formula:
+        dial=choose_trust(net,a,settings,train_end,validation_end,mean,sd,progress)
+        if diagnostics is not None:diagnostics['trust']=dial
     if finished_here:
         _save_atomic({'model':net.state_dict(),'best_epoch':best_epoch,'diagnostics':dict(diagnostics) if diagnostics is not None else {}},keep_at/f'{key}.done.pt')
         (keep_at/f'{key}.part.pt').unlink(missing_ok=True)
@@ -767,7 +828,7 @@ def past_periods(a,months,settings,epochs,progress,validation_end,seed=None,test
             horizon,_=test.acceptance(key)
             lstm,stat=recursive_errors(net,a[:c+PERIOD_MONTHS],settings,mean,sd,base,c,c+PERIOD_MONTHS,horizon)[key]
             series[key]={'horizon_months':horizon,'origins':int(len(lstm)),'lstm':float(lstm.mean()) if len(lstm) else None,'baseline':float(stat.mean()) if len(stat) else None,
-                         'lstm_better':bool(len(lstm) and len(stat) and test.beats(float(lstm.mean()),float(stat.mean()))),'limit':test.effective_limit(key,horizon)}
+                         'lstm_better':bool(len(lstm) and len(stat) and test.beats(float(lstm.mean()),float(stat.mean()),ties=formula)),'limit':test.effective_limit(key,horizon)}
         out.append({'first':months[c],'last':months[c+PERIOD_MONTHS-1],'fit_through':months[c-PERIOD_MONTHS-1],'series':series})
         if not formula:progress('TestPeriod '+json.dumps(dict(out[-1],number=n,of=min(count,len(usable)))))  # display only (not hashed)
         else:progress('TwinPeriod '+json.dumps({'kind':'earlier','first':out[-1]['first'],'last':out[-1]['last'],'number':n,'of':min(count,len(usable)),'series':{k:{'hybrid':v['lstm'],'passed':_twin_passes(v['lstm'],v['baseline'],v['limit'],test)} for k,v in series.items()}}))  # display only (not hashed)

@@ -57,7 +57,8 @@ def board_table(run, tier):
 def run_card(run, first):
     when = ui.when(run.get('finished'))
     seeds = run['seeds']
-    start = run.get('first', 0) + 1
+    start = run.get('first', 0)
+    start = (start if isinstance(start, int) else 0) + 1
     head = (f"<p>Finished {when} · seeds {start} to {start + seeds - 1} · {run['years']} made-up years · {run.get('trees', '')} trees per forest · "
             f"history {ui.escape(run.get('history', ''))}. A section passes when the average 12-month miss is within "
             f"{run['limit'].get('home', 5.0):g}% of the real numbers.</p>")

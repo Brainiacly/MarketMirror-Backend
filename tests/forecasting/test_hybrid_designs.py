@@ -76,6 +76,7 @@ def test_every_design_is_scored_on_every_section_and_a_restart_carries_on(rows):
     assert [r['one_event'] for r in board if r['design'] == 'blend_strain'] == [True]
     assert {'blend_strain_boom', 'blend_strain_boom15'} <= {r['design'] for r in board}
     assert len(kept) == 6
+    assert out['first'] == 0 and out['history'].startswith('19')
 
     def never():
         raise AssertionError('a scored section was scored again')

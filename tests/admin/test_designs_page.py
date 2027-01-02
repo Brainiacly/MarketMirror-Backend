@@ -48,3 +48,15 @@ def test_saved_results_show_every_section_and_the_one_event_warning(repo, client
 def test_the_designs_page_needs_a_signed_in_administrator(client):
     assert client.get('/admin/designs', follow_redirects=False).status_code in (303, 401, 403)
     assert client.post('/admin/designs/start', data={'seeds': '1'}, follow_redirects=False).status_code in (303, 401, 403)
+
+
+def test_a_run_saved_with_a_month_in_place_of_its_first_seed_still_shows(repo, client):
+    sign_in(client)
+    root = client.app.state.admin.root
+    saved(root)
+    path = root / 'runtime' / 'designs' / '20270102-100000.json'
+    run = json.loads(path.read_text(encoding='utf-8'))
+    run['first'] = '1975-11'
+    path.write_text(json.dumps(run), encoding='utf-8')
+    page = client.get('/admin/designs')
+    assert page.status_code == 200 and 'seeds 1 to 5' in page.text

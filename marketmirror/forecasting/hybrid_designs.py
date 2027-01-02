@@ -434,9 +434,8 @@ def run(rows, seeds=5, years=250, tiers=('home',), trees=200, jobs=2, progress=p
                 done += 1
                 progress(f'Hybrid designs: {TITLES.get(key, key)}, seed {seed + 1} ({n + 1} of {seeds}), {label} ({done} of {total})')
         results[key] = {name: dict(v) for name, v in per.items()}
-    first, last = f.index[0], f.index[-1]
     return {'sections': labels, 'results': results, 'seeds': seeds, 'first': first, 'years': years, 'tiers': list(tiers), 'trees': trees,
-            'history': f'{first} to {last}', 'limit': LIMIT, 'board': board(results, labels)}
+            'history': f'{f.index[0]} to {f.index[-1]}', 'limit': LIMIT, 'board': board(results, labels)}
 
 
 def board(results, labels):

@@ -10,8 +10,9 @@ when that miss is within the Table 10 limit (5% for home values). Settings that 
 Training history: Zillow, and before March 2000 the FHFA San Diego index rescaled to meet it. Made-up years of real trends: real sections of the
 history before each section, drawn in new orders and slightly resized, used for training only and never scored.
 
-The strain rule (hot housing and hot rates at once) is reported separately: it fired in only one place in the history (spring 2022), so it has
-been tested on one event."""
+The strain rule (hot housing and hot rates at once) hands the forecast to a forest trained only on downturns. It fired in only one place in the
+history (spring 2022), so it has been tested on one event. The boom trigger (hot housing and cheap money at once) hands the forecast to a forest
+trained only on booms; it fired in six places in the history, five of them followed by rises of 9% to 18%."""
 import math
 from collections import defaultdict
 
@@ -26,12 +27,15 @@ CITY = 'San Diego, CA'
 FHFA_JOIN = '2000-03'
 CHECK_MONTHS = 48
 ERA_MONTHS = 240
+BOOM_RISE = 0.10
 
 DESIGNS = (
     ('forest_addons', 'Forest with era, range and calendar inputs', False),
     ('forest_addons_5', 'Same forest, average of 5 starts', False),
     ('blend_downturn', 'Linear blend + fuzzy + downturn member', False),
     ('bayes_trigger', 'Bayesian blend + fuzzy + trigger (half weight)', False),
+    ('blend_strain_boom', 'Linear blend + fuzzy + strain rule + boom trigger (weight 1)', True),
+    ('blend_strain_boom15', 'Linear blend + fuzzy + strain rule + boom trigger (weight 1.5)', True),
     ('blend_strain', 'Linear blend + fuzzy + strain rule to the downturn specialist', True),
     ('forest_plain', 'Forest without the add-ons (reference)', False),
     ('anchor', '20-year anchor alone (reference)', False),
@@ -274,6 +278,20 @@ def downturn_specialist(P, X, rows, seed, trees, jobs):
     return m.predict(P.rows(X, rows))
 
 
+def boom_specialist(P, X, rows, seed, trees, jobs):
+    """Trained only on booms: every real or made-up month whose next 12 months rose 10% or more."""
+    keep = P.yy >= BOOM_RISE
+    m = forest(5, 10, 0.66, seed, trees, jobs).fit(P.A[keep], P.yy[keep])
+    return m.predict(P.rows(X, rows))
+
+
+def boom(reference, X, rows):
+    """The boom trigger: how much housing is running hot while money is cheap (housing rated hot or very hot, rates rated low or very low)."""
+    s = type_scores(reference, X[rows])
+    house, rates = fuzzy(s['housing']), fuzzy(s['rates'])
+    return (house[:, 3] + house[:, 4]) * (rates[:, 0] + rates[:, 1])
+
+
 def long_run(X, rows):
     """The 20-year anchor: next year's change equals the average 12-month change of the 20 years before each origin."""
     g12 = X[:, 3]
@@ -371,7 +389,13 @@ def section_misses(f, X, Xa, y, key, seed, index, c, length, years, trees, jobs)
     blend = (Pt * post).sum(axis=1)
     add('blend_downturn', blend)
     s = strain(P.reference, X, test)
-    add('blend_strain', (1 - s) * blend + s * dt)
+    calm = (1 - s) * blend + s * dt
+    add('blend_strain', calm)
+    bt = boom_specialist(P, X, test, seed, trees, jobs)
+    b = boom(P.reference, X, test)
+    for name, weight in (('blend_strain_boom', 1.0), ('blend_strain_boom15', 1.5)):
+        share = np.clip(weight * b, 0, 1)
+        add(name, (1 - share) * calm + share * bt)
     P3t, P3c = Pt[:, :3], Pc[:, :3]
     err = ((P3c - y[check][:, None]) ** 2).mean(axis=0)
     like = np.exp(-0.5 * (err / err.min() - 1))
@@ -381,9 +405,10 @@ def section_misses(f, X, Xa, y, key, seed, index, c, length, years, trees, jobs)
     return out
 
 
-def run(rows, seeds=5, years=250, tiers=('home',), trees=200, jobs=2, progress=print, stop=None, saved=None, save=None):
+def run(rows, seeds=5, years=250, tiers=('home',), trees=200, jobs=2, progress=print, stop=None, saved=None, save=None, first=0):
     """Score every design on every section for each seed and tier. saved holds sections already scored (after a restart) and save(saved) is
-    called after each new one, so a job carries on where it stopped. Returns the results and the leaderboard."""
+    called after each new one, so a job carries on where it stopped. first is the first seed, so a second run on fresh seeds can check that a
+    result repeats. Returns the results and the leaderboard."""
     f = frame_from_rows(rows)
     parts = sections(f)
     labels = [label for _, _, label in parts]
@@ -395,7 +420,7 @@ def run(rows, seeds=5, years=250, tiers=('home',), trees=200, jobs=2, progress=p
         X, y = features(f, key)
         Xa, _ = features(f, key, addons=True)
         per = defaultdict(lambda: defaultdict(list))
-        for seed in range(seeds):
+        for n, seed in enumerate(range(first, first + seeds)):
             for index, (c, length, label) in enumerate(parts):
                 name = f'{key}|{seed}|{label}'
                 if name not in saved:
@@ -407,10 +432,10 @@ def run(rows, seeds=5, years=250, tiers=('home',), trees=200, jobs=2, progress=p
                 for design, value in (saved[name] or {}).items():
                     per[design][label].append(value)
                 done += 1
-                progress(f'Hybrid designs: {TITLES.get(key, key)}, seed {seed + 1} of {seeds}, {label} ({done} of {total})')
+                progress(f'Hybrid designs: {TITLES.get(key, key)}, seed {seed + 1} ({n + 1} of {seeds}), {label} ({done} of {total})')
         results[key] = {name: dict(v) for name, v in per.items()}
     first, last = f.index[0], f.index[-1]
-    return {'sections': labels, 'results': results, 'seeds': seeds, 'years': years, 'tiers': list(tiers), 'trees': trees,
+    return {'sections': labels, 'results': results, 'seeds': seeds, 'first': first, 'years': years, 'tiers': list(tiers), 'trees': trees,
             'history': f'{first} to {last}', 'limit': LIMIT, 'board': board(results, labels)}
 
 

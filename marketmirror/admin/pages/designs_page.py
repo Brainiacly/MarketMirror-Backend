@@ -56,12 +56,16 @@ def board_table(run, tier):
 
 def run_card(run, first):
     when = ui.when(run.get('finished'))
-    head = (f"<p>Finished {when} · {run['seeds']} seeds · {run['years']} made-up years · {run.get('trees', '')} trees per forest · "
+    seeds = run['seeds']
+    start = run.get('first', 0) + 1
+    head = (f"<p>Finished {when} · seeds {start} to {start + seeds - 1} · {run['years']} made-up years · {run.get('trees', '')} trees per forest · "
             f"history {ui.escape(run.get('history', ''))}. A section passes when the average 12-month miss is within "
             f"{run['limit'].get('home', 5.0):g}% of the real numbers.</p>")
     parts = ''.join(f'<h3>{ui.escape(hybrid_designs.TITLES.get(t, t))}</h3>' + board_table(run, t) for t in run['tiers'])
     caveat = ('<p class="hint">The strain rule (hot housing and hot rates at once) switched on in only one place in the whole history, spring 2022, '
-              'just before the downturn it is scored on. It has been tested on one event, so its downturn score is not yet proof.</p>')
+              'just before the downturn it is scored on. It has been tested on one event, so its downturn score is not yet proof. '
+              'The boom trigger (hot housing and cheap money at once) switched on six times: 1998, 2001, 2002 to 2003, 2005, 2012 to 2013 and '
+              '2020 to 2021. Five were followed by rises of 9% to 18%; the 2005 one by a rise of about 1%.</p>')
     title = 'Latest results' if first else f"Earlier run {run['name']}"
     return ui.card(title, head + parts + caveat, 'designs-latest' if first else f"designs-{run['name']}")
 
@@ -70,6 +74,7 @@ def start_form(token, state):
     tiers = ''.join(ui.check(f'tier_{t}', hybrid_designs.TITLES[t], t == 'home') for t in hybrid_designs.TIERS)
     fields = ('<div class="fields two">'
               + ui.field('Seeds', ui.number('seeds', 1, 10, 5), 'Each seed makes its own made-up years and forests. The result counts only if it holds on every seed.')
+              + ui.field('First seed', ui.number('first', 1, 91, 1), 'Start at 6 with 5 seeds to check a result on seeds it has never seen.')
               + ui.field('Made-up years', ui.number('years', 0, 1200, 250, step=10), '250 to 500 passed in the simulations; 550 and above missed the boom.')
               + ui.field('Trees per forest', ui.number('trees', 50, 1000, 300, step=50), 'More trees: steadier, slower.')
               + '</div>'
@@ -112,16 +117,17 @@ def register(router, ctx):
         _, data = await ctx.protected(request)
         try:
             seeds = int(data.get('seeds', 5))
+            first = int(data.get('first', 1))
             years = int(data.get('years', 250))
             trees = int(data.get('trees', 300))
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, 'Check the test settings.') from exc
-        if not (1 <= seeds <= 10 and 0 <= years <= 1200 and 50 <= trees <= 1000):
-            raise HTTPException(422, 'Seeds 1 to 10, made-up years 0 to 1200, trees 50 to 1000.')
+        if not (1 <= seeds <= 10 and 1 <= first <= 91 and 0 <= years <= 1200 and 50 <= trees <= 1000):
+            raise HTTPException(422, 'Seeds 1 to 10, first seed 1 to 91, made-up years 0 to 1200, trees 50 to 1000.')
         tiers = [t for t in hybrid_designs.TIERS if data.get(f'tier_{t}')] or ['home']
         if busy(ctx):
             raise HTTPException(409, 'The hybrid designs test is already running or waiting.')
-        args = ['designs', f'seeds={seeds}', f'years={years}', f'trees={trees}', 'tiers=' + ','.join(tiers)]
-        ctx.start_job(f'Hybrid designs test ({seeds} seeds, {years} made-up years)', args, stoppable=True, repo=request.app.state.repo)
-        request.app.state.repo.event('admin', f'Hybrid designs test started: {seeds} seeds, {years} made-up years, {", ".join(tiers)}')
+        args = ['designs', f'seeds={seeds}', f'first={first - 1}', f'years={years}', f'trees={trees}', 'tiers=' + ','.join(tiers)]
+        ctx.start_job(f'Hybrid designs test (seeds {first} to {first + seeds - 1}, {years} made-up years)', args, stoppable=True, repo=request.app.state.repo)
+        request.app.state.repo.event('admin', f'Hybrid designs test started: seeds {first} to {first + seeds - 1}, {years} made-up years, {", ".join(tiers)}')
         return ctx.back('/admin/designs#designs-now', stay=False)

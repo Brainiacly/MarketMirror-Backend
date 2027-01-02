@@ -396,6 +396,7 @@ def designs(repo, options=None, progress=print, stop_requested=None):
     from marketmirror.forecasting.five_series import Canceled, Suspended, resume_folder, suspending
     options = options or {}
     seeds = max(1, min(10, int(options.get('seeds', 5))))
+    first = max(0, min(90, int(options.get('first', 0))))
     years = max(0, min(1200, int(options.get('years', 250))))
     trees = max(50, min(1000, int(options.get('trees', 300))))
     tiers = [t for t in str(options.get('tiers', 'home')).split(',') if t in hybrid_designs.TIERS] or ['home']
@@ -419,10 +420,10 @@ def designs(repo, options=None, progress=print, stop_requested=None):
 
     _, rows = repo.snapshot()
     started = datetime.now(timezone.utc)
-    progress(f'Hybrid designs test started: {started.isoformat()} ({seeds} seeds, {years} made-up years, {trees} trees, {", ".join(tiers)})')
+    progress(f'Hybrid designs test started: {started.isoformat()} ({seeds} seeds from seed {first + 1}, {years} made-up years, {trees} trees, {", ".join(tiers)})')
     with model_job('hybrid-designs'):
         out = hybrid_designs.run(rows, seeds=seeds, years=years, tiers=tiers, trees=trees, jobs=max(1, min(4, os.cpu_count() or 1)),
-                                 progress=progress, stop=check, saved=saved, save=keep)
+                                 progress=progress, stop=check, saved=saved, save=keep, first=first)
     out['started'] = started.isoformat()
     out['finished'] = datetime.now(timezone.utc).isoformat()
     target = ROOT / 'runtime' / 'designs'

@@ -26,11 +26,11 @@ def test_the_designs_tab_starts_the_test_as_a_job(repo, client, made, roomy):
     assert 'href="/admin/designs"' in page and 'Hybrid designs' in page and 'No runs yet.' in page and 'name="seeds"' in page
     bad = client.post('/admin/designs/start', data={'token': token, 'seeds': '50', 'years': '250', 'trees': '300'})
     assert bad.status_code == 422 and 'Seeds 1 to 10' in bad.text
-    done = client.post('/admin/designs/start', data={'token': token, 'seeds': '3', 'years': '400', 'trees': '200', 'tier_home': '1',
+    done = client.post('/admin/designs/start', data={'token': token, 'seeds': '3', 'first': '6', 'years': '400', 'trees': '200', 'tier_home': '1',
                                                      'tier_home_upper': '1'}, follow_redirects=False)
     assert done.status_code == 303
     args = made[-1].args[0]
-    assert args[-5:] == ['designs', 'seeds=3', 'years=400', 'trees=200', 'tiers=home,home_upper']
+    assert args[-6:] == ['designs', 'seeds=3', 'first=5', 'years=400', 'trees=200', 'tiers=home,home_upper']
     page = client.get('/admin/designs').text
     assert 'The test is running' in page and 'The hybrid designs test is running.' in page
     again = client.post('/admin/designs/start', data={'token': token, 'seeds': '3', 'years': '400', 'trees': '200'})
@@ -41,7 +41,7 @@ def test_saved_results_show_every_section_and_the_one_event_warning(repo, client
     sign_in(client)
     saved(client.app.state.admin.root)
     page = client.get('/admin/designs').text
-    assert 'Latest results' in page and 'Middle homes' in page and '6 of 6' in page and 'Tested on one event' in page
+    assert 'seeds 1 to 5' in page and 'Latest results' in page and 'Middle homes' in page and '6 of 6' in page and 'Tested on one event' in page
     assert '4.20%' in page and '15.80%' in page and 'spring 2022' in page and 'Downturn: 2022-07 to 2023-06' in page
 
 

@@ -74,6 +74,7 @@ def test_every_design_is_scored_on_every_section_and_a_restart_carries_on(rows):
     assert all(r['sections'] == 6 and len(r['means']) == 6 for r in board)
     assert all(0 <= r['every_seed'] <= r['passed'] <= 6 for r in board)
     assert [r['one_event'] for r in board if r['design'] == 'blend_strain'] == [True]
+    assert {'blend_strain_boom', 'blend_strain_boom15'} <= {r['design'] for r in board}
     assert len(kept) == 6
 
     def never():
@@ -119,8 +120,8 @@ def test_the_designs_job_saves_its_results_and_its_place_for_a_restart(tmp_path,
     monkeypatch.setenv('MM_SUSPEND_FILE', str(flag))
     seen = []
 
-    def fake(rows, seeds, years, tiers, trees, jobs, progress, stop, saved, save):
-        seen.append((seeds, years, tiers, trees, dict(saved)))
+    def fake(rows, seeds, years, tiers, trees, jobs, progress, stop, saved, save, first):
+        seen.append((seeds, years, tiers, trees, dict(saved), first))
         saved = dict(saved)
         saved['home|0|Newest'] = {'flat': 1.0}
         save(saved)
@@ -134,8 +135,19 @@ def test_the_designs_job_saves_its_results_and_its_place_for_a_restart(tmp_path,
     flag.write_text('')
     with pytest.raises(Suspended):
         pipeline.designs(Repo(), {'seeds': '99', 'years': '400', 'trees': '10', 'tiers': 'home,nonsense'}, progress=lambda m: None)
-    assert seen[0][:4] == (10, 400, ['home'], 50)
+    assert seen[0][:4] == (10, 400, ['home'], 50) and seen[0][5] == 0
     flag.unlink()
-    out = pipeline.designs(Repo(), {'seeds': '2'}, progress=lambda m: None)
+    out = pipeline.designs(Repo(), {'seeds': '2', 'first': '5'}, progress=lambda m: None)
+    assert seen[1][5] == 5
     assert seen[1][4] == {'home|0|Newest': {'flat': 1.0}} and out['finished']
     assert len(list((tmp_path / 'runtime' / 'designs').glob('*.json'))) == 1 and not (tmp_path / 'resume' / 'designs.json').exists()
+
+
+def test_the_boom_trigger_needs_hot_housing_and_cheap_money_together():
+    reference = np.random.default_rng(2).normal(size=(400, 17))
+    X = np.zeros((2, 17))
+    X[:, [1, 3, 5]] = 5.0
+    X[0, [6, 8, 13, 14, 15]] = -5.0
+    X[1, [6, 8, 13, 14, 15]] = 5.0
+    b = hd.boom(reference, X, [0, 1])
+    assert b[0] > 0.9 and b[1] < 0.1

@@ -386,3 +386,50 @@ def test(repo, version, progress=print, stop_requested=None):
         progress('Model testing finished: ' + ('eligible for approval' if meta.get('eligible') else 'not eligible'))
         return meta
 
+
+
+def designs(repo, options=None, progress=print, stop_requested=None):
+    """The hybrid designs test: every design on the program's six sections, on today's verified data, saved under runtime/designs.
+    It trains no model and changes nothing the website shows."""
+    import json
+    from marketmirror.forecasting import hybrid_designs
+    from marketmirror.forecasting.five_series import Canceled, Suspended, resume_folder, suspending
+    options = options or {}
+    seeds = max(1, min(10, int(options.get('seeds', 5))))
+    years = max(0, min(1200, int(options.get('years', 250))))
+    trees = max(50, min(1000, int(options.get('trees', 300))))
+    tiers = [t for t in str(options.get('tiers', 'home')).split(',') if t in hybrid_designs.TIERS] or ['home']
+    folder = resume_folder()
+    place = folder / 'designs.json' if folder else None
+    saved = {}
+    if place and place.exists():
+        saved = json.loads(place.read_text(encoding='utf-8'))
+        progress(f'Carrying on after the server restart: {len(saved)} sections already scored')
+
+    def keep(done):
+        if place:
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_text(json.dumps(done), encoding='utf-8')
+
+    def check():
+        if suspending():
+            raise Suspended('the hybrid designs test saved its place')
+        if stop_requested and stop_requested():
+            raise Canceled('the hybrid designs test was stopped')
+
+    _, rows = repo.snapshot()
+    started = datetime.now(timezone.utc)
+    progress(f'Hybrid designs test started: {started.isoformat()} ({seeds} seeds, {years} made-up years, {trees} trees, {", ".join(tiers)})')
+    with model_job('hybrid-designs'):
+        out = hybrid_designs.run(rows, seeds=seeds, years=years, tiers=tiers, trees=trees, jobs=max(1, min(4, os.cpu_count() or 1)),
+                                 progress=progress, stop=check, saved=saved, save=keep)
+    out['started'] = started.isoformat()
+    out['finished'] = datetime.now(timezone.utc).isoformat()
+    target = ROOT / 'runtime' / 'designs'
+    target.mkdir(parents=True, exist_ok=True)
+    (target / f'{started.strftime("%Y%m%d-%H%M%S")}.json').write_text(json.dumps(out, indent=1), encoding='utf-8')
+    if place:
+        place.unlink(missing_ok=True)
+    best = out['board'][tiers[0]][0] if out['board'].get(tiers[0]) else None
+    progress('Hybrid designs test finished' + (f": best {best['title']}, {best['passed']} of {best['sections']} sections" if best else ''))
+    return out

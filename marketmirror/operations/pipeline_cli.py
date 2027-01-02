@@ -1,5 +1,5 @@
 # /marketmirror/operations/pipeline_cli.py
-"""Administrator-started background job: update | indicators | publish | train [epochs] | test <version> | check <version> (any saved model, against today's rules, without changing it)."""
+"""Administrator-started background job: update | indicators | publish | train [epochs] | test <version> | check <version> (any saved model, against today's rules, without changing it) | designs seeds=5 years=250 trees=300 tiers=home (the hybrid designs test)."""
 import os
 import sys
 from pathlib import Path
@@ -41,6 +41,8 @@ def main(argv=None):
             pipeline.test(repo, argv[1], progress, stop)
         elif action == 'check':
             pipeline.check(repo, argv[1], progress, stop)
+        elif action == 'designs':
+            pipeline.designs(repo, picked, progress, stop)
         else:
             raise ValueError('Unknown job')
     except Suspended as exc:

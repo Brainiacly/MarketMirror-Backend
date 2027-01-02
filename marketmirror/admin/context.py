@@ -403,7 +403,7 @@ class Context:
         if repo is not None:
             self.repo = repo
         kind = self.kind_of(args)
-        model = args[1] if kind == 'test' and len(args) > 1 else None
+        model = args[1] if args[0] in ('test', 'check') and len(args) > 1 else None
         with self.lock:
             self.reap()
             if kind == 'data':
